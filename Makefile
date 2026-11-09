@@ -90,8 +90,23 @@ venv:
 # does not hold.
 HARNESS_UV = UV_CACHE_DIR=bench/.uv-cache UV_NO_CONFIG=1 UV_NO_MANAGED_PYTHON=1 UV_PYTHON_DOWNLOADS=never uv
 .PHONY: venv
-## fetch-models: Download the original models named in the manifest into models/
-## verify-models: Verify the SHA-256 of every downloaded model file
+## fetch-models: Download the original models named in the manifest into models/ and the source pages into bench/vendor/eurlex/
+fetch-models:
+	python3 -u -B -m bench.tools.fetch_models $(if $(MODEL),--model $(MODEL))
+# Resumable: a rerun fetches what is missing or incomplete and nothing else.
+.PHONY: fetch-models
+## verify-models: Verify every manifest file by size and hash (SHA-256 or git blob id), the files under a root in place, and the source pages
+verify-models:
+	python3 -B -m bench.tools.fetch_models --verify $(if $(MODEL),--model $(MODEL))
+.PHONY: verify-models
+## request-sets: Build the request files and facts files from bench/requests/sets.toml (MODEL)
+request-sets:
+	bench/.venv/bin/python -B -m bench.tools.request_sets build $(if $(MODEL),--model $(MODEL))
+.PHONY: request-sets
+## request-sets-selftest: Run the tests of the downloader and the request-set tool
+request-sets-selftest:
+	bench/.venv/bin/python -B -m unittest discover -s bench/tools/tests -t .
+.PHONY: request-sets-selftest
 ## reference: Record the results of the publishers' reference implementations (PART)
 ## reference-check: Rerun a sample of the reference records and compare (PART)
 ## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY)

@@ -42,6 +42,48 @@ class ValidManifestTest(unittest.TestCase):
             [manifest.PART_ENCODERS, manifest.PART_ENCODERS, manifest.PART_GENERATION],
         )
 
+    def test_where_each_file_lies(self):
+        loaded = manifest.load(self.path)
+        embedder, labels = loaded.model("tiny-embedder"), loaded.model("tiny-labels")
+        entries = {entry.role + ":" + entry.path: entry for entry in manifest.file_entries(embedder)}
+        self.assertEqual(
+            sorted(entries),
+            [
+                "model:model.safetensors",
+                "model:tokenizer.json",
+                "ort.model_file:tiny.onnx",
+                "ort.tokenizer_file:tokenizer.json",
+            ],
+        )
+        # A file of `files` lies under the model's directory.
+        self.assertEqual(
+            loaded.location(entries["model:model.safetensors"]), Path("models/tiny-embedder/model.safetensors")
+        )
+        self.assertEqual(
+            loaded.location(entries["model:tokenizer.json"], models_root="/elsewhere"),
+            Path("/elsewhere/tiny-embedder/tokenizer.json"),
+        )
+        # A comparison file read in place lies under its root, never under models/.
+        in_place = entries["ort.model_file:tiny.onnx"]
+        self.assertTrue(in_place.in_place)
+        self.assertEqual(loaded.location(in_place), Path("/somewhere/else/models/tiny.onnx"))
+        # A fetched comparison file lies in ort/, apart from the model's own tokenizer.json.
+        fetched = entries["ort.tokenizer_file:tokenizer.json"]
+        self.assertFalse(fetched.in_place)
+        self.assertEqual(loaded.location(fetched), Path("models/tiny-embedder/ort/tokenizer.json"))
+        self.assertEqual((fetched.repository, fetched.revision), ("owner/other", "89abcdef0123456789abcdef0123456789abcdef"))
+        self.assertIsNone(fetched.size)
+        # A file with its own repository is fetched from there and lies with the model's files.
+        tokenizer = manifest.tokenizer_entry(labels)
+        self.assertEqual((tokenizer.repository, tokenizer.revision), ("owner/base-model", "2123456789abcdef0123456789abcdef01234567"))
+        self.assertEqual(loaded.location(tokenizer), Path("models/tiny-labels/tokenizer.json"))
+        # A file without its own repository takes the model's.
+        weights = manifest.file_entries(labels)[0]
+        self.assertEqual((weights.repository, weights.revision), ("owner/tiny-labels", "1123456789abcdef0123456789abcdef01234567"))
+        self.assertEqual((weights.sha256, weights.git_oid, weights.size), ("ee" * 32, None, 2000))
+        # A model without a comparison file names its files only.
+        self.assertEqual([entry.role for entry in manifest.file_entries(loaded.model("tiny:1b"))], ["model", "model"])
+
     def run_check(self) -> tuple[int, str, str]:
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):

@@ -79,6 +79,22 @@ for a file that is fetched. `model_file` needs `size` and `sha256`,
 
 `part_of` derives a model's part from its kind: `generate` is the generation
 part, the three other kinds are the encoder part.
+
+Where a file lies on disk is decided here and nowhere else. `file_entries`
+enumerates every file a model names, each as a `FileEntry` with its role, and
+`location` maps one entry to its path:
+
+    models/<dir>/<path>        a file of `files`, from the model's repository
+                               or from its own
+    models/<dir>/ort/<path>    a fetched comparison file, in a directory of its
+                               own so that its tokenizer.json cannot replace
+                               the model's
+    <root>/<path>              a comparison file read in place under a
+                               directory of `[roots]`
+
+The downloader, the request-set tool and every adapter take their paths from
+`location`; `models/` is the `models_root` the caller passes, relative to the
+repository root by default.
 """
 
 from __future__ import annotations
@@ -103,6 +119,12 @@ SCHEMA = 1
 PART_ENCODERS = "encoders"
 PART_GENERATION = "generation"
 PARTS = (PART_ENCODERS, PART_GENERATION)
+
+# The roles a `FileEntry` takes, and the directory of a fetched comparison file.
+ROLE_MODEL = "model"
+ROLE_ORT_MODEL = "ort.model_file"
+ROLE_ORT_TOKENIZER = "ort.tokenizer_file"
+ORT_DIRECTORY = "ort"
 
 KINDS = (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS, KIND_GENERATE)
 PRECISIONS = ("fp32", "fp16", "bf16")
@@ -171,6 +193,72 @@ class Manifest:
             if name in (model["name"], model["dir"]):
                 return model
         raise ManifestError(self.path, [f"no model named {name}"])
+
+    def location(self, entry: FileEntry, models_root: str | Path = "models") -> Path:
+        """The one place that decides where a file of the manifest lies."""
+        if entry.in_place:
+            return Path(self.roots[entry.table["root"]]) / entry.path
+        if entry.role == ROLE_MODEL:
+            return Path(models_root) / entry.model["dir"] / entry.path
+        return Path(models_root) / entry.model["dir"] / ORT_DIRECTORY / entry.path
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    """One file a model names: an entry of `files` or one of the two files of
+    `ort`. `table` is the parsed TOML table of the entry itself."""
+
+    model: Mapping[str, Any]
+    role: str
+    table: Mapping[str, Any]
+
+    @property
+    def path(self) -> str:
+        return self.table["path"]
+
+    @property
+    def in_place(self) -> bool:
+        """Read where it lies, under a root; never fetched."""
+        return "root" in self.table
+
+    @property
+    def repository(self) -> str:
+        """The repository the file is fetched from: its own, or the model's."""
+        return self.table.get("repository", self.model["repository"])
+
+    @property
+    def revision(self) -> str:
+        return self.table.get("revision", self.model["revision"])
+
+    @property
+    def size(self) -> int | None:
+        return self.table.get("size")
+
+    @property
+    def sha256(self) -> str | None:
+        return self.table.get("sha256")
+
+    @property
+    def git_oid(self) -> str | None:
+        return self.table.get("git_oid")
+
+
+def file_entries(model: Mapping[str, Any]) -> list[FileEntry]:
+    """Every file the model names, `files` first, then the comparison files."""
+    entries = [FileEntry(model, ROLE_MODEL, table) for table in model["files"]]
+    ort = model.get("ort")
+    if ort:
+        entries.append(FileEntry(model, ROLE_ORT_MODEL, ort["model_file"]))
+        entries.append(FileEntry(model, ROLE_ORT_TOKENIZER, ort["tokenizer_file"]))
+    return entries
+
+
+def tokenizer_entry(model: Mapping[str, Any]) -> FileEntry:
+    """The entry of `files` that `tokenizer.file` names."""
+    for entry in file_entries(model):
+        if entry.role == ROLE_MODEL and entry.path == model["tokenizer"]["file"]:
+            return entry
+    raise KeyError(f"{model['name']}: tokenizer.file names no entry of files")
 
 
 def part_of(model: Mapping[str, Any]) -> str:

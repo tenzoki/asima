@@ -1,0 +1,104 @@
+{
+  "pages": [
+    {
+      "key": "D1",
+      "celex": "32014L0024",
+      "language": "EN",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32014L0024",
+      "path": "bench/vendor/eurlex/D1-EN.html",
+      "size": 1551172,
+      "sha256": "a147a5331a3165242fa2320972dd0037d80f9e8a575987af0dcbf72dfb5595a3",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D1",
+      "celex": "32014L0024",
+      "language": "DE",
+      "url": "https://eur-lex.europa.eu/legal-content/DE/TXT/HTML/?uri=CELEX:32014L0024",
+      "path": "bench/vendor/eurlex/D1-DE.html",
+      "size": 1609438,
+      "sha256": "d30da96e6c13e3ce4983bf1a300a0f238fb03407c10dab4510018ecf7b6e0049",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D2",
+      "celex": "32016R0679",
+      "language": "EN",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32016R0679",
+      "path": "bench/vendor/eurlex/D2-EN.html",
+      "size": 809040,
+      "sha256": "a71de7849b9f605e64ac08bd7c27826a229f195ca9b6b99a941f520dc60bd577",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D2",
+      "celex": "32016R0679",
+      "language": "DE",
+      "url": "https://eur-lex.europa.eu/legal-content/DE/TXT/HTML/?uri=CELEX:32016R0679",
+      "path": "bench/vendor/eurlex/D2-DE.html",
+      "size": 864798,
+      "sha256": "3fa7f4177c7110e5fd04fd6122ed2d1378302cbdcfe01484afe9c5b330e96cf4",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D3",
+      "celex": "32022R2554",
+      "language": "EN",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32022R2554",
+      "path": "bench/vendor/eurlex/D3-EN.html",
+      "size": 749003,
+      "sha256": "7d6a9c6f8bae71e379f4b14c1ecf457c6f84de83fc394ff53609272d423569fb",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D3",
+      "celex": "32022R2554",
+      "language": "DE",
+      "url": "https://eur-lex.europa.eu/legal-content/DE/TXT/HTML/?uri=CELEX:32022R2554",
+      "path": "bench/vendor/eurlex/D3-DE.html",
+      "size": 786141,
+      "sha256": "9394c04f5e533475b0218df12d7c0e0678435ddd6bf15cb141c5423567f5a2f5",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D4",
+      "celex": "32024R1689",
+      "language": "EN",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32024R1689",
+      "path": "bench/vendor/eurlex/D4-EN.html",
+      "size": 1264462,
+      "sha256": "80c985c19fac7ec4eef9223085a8191a0ec92e9576a82896b2be74d52bd4f9a8",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D4",
+      "celex": "32024R1689",
+      "language": "DE",
+      "url": "https://eur-lex.europa.eu/legal-content/DE/TXT/HTML/?uri=CELEX:32024R1689",
+      "path": "bench/vendor/eurlex/D4-DE.html",
+      "size": 1340258,
+      "sha256": "00467ef1de94995acabdb4ff877b3efca29cc689b9de4b881719704ca22f36a5",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D5",
+      "celex": "32022L2555",
+      "language": "EN",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32022L2555",
+      "path": "bench/vendor/eurlex/D5-EN.html",
+      "size": 705016,
+      "sha256": "f55180109994aa3e71ab27ea3c15d8b4be199fb234c5a0aeae8faa81b5c79c55",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D5",
+      "celex": "32022L2555",
+      "language": "DE",
+      "url": "https://eur-lex.europa.eu/legal-content/DE/TXT/HTML/?uri=CELEX:32022L2555",
+      "path": "bench/vendor/eurlex/D5-DE.html",
+      "size": 744171,
+      "sha256": "9067a0437f0b1f2082625b4ef49a05a6ae620625ca25be67fe7ff421a2d755fe",
+      "fetched": "2026-11-09"
+    }
+  ]
+}
