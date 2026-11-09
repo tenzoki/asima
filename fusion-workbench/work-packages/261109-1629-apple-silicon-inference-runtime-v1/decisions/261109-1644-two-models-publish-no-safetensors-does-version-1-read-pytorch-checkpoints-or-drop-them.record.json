@@ -1,0 +1,29 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "861d445a-8bfa-46b4-8e43-30102db624f9",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "decision",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/decisions/261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "answered",
+    "answer_ref": {
+      "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+      "record_id": "1e2ce8af-16a7-4ac7-8ca7-ef9bb1e46b34"
+    },
+    "implementation_ref": null,
+    "superseded_by": null,
+    "deferral": null
+  }
+}

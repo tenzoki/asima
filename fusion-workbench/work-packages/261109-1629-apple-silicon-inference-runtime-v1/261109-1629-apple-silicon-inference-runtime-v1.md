@@ -18,6 +18,7 @@ The brief is the user's. It consists of the goal sketch `inferenz-runtime-apple-
 - On the third round: "Alle A"
 - On the spec review (approve, change or discard): "1", the option to approve the spec with all its proposals.
 - On whether to file this work as an item and assign it to this checkout, and whether to commit: "1 ja, 2 main"
+- On the plan review (approve, change or discard), in one message of three lines: "1", the option to approve the plan; "Wir bauen einen  eigenen Leser für die Modelle ohne Safetensors."; "Führe die Aufgaben autonom aus."
 
 What each answer settles is recorded in the spec's section `## Decisions the user made`.
 

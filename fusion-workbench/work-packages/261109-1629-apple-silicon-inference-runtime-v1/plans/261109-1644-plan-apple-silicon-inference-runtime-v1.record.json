@@ -1,0 +1,264 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "4af69aaf-e49b-49c0-b20d-5c13b58412be",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "plan",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/plans/261109-1644-plan-apple-silicon-inference-runtime-v1.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "steps": [
+      {
+        "id": "1",
+        "state": "open"
+      },
+      {
+        "id": "2",
+        "state": "open"
+      },
+      {
+        "id": "3",
+        "state": "open"
+      },
+      {
+        "id": "4",
+        "state": "open"
+      },
+      {
+        "id": "5",
+        "state": "open"
+      },
+      {
+        "id": "6",
+        "state": "open"
+      },
+      {
+        "id": "7",
+        "state": "open"
+      },
+      {
+        "id": "8",
+        "state": "open"
+      },
+      {
+        "id": "9",
+        "state": "open"
+      },
+      {
+        "id": "10",
+        "state": "open"
+      },
+      {
+        "id": "11",
+        "state": "open"
+      },
+      {
+        "id": "12",
+        "state": "open"
+      },
+      {
+        "id": "13",
+        "state": "open"
+      },
+      {
+        "id": "14",
+        "state": "open"
+      },
+      {
+        "id": "15",
+        "state": "open"
+      },
+      {
+        "id": "16",
+        "state": "open"
+      },
+      {
+        "id": "17",
+        "state": "open"
+      },
+      {
+        "id": "18",
+        "state": "open"
+      },
+      {
+        "id": "19",
+        "state": "open"
+      },
+      {
+        "id": "20",
+        "state": "open"
+      },
+      {
+        "id": "21",
+        "state": "open"
+      },
+      {
+        "id": "22",
+        "state": "open"
+      },
+      {
+        "id": "23",
+        "state": "open"
+      },
+      {
+        "id": "24",
+        "state": "open"
+      },
+      {
+        "id": "25",
+        "state": "open"
+      },
+      {
+        "id": "26",
+        "state": "open"
+      },
+      {
+        "id": "27",
+        "state": "open"
+      },
+      {
+        "id": "28",
+        "state": "open"
+      },
+      {
+        "id": "29",
+        "state": "open"
+      },
+      {
+        "id": "30",
+        "state": "open"
+      },
+      {
+        "id": "31",
+        "state": "open"
+      },
+      {
+        "id": "32",
+        "state": "open"
+      },
+      {
+        "id": "33",
+        "state": "open"
+      },
+      {
+        "id": "34",
+        "state": "open"
+      },
+      {
+        "id": "35",
+        "state": "open"
+      },
+      {
+        "id": "36",
+        "state": "open"
+      },
+      {
+        "id": "37",
+        "state": "open"
+      },
+      {
+        "id": "38",
+        "state": "open"
+      },
+      {
+        "id": "39",
+        "state": "open"
+      },
+      {
+        "id": "40",
+        "state": "open"
+      },
+      {
+        "id": "41",
+        "state": "open"
+      },
+      {
+        "id": "42",
+        "state": "open"
+      },
+      {
+        "id": "43",
+        "state": "open"
+      },
+      {
+        "id": "44",
+        "state": "open"
+      },
+      {
+        "id": "45",
+        "state": "open"
+      },
+      {
+        "id": "46",
+        "state": "open"
+      },
+      {
+        "id": "47",
+        "state": "open"
+      },
+      {
+        "id": "48",
+        "state": "open"
+      },
+      {
+        "id": "49",
+        "state": "open"
+      },
+      {
+        "id": "50",
+        "state": "open"
+      },
+      {
+        "id": "51",
+        "state": "open"
+      },
+      {
+        "id": "52",
+        "state": "open"
+      },
+      {
+        "id": "53",
+        "state": "open"
+      },
+      {
+        "id": "54",
+        "state": "open"
+      },
+      {
+        "id": "55",
+        "state": "open"
+      },
+      {
+        "id": "56",
+        "state": "open"
+      },
+      {
+        "id": "57",
+        "state": "open"
+      },
+      {
+        "id": "58",
+        "state": "open"
+      }
+    ],
+    "criteria": [],
+    "acceptance": {
+      "ref": {
+        "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+        "record_id": "1e2ce8af-16a7-4ac7-8ca7-ef9bb1e46b34"
+      },
+      "revision": "sha256:6c3be5fb33a1fcfc0dedea8b732071e37d9aade98f6171a1ebc6bfbd5c200edf"
+    }
+  }
+}

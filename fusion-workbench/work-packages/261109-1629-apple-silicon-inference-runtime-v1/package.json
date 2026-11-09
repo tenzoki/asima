@@ -10,8 +10,15 @@
     "claimed_at": "2026-11-09T15:29:35Z"
   },
   "mode": {
-    "value": "ordinary",
-    "source": null
+    "value": "autonomous",
+    "source": {
+      "kind": "user-word",
+      "ref": {
+        "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/261109-1629-apple-silicon-inference-runtime-v1.md",
+        "sha256": "sha256:f74422653872d67cecd726fcb3de2cc583697a384f6b59c63eb48d10fdd123b3",
+        "kind": "other"
+      }
+    }
   },
   "origin": {
     "kind": "user-request",
@@ -33,6 +40,14 @@
       },
       "role": "spec",
       "revision": "sha256:a0ee029db020bfa8d0b0a7481a5ff0a4443c40dd5975597f7f94d39e1a47d097"
+    },
+    {
+      "ref": {
+        "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+        "record_id": "4af69aaf-e49b-49c0-b20d-5c13b58412be"
+      },
+      "role": "plan",
+      "revision": "sha256:6c3be5fb33a1fcfc0dedea8b732071e37d9aade98f6171a1ebc6bfbd5c200edf"
     }
   ],
   "references": [],
