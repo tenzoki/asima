@@ -1,0 +1,946 @@
+# Model manifest of the asima measurement harness.
+#
+# The single statement of which models the harness knows, where their files
+# come from and how each model is called. The format is fixed by
+# bench/harness/manifest.py, which refuses a key it does not name. Check with
+#
+#     python3 -B -m bench.harness.manifest --check bench/models.toml
+#
+# The entries follow step 5 of 261109-1644-plan-apple-silicon-inference-runtime-v1.md
+# and the report 261109-1831-request-sets-and-comparison-protocol.md, parts (b) and (d).
+#
+# Where the facts were read, all of them on 2026-11-09:
+#
+#   - Repository, revision, size and hash of a file to fetch: the publisher's
+#     file list, https://huggingface.co/api/models/<repository>/tree/<revision>
+#     and .../revision/<revision>. `sha256` is the object id the list states
+#     for a file held in large-file storage. `git_oid` is the git blob id, for
+#     a file the list states no SHA-256 for. Every pinned revision was the head
+#     of its repository on that day.
+#   - Precision, architecture, pooling, dimension, prefixes and token limits:
+#     the publisher's configuration files at the pinned revision, as the plan's
+#     model table and the report's table in b.1 carry them. `architecture` is
+#     the `model_type` of the publisher's config.json unless a comment says
+#     otherwise.
+#   - Files under the root `ax_models`: read in place, size and `shasum -a 256`.
+#     ax-k2-1 stood at commit a3c4995890a215bae6b564f23c1dcceb956b33ed.
+#   - `[models.ollama]`: `ollama list`, the endpoints /api/show and /api/tags
+#     and the local manifest files of Ollama 0.40.0.
+#
+# Which files an entry lists. The weights in the one format the publisher's
+# reference implementation loads (safetensors, or the PyTorch checkpoint where
+# no safetensors file is published), config.json, tokenizer.json with
+# tokenizer_config.json and special_tokens_map.json, the sentence-transformers
+# module files of an embedder, and the chat template of a generative model.
+# Left out: the same weights in other formats (ONNX, OpenVINO, TensorFlow,
+# Flax, a checkpoint beside a safetensors file), vocabulary files that repeat
+# what tokenizer.json holds (vocab.txt, vocab.json, merges.txt,
+# sentencepiece.bpe.model), configuration of the vision towers, READMEs,
+# images and training artefacts.
+#
+# Proposals. The entries named below follow a proposal the user has not ruled
+# on. Each affected place carries a comment that starts with
+# `# PROPOSAL <name>`, so `grep -n PROPOSAL bench/models.toml` finds them all.
+#
+#   reference-14b-bf16      The repository with the suffix -BF16 is the
+#                           reference of ministral-3:14b.
+#   tokenizer-sat-3l-sm     sat-3l-sm takes the tokenizer file of its base
+#                           model, FacebookAI/xlm-roberta-base.
+#   ort-file-bge-small      ONNX Runtime runs bge-small-en-v1.5 with the int8
+#                           file ax-k2-1 configures, not with the fp32 file
+#                           that lies on its disk.
+#   ort-inactive-embedders  all-MiniLM-L6-v2, bge-small-en-v1.5 and
+#                           multilingual-e5-base, which ax-k2-1 configures and
+#                           does not build today, count as models it runs
+#                           through ONNX Runtime.
+#   participation           ONNX Runtime and Ollama take part only for the
+#                           models ax-k2-1 configures for them. Under the other
+#                           answer bge-m3 and Qwen3-Embedding-0.6B gain an ONNX
+#                           file and embedders gain an Ollama tag; which
+#                           embedders Ollama can run is not established.
+
+schema = 1
+
+[roots]
+# The directory in which ax-k2-1 holds its model files. Read only.
+ax_models = "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models"
+
+# --- Source documents of the request sets and the check sets ----------------
+#
+# EU acts on EUR-Lex, each in English and German. D1 to D4 supply the request
+# sets. D5 is reserved for the check sets, so that no check text is a timed
+# text.
+
+[sources]
+url_pattern = "https://eur-lex.europa.eu/legal-content/{language}/TXT/HTML/?uri=CELEX:{celex}"
+
+[[sources.documents]]
+key = "D1"
+celex = "32014L0024"
+title = "Directive 2014/24/EU on public procurement"
+languages = ["EN", "DE"]
+
+[[sources.documents]]
+key = "D2"
+celex = "32016R0679"
+title = "Regulation (EU) 2016/679, General Data Protection Regulation"
+languages = ["EN", "DE"]
+
+[[sources.documents]]
+key = "D3"
+celex = "32022R2554"
+title = "Regulation (EU) 2022/2554 on digital operational resilience for the financial sector"
+languages = ["EN", "DE"]
+
+[[sources.documents]]
+key = "D4"
+celex = "32024R1689"
+title = "Regulation (EU) 2024/1689, Artificial Intelligence Act"
+languages = ["EN", "DE"]
+
+[[sources.documents]]
+key = "D5"
+celex = "32022L2555"
+title = "Directive (EU) 2022/2555, NIS 2"
+languages = ["EN", "DE"]
+
+# --- Embedders ---------------------------------------------------------------
+
+[[models]]
+name = "all-MiniLM-L6-v2"
+dir = "all-MiniLM-L6-v2"
+kind = "embed"
+repository = "sentence-transformers/all-MiniLM-L6-v2"
+revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+precision = "fp32"
+architecture = "bert"
+# max_seq_length of sentence_bert_config.json. The position table holds 512.
+token_limit = 256
+pooling = "mean"
+dimension = 384
+query_prefix = ""
+passage_prefix = ""
+
+[models.tokenizer]
+family = "wordpiece"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 90868376
+sha256 = "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+
+[[models.files]]
+path = "config.json"
+size = 612
+git_oid = "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 466247
+git_oid = "cb202bfe2e3c98645018a6d12f182a434c9d3e02"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 350
+git_oid = "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 112
+git_oid = "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+
+[[models.files]]
+path = "modules.json"
+size = 349
+git_oid = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[models.files]]
+path = "1_Pooling/config.json"
+size = 190
+git_oid = "d1514c3162bbe87b343f565fadc62e6c06f04f03"
+
+[[models.files]]
+path = "sentence_bert_config.json"
+size = 53
+git_oid = "59d594003bf59880a884c574bf88ef7555bb0202"
+
+[[models.files]]
+path = "config_sentence_transformers.json"
+size = 116
+git_oid = "fd1b291129c607e5d49799f87cb219b27f98acdf"
+
+# PROPOSAL ort-inactive-embedders, awaiting the user's ruling: this table
+# stands only if a configured embedder that ax-k2-1 does not build today counts
+# as a model it runs through ONNX Runtime. It covers both files below.
+[models.ort]
+
+# Equal to onnx/model_quantized.onnx of Xenova/all-MiniLM-L6-v2, an int8 file.
+[models.ort.model_file]
+root = "ax_models"
+path = "all-MiniLM-L6-v2.onnx"
+size = 22972370
+sha256 = "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"
+
+# The tokenizer.json of Xenova/all-MiniLM-L6-v2, not the publisher's file above.
+# It pads every text to 128 tokens, and ax-k2-1 keeps that padding.
+[models.ort.tokenizer_file]
+root = "ax_models"
+path = "tokenizer.json"
+size = 711661
+sha256 = "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+
+[[models]]
+name = "bge-small-en-v1.5"
+dir = "bge-small-en-v1.5"
+kind = "embed"
+repository = "BAAI/bge-small-en-v1.5"
+revision = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+precision = "fp32"
+architecture = "bert"
+token_limit = 512
+pooling = "cls"
+dimension = 384
+query_prefix = ""
+passage_prefix = ""
+
+[models.tokenizer]
+family = "wordpiece"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 133466304
+sha256 = "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
+
+[[models.files]]
+path = "config.json"
+size = 743
+git_oid = "3992bf890728a92476c700e6e657fd696eb94160"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 711396
+git_oid = "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 366
+git_oid = "37fca74771bc76a8e01178ce3a6055a0995f8093"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 125
+git_oid = "a8b3208c2884c4efb86e49300fdd3dc877220cdf"
+
+[[models.files]]
+path = "modules.json"
+size = 349
+git_oid = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[models.files]]
+path = "1_Pooling/config.json"
+size = 190
+git_oid = "1da070f0993788c8851a652170ff013aa54dd519"
+
+[[models.files]]
+path = "sentence_bert_config.json"
+size = 52
+git_oid = "ea85692bff64b0d1917833c31ddbca8ab10f5455"
+
+[[models.files]]
+path = "config_sentence_transformers.json"
+size = 124
+git_oid = "dcb0c0d97d09b930d13600b1a773ddb27e441aab"
+
+# PROPOSAL ort-inactive-embedders, awaiting the user's ruling: this table
+# stands only if a configured embedder that ax-k2-1 does not build today counts
+# as a model it runs through ONNX Runtime. It covers both files below.
+[models.ort]
+
+# PROPOSAL ort-file-bge-small, awaiting the user's ruling: the int8 file that
+# ax-k2-1's configuration names, which is not on its disk and is fetched. The
+# other answer is the fp32 file on its disk, read in place: root "ax_models",
+# path "bge-small-en-v1.5.onnx", 133093490 bytes, SHA-256
+# 828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35.
+[models.ort.model_file]
+repository = "Xenova/bge-small-en-v1.5"
+revision = "ea104dacec62c0de699686887e3f920caeb4f3e3"
+path = "onnx/model_int8.onnx"
+size = 33760831
+sha256 = "bf64d05457cb391fa88d045faf5927a15ea36d96228ddf23ea970087afdc1197"
+
+# The tokenizer file ax-k2-1's configuration names; it is not on its disk. The
+# file list states a git blob id for it and no SHA-256
+# (688882a79f44442ddc1f60d70334a7ff5df0fb47, the same blob as the publisher's
+# tokenizer.json above). The SHA-256 was computed over the bytes fetched at
+# this revision, after their blob id was found equal to the listed one.
+[models.ort.tokenizer_file]
+repository = "Xenova/bge-small-en-v1.5"
+revision = "ea104dacec62c0de699686887e3f920caeb4f3e3"
+path = "tokenizer.json"
+size = 711396
+sha256 = "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+
+[[models]]
+name = "multilingual-e5-base"
+dir = "multilingual-e5-base"
+kind = "embed"
+repository = "intfloat/multilingual-e5-base"
+revision = "d128750597153bb5987e10b1c3493a34e5a4502a"
+precision = "fp32"
+architecture = "xlm-roberta"
+token_limit = 512
+pooling = "mean"
+dimension = 768
+# Both prefixes are the model card's, as ax-k2-1's Makefile quotes it. No
+# configuration file of the repository carries them.
+query_prefix = "query: "
+passage_prefix = "passage: "
+
+[models.tokenizer]
+family = "unigram"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 1112201288
+sha256 = "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+
+[[models.files]]
+path = "config.json"
+size = 694
+git_oid = "2b827c7eb80b3765ec6f465ab7cbfe173388c9dc"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 17082660
+sha256 = "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 418
+git_oid = "6de1940d16d38be9877bf7cc228c9377841b311f"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 280
+git_oid = "d5698132694f4f1bcff08fa7d937b1701812598e"
+
+[[models.files]]
+path = "modules.json"
+size = 387
+git_oid = "ac2039abdf6ff023b27c919bb9675cfe378cb10f"
+
+[[models.files]]
+path = "1_Pooling/config.json"
+size = 200
+git_oid = "2a824fa43c359360ecddb16808b539c6be892fef"
+
+[[models.files]]
+path = "sentence_bert_config.json"
+size = 57
+git_oid = "4eca68d85ecd3034cf4174d8a4033a75344ea62d"
+
+# PROPOSAL ort-inactive-embedders, awaiting the user's ruling: this table
+# stands only if a configured embedder that ax-k2-1 does not build today counts
+# as a model it runs through ONNX Runtime. It covers both files below.
+[models.ort]
+
+# The int8 file ax-k2-1's configuration names. It is not on its disk and is
+# fetched.
+[models.ort.model_file]
+repository = "Xenova/multilingual-e5-base"
+revision = "1ec9243030a27d1a115d5c340572074c125b58b2"
+path = "onnx/model_int8.onnx"
+size = 278184162
+sha256 = "9ddfd8b45086dabc59a7e1bb00463225dace8954962418b240840f2153bc87da"
+
+# The tokenizer file ax-k2-1's configuration names, not on its disk either.
+# Its SHA-256 equals that of the publisher's tokenizer.json above.
+[models.ort.tokenizer_file]
+repository = "Xenova/multilingual-e5-base"
+revision = "1ec9243030a27d1a115d5c340572074c125b58b2"
+path = "tokenizer.json"
+size = 17082660
+sha256 = "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+
+# PROPOSAL participation, awaiting the user's ruling: bge-m3 carries no
+# [models.ort] and no [models.ollama] table, because ax-k2-1 configures the
+# model for neither project. The other answer adds an ONNX file here.
+[[models]]
+name = "bge-m3"
+dir = "bge-m3"
+kind = "embed"
+repository = "BAAI/bge-m3"
+revision = "5617a9f61b028005a4858fdac845db406aefb181"
+precision = "fp32"
+architecture = "xlm-roberta"
+token_limit = 8192
+pooling = "cls"
+dimension = 1024
+query_prefix = ""
+passage_prefix = ""
+
+[models.tokenizer]
+family = "unigram"
+file = "tokenizer.json"
+
+# The repository publishes no safetensors file. The weights are a PyTorch
+# checkpoint archive.
+[[models.files]]
+path = "pytorch_model.bin"
+size = 2271145830
+sha256 = "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+
+[[models.files]]
+path = "config.json"
+size = 687
+git_oid = "e6eda1c72da8f9dc30fdd9b69c73d35af3b7a7ad"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 17098108
+sha256 = "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 444
+git_oid = "dc69ac559dcba2694012009aaa108c614541789a"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 964
+git_oid = "b1879d702821e753ffe4245048eee415d54a9385"
+
+[[models.files]]
+path = "modules.json"
+size = 349
+git_oid = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[models.files]]
+path = "1_Pooling/config.json"
+size = 191
+git_oid = "9bd85925f325e25246d94c4918dc02ab98f2a1b7"
+
+[[models.files]]
+path = "sentence_bert_config.json"
+size = 54
+git_oid = "0140ba1eac83a3c9b857d64baba91969d988624b"
+
+[[models.files]]
+path = "config_sentence_transformers.json"
+size = 123
+git_oid = "1fba91c78a6c8e17227058ab6d4d3acb5d8630a9"
+
+[[models]]
+name = "snowflake-arctic-embed-m-v2.0"
+dir = "snowflake-arctic-embed-m-v2.0"
+kind = "embed"
+repository = "Snowflake/snowflake-arctic-embed-m-v2.0"
+revision = "95c2741480856aa9666782eb4afe11959938017f"
+precision = "fp32"
+architecture = "gte"
+token_limit = 8192
+# ax-k2-1 refuses a text over 512 tokens.
+token_cap = 512
+pooling = "cls"
+# The full output has 768 dimensions and is what the timed runs and the
+# closeness measurement use. 256 is the publisher's optional shortening
+# (`matryoshka_dimensions` of config.json), which ax-k2-1 does not use.
+dimension = 768
+cut_dimensions = [256]
+query_prefix = "query: "
+passage_prefix = ""
+
+[models.tokenizer]
+family = "unigram"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 1221487872
+sha256 = "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604"
+
+[[models.files]]
+path = "config.json"
+size = 971
+git_oid = "cd6f18690930a166278bec17923a71adeb677e98"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 17083009
+sha256 = "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 1340
+git_oid = "ddf5350d3f7b2c0bf20ee2b10e3349dd6d8291bd"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 964
+git_oid = "b1879d702821e753ffe4245048eee415d54a9385"
+
+[[models.files]]
+path = "modules.json"
+size = 387
+git_oid = "ac2039abdf6ff023b27c919bb9675cfe378cb10f"
+
+[[models.files]]
+path = "1_Pooling/config.json"
+size = 312
+git_oid = "b9abff2db3f2536dcda1e821307805f176a8087d"
+
+[[models.files]]
+path = "config_sentence_transformers.json"
+size = 203
+git_oid = "b11fb81a2a2b0e6ce5d44aabf2a71bf8c804eaab"
+
+# The publisher's model code. `auto_map` of config.json names the files below
+# as the implementation of the model, so a load of the original reads them.
+[[models.files]]
+path = "configuration_hf_alibaba_nlp_gte.py"
+size = 7126
+git_oid = "d816ed663a58404f966fe322cd113ac39a957686"
+
+[[models.files]]
+path = "modeling_hf_alibaba_nlp_gte.py"
+size = 40434
+git_oid = "63c0975e09b5631b564170d2ecb7985c5d8dd189"
+
+# The active embedder of ax-k2-1.
+[models.ort]
+
+# Equal to the publisher's onnx/model_int8.onnx at the pinned revision.
+[models.ort.model_file]
+root = "ax_models"
+path = "snowflake-arctic-embed-m-v2.0.onnx"
+size = 310916060
+sha256 = "03d923bb1850ebdccb068e2f3abd8aa43fe81c50d07d037ef103fe3d0fb78e3b"
+
+# Equal to the publisher's tokenizer.json above.
+[models.ort.tokenizer_file]
+root = "ax_models"
+path = "tokenizer-snowflake-arctic-embed-m-v2.0.json"
+size = 17083009
+sha256 = "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+
+# PROPOSAL participation, awaiting the user's ruling: Qwen3-Embedding-0.6B
+# carries no [models.ort] and no [models.ollama] table, because ax-k2-1
+# configures the model for neither project. The other answer adds an ONNX file
+# here.
+[[models]]
+name = "Qwen3-Embedding-0.6B"
+dir = "Qwen3-Embedding-0.6B"
+kind = "embed"
+repository = "Qwen/Qwen3-Embedding-0.6B"
+revision = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+precision = "bf16"
+architecture = "qwen3"
+token_limit = 32768
+pooling = "last_token"
+dimension = 1024
+# The prompt `query` of config_sentence_transformers.json. It ends on the
+# colon, without a space.
+query_prefix = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+passage_prefix = ""
+
+[models.tokenizer]
+family = "bpe"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 1191586416
+sha256 = "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+
+[[models.files]]
+path = "config.json"
+size = 727
+git_oid = "cef2749ee93607b8f9a58ec72f4f6bfaf874e71d"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 11423705
+sha256 = "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 9706
+git_oid = "7345216a0785dc7086e8c245b2a9d3896ce2b756"
+
+[[models.files]]
+path = "modules.json"
+size = 349
+git_oid = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[models.files]]
+path = "1_Pooling/config.json"
+size = 313
+git_oid = "b6291baabbc39f9792d6759883a47d7d5bd0fbcf"
+
+[[models.files]]
+path = "config_sentence_transformers.json"
+size = 215
+git_oid = "76aef3ade63553ebb698fe3c2a3264040ed093f8"
+
+# --- Encoders that label ------------------------------------------------------
+
+[[models]]
+name = "sat-3l-sm"
+dir = "sat-3l-sm"
+kind = "label_tokens"
+repository = "segment-any-text/sat-3l-sm"
+revision = "137da054051ad9f1eac42025f758db4ac9f22535"
+precision = "fp32"
+# The family. config.json names the model type "xlm-token", the class of the
+# reference code wtpsplit: XLM-RoBERTa with a token-label head.
+architecture = "xlm-roberta"
+# 514 positions less the two XLM-RoBERTa reserves; a text of 510 tokens and
+# the two special tokens fill it.
+token_limit = 512
+
+# PROPOSAL tokenizer-sat-3l-sm, awaiting the user's ruling: the repository
+# publishes no tokenizer. The file named here is the base model's, which the
+# reference code loads by default.
+[models.tokenizer]
+family = "unigram"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 854658420
+sha256 = "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+
+[[models.files]]
+path = "config.json"
+size = 965
+git_oid = "d6e4412b96e5afb299dcce2da0e6aa566d3b4bad"
+
+[[models.files]]
+# PROPOSAL tokenizer-sat-3l-sm, awaiting the user's ruling: the tokenizer file
+# of the base model, at the head of its repository on the day it was read.
+path = "tokenizer.json"
+size = 9096718
+git_oid = "463f3414782c1c9405828c9b31bfa36dda1f45c5"
+repository = "FacebookAI/xlm-roberta-base"
+revision = "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089"
+
+[models.ort]
+
+# Built by ax-k2-1 from the publisher's model.onnx, an int8 file. Not a
+# published file.
+[models.ort.model_file]
+root = "ax_models"
+path = "sat-3l-sm-int8.onnx"
+size = 214761344
+sha256 = "205c038f1a5257090a9cdfb6e56c62aee0a82c6d1717345dedfe0efe3d0e910b"
+
+# The tokenizer.json of FacebookAI/xlm-roberta-base as ax-k2-1 holds it. Its
+# git blob id equals that of the file listed above.
+[models.ort.tokenizer_file]
+root = "ax_models"
+path = "xlm-roberta-base-tokenizer.json"
+size = 9096718
+sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+
+[[models]]
+name = "xlm-roberta-base-mapa_coarse-ner"
+dir = "xlm-roberta-base-mapa_coarse-ner"
+kind = "label_tokens"
+repository = "dmargutierrez/xlm-roberta-base-mapa_coarse-ner"
+revision = "79a4e9c08012f6aafd8f7d15823fc0867fb4edac"
+precision = "bf16"
+architecture = "xlm-roberta"
+token_limit = 512
+
+[models.tokenizer]
+family = "unigram"
+file = "tokenizer.json"
+
+# The repository publishes no safetensors file. The weights are a PyTorch
+# checkpoint archive.
+[[models.files]]
+path = "pytorch_model.bin"
+size = 554998829
+sha256 = "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+
+[[models.files]]
+path = "config.json"
+size = 1283
+git_oid = "90c08dc73072adc8715411086fa478bfded0cab9"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 17082913
+sha256 = "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 479
+git_oid = "f3508888fd06b834f58ebaf8aa7d2359e630a7cb"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 280
+git_oid = "d5698132694f4f1bcff08fa7d937b1701812598e"
+
+[models.ort]
+
+# Built by ax-k2-1 from the publisher's PyTorch weights, an int8 file. Not a
+# published file.
+[models.ort.model_file]
+root = "ax_models"
+path = "ner-xlm-roberta-base-mapa-int8.onnx"
+size = 278390159
+sha256 = "9e79b2090a79d5ff1bae1b25148742aa2d231d65b86ac3c4a8d78d6ceb2077c1"
+
+# ax-k2-1 runs this model with the tokenizer file of FacebookAI/xlm-roberta-base,
+# the same file as for sat-3l-sm, not with the model's own tokenizer.json above.
+[models.ort.tokenizer_file]
+root = "ax_models"
+path = "xlm-roberta-base-tokenizer.json"
+size = 9096718
+sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+
+[[models]]
+name = "bge-m3-zeroshot-v2.0-c"
+dir = "bge-m3-zeroshot-v2.0-c"
+kind = "label_pairs"
+repository = "MoritzLaurer/bge-m3-zeroshot-v2.0-c"
+revision = "705510dfe0f35d223a4bf6f5d2695ec5fd162341"
+precision = "fp16"
+architecture = "xlm-roberta"
+# model_max_length of tokenizer_config.json, and the length above which
+# ax-k2-1 refuses a pair. The position table holds 8194 entries.
+token_limit = 512
+
+[models.tokenizer]
+family = "unigram"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors"
+size = 1135561748
+sha256 = "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+
+[[models.files]]
+path = "config.json"
+size = 912
+git_oid = "2ad5c7ebd2003c254daa3158ee6acaa3f708b83e"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 17082821
+sha256 = "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 1147
+git_oid = "31cf25a6c1a3e2f4183a314ad8252cd2919f6968"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 964
+git_oid = "b1879d702821e753ffe4245048eee415d54a9385"
+
+[models.ort]
+
+# Built by ax-k2-1, an int8 file. Not a published file.
+[models.ort.model_file]
+root = "ax_models"
+path = "exclusion-nli-bge-m3-zeroshot-v2.0-c-int8.onnx"
+size = 570162810
+sha256 = "c486a0e9129c772fa3282928e8154f3b931a09eda051e4446c06b380fc19e9b6"
+
+# Equal to the publisher's tokenizer.json above.
+[models.ort.tokenizer_file]
+root = "ax_models"
+path = "tokenizer-bge-m3-zeroshot-v2.0-c.json"
+size = 17082821
+sha256 = "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+
+# --- Generative models ----------------------------------------------------------
+#
+# The names are Ollama tags as ax-k2-1 uses them. The directory names replace
+# the colon.
+
+[[models]]
+name = "qwen3.5:9b"
+dir = "qwen3.5-9b"
+kind = "generate"
+repository = "Qwen/Qwen3.5-9B"
+revision = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+precision = "bf16"
+architecture = "qwen3_5"
+# max_position_embeddings of the text configuration in config.json.
+token_limit = 262144
+
+[models.tokenizer]
+family = "bpe"
+file = "tokenizer.json"
+
+[[models.files]]
+path = "model.safetensors-00001-of-00004.safetensors"
+size = 5276436216
+sha256 = "db6f444b43d318c92f360a13a25561a6a65b10c0631b8ed305a426dbaa6c380e"
+
+[[models.files]]
+path = "model.safetensors-00002-of-00004.safetensors"
+size = 5335161512
+sha256 = "31c7d7e2dd5d207840b31cc59083c8f4c4718959149e0358c0364052bb9a0330"
+
+[[models.files]]
+path = "model.safetensors-00003-of-00004.safetensors"
+size = 5368717440
+sha256 = "7ec36ba3a4176a44c3c0876ad80c56a2f70c84bf008d82e9501df642f17dadec"
+
+[[models.files]]
+path = "model.safetensors-00004-of-00004.safetensors"
+size = 3325995712
+sha256 = "b62b0c4cd7e44edee103ee8f4fe225f246d5e768e07bfd5f25b63a8aa1fdd0c6"
+
+[[models.files]]
+path = "model.safetensors.index.json"
+size = 79657
+git_oid = "e4c1cb7dba5096b43b9d92bc781aba5e3aa8acd8"
+
+[[models.files]]
+path = "config.json"
+size = 3126
+git_oid = "273ce437e01baf96a07cd9eb3d5f48bac8d7c657"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 12807982
+sha256 = "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 16710
+git_oid = "eda48d3e75a8e59a8479ee4ec8b37f76e711d9c1"
+
+[[models.files]]
+path = "chat_template.jinja"
+size = 7756
+git_oid = "a585dec894e63da457d9440ec6aa7caa16d20860"
+
+# One variant under this tag. `ollama show` names nvfp4 weights for the MLX
+# runner; thinking is on by default.
+[models.ollama]
+tag = "qwen3.5:9b"
+id = "d63f830f28d5"
+runner = "mlx"
+quantisation = "nvfp4"
+
+[[models]]
+name = "ministral-3:14b"
+dir = "ministral-3-14b"
+kind = "generate"
+# PROPOSAL reference-14b-bf16, awaiting the user's ruling: the repository with
+# the uncompressed bf16 weights. ax-k2-1's configuration cites
+# mistralai/Ministral-3-14B-Instruct-2512, which holds the publisher's own
+# 8-bit float compression. The proposal decides `repository`, `revision`,
+# `precision` and every [[models.files]] entry of this model; the tokenizer.json
+# of the two repositories differs in size and hash.
+repository = "mistralai/Ministral-3-14B-Instruct-2512-BF16"
+revision = "3cea74c1ebaf5ce5f5a2553de470e2ceab825142"
+precision = "bf16"
+architecture = "mistral3"
+# max_position_embeddings of the text configuration in config.json.
+token_limit = 262144
+
+[models.tokenizer]
+family = "bpe"
+file = "tokenizer.json"
+
+# PROPOSAL reference-14b-bf16, awaiting the user's ruling: all files from here
+# to [models.ollama] are those of the -BF16 repository. The shards are listed
+# without consolidated.safetensors, which holds the same weights again in one
+# file of 27890132928 bytes.
+[[models.files]]
+path = "model-00001-of-00006.safetensors"
+size = 4925537056
+sha256 = "a381935aa826a6960e752ab889f51b26870fa4ae34580dc5d33bba3b616a1e3b"
+
+[[models.files]]
+path = "model-00002-of-00006.safetensors"
+size = 4865565920
+sha256 = "f71f44e7d6408e2933ecf1fe007be40993c1ce2f5a6dec4a73ac85d8d6d4de0b"
+
+[[models.files]]
+path = "model-00003-of-00006.safetensors"
+size = 4865565968
+sha256 = "4d680c111fee9689b2c170ef058ead26887b88816f05b7701363754e23caa771"
+
+[[models.files]]
+path = "model-00004-of-00006.safetensors"
+size = 4865565968
+sha256 = "e7d394bc2e748439194f5ccbea3900e31987f5e740cfdef24c94a3ada1097290"
+
+[[models.files]]
+path = "model-00005-of-00006.safetensors"
+size = 4865565968
+sha256 = "727054c31319d016cce95822b67d0dfee7b67793f59c9d1fd171931692bee12c"
+
+[[models.files]]
+path = "model-00006-of-00006.safetensors"
+size = 3502340328
+sha256 = "56eb280079466b136fd33638f1b3095cfa9fdb84006a23b36c8944dc7156fdb7"
+
+[[models.files]]
+path = "model.safetensors.index.json"
+size = 57944
+git_oid = "c2462f3d6e7b26b3789533706c1a3a8af1420fc7"
+
+[[models.files]]
+path = "config.json"
+size = 1550
+git_oid = "9fb1dd07e8db656da614aa0c6328420b76f2872f"
+
+[[models.files]]
+path = "generation_config.json"
+size = 131
+git_oid = "add11cbc06647495098ee6dd5c9cbc96841a445a"
+
+[[models.files]]
+path = "tokenizer.json"
+size = 17078128
+sha256 = "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+
+[[models.files]]
+path = "tokenizer_config.json"
+size = 198094
+git_oid = "7f9f2f4f941ab1dffda12e9feeff2fd1d18d3e03"
+
+[[models.files]]
+path = "special_tokens_map.json"
+size = 147094
+git_oid = "c5ac9bbb2b7c801eec23cb07fee0d07805aebc42"
+
+[[models.files]]
+path = "chat_template.jinja"
+size = 11913
+git_oid = "47d042a08ca69e08195f6580c893fe31f58b1e0f"
+
+# The publisher's own tokenizer definition. The reference records state
+# whether its token ids agree with those of tokenizer.json.
+[[models.files]]
+path = "tekken.json"
+size = 16753784
+sha256 = "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843"
+
+# The tag holds one variant per runner, `llamacpp` and `ggml`. ax-k2-1 runs
+# the one Ollama selects, `llamacpp`, a GGUF file in Q4_K_M; `variant_digest`
+# is the digest of that variant's manifest, and the blob is its model file. The
+# variant for `ggml` has the digest
+# sha256:ea48518bc8c1ee148f95763fce4b182e5300142ae0f3031e66173c1a0b865c29.
+[models.ollama]
+tag = "ministral-3:14b"
+id = "129e04c05b56"
+runner = "llamacpp"
+quantisation = "Q4_K_M"
+variant_digest = "sha256:129e04c05b562f6e6ea7ec07ef0b0a61ef1aeaedb91ac524e67a1672eba7bb36"
+model_blob_digest = "sha256:ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed"
+model_blob_size = 8236880608
