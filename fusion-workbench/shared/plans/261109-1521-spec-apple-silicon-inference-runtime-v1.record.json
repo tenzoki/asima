@@ -1,0 +1,31 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "3650cd28-8c2c-4117-a301-fa4f953b570c",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "plan",
+  "narrative": {
+    "path": "shared/plans/261109-1521-spec-apple-silicon-inference-runtime-v1.md"
+  },
+  "filed_by": {
+    "actor": "requirements-designer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "steps": [],
+    "criteria": [],
+    "acceptance": {
+      "ref": {
+        "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+        "record_id": "1e2ce8af-16a7-4ac7-8ca7-ef9bb1e46b34"
+      },
+      "revision": "sha256:a0ee029db020bfa8d0b0a7481a5ff0a4443c40dd5975597f7f94d39e1a47d097"
+    }
+  }
+}

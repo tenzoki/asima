@@ -1,0 +1,27 @@
+# Version 1 of an own inference runtime for Apple Silicon, faster than the existing projects
+
+## Directive
+
+Build version 1 of asima as the approved spec `261109-1521-spec-apple-silicon-inference-runtime-v1.md` describes it: a runtime written by this project for Apple Silicon Macs that runs the named encoder and generative models on the GPU, is callable from C and Go, and contains only own code plus Apple's system libraries. The item is reached when, on the reference machine (M2 Max with 64 GB), the runtime is faster than the fastest of ONNX Runtime, Ollama, llama.cpp and MLX for every model of the spec's model set while its results stay close to the uncompressed originals; or when a staged comparison shows no lead for a part and the user has decided what follows.
+
+## The user's words
+
+The brief is the user's. It consists of the goal sketch `inferenz-runtime-apple-silicon.md` (outside the project tree, dated 9 November 2026) and of what the user said in this project's chat on 2026-11-09, quoted verbatim, typos included:
+
+- "das Ziel des Projekts ist hier skizziert: /Users/kai/Library/Mobile Documents/com~apple~CloudDocs/_ksync/Research/asima/inferenz-runtime-apple-silicon.md"
+- "Die Festlegung auf Rust kann hinterfrat werden, wenn zB C besser geeignet wäre ist das eine Option."
+- "Ein API Für Go wäre übrignes auch Wünschenswert."
+- "Die GPU sollte, wenn vorhanden wie bei den M1+ Macs, unbedingt genutzt werden, es geht um Laufzeitoptimierung für embeddings und Transformer Generation"
+- "Hardware, alls ab mindestns M2 mit mindestand 32GB.", then "Ok, M1 ist 16GB, eigentlich sollte das auch problemlos möglich sein.", then "Falls das keine anderen Einschränkungen produziert, gern ab M! 8GB"
+- On the first round of clarification questions: "1A 2A 3A 4: die genannten und alle, die in diesem Projekt genutzt werden: /projects/productive/F03_digital-leadership/ax-k2-1"
+- On the second round: "auf diesem mac hier, M2 Max mit 64GB" and "1A 2C 3B, 4: M2 Max 64GB"
+- On the third round: "Alle A"
+- On the spec review (approve, change or discard): "1", the option to approve the spec with all its proposals.
+- On whether to file this work as an item and assign it to this checkout, and whether to commit: "1 ja, 2 main"
+
+What each answer settles is recorded in the spec's section `## Decisions the user made`.
+
+## Rests on
+
+- Spec: `261109-1521-spec-apple-silicon-inference-runtime-v1.md` (approved by the user on 2026-11-09).
+- Analysis: `261109-1311-prior-art-and-rust-sme-status.md`.

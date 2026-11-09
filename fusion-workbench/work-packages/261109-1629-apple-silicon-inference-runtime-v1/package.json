@@ -1,0 +1,46 @@
+{
+  "schema": "fusion.package/v1",
+  "id": "1e2ce8af-16a7-4ac7-8ca7-ef9bb1e46b34",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "domain": "code",
+  "status": "claimed",
+  "claim": {
+    "checkout_id": "c73c0e62",
+    "person": "Kai Stalmann <ks@qantr.com>",
+    "claimed_at": "2026-11-09T15:29:35Z"
+  },
+  "mode": {
+    "value": "ordinary",
+    "source": null
+  },
+  "origin": {
+    "kind": "user-request",
+    "ref": null
+  },
+  "filed_by": {
+    "actor": "user",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/261109-1629-apple-silicon-inference-runtime-v1.md"
+  },
+  "depends_on": [],
+  "active_documents": [
+    {
+      "ref": {
+        "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+        "record_id": "3650cd28-8c2c-4117-a301-fa4f953b570c"
+      },
+      "role": "spec",
+      "revision": "sha256:a0ee029db020bfa8d0b0a7481a5ff0a4443c40dd5975597f7f94d39e1a47d097"
+    }
+  ],
+  "references": [],
+  "evidence": [],
+  "outcome": null,
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {}
+}
