@@ -1,0 +1,44 @@
+# Direct requirements of the harness environment in bench/.venv.
+#
+# `make venv` installs from requirements.lock, never from this file. The lock
+# file holds the full set, every package pinned and hashed, as uv resolved it
+# from this file for Python 3.11 on macOS arm64. After a change here, write
+# the lock file again from the repository root:
+#
+#   UV_CACHE_DIR=bench/.uv-cache UV_NO_CONFIG=1 UV_NO_MANAGED_PYTHON=1 UV_PYTHON_DOWNLOADS=never uv pip compile bench/harness/requirements.in --python 3.11 --generate-hashes --custom-compile-command "see the header of bench/harness/requirements.in" -o bench/harness/requirements.lock
+#
+# The variables keep uv's cache inside the tree and make it use a Python that
+# is already installed.
+#
+# The harness core (bench/harness/*.py) is standard library only and imports
+# none of these packages. They serve the reference runners, the request-set
+# tool and the MLX adapters.
+#
+# Every version is the one current on PyPI on 2026-11-09, with one exception,
+# numpy, explained below.
+
+# MLX is a comparison project and is measured at these versions.
+# mlx-embeddings is under GPL v3; the harness uses it, the runtime does not.
+mlx==0.32.4
+mlx-lm==0.32.2
+mlx-embeddings==0.1.0
+
+# Reference implementations of the model publishers.
+torch==2.15.0
+transformers==5.22.2
+sentence-transformers==6.2.0
+tokenizers==0.23.3
+wtpsplit==2.2.2
+mistral-common==1.13.1
+
+# Not the comparison project: ONNX Runtime is measured as ax-k2-1 runs it,
+# version 1.25.0 through Go. This package serves the harness's own checks.
+onnxruntime==1.31.1
+
+# File formats and arrays.
+# numpy: mistral-common 1.13.1 requires numpy below 2.4 on a Python below
+# 3.13, and numpy 2.5 requires Python 3.12. 2.3.5 is the newest version that
+# resolves with the pins above on Python 3.11.
+numpy==2.3.5
+safetensors==0.8.0
+gguf==0.19.0

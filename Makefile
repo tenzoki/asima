@@ -77,6 +77,19 @@ bench-selftest:
 .PHONY: bench-selftest
 
 ## venv: Build the harness's Python environment in bench/.venv from the lock file
+venv:
+	@test -x bench/.venv/bin/python || $(HARNESS_UV) venv --python 3.11 bench/.venv
+	$(HARNESS_UV) pip sync --python bench/.venv/bin/python --require-hashes bench/harness/requirements.lock
+# The rule has no stamp file: `pip sync` compares the environment with the lock
+# file on every run, installs what is missing, removes what the lock file does
+# not name, and changes nothing when the two agree.
+# The settings keep every write inside the tree and every package as locked:
+# the wheel cache lies in bench/.uv-cache, no uv configuration outside the tree
+# is read, and uv uses a Python 3.11 that is already installed and never
+# downloads one. --require-hashes refuses a package whose hash the lock file
+# does not hold.
+HARNESS_UV = UV_CACHE_DIR=bench/.uv-cache UV_NO_CONFIG=1 UV_NO_MANAGED_PYTHON=1 UV_PYTHON_DOWNLOADS=never uv
+.PHONY: venv
 ## fetch-models: Download the original models named in the manifest into models/
 ## verify-models: Verify the SHA-256 of every downloaded model file
 ## reference: Record the results of the publishers' reference implementations (PART)
