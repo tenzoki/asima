@@ -1,0 +1,185 @@
+{
+  "schema": 1,
+  "model": "ministral-3:14b",
+  "runner": "generation",
+  "date": "2026-11-09T23:14:28Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "jinja2": "3.1.6",
+      "numpy": "2.3.5",
+      "safetensors": "0.8.0",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "Mistral3ForConditionalGeneration",
+      "architecture": "mistral3",
+      "dtype": "bfloat16",
+      "device": "mps",
+      "computed_on": "the GPU: the Metal device through torch (mps), in bfloat16, loaded on the CPU and moved parameter by parameter",
+      "attention": "sdpa",
+      "prefill_chunk": 2048,
+      "head_precision": "float32",
+      "scores": "The scores are the final hidden state (bfloat16, as the model computes it) widened to float32 times the output head's weights widened to float32, kept in float32: the publisher's implementation rounds them to bfloat16, which ties the two highest scores at about one position in a hundred, and the float32 output resolves those ties instead of breaking them by id; bf16_tie_positions names them per prompt.",
+      "decoding": "greedy: the token with the highest score, the lowest id on an exact tie; never stops on an end token",
+      "end_token_ids": [
+        2
+      ],
+      "tokenizer_class": "TokenizersBackend",
+      "special_tokens": {
+        "bos_token": "<s>",
+        "eos_token": "</s>",
+        "unk_token": "<unk>",
+        "pad_token": "<pad>"
+      },
+      "vision_tower": "loaded with the publisher's class, never called"
+    },
+    "model_files": [
+      {
+        "path": "model-00001-of-00006.safetensors",
+        "size": 4925537056,
+        "sha256": "a381935aa826a6960e752ab889f51b26870fa4ae34580dc5d33bba3b616a1e3b",
+        "git_oid": null
+      },
+      {
+        "path": "model-00002-of-00006.safetensors",
+        "size": 4865565920,
+        "sha256": "f71f44e7d6408e2933ecf1fe007be40993c1ce2f5a6dec4a73ac85d8d6d4de0b",
+        "git_oid": null
+      },
+      {
+        "path": "model-00003-of-00006.safetensors",
+        "size": 4865565968,
+        "sha256": "4d680c111fee9689b2c170ef058ead26887b88816f05b7701363754e23caa771",
+        "git_oid": null
+      },
+      {
+        "path": "model-00004-of-00006.safetensors",
+        "size": 4865565968,
+        "sha256": "e7d394bc2e748439194f5ccbea3900e31987f5e740cfdef24c94a3ada1097290",
+        "git_oid": null
+      },
+      {
+        "path": "model-00005-of-00006.safetensors",
+        "size": 4865565968,
+        "sha256": "727054c31319d016cce95822b67d0dfee7b67793f59c9d1fd171931692bee12c",
+        "git_oid": null
+      },
+      {
+        "path": "model-00006-of-00006.safetensors",
+        "size": 3502340328,
+        "sha256": "56eb280079466b136fd33638f1b3095cfa9fdb84006a23b36c8944dc7156fdb7",
+        "git_oid": null
+      },
+      {
+        "path": "model.safetensors.index.json",
+        "size": 57944,
+        "sha256": null,
+        "git_oid": "c2462f3d6e7b26b3789533706c1a3a8af1420fc7"
+      },
+      {
+        "path": "config.json",
+        "size": 1550,
+        "sha256": null,
+        "git_oid": "9fb1dd07e8db656da614aa0c6328420b76f2872f"
+      },
+      {
+        "path": "generation_config.json",
+        "size": 131,
+        "sha256": null,
+        "git_oid": "add11cbc06647495098ee6dd5c9cbc96841a445a"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 17078128,
+        "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 198094,
+        "sha256": null,
+        "git_oid": "7f9f2f4f941ab1dffda12e9feeff2fd1d18d3e03"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 147094,
+        "sha256": null,
+        "git_oid": "c5ac9bbb2b7c801eec23cb07fee0d07805aebc42"
+      },
+      {
+        "path": "chat_template.jinja",
+        "size": 11913,
+        "sha256": null,
+        "git_oid": "47d042a08ca69e08195f6580c893fe31f58b1e0f"
+      },
+      {
+        "path": "tekken.json",
+        "size": 16753784,
+        "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843",
+        "git_oid": null
+      }
+    ],
+    "model_directory": "models/ministral-3-14b",
+    "determinism_check": {
+      "prompt": "g-001",
+      "tokens": 32,
+      "ids_identical": true,
+      "top_ids_identical": true,
+      "scores_identical": true
+    },
+    "auto_tokenizer": {
+      "class": "MistralCommonBackend",
+      "ids_agree_on_prompts": false,
+      "prompts_differing": [
+        "g-001",
+        "g-002",
+        "g-003",
+        "g-004",
+        "g-005",
+        "g-006",
+        "g-007",
+        "g-008",
+        "g-009",
+        "g-010",
+        "g-011",
+        "g-012",
+        "g-013",
+        "g-014",
+        "g-015",
+        "g-016"
+      ]
+    },
+    "memory_note": "memory before the load: 48.6 GiB reclaimable, weights 26.0 GiB, expected headroom 18.7 GiB",
+    "hf_home_writes": []
+  },
+  "files": {
+    "generation.json": {
+      "size": 750834,
+      "sha256": "9de704ed90b913ccf84afe564a6643ad0ff411da7f77aca2346e5514b225581b"
+    },
+    "decoded.json": {
+      "size": 64981,
+      "sha256": "bb05e7ccee1d739c4318852e4b6c084be363e5c51729e55aa1ef439757015528"
+    }
+  },
+  "timings": {
+    "load_seconds": 14.399,
+    "generation_seconds": 663.786,
+    "generation_seconds_this_run": 663.785,
+    "determinism_seconds": 3.684,
+    "decoded_seconds": 0.204,
+    "total_seconds": 685.913
+  },
+  "notes": [
+    "computed on the GPU: the Metal device through torch (mps), in bfloat16, loaded on the CPU and moved parameter by parameter",
+    "determinism: g-001 repeated for 32 tokens gave identical ids, five highest ids and scores",
+    "16 prompts, 4096 positions; an end token occurs in 9 continuation(s): g-001, g-002, g-003, g-004, g-005, g-006, g-008, g-009, g-010",
+    "the two highest scores round to the same bfloat16 value at 59 of 4096 positions",
+    "AutoTokenizer gives MistralCommonBackend; its ids agree on every prompt: False",
+    "decoding: 80 of 80 texts of the tokenizer check set round-trip"
+  ]
+}

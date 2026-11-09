@@ -16,7 +16,7 @@ from pathlib import Path
 from bench.harness import checksets, manifest as manifests, raw
 from bench.harness.requests import parse_request_bytes
 from bench.tools import reference
-from bench.tools.reference import encoders, tokenizers
+from bench.tools.reference import chat, encoders, generation, tokenizers
 
 MANIFEST = Path("bench/models.toml")
 
@@ -307,6 +307,218 @@ class HiddenStatesLayoutTest(unittest.TestCase):
         self.assertEqual(header["check_set"]["sha256"], check_set.sha256)
         self.assertEqual(header["texts"][1]["offset"], 16)
         self.assertEqual(len(header["data_sha256"]), 64)
+
+
+def write_small_generative_model(directory: Path, template: str) -> dict:
+    """A model directory with the files the chat and generation runners read
+    without weights: tokenizer.json, tokenizer_config.json and the template."""
+    from tokenizers import decoders
+
+    tokenizer = small_tokenizer()
+    tokenizer.post_processor = None
+    tokenizer.decoder = decoders.WordPiece()
+    tokenizer.add_special_tokens(["<s>", "</s>"])
+    tokenizer.save(str(directory / "tokenizer.json"))
+    (directory / "tokenizer_config.json").write_text(
+        json.dumps({"bos_token": "<s>", "eos_token": {"content": "</s>"}, "tokenizer_class": "LlamaTokenizerFast"}),
+        encoding="utf-8",
+    )
+    (directory / chat.TEMPLATE_FILE).write_text(template, encoding="utf-8")
+    return {"name": "small-gen", "dir": "small-gen", "tokenizer": {"family": "bpe", "file": "tokenizer.json"}}
+
+
+SMALL_TEMPLATE = (
+    "{{ bos_token }}{% if messages[0]['role'] != 'system' %}[SYSTEM_PROMPT]default text[/SYSTEM_PROMPT]{% endif %}"
+    "{% for m in messages %}{% if m['role'] == 'system' %}[SYSTEM_PROMPT]{{ m['content'] }}[/SYSTEM_PROMPT]"
+    "{% elif m['role'] == 'user' %}[INST]{{ m['content'] }}[/INST]{% else %}{{ m['content'] }}{{ eos_token }}{% endif %}{% endfor %}"
+    "{% if add_generation_prompt and enable_thinking is defined and enable_thinking %}<think>{% endif %}"
+    "{% if messages[-1]['role'] == 'assistant' and add_generation_prompt %}{{ raise_exception('no prompt after an assistant turn') }}{% endif %}"
+)
+
+
+def conversations_bytes(*lines: dict) -> bytes:
+    return "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines).encode("utf-8")
+
+
+class ChatTemplateTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.model = write_small_generative_model(self.directory, SMALL_TEMPLATE)
+        self.chat = chat.ChatTemplate(self.model, self.directory)
+
+    def test_the_tokenizer_comes_from_the_file_with_the_configs_special_tokens(self):
+        self.assertEqual(self.chat.special_tokens, {"bos_token": "<s>", "eos_token": "</s>"})
+        self.assertEqual(self.chat.tokenizer.bos_token_id, 8)
+        self.assertEqual(self.chat.encode("<s>having to"), [8, 4, 7])
+
+    def test_rendering_uses_the_file_and_the_template_variables(self):
+        rendered = self.chat.render([{"role": "user", "content": "hi"}], {}, True)
+        self.assertEqual(rendered, "<s>[SYSTEM_PROMPT]default text[/SYSTEM_PROMPT][INST]hi[/INST]")
+        rendered = self.chat.render([{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}], {"enable_thinking": True}, True)
+        self.assertEqual(rendered, "<s>[SYSTEM_PROMPT]s[/SYSTEM_PROMPT][INST]hi[/INST]<think>")
+        rendered = self.chat.render([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "a"}], {}, False)
+        self.assertEqual(rendered, "<s>[SYSTEM_PROMPT]default text[/SYSTEM_PROMPT][INST]hi[/INST]a</s>")
+
+    def test_the_default_system_message_is_read_from_a_rendering(self):
+        default = self.chat.default_system_message()
+        self.assertEqual(default["text"], "default text")
+        self.assertEqual(default["markers"], ["[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]"])
+        self.assertEqual(len(default["sha256"]), 64)
+        (self.directory / chat.TEMPLATE_FILE).write_text("{% for m in messages %}{{ m['content'] }}{% endfor %}", encoding="utf-8")
+        self.assertIsNone(chat.ChatTemplate(self.model, self.directory).default_system_message())
+
+    def test_the_templates_comparison_reads_the_config_and_auto_tokenizer(self):
+        comparison = self.chat.templates_comparison()
+        self.assertEqual(comparison["file"]["path"], str(self.directory / chat.TEMPLATE_FILE))
+        self.assertEqual(comparison["tokenizer_config"], {"present": False, "identical_to_file": None})
+        self.assertIn("auto_tokenizer", comparison)
+        config = json.loads((self.directory / chat.TOKENIZER_CONFIG_FILE).read_text(encoding="utf-8"))
+        config["chat_template"] = SMALL_TEMPLATE + " "
+        (self.directory / chat.TOKENIZER_CONFIG_FILE).write_text(json.dumps(config), encoding="utf-8")
+        comparison = chat.ChatTemplate(self.model, self.directory).templates_comparison()
+        self.assertEqual(comparison["tokenizer_config"], {"present": True, "identical_to_file": False})
+
+    def test_a_template_error_is_the_conversations_result(self):
+        check_set = checksets.parse_chat_bytes(conversations_bytes(
+            {"id": "c-001", "messages": [{"role": "user", "content": "hi"}], "template_vars": {}, "add_generation_prompt": True, "note": "n"},
+            {"id": "c-002", "messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "reasoning_content": "r", "content": "a"}], "template_vars": {}, "add_generation_prompt": True, "note": "n"},
+        ), "conversations.jsonl")
+        entries = chat.render_conversations(self.chat, check_set)
+        self.assertEqual(entries[0]["rendered"], "<s>[SYSTEM_PROMPT]default text[/SYSTEM_PROMPT][INST]hi[/INST]")
+        self.assertIsNone(entries[0]["error"])
+        self.assertIsNone(entries[1]["rendered"])
+        self.assertIn("no prompt after an assistant turn", entries[1]["error"])
+        self.assertEqual(entries[1]["messages"][1], {"role": "assistant", "reasoning_content": "r", "content": "a"})
+        record = chat.chat_record(self.chat, check_set, entries)
+        self.assertEqual(list(record)[-1], "conversations")
+        self.assertEqual(record["default_system_message"]["conversations_carrying_it"], ["c-001"])
+        self.assertFalse(record["system_prompt_file"]["present"])
+        self.assertIsNone(record["system_prompt_file"]["agrees_with_template_default"])
+
+    def test_the_system_prompt_file_is_compared_when_present(self):
+        default = {"text": "default text"}
+        absent = chat.system_prompt_comparison(self.directory, default)
+        self.assertFalse(absent["present"])
+        self.assertIn("not listed in the manifest", absent["note"])
+        self.assertIn("nothing to compare", chat.system_prompt_comparison(self.directory, None)["note"])
+        (self.directory / chat.SYSTEM_PROMPT_FILE).write_text("default text\n", encoding="utf-8")
+        present = chat.system_prompt_comparison(self.directory, default)
+        self.assertTrue(present["present"])
+        self.assertFalse(present["agrees_with_template_default"])
+        self.assertTrue(present["agrees_after_stripping_whitespace"])
+
+    def test_a_special_token_is_a_string_or_an_object_with_content(self):
+        self.assertEqual(chat._token_string("<s>"), "<s>")
+        self.assertEqual(chat._token_string({"content": "</s>", "lstrip": False}), "</s>")
+        with self.assertRaises(reference.ReferenceError):
+            chat._token_string(7)
+
+
+class FakeOriginal:
+    """Stands in for a loaded model in the record functions."""
+
+    def __init__(self, directory: Path):
+        self.model = {"name": "small-gen", "dir": "small-gen", "architecture": "x"}
+        self.chat = chat.ChatTemplate(write_small_generative_model(directory, SMALL_TEMPLATE), directory)
+        self.settings = {"class": "C", "dtype": "bfloat16", "device": "cpu", "prefill_chunk": None, "head_precision": "float32"}
+
+
+class GenerationRecordTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def request_set(self):
+        line = {"id": "g-001", "messages": [{"role": "user", "content": "having regards"}], "template_vars": {}, "max_tokens": 3, "temperature": 0}
+        return parse_request_bytes(json.dumps(line).encode() + b"\n", "generation/small-gen.jsonl")
+
+    def test_a_prompt_entry_carries_input_and_output_with_32_bit_scores(self):
+        request = self.request_set().requests[0]
+        generated = {
+            "continuation_ids": [4, 5, 6], "top_ids": [[4, 1, 2, 3, 5]] * 3,
+            "top_scores": [[1.23456789012, 1.0, 0.5, 0.25, 0.1]] * 3, "end_token_positions": [2], "bf16_top_ties": 1, "bf16_tie_positions": [1],
+        }
+        entry = generation.prompt_entry(request, [8, 4], generated, "text")
+        self.assertEqual(list(entry), ["id", "prompt_tokens", "continuation_tokens", "end_token_positions", "bf16_top_ties", "bf16_tie_positions", "prompt_ids", "continuation_ids", "top_ids", "top_scores", "text"])
+        self.assertEqual(entry["bf16_tie_positions"], [1])
+        self.assertEqual(entry["prompt_tokens"], 2)
+        self.assertEqual(entry["continuation_tokens"], 3)
+        self.assertEqual(entry["top_scores"][0][0], raw.float32(1.23456789012))
+        self.assertEqual(entry["top_ids"][0][0], entry["continuation_ids"][0])
+
+    def test_the_record_puts_the_prompts_last_and_names_the_settings(self):
+        original = FakeOriginal(self.directory)
+        check_set = self.request_set()
+        entry = generation.prompt_entry(check_set.requests[0], [8, 4], {"continuation_ids": [4], "top_ids": [[4, 1, 2, 3, 5]], "top_scores": [[1.0, 0.5, 0.25, 0.125, 0.0]], "end_token_positions": [], "bf16_top_ties": 0, "bf16_tie_positions": []}, "t")
+        record = generation.generation_record(original, check_set, [entry], {"torch": "x"}, [{"path": "a"}], {"auto_tokenizer": {"class": None}})
+        self.assertEqual(list(record)[-1], "prompts")
+        self.assertEqual(record["kind"], "generate")
+        self.assertEqual(record["check_set"]["sha256"], check_set.sha256)
+        self.assertEqual(record["producer"]["max_tokens"], [1])
+        self.assertEqual(record["producer"]["head_precision"], "float32")
+        self.assertEqual(record["producer"]["libraries"], {"torch": "x"})
+        path = self.directory / "generation.json"
+        reference.write_entries_json(path, record, "prompts")
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["prompts"][0]["continuation_ids"], [4])
+
+    def test_the_partial_file_resumes_under_the_same_header_only(self):
+        original = FakeOriginal(self.directory)
+        check_set = self.request_set()
+        header = generation.partial_header(original.settings, check_set, original.chat)
+        self.assertEqual(set(header), {"layout", "check_set_sha256", "template_sha256", "tokenizer_sha256", "settings"})
+        path = self.directory / generation.PARTIAL_RECORD
+        self.assertEqual(generation.read_partial(path, header), {})
+        generation.append_partial(path, header, {"id": "g-001", "continuation_ids": [4]})
+        generation.append_partial(path, header, {"id": "g-002", "continuation_ids": [5]})
+        self.assertEqual(sorted(generation.read_partial(path, header)), ["g-001", "g-002"])
+        # A line the run stopped inside is dropped, the complete ones kept.
+        with open(path, "a", encoding="utf-8") as file:
+            file.write('{"id": "g-003", "continuation')
+        self.assertEqual(sorted(generation.read_partial(path, header)), ["g-001", "g-002"])
+        # Another header discards the file.
+        other = dict(header, settings=dict(header["settings"], device="mps"))
+        self.assertEqual(generation.read_partial(path, other), {})
+        self.assertFalse(path.exists())
+
+    def test_the_decoded_record_round_trips_through_the_tokenizer_file(self):
+        write_small_generative_model(self.directory, SMALL_TEMPLATE)
+        check_set = checksets.parse_tokenizer_bytes(conversations_bytes(
+            {"id": "k-001", "group": "g", "source": "s", "text": "having regards to"},
+            {"id": "k-002", "group": "g", "source": "s", "text": "zzz"},
+        ), "texts.jsonl")
+        record = generation.decoded_record({"name": "small-gen"}, self.directory / "tokenizer.json", check_set)
+        self.assertEqual(list(record)[-1], "texts")
+        self.assertEqual(record["texts_total"], 2)
+        self.assertEqual(record["texts"][0]["ids"], [4, 5, 6, 7])
+        self.assertEqual(record["texts"][0]["decoded"], "having regards to")
+        self.assertTrue(record["texts"][0]["round_trip"])
+        self.assertEqual(record["texts"][1]["decoded"], "[UNK]")
+        self.assertFalse(record["texts"][1]["round_trip"])
+        self.assertEqual(record["texts_round_tripping"], 1)
+
+    def test_the_memory_guard_stops_a_load_without_headroom(self):
+        files = [{"path": "a.safetensors", "size": 26 * 2**30}, {"path": "config.json", "size": 10}]
+        saved = generation.free_memory_bytes
+        try:
+            generation.free_memory_bytes = lambda: 60 * 2**30
+            note = generation.check_memory_headroom({"name": "m"}, files, lambda message: None)
+            self.assertIn("26.0 GiB", note)
+            generation.free_memory_bytes = lambda: 36 * 2**30
+            with self.assertRaises(reference.ReferenceError) as caught:
+                generation.check_memory_headroom({"name": "m"}, files, lambda message: None)
+            self.assertIn("under the headroom", str(caught.exception))
+            generation.free_memory_bytes = lambda: None
+            self.assertIn("not readable", generation.check_memory_headroom({"name": "m"}, files, lambda message: None))
+        finally:
+            generation.free_memory_bytes = saved
+
+    def test_the_record_files_of_the_generation_runners(self):
+        self.assertEqual(generation.EXPECTED_FILES, ("generation.json", "decoded.json"))
+        self.assertEqual(chat.EXPECTED_FILES, ("chat.json",))
+        self.assertEqual(reference.record_path(Path("x"), generation.RUNNER).name, "generation-record.json")
 
 
 class PoolingModeTest(unittest.TestCase):

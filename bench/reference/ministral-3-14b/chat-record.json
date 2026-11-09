@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "model": "ministral-3:14b",
+  "runner": "chat",
+  "date": "2026-11-09T22:42:10Z",
+  "producer": {
+    "libraries": {
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "jinja2": "3.1.6",
+      "python": "3.11.8"
+    },
+    "tokenizer_class": "TokenizersBackend",
+    "template": {
+      "path": "models/ministral-3-14b/chat_template.jinja",
+      "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+    },
+    "templates": {
+      "file": {
+        "path": "models/ministral-3-14b/chat_template.jinja",
+        "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+      },
+      "tokenizer_config": {
+        "present": false,
+        "identical_to_file": null
+      },
+      "auto_tokenizer": {
+        "class": "MistralCommonBackend",
+        "chat_template_equals": "none"
+      }
+    },
+    "system_prompt_file": {
+      "path": "models/ministral-3-14b/SYSTEM_PROMPT.txt",
+      "present": false,
+      "agrees_with_template_default": null,
+      "note": "SYSTEM_PROMPT.txt is not listed in the manifest and nothing is fetched, so the comparison with the template's default system message was not made"
+    }
+  },
+  "files": {
+    "chat.json": {
+      "size": 37608,
+      "sha256": "2b95577535236116ddb8c76ff338df6ed62ae003c286680c542655a68a1769cd"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.853
+  },
+  "notes": [
+    "14 of 14 conversations rendered",
+    "tokenizer_config.json carries no chat template; chat_template.jinja is the one template",
+    "AutoTokenizer gives MistralCommonBackend, whose chat_template equals: none",
+    "the template inserts a default system message of 2362 characters; carried by c-001, c-004, c-007, c-008, c-011",
+    "SYSTEM_PROMPT.txt is not listed in the manifest and nothing is fetched, so the comparison with the template's default system message was not made"
+  ]
+}

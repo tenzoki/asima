@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "model": "qwen3.5:9b",
+  "runner": "chat",
+  "date": "2026-11-09T22:42:09Z",
+  "producer": {
+    "libraries": {
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "jinja2": "3.1.6",
+      "python": "3.11.8"
+    },
+    "tokenizer_class": "TokenizersBackend",
+    "template": {
+      "path": "models/qwen3.5-9b/chat_template.jinja",
+      "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    },
+    "templates": {
+      "file": {
+        "path": "models/qwen3.5-9b/chat_template.jinja",
+        "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+      },
+      "tokenizer_config": {
+        "present": true,
+        "identical_to_file": true
+      },
+      "auto_tokenizer": {
+        "class": "Qwen3_5Tokenizer",
+        "chat_template_equals": "file and tokenizer_config"
+      }
+    },
+    "system_prompt_file": {
+      "path": "models/qwen3.5-9b/SYSTEM_PROMPT.txt",
+      "present": false,
+      "agrees_with_template_default": null,
+      "note": "SYSTEM_PROMPT.txt is not listed in the manifest and nothing is fetched, so the comparison with the template's default system message was not made"
+    }
+  },
+  "files": {
+    "chat.json": {
+      "size": 23772,
+      "sha256": "f5deba147e88ee885ef5504a1083d31e280ff65e426e39c5fe2a22417277f22c"
+    }
+  },
+  "timings": {
+    "total_seconds": 3.42
+  },
+  "notes": [
+    "14 of 14 conversations rendered",
+    "tokenizer_config.json carries a chat template identical to chat_template.jinja",
+    "AutoTokenizer gives Qwen3_5Tokenizer, whose chat_template equals: file and tokenizer_config",
+    "SYSTEM_PROMPT.txt is not listed in the manifest and nothing is fetched, so the comparison with the template's default system message was not made"
+  ]
+}
