@@ -11,3 +11,6 @@
 /bench/.venv/
 /bench/.uv-cache/
 /bench/vendor/
+
+# Python bytecode caches, written at any depth when a module runs without -B.
+__pycache__/
