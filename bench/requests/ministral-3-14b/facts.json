@@ -1,0 +1,104 @@
+{
+  "model": "ministral-3:14b",
+  "kind": "generate",
+  "tokenizer": {
+    "path": "models/ministral-3-14b/tokenizer.json",
+    "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+  },
+  "chat_template": {
+    "path": "models/ministral-3-14b/chat_template.jinja",
+    "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+  },
+  "sources": [
+    {
+      "key": "D1",
+      "language": "EN",
+      "sha256": "a147a5331a3165242fa2320972dd0037d80f9e8a575987af0dcbf72dfb5595a3",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D3",
+      "language": "DE",
+      "sha256": "9394c04f5e533475b0218df12d7c0e0678435ddd6bf15cb141c5423567f5a2f5",
+      "fetched": "2026-11-09"
+    }
+  ],
+  "requests_count": 2,
+  "texts_count": 2,
+  "total_tokens": 22887,
+  "histogram": {
+    "bin": 32,
+    "counts": [
+      {
+        "from": 11424,
+        "to": 11455,
+        "count": 1
+      },
+      {
+        "from": 11456,
+        "to": 11487,
+        "count": 1
+      }
+    ]
+  },
+  "requests": [
+    {
+      "id": "g-001",
+      "tokens": 11456,
+      "language": "EN",
+      "texts": 1,
+      "spans": [
+        {
+          "document": "D1",
+          "unit": "article",
+          "first": 0,
+          "last": 9
+        },
+        {
+          "document": "D1",
+          "unit": "article",
+          "first": 11,
+          "last": 24
+        },
+        {
+          "document": "D1",
+          "unit": "paragraph",
+          "first": 0,
+          "last": 82
+        }
+      ]
+    },
+    {
+      "id": "g-002",
+      "tokens": 11431,
+      "language": "DE",
+      "texts": 1,
+      "spans": [
+        {
+          "document": "D3",
+          "unit": "article",
+          "first": 0,
+          "last": 21
+        },
+        {
+          "document": "D3",
+          "unit": "article",
+          "first": 23,
+          "last": 24
+        },
+        {
+          "document": "D3",
+          "unit": "paragraph",
+          "first": 0,
+          "last": 30
+        },
+        {
+          "document": "D3",
+          "unit": "paragraph",
+          "first": 32,
+          "last": 33
+        }
+      ]
+    }
+  ]
+}

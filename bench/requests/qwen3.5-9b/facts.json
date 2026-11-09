@@ -1,0 +1,120 @@
+{
+  "model": "qwen3.5:9b",
+  "kind": "generate",
+  "tokenizer": {
+    "path": "models/qwen3.5-9b/tokenizer.json",
+    "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+  },
+  "chat_template": {
+    "path": "models/qwen3.5-9b/chat_template.jinja",
+    "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+  },
+  "sources": [
+    {
+      "key": "D2",
+      "language": "EN",
+      "sha256": "a71de7849b9f605e64ac08bd7c27826a229f195ca9b6b99a941f520dc60bd577",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D2",
+      "language": "DE",
+      "sha256": "3fa7f4177c7110e5fd04fd6122ed2d1378302cbdcfe01484afe9c5b330e96cf4",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D4",
+      "language": "EN",
+      "sha256": "80c985c19fac7ec4eef9223085a8191a0ec92e9576a82896b2be74d52bd4f9a8",
+      "fetched": "2026-11-09"
+    },
+    {
+      "key": "D4",
+      "language": "DE",
+      "sha256": "00467ef1de94995acabdb4ff877b3efca29cc689b9de4b881719704ca22f36a5",
+      "fetched": "2026-11-09"
+    }
+  ],
+  "requests_count": 4,
+  "texts_count": 4,
+  "total_tokens": 4708,
+  "histogram": {
+    "bin": 32,
+    "counts": [
+      {
+        "from": 1152,
+        "to": 1183,
+        "count": 2
+      },
+      {
+        "from": 1184,
+        "to": 1215,
+        "count": 2
+      }
+    ]
+  },
+  "requests": [
+    {
+      "id": "g-001",
+      "tokens": 1175,
+      "language": "EN",
+      "texts": 1,
+      "spans": [
+        {
+          "document": "D2",
+          "unit": "article",
+          "first": 0,
+          "last": 16
+        }
+      ]
+    },
+    {
+      "id": "g-002",
+      "tokens": 1184,
+      "language": "DE",
+      "texts": 1,
+      "spans": [
+        {
+          "document": "D2",
+          "unit": "article",
+          "first": 0,
+          "last": 14
+        }
+      ]
+    },
+    {
+      "id": "g-003",
+      "tokens": 1163,
+      "language": "EN",
+      "texts": 1,
+      "spans": [
+        {
+          "document": "D4",
+          "unit": "article",
+          "first": 0,
+          "last": 18
+        }
+      ]
+    },
+    {
+      "id": "g-004",
+      "tokens": 1186,
+      "language": "DE",
+      "texts": 1,
+      "spans": [
+        {
+          "document": "D4",
+          "unit": "article",
+          "first": 0,
+          "last": 15
+        },
+        {
+          "document": "D4",
+          "unit": "article",
+          "first": 17,
+          "last": 17
+        }
+      ]
+    }
+  ]
+}

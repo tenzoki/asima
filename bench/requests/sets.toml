@@ -1,0 +1,320 @@
+# Set descriptions of the eleven request sets, the input of
+# `make request-sets` (bench/tools/request_sets.py, whose header defines the
+# format). Transcribed from the report
+# 261109-1831-request-sets-and-comparison-protocol.md, part (b): b.1 for the
+# six embedders, b.2 to b.4 for the three label models, b.5 and b.6 for the
+# two generative models. Every length is counted in the model's own reference
+# tokenizer under the counting rule of b.0; the texts come from the EUR-Lex acts
+# D1 to D4 of bench/models.toml. D5 is reserved for the check sets of step 9.
+
+schema = 1
+
+# --- b.1 The six embedders -----------------------------------------------------
+#
+# Three blocks per set, 40 requests and 1 456 texts: document ingest in chunks
+# packed to ax-k2-1's budgets (target 200, at most 256 tokens), one paragraph
+# per sentence vector, and one article title per retrieval query, eleven per
+# request as the measured populate call has eleven fields. The ingest spread of
+# 4 to 132 chunks per document is the report's choice. The two English-only
+# models take every request in English; the four multilingual ones alternate
+# English and German within each block, odd-numbered English.
+
+[[sets]]
+model = "all-MiniLM-L6-v2"
+languages = ["EN"]
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [4, 8, 8, 16, 16, 24, 32, 32, 48, 48, 64, 64, 80, 96, 132, 96]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 200, max = 256, min = 100 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [64, 64, 64, 64, 64, 64, 64, 64]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 8, max = 64 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "query"
+texts_per_request = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+unit = "title"
+documents = ["D1", "D2", "D3", "D4"]
+length = { max = 48 }
+
+[[sets]]
+model = "bge-small-en-v1.5"
+languages = ["EN"]
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [4, 8, 8, 16, 16, 24, 32, 32, 48, 48, 64, 64, 80, 96, 132, 96]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 200, max = 256, min = 100 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [64, 64, 64, 64, 64, 64, 64, 64]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 8, max = 64 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "query"
+texts_per_request = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+unit = "title"
+documents = ["D1", "D2", "D3", "D4"]
+length = { max = 48 }
+
+[[sets]]
+model = "multilingual-e5-base"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [4, 8, 8, 16, 16, 24, 32, 32, 48, 48, 64, 64, 80, 96, 132, 96]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 200, max = 256, min = 100 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [64, 64, 64, 64, 64, 64, 64, 64]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 8, max = 64 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "query"
+texts_per_request = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+unit = "title"
+documents = ["D1", "D2", "D3", "D4"]
+length = { max = 48 }
+
+[[sets]]
+model = "bge-m3"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [4, 8, 8, 16, 16, 24, 32, 32, 48, 48, 64, 64, 80, 96, 132, 96]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 200, max = 256, min = 100 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [64, 64, 64, 64, 64, 64, 64, 64]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 8, max = 64 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "query"
+texts_per_request = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+unit = "title"
+documents = ["D1", "D2", "D3", "D4"]
+length = { max = 48 }
+
+[[sets]]
+model = "snowflake-arctic-embed-m-v2.0"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [4, 8, 8, 16, 16, 24, 32, 32, 48, 48, 64, 64, 80, 96, 132, 96]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 200, max = 256, min = 100 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [64, 64, 64, 64, 64, 64, 64, 64]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 8, max = 64 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "query"
+texts_per_request = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+unit = "title"
+documents = ["D1", "D2", "D3", "D4"]
+length = { max = 48 }
+
+[[sets]]
+model = "Qwen3-Embedding-0.6B"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [4, 8, 8, 16, 16, 24, 32, 32, 48, 48, 64, 64, 80, 96, 132, 96]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 200, max = 256, min = 100 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "passage"
+texts_per_request = [64, 64, 64, 64, 64, 64, 64, 64]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 8, max = 64 }
+
+[[sets.blocks]]
+kind = "embed"
+role = "query"
+texts_per_request = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
+unit = "title"
+documents = ["D1", "D2", "D3", "D4"]
+length = { max = 48 }
+
+# --- b.2 sat-3l-sm -------------------------------------------------------------
+#
+# 24 requests, 640 texts. Windows of 384 to 510 tokens without special tokens,
+# which with the two special tokens is the 512-token window of ax-k2-1 and of
+# the reference code, so no project needs windowing; and one paragraph per
+# short field. ax-k2-1's window overlap (stride 256) is not reproduced. Counted
+# with the tokenizer file of FacebookAI/xlm-roberta-base, as the manifest names.
+
+[[sets]]
+model = "sat-3l-sm"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "label_tokens"
+texts_per_request = [24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 510, max = 510, min = 384 }
+
+[[sets.blocks]]
+kind = "label_tokens"
+texts_per_request = [32, 32, 32, 32, 32, 32, 32, 32]
+unit = "paragraph"
+documents = ["D4"]
+length = { min = 16, max = 128 }
+
+# --- b.3 xlm-roberta-base-mapa_coarse-ner --------------------------------------
+#
+# 16 requests of 22 windows each, 352 texts, the window as in b.2. One request
+# stands for one outbound prompt of about 11 000 tokens, the populate prompt
+# the recogniser scans. The stride of 128 is not reproduced.
+
+[[sets]]
+model = "xlm-roberta-base-mapa_coarse-ner"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "label_tokens"
+texts_per_request = [22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22]
+unit = "packed"
+documents = ["D1", "D2", "D3", "D4"]
+pack = { target = 510, max = 510, min = 384 }
+
+# --- b.4 bge-m3-zeroshot-v2.0-c ------------------------------------------------
+#
+# 16 requests of 32 premises, each premise paired with both hypotheses, so 64
+# pairs per request and 1 024 pairs. Premises are single paragraphs of D1 of
+# 8 to 64 tokens without special tokens. The hypotheses were written for the
+# report; nothing of ax-k2-1 is copied.
+
+[[sets]]
+model = "bge-m3-zeroshot-v2.0-c"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "label_pairs"
+premises_per_request = [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32]
+unit = "paragraph"
+documents = ["D1"]
+length = { min = 8, max = 64 }
+hypotheses = [
+  "This sentence imposes an obligation on a contracting authority.",
+  "This sentence grants a right to an economic operator.",
+]
+
+# --- b.5 ministral-3:14b -------------------------------------------------------
+#
+# Two requests, prompts of 11 497 tokens within one percent, the populate
+# prompt ax-k2-1 measured. No response schema is sent (the user's ruling of
+# 2026-11-09); the user message asks for the JSON object in words, and the
+# model's STATEMENT.md records the deviation. The request asks for at least
+# 3 600 words, several times the 857 tokens every project generates, so that no
+# project reaches a natural end first (part c). The published template has no
+# variable for thinking, so template_vars is empty.
+
+[[sets]]
+model = "ministral-3:14b"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "generate"
+fill = "briefing"
+system = "You fill briefing sheets from source excerpts. Use only the excerpts you are given."
+user = """Briefing sheet {n}: {title}
+
+## Task
+Fill the briefing sheet below. It has 24 fields. For each field write at least 150 words that state what the excerpts say about the field, name the articles you rely on, and list what the excerpts leave open.
+
+## Fields
+{fields}
+
+## Excerpts by field
+{excerpts}
+
+## Further context
+{context}
+
+## Output
+Return one JSON object of the form {"fields": [{"name": "...", "value": "..."}]} with the 24 fields in the order above and nothing else."""
+requests = [{ document = "D1", language = "EN" }, { document = "D3", language = "DE" }]
+prompt_window = { min = 11382, max = 11612 }
+template_vars = {}
+max_tokens = 857
+temperature = 0
+
+# --- b.6 qwen3.5:9b ------------------------------------------------------------
+#
+# Four requests, prompts of 1 179 tokens within two percent, the generate_text
+# prompt ax-k2-1 measured. With enable_thinking false the published template
+# ends the prompt in an empty thinking block. The request asks for at least
+# 3 000 words, several times the 1 586 tokens every project generates.
+
+[[sets]]
+model = "qwen3.5:9b"
+languages = ["EN", "DE"]
+
+[[sets.blocks]]
+kind = "generate"
+fill = "report"
+system = "You write advisory reports for decision makers from structured notes. Write in the language of the notes."
+user = """Report {n}: {title}
+
+Write an advisory report of at least 3000 words on the notes below. Give every note its own chapter with a heading, explain what it means in practice, and close with recommendations.
+
+## Notes
+{notes}"""
+requests = [{ document = "D2", language = "EN" }, { document = "D2", language = "DE" }, { document = "D4", language = "EN" }, { document = "D4", language = "DE" }]
+prompt_window = { min = 1155, max = 1203 }
+template_vars = { enable_thinking = false }
+max_tokens = 1586
+temperature = 0
