@@ -19,3 +19,6 @@ Also observed, for step 18: one reading of the idle-GPU check showed 98 percent 
 **Needed before** step 7 for items 1 and 2 (their dispatches carry the contracts until then), step 18 for items 3 and 4, step 43 for item 5.
 
 **Acceptance test.** Read steps 5, 7, 18 and the open question on the memory reading in the plan. Each of the five items above is stated there or the plan says why it is not taken.
+
+---
+Resolved: `261109-1644-plan-apple-silicon-inference-runtime-v1.md`, second revision of 2026-11-09. Item 1: `### What steps 4 and 5 built, and what later steps fit`, steps 5 and 7. Item 2: the same section, steps 7 and 8, `## Data Structures`. Item 3: step 18 names `bench/harness/baseline_check.py`; the half of the check that reads closeness records waits for `261109-2000-steps-12-to-18-rely-on-three-things-the-harness-of-step-4-does-not-offer-and-no-step-builds.md`. Item 4: `### Rules the report of step 1 fixes for several steps`. Item 5: `## Open Questions` states the finding and replaces the proposal, step 20 probes the mapped-buffer case and step 25 puts the question to the user. The idle-GPU observation: step 18 changes the machine checks to wait for a settled machine.

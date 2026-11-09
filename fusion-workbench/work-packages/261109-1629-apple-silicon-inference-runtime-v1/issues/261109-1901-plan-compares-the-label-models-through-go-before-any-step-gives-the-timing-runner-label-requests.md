@@ -20,3 +20,6 @@ Step 37 of `261109-1644-plan-apple-silicon-inference-runtime-v1.md` runs `make c
 **Needed before** step 37 starts.
 
 **Acceptance test.** Read steps 31, 37, 42 and 44 of the plan. Every step whose `Verification:` line runs `make compare` for a label model either names the Go label entry points and the label requests of the timing runner and adapter in its own `Files:` line, or depends on a step that does.
+
+---
+Resolved: `261109-1644-plan-apple-silicon-inference-runtime-v1.md` `## Implementation Steps`, second revision of 2026-11-09. Step 37 now names the label entry points in C and Go, the timing runner and the adapter in its `Files:` line and builds their first cut; step 42 completes them, and step 31 and `## API Changes` name step 37. Step numbers, order and the clause on interim comparisons are unchanged.
