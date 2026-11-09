@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:01:00Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+      "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+    },
+    "family": "unigram"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 89175,
+      "sha256": "d95baf2d34438237cfaa84625ca919c2610078efa650c33b0bac106c2d892dad"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.226
+  },
+  "notes": []
+}

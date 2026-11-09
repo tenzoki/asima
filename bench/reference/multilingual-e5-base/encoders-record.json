@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "model": "multilingual-e5-base",
+  "runner": "encoders",
+  "date": "2026-11-09T22:05:47Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "XLMRobertaModel",
+      "tokenizer_class": "XLMRobertaTokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "pooling": "mean",
+      "normalize": true,
+      "cut_dimensions": [],
+      "cut_rule": "the first n dimensions of the normalised vector, normalised again",
+      "query_prefix": "query: ",
+      "passage_prefix": "passage: ",
+      "token_limit": 512,
+      "trust_remote_code": false,
+      "config_overrides": {}
+    },
+    "model_files": [
+      {
+        "path": "model.safetensors",
+        "size": 1112201288,
+        "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 694,
+        "sha256": null,
+        "git_oid": "2b827c7eb80b3765ec6f465ab7cbfe173388c9dc"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 17082660,
+        "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 418,
+        "sha256": null,
+        "git_oid": "6de1940d16d38be9877bf7cc228c9377841b311f"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 280,
+        "sha256": null,
+        "git_oid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+      },
+      {
+        "path": "modules.json",
+        "size": 387,
+        "sha256": null,
+        "git_oid": "ac2039abdf6ff023b27c919bb9675cfe378cb10f"
+      },
+      {
+        "path": "1_Pooling/config.json",
+        "size": 200,
+        "sha256": null,
+        "git_oid": "2a824fa43c359360ecddb16808b539c6be892fef"
+      },
+      {
+        "path": "sentence_bert_config.json",
+        "size": 57,
+        "sha256": null,
+        "git_oid": "4eca68d85ecd3034cf4174d8a4033a75344ea62d"
+      }
+    ],
+    "model_directory": "models/multilingual-e5-base",
+    "sentence_transformers_check": [
+      {
+        "request": "e-003",
+        "index": 0,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-008",
+        "index": 4,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-011",
+        "index": 12,
+        "largest_difference": 0.0
+      }
+    ],
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 2538008,
+      "sha256": "25f83110982701c10a84210e4ba281395963bdbcd83707a0753c5f0f5cd7319d"
+    },
+    "hidden-states.json": {
+      "size": 1816,
+      "sha256": "fe40dd2283783b1f5364deb56f7e487c7dc8cf3e847b75e4ec34377e44442bc4"
+    },
+    "hidden-states.bin": {
+      "size": 6629376,
+      "sha256": "83ba7023a11f6180883741a3c64715e00c1bf377cc85b03032c9ee6a6825b3ed"
+    },
+    "request-lengths.json": {
+      "size": 10579,
+      "sha256": "f32e4a3a3cd2a3681114ee34c5b958a7d571522ebed0205937c3c879850adb60"
+    }
+  },
+  "timings": {
+    "load_seconds": 3.546,
+    "closeness_seconds": 14.263,
+    "hidden_states_seconds": 4.967,
+    "lengths_seconds": 0.361,
+    "total_seconds": 23.381
+  },
+  "notes": [
+    "e-016 index 0: shortened; 642 tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+    "states: 224 ok, 1 shortened",
+    "sentence-transformers check on e-003 index 0: largest difference 0",
+    "sentence-transformers check on e-008 index 4: largest difference 0",
+    "sentence-transformers check on e-011 index 12: largest difference 0",
+    "request set: 40 of 40 requests agree with the facts file"
+  ]
+}

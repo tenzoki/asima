@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "runner": "encoders",
+  "date": "2026-11-09T22:22:42Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "GteModel",
+      "tokenizer_class": "XLMRobertaTokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "pooling": "cls",
+      "normalize": true,
+      "cut_dimensions": [
+        256
+      ],
+      "cut_rule": "the first n dimensions of the normalised vector, normalised again",
+      "query_prefix": "query: ",
+      "passage_prefix": "",
+      "token_limit": 8192,
+      "trust_remote_code": true,
+      "config_overrides": {
+        "use_memory_efficient_attention": false,
+        "unpad_inputs": false
+      },
+      "shims": [
+        "built from the configuration and the weights loaded into it, because from_pretrained leaves the publisher's buffers uninitialised",
+        "get_extended_attention_mask, removed from transformers 5, bound from the library's _prepare_4d_attention_mask with tgt_len 1"
+      ]
+    },
+    "model_files": [
+      {
+        "path": "model.safetensors",
+        "size": 1221487872,
+        "sha256": "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 971,
+        "sha256": null,
+        "git_oid": "cd6f18690930a166278bec17923a71adeb677e98"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 17083009,
+        "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 1340,
+        "sha256": null,
+        "git_oid": "ddf5350d3f7b2c0bf20ee2b10e3349dd6d8291bd"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 964,
+        "sha256": null,
+        "git_oid": "b1879d702821e753ffe4245048eee415d54a9385"
+      },
+      {
+        "path": "modules.json",
+        "size": 387,
+        "sha256": null,
+        "git_oid": "ac2039abdf6ff023b27c919bb9675cfe378cb10f"
+      },
+      {
+        "path": "1_Pooling/config.json",
+        "size": 312,
+        "sha256": null,
+        "git_oid": "b9abff2db3f2536dcda1e821307805f176a8087d"
+      },
+      {
+        "path": "config_sentence_transformers.json",
+        "size": 203,
+        "sha256": null,
+        "git_oid": "b11fb81a2a2b0e6ce5d44aabf2a71bf8c804eaab"
+      },
+      {
+        "path": "configuration_hf_alibaba_nlp_gte.py",
+        "size": 7126,
+        "sha256": null,
+        "git_oid": "d816ed663a58404f966fe322cd113ac39a957686"
+      },
+      {
+        "path": "modeling_hf_alibaba_nlp_gte.py",
+        "size": 40434,
+        "sha256": null,
+        "git_oid": "63c0975e09b5631b564170d2ecb7985c5d8dd189"
+      }
+    ],
+    "model_directory": "models/snowflake-arctic-embed-m-v2.0",
+    "sentence_transformers_check": [
+      {
+        "request": "e-003",
+        "index": 0,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-008",
+        "index": 4,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-011",
+        "index": 11,
+        "largest_difference": 0.0
+      }
+    ],
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 3835386,
+      "sha256": "550acec471e8e9f67ba840cc417d9631d5eb9fecefbcda9efceee0f5f9d7031a"
+    },
+    "hidden-states.json": {
+      "size": 1837,
+      "sha256": "b976d8ba369cea1d0eb850ecb5ab9573ab18107351f5f8c574a86ba732a0f4c6"
+    },
+    "hidden-states.bin": {
+      "size": 6509568,
+      "sha256": "bd9bd6a187019aedcb1057f49bb9fe97cda657c3d3053c05d4c3d66d016f2b80"
+    },
+    "request-lengths.json": {
+      "size": 10610,
+      "sha256": "56d3831a2c9b1cbf6be915978e5fa67d0f1ee722fd6fc17cd0764e40119f12bd"
+    }
+  },
+  "timings": {
+    "load_seconds": 7.596,
+    "closeness_seconds": 39.818,
+    "hidden_states_seconds": 3.899,
+    "lengths_seconds": 0.336,
+    "total_seconds": 52.098
+  },
+  "notes": [
+    "e-046 index 0: shortened; 8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+    "states: 254 ok, 1 shortened",
+    "sentence-transformers check on e-003 index 0: largest difference 0",
+    "sentence-transformers check on e-008 index 4: largest difference 0",
+    "sentence-transformers check on e-011 index 11: largest difference 0",
+    "request set: 40 of 40 requests agree with the facts file"
+  ]
+}

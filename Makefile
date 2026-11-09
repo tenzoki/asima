@@ -103,12 +103,31 @@ verify-models:
 request-sets:
 	bench/.venv/bin/python -B -m bench.tools.request_sets build $(if $(MODEL),--model $(MODEL))
 .PHONY: request-sets
-## request-sets-selftest: Run the tests of the downloader and the request-set tool
+## request-sets-selftest: Run the tests under bench/tools/tests/: the downloader, the request-set tool and the reference runners
 request-sets-selftest:
 	bench/.venv/bin/python -B -m unittest discover -s bench/tools/tests -t .
 .PHONY: request-sets-selftest
 ## reference: Record the results of the publishers' reference implementations (PART)
+reference:
+	$(REFERENCE_PART_CHECK)
+	bench/.venv/bin/python -B -m bench.tools.reference.tokenizers $(if $(MODEL),--model $(MODEL))
+	bench/.venv/bin/python -B -m bench.tools.reference.encoders $(if $(MODEL),--model $(MODEL))
+# PART=encoders is the one part with a rule (plan step 10); step 11 adds the
+# generation part. The tokenizer runner records every model's tokenizer, the
+# generative ones included, because their records belong to this part as
+# well. MODEL=<name> restricts both runners to one model. Resumable: a model
+# whose records are complete and hashed is skipped; the runners' --force
+# writes it again. The runners switch the network off and keep the Hugging
+# Face home at bench/vendor/hf-home (bench/tools/reference/__init__.py).
+.PHONY: reference
 ## reference-check: Rerun a sample of the reference records and compare (PART)
+reference-check:
+	$(REFERENCE_PART_CHECK)
+	bench/.venv/bin/python -B -m bench.tools.reference.encoders --check $(if $(MODEL),--model $(MODEL))
+# Reruns the three hidden-state texts of every complete model and compares
+# vectors, labels, probabilities and hidden states with the records.
+.PHONY: reference-check
+REFERENCE_PART_CHECK = @test "$(PART)" = encoders || { echo "PART=encoders is the one part with a rule; the generation part comes with plan step 11" >&2; exit 2; }
 ## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY)
 ## baseline-check: Confirm that every pair of model and project has ten timed runs or a "cannot run" record
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)

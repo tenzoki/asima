@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "runner": "encoders",
+  "date": "2026-11-09T22:08:21Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "XLMRobertaForTokenClassification",
+      "tokenizer_class": "XLMRobertaTokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "label_rule": "argmax over the scores, special tokens included",
+      "labels": {
+        "0": "O",
+        "1": "B-ORGANISATION",
+        "2": "I-ORGANISATION",
+        "3": "B-ADDRESS",
+        "4": "I-ADDRESS",
+        "5": "B-DATE",
+        "6": "I-DATE",
+        "7": "B-PERSON",
+        "8": "I-PERSON",
+        "9": "B-AMOUNT",
+        "10": "I-AMOUNT",
+        "11": "B-TIME",
+        "12": "I-TIME"
+      },
+      "token_limit": 512,
+      "weights_only": true
+    },
+    "model_files": [
+      {
+        "path": "pytorch_model.bin",
+        "size": 554998829,
+        "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 1283,
+        "sha256": null,
+        "git_oid": "90c08dc73072adc8715411086fa478bfded0cab9"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 17082913,
+        "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 479,
+        "sha256": null,
+        "git_oid": "f3508888fd06b834f58ebaf8aa7d2359e630a7cb"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 280,
+        "sha256": null,
+        "git_oid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+      }
+    ],
+    "model_directory": "models/xlm-roberta-base-mapa_coarse-ner",
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 261876,
+      "sha256": "9510ef8daf45b83dbde950380435fa6ba4a46843a26e50d65290b58d63038d72"
+    },
+    "hidden-states.json": {
+      "size": 1947,
+      "sha256": "4b92df5267feff4c01084af8b23a1151a0eee699e1115dd06f319dc3c20e9564"
+    },
+    "hidden-states.bin": {
+      "size": 7148544,
+      "sha256": "dc3057cc6cc0e1e8811cfcf9405560cde981495af214652643d5afee135e19fc"
+    },
+    "request-lengths.json": {
+      "size": 3767,
+      "sha256": "bcce85e28c37e43527f159860ed7bf44f1b3611d9fab5bd853736c53b44234dd"
+    }
+  },
+  "timings": {
+    "load_seconds": 3.5,
+    "closeness_seconds": 8.363,
+    "hidden_states_seconds": 0.142,
+    "lengths_seconds": 0.282,
+    "total_seconds": 12.356
+  },
+  "notes": [
+    "t-010 index 0: shortened; 805 tokens with the special tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+    "states: 144 ok, 1 shortened",
+    "request set: 16 of 16 requests agree with the facts file"
+  ]
+}

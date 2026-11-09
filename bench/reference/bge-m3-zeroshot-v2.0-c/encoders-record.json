@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "runner": "encoders",
+  "date": "2026-11-09T22:08:34Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "XLMRobertaForSequenceClassification",
+      "tokenizer_class": "XLMRobertaTokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "label_rule": "argmax over the scores; probabilities are the softmax",
+      "labels": {
+        "0": "entailment",
+        "1": "not_entailment"
+      },
+      "token_limit": 512
+    },
+    "model_files": [
+      {
+        "path": "model.safetensors",
+        "size": 1135561748,
+        "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 912,
+        "sha256": null,
+        "git_oid": "2ad5c7ebd2003c254daa3158ee6acaa3f708b83e"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 17082821,
+        "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 1147,
+        "sha256": null,
+        "git_oid": "31cf25a6c1a3e2f4183a314ad8252cd2919f6968"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 964,
+        "sha256": null,
+        "git_oid": "b1879d702821e753ffe4245048eee415d54a9385"
+      }
+    ],
+    "model_directory": "models/bge-m3-zeroshot-v2.0-c",
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 126431,
+      "sha256": "d790867e992db42f28626fa486e9e66c423eae3c2c1c65cb79305fc058837f12"
+    },
+    "hidden-states.json": {
+      "size": 1918,
+      "sha256": "983cae297d8b56fc5c121f4f6fa6ff45e2f471d1337a8d67a150a114f639511e"
+    },
+    "hidden-states.bin": {
+      "size": 18329600,
+      "sha256": "160d40878c9893d10d3bc8a64d70ce7d195d3908692e17a091a90d7a25eceddc"
+    },
+    "request-lengths.json": {
+      "size": 6063,
+      "sha256": "bd5cc2b86849e5b33e73a2988cf0330b7114067201b0802f0f1dc33ddcea8a1d"
+    }
+  },
+  "timings": {
+    "load_seconds": 3.461,
+    "closeness_seconds": 118.865,
+    "hidden_states_seconds": 0.309,
+    "lengths_seconds": 0.115,
+    "total_seconds": 122.965
+  },
+  "notes": [
+    "states: 1000 ok",
+    "request set: 16 of 16 requests agree with the facts file"
+  ]
+}

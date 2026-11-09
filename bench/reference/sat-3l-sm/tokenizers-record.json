@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:00:59Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    },
+    "family": "unigram"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 89129,
+      "sha256": "859f643707709c7fd651f47936783abc6686abeac2f233ff2eb351375853c767"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.239
+  },
+  "notes": []
+}

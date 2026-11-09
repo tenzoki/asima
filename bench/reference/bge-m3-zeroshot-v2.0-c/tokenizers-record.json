@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:01:00Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    },
+    "family": "unigram"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 89222,
+      "sha256": "6628405a1c4b755fba2eb0935ee36e9143b8f347266e9dcf52807c5060d265ea"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.22
+  },
+  "notes": []
+}

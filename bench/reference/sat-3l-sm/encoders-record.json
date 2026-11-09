@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "runner": "encoders",
+  "date": "2026-11-09T22:10:37Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "wtpsplit",
+      "class": "SubwordXLMForTokenClassification",
+      "tokenizer_class": "XLMRobertaTokenizer",
+      "tokenizer_handover": "XLMRobertaTokenizerFast(tokenizer_file=<the fetched tokenizer.json>) is returned in place of AutoTokenizer.from_pretrained for the duration of SaT.__init__, by rebinding the name wtpsplit.AutoTokenizer; SaT.tokenizer is that object afterwards",
+      "special_tokens": [
+        "<s>",
+        "</s>",
+        "<pad>"
+      ],
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "label_rule": "sigmoid(newline score) > 0.25, on the 16-bit scores wtpsplit's extract returns",
+      "threshold": 0.25,
+      "stride": 256,
+      "block_size": 512,
+      "token_limit": 512
+    },
+    "model_files": [
+      {
+        "path": "model.safetensors",
+        "size": 854658420,
+        "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 965,
+        "sha256": null,
+        "git_oid": "d6e4412b96e5afb299dcce2da0e6aa566d3b4bad"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 9096718,
+        "sha256": null,
+        "git_oid": "463f3414782c1c9405828c9b31bfa36dda1f45c5"
+      }
+    ],
+    "model_directory": "models/sat-3l-sm",
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 262757,
+      "sha256": "b046b96dd3eddaeb0d3765707e8f91f56f9985903f622b9d96487d02f8184d76"
+    },
+    "hidden-states.json": {
+      "size": 1897,
+      "sha256": "10df31e7ca50ff390b549eaf694a200e17d6fa47cfda5ccfdfc60b2795658583"
+    },
+    "hidden-states.bin": {
+      "size": 2199552,
+      "sha256": "f5a25a8b43fc196973fb57b1a10f654b188f6d07c4b56855b89ba4585d0a59d0"
+    },
+    "request-lengths.json": {
+      "size": 5622,
+      "sha256": "b285443d5a8110fcb87031a7fd331acdf6cf7b41da1790ddab174c52182b8a4d"
+    }
+  },
+  "timings": {
+    "load_seconds": 3.6,
+    "closeness_seconds": 2.354,
+    "hidden_states_seconds": 0.065,
+    "lengths_seconds": 0.312,
+    "total_seconds": 6.393
+  },
+  "notes": [
+    "t-010 index 0: ok; 803 tokens, over the window of 510; wtpsplit ran 3 windows of 510 tokens advanced by 256 and averaged the overlapping scores",
+    "states: 145 ok",
+    "request set: 24 of 24 requests agree with the facts file"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "all-MiniLM-L6-v2",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:00:58Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/all-MiniLM-L6-v2/tokenizer.json",
+      "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    },
+    "family": "wordpiece"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 83890,
+      "sha256": "96c9f69c6954bf91e4cfd53b188c2c0846e57bcb976db8c0f7b3f682f985a840"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.038
+  },
+  "notes": []
+}

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:00:59Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/snowflake-arctic-embed-m-v2.0/tokenizer.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    },
+    "family": "unigram"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 89169,
+      "sha256": "7ebae5c273fce4bef27be5012726297dbc2372134fc1ed7506208e6f15e1af39"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.224
+  },
+  "notes": []
+}

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:00:59Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/Qwen3-Embedding-0.6B/tokenizer.json",
+      "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+    },
+    "family": "bpe"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 97816,
+      "sha256": "f3db3874c0510cb4c355e2c867cd1106d7c19f8e3ad35be0e22213e040ffc463"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.148
+  },
+  "notes": []
+}

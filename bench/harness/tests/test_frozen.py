@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +81,96 @@ class FrozenDirectoryTest(unittest.TestCase):
         self.names.append("model-a/STATEMENT.md")
         self.freeze()
         self.assertEqual(frozen.check_directory(self.directory), (3, []))
+
+    def test_the_reader_a_path_selects(self):
+        self.assertIs(frozen.reader_for(Path("model-a/requests.jsonl")), frozen.read_request_file)
+        self.assertIs(frozen.reader_for(Path("closeness/bge-m3.jsonl")), frozen.read_request_file)
+        self.assertIs(frozen.reader_for(Path("generation/qwen3.5-9b.jsonl")), frozen.read_request_file)
+        self.assertIs(frozen.reader_for(Path("tokenizer/texts.jsonl")), frozen.read_tokenizer_file)
+        self.assertIs(frozen.reader_for(Path("chat/conversations.jsonl")), frozen.read_chat_file)
+        self.assertIsNone(frozen.reader_for(Path("model-a/STATEMENT.md")))
+        self.assertIsNone(frozen.reader_for(Path("tokenizer/other.jsonl")))
+        self.assertIsNone(frozen.reader_for(Path("notes/texts.jsonl")))
+
+
+class FrozenCheckSetsTest(unittest.TestCase):
+    """A frozen directory of check sets: every named file is read with the
+    reader its path selects, and every `*.jsonl` has to be named."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name) / "checksets"
+        for name, data in (
+            ("closeness/model-a.jsonl", request_bytes(EMBED_LINES)),
+            ("generation/model-b.jsonl", request_bytes(GENERATE_LINES)),
+            ("tokenizer/texts.jsonl", check_set_bytes(TEXT_LINES)),
+            ("chat/conversations.jsonl", check_set_bytes(CHAT_LINES)),
+        ):
+            (self.directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.directory / name).write_bytes(data)
+        (self.directory / "SOURCES.md").write_text("sources\n", encoding="utf-8")
+        self.names = [
+            "closeness/model-a.jsonl",
+            "generation/model-b.jsonl",
+            "tokenizer/texts.jsonl",
+            "chat/conversations.jsonl",
+        ]
+        self.freeze()
+
+    def freeze(self) -> None:
+        text = "".join(line(self.directory, name) for name in self.names)
+        (self.directory / frozen.FROZEN_FILE).write_text(text, encoding="utf-8")
+
+    def test_an_untouched_directory_passes(self):
+        self.assertEqual(frozen.check_directory(self.directory), (4, []))
+
+    def test_every_named_file_is_read_with_its_reader(self):
+        # Each file keeps its recorded hash and is still not well formed.
+        for name, old, new, fragment in (
+            ("closeness/model-a.jsonl", b'"role": "passage", ', b"", 'an embed line requires "role"'),
+            ("generation/model-b.jsonl", b'"max_tokens": 5', b'"max_tokens": 0', '"max_tokens" must be'),
+            ("tokenizer/texts.jsonl", b'"group"', b'"grp"', "unknown key(s) grp"),
+            ("chat/conversations.jsonl", b'"add_generation_prompt": true', b'"add_generation_prompt": 1', "true or false"),
+        ):
+            with self.subTest(name=name):
+                path = self.directory / name
+                original = path.read_bytes()
+                path.write_bytes(original.replace(old, new, 1))
+                self.freeze()
+                passed, problems = frozen.check_directory(self.directory)
+                self.assertEqual((passed, len(problems)), (3, 1))
+                self.assertIn(fragment, problems[0])
+                self.assertIn(name, problems[0])
+                path.write_bytes(original)
+                self.freeze()
+
+    def test_a_check_set_outside_the_freeze_fails_by_name(self):
+        (self.directory / "closeness" / "model-c.jsonl").write_bytes(request_bytes(EMBED_LINES))
+        passed, problems = frozen.check_directory(self.directory)
+        self.assertEqual(passed, 4)
+        (problem,) = problems
+        self.assertIn("model-c.jsonl", problem)
+        self.assertIn("does not name", problem)
+
+
+TEXT_LINES = [
+    {"id": "k-001", "group": "script:Latin", "source": "D5 EN paragraph 1", "text": "Having regard"},
+    {"id": "k-002", "group": "empty", "source": "written for this project", "text": ""},
+]
+CHAT_LINES = [
+    {
+        "id": "c-001",
+        "messages": [{"role": "user", "content": "What?"}],
+        "template_vars": {},
+        "add_generation_prompt": True,
+        "note": "one turn",
+    },
+]
+
+
+def check_set_bytes(lines) -> bytes:
+    return "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines).encode("utf-8")
 
     def test_a_line_that_shasum_does_not_print_fails(self):
         self.freeze("model-a/STATEMENT.md\n")

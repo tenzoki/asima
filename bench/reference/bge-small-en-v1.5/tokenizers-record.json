@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "bge-small-en-v1.5",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:00:58Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/bge-small-en-v1.5/tokenizer.json",
+      "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+    },
+    "family": "wordpiece"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 83892,
+      "sha256": "a8d3b210cdc0435c651672d8e23104e5e79fd9ff3cf9bf74d42154e934ec6a9f"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.019
+  },
+  "notes": []
+}

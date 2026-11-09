@@ -9,10 +9,20 @@ the directory that holds `FROZEN.sha256`:
     cd bench/requests && shasum -a 256 */requests.jsonl > FROZEN.sha256
 
 The check fails when a named file is missing or its bytes no longer give the
-recorded hash. Request sets get two checks more. A named file called
-`requests.jsonl` is read with the request reader, so a frozen request file is
-also a well-formed one. And every `requests.jsonl` under the directory has to
-be named, so that no request set stays outside the freeze unnoticed.
+recorded hash. Two checks more hold for the files the harness reads. A named
+file is read with the reader its path selects, so a frozen file is also a
+well-formed one:
+
+    requests.jsonl, anywhere               the request reader
+    closeness/<name>.jsonl                 the request reader
+    generation/<name>.jsonl                the request reader
+    tokenizer/texts.jsonl                  the tokenizer reader of `checksets`
+    chat/conversations.jsonl               the chat reader of `checksets`
+    any other named file                   hashed only
+
+The directory component is the one directly above the file. And every
+`*.jsonl` below the frozen directory has to be named, so that no request set
+and no check set stays outside the freeze unnoticed.
 """
 
 from __future__ import annotations
@@ -22,12 +32,36 @@ import hashlib
 import re
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
+from bench.harness.checksets import (
+    CHAT_FILE,
+    TOKENIZER_FILE,
+    CheckSetError,
+    read_chat_file,
+    read_tokenizer_file,
+)
 from bench.harness.requests import RequestFileError, read_request_file
 
 FROZEN_FILE = "FROZEN.sha256"
 REQUEST_FILE = "requests.jsonl"
+JSONL_PATTERN = "*.jsonl"
+# The directories whose files are request lines of a check set.
+REQUEST_LINE_DIRECTORIES = ("closeness", "generation")
+TOKENIZER_DIRECTORY = "tokenizer"
+CHAT_DIRECTORY = "chat"
+
+
+def reader_for(path: Path) -> Callable[[Path], object] | None:
+    """The reader a named file's path selects, or None for a file that is
+    hashed only."""
+    if path.name == REQUEST_FILE or path.parent.name in REQUEST_LINE_DIRECTORIES:
+        return read_request_file
+    if path.parent.name == TOKENIZER_DIRECTORY and path.name == TOKENIZER_FILE:
+        return read_tokenizer_file
+    if path.parent.name == CHAT_DIRECTORY and path.name == CHAT_FILE:
+        return read_chat_file
+    return None
 
 # `shasum` separates hash and path by a space and a mode character: a second
 # space in text mode, an asterisk in binary mode.
@@ -86,18 +120,19 @@ def check_directory(directory: str | Path) -> tuple[int, list[str]]:
         if actual != recorded:
             problems.append(f"{path}: changed after the freeze; SHA-256 is {actual}, recorded is {recorded}")
             continue
-        if path.name == REQUEST_FILE:
+        reader = reader_for(Path(name))
+        if reader is not None:
             try:
-                read_request_file(path)
-            except RequestFileError as error:
+                reader(path)
+            except (RequestFileError, CheckSetError) as error:
                 problems.append(str(error))
                 continue
         passed += 1
 
     named = {(directory / name).resolve() for name in entries}
-    for path in sorted(directory.rglob(REQUEST_FILE)):
+    for path in sorted(directory.rglob(JSONL_PATTERN)):
         if path.resolve() not in named:
-            problems.append(f"{path}: a request file that {FROZEN_FILE} does not name")
+            problems.append(f"{path}: a request or check-set file that {FROZEN_FILE} does not name")
     return passed, problems
 
 

@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "model": "bge-m3",
+  "runner": "encoders",
+  "date": "2026-11-09T22:06:16Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "XLMRobertaModel",
+      "tokenizer_class": "XLMRobertaTokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "pooling": "cls",
+      "normalize": true,
+      "cut_dimensions": [],
+      "cut_rule": "the first n dimensions of the normalised vector, normalised again",
+      "query_prefix": "",
+      "passage_prefix": "",
+      "token_limit": 8192,
+      "trust_remote_code": false,
+      "config_overrides": {}
+    },
+    "model_files": [
+      {
+        "path": "pytorch_model.bin",
+        "size": 2271145830,
+        "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 687,
+        "sha256": null,
+        "git_oid": "e6eda1c72da8f9dc30fdd9b69c73d35af3b7a7ad"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 17098108,
+        "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 444,
+        "sha256": null,
+        "git_oid": "dc69ac559dcba2694012009aaa108c614541789a"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 964,
+        "sha256": null,
+        "git_oid": "b1879d702821e753ffe4245048eee415d54a9385"
+      },
+      {
+        "path": "modules.json",
+        "size": 349,
+        "sha256": null,
+        "git_oid": "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+      },
+      {
+        "path": "1_Pooling/config.json",
+        "size": 191,
+        "sha256": null,
+        "git_oid": "9bd85925f325e25246d94c4918dc02ab98f2a1b7"
+      },
+      {
+        "path": "sentence_bert_config.json",
+        "size": 54,
+        "sha256": null,
+        "git_oid": "0140ba1eac83a3c9b857d64baba91969d988624b"
+      },
+      {
+        "path": "config_sentence_transformers.json",
+        "size": 123,
+        "sha256": null,
+        "git_oid": "1fba91c78a6c8e17227058ab6d4d3acb5d8630a9"
+      }
+    ],
+    "model_directory": "models/bge-m3",
+    "sentence_transformers_check": [
+      {
+        "request": "e-001",
+        "index": 0,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-008",
+        "index": 4,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-011",
+        "index": 11,
+        "largest_difference": 0.0
+      }
+    ],
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 3857056,
+      "sha256": "af16f14a2473fe2fdf827b3b3763bf5e55dd61e1d2d36cc7eb744bf69edc182a"
+    },
+    "hidden-states.json": {
+      "size": 1797,
+      "sha256": "59c46b06f749f63e1a2e6c9c15a21cfdbbd1e44301583bcabe2a3044fc8c2bb5"
+    },
+    "hidden-states.bin": {
+      "size": 16691200,
+      "sha256": "1e88ca3819c45256fd0df7b6a2e67c09b8ffc933f227e69f92481f1de1ed09ff"
+    },
+    "request-lengths.json": {
+      "size": 10470,
+      "sha256": "0be8cbef6f01f72ec9e348d4be9fb5241bafb2120d553ce395f5d023efc80da8"
+    }
+  },
+  "timings": {
+    "load_seconds": 3.23,
+    "closeness_seconds": 113.883,
+    "hidden_states_seconds": 5.729,
+    "lengths_seconds": 0.361,
+    "total_seconds": 123.678
+  },
+  "notes": [
+    "e-046 index 0: shortened; 8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+    "states: 254 ok, 1 shortened",
+    "sentence-transformers check on e-001 index 0: largest difference 0",
+    "sentence-transformers check on e-008 index 4: largest difference 0",
+    "sentence-transformers check on e-011 index 11: largest difference 0",
+    "request set: 40 of 40 requests agree with the facts file"
+  ]
+}

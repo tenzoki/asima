@@ -8,16 +8,16 @@ The table is the planned layout. The steps of the implementation plan create and
 
 | Path | Holds |
 |---|---|
-| `harness/` | The harness: protocol runner, statistics, result records, machine checks, one adapter per project, and the reference runners |
+| `harness/` | The harness: protocol runner, statistics, result records, machine checks, one adapter per project, the readers of the request sets and check sets, the frozen check and the raw-results format (`raw.py`). Every module imports the standard library only, so `make bench-selftest` runs under the system `python3`; the reference runners lie under `tools/reference/` |
 | `models.toml` | The model manifest: repository, pinned revision, files and hashes per model, and the table of source documents |
 | `sources/pages.json` | The record of the fetched source pages: key, language, URL, path, size, SHA-256 and fetch date per page. Written by `make fetch-models` |
 | `requests/` | One request set per model with the statement of how it reflects the workload; `sets.toml` describes every set, and `make request-sets` builds the request files from it |
 | `checksets/` | Check sets for tokenizers, closeness, chat templates and generation |
-| `reference/` | Records generated from the reference implementations |
+| `reference/` | Records generated from the reference implementations, one directory per model: `tokenizer.json` (ids and normalised string per text of the tokenizer check set), `closeness.json` (the closeness check set's results in the format of `harness/raw.py`), `hidden-states.json` and `hidden-states.bin` (hidden states after every layer for three texts), `request-lengths.json` (token lengths of the request set beside the facts file), `tekken-agreement.json` for ministral-3:14b, and one `<runner>-record.json` per runner with the files' hashes, the libraries and the settings. Written by `make reference PART=encoders`, checked by `make reference-check PART=encoders` |
 | `results/` | Result records the harness writes: baseline, bounds, comparisons, memory |
-| `tools/` | Scripts outside the timed sessions: `fetch_models.py` (the downloader and verifier, standard library only), `request_sets.py` (the request-set tool, run with `.venv`), `eurlex_units.py` (cuts a source page into units) and their tests |
+| `tools/` | Scripts outside the timed sessions: `fetch_models.py` (the downloader and verifier, standard library only), `request_sets.py` (the request-set tool, run with `.venv`), `eurlex_units.py` (cuts a source page into units), `reference/` (the reference runners `tokenizers.py` and `encoders.py`, which import torch, transformers and wtpsplit and run with `.venv`) and their tests under `tests/`, run by `make request-sets-selftest` |
 | `ort-go/`, `llamacpp/`, `asima-go/` | Runner programs: ONNX Runtime through Go, llama.cpp through its C interface, asima through its Go package |
-| `.venv/`, `.uv-cache/`, `vendor/` | The Python environment, the wheel cache, and third-party checkouts and libraries. Git ignores all three. `vendor/eurlex/` holds the fetched source pages |
+| `.venv/`, `.uv-cache/`, `vendor/` | The Python environment, the wheel cache, and third-party checkouts and libraries. Git ignores all three. `vendor/eurlex/` holds the fetched source pages; `vendor/hf-home/` is the Hugging Face home of the reference runners, where the library copies the publisher code of snowflake-arctic-embed-m-v2.0 before it imports it |
 
 ## Rules
 

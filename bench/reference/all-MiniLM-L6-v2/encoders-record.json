@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "model": "all-MiniLM-L6-v2",
+  "runner": "encoders",
+  "date": "2026-11-09T22:04:45Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "BertModel",
+      "tokenizer_class": "BertTokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "pooling": "mean",
+      "normalize": true,
+      "cut_dimensions": [],
+      "cut_rule": "the first n dimensions of the normalised vector, normalised again",
+      "query_prefix": "",
+      "passage_prefix": "",
+      "token_limit": 256,
+      "trust_remote_code": false,
+      "config_overrides": {}
+    },
+    "model_files": [
+      {
+        "path": "model.safetensors",
+        "size": 90868376,
+        "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 612,
+        "sha256": null,
+        "git_oid": "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 466247,
+        "sha256": null,
+        "git_oid": "cb202bfe2e3c98645018a6d12f182a434c9d3e02"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 350,
+        "sha256": null,
+        "git_oid": "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 112,
+        "sha256": null,
+        "git_oid": "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+      },
+      {
+        "path": "modules.json",
+        "size": 349,
+        "sha256": null,
+        "git_oid": "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+      },
+      {
+        "path": "1_Pooling/config.json",
+        "size": 190,
+        "sha256": null,
+        "git_oid": "d1514c3162bbe87b343f565fadc62e6c06f04f03"
+      },
+      {
+        "path": "sentence_bert_config.json",
+        "size": 53,
+        "sha256": null,
+        "git_oid": "59d594003bf59880a884c574bf88ef7555bb0202"
+      },
+      {
+        "path": "config_sentence_transformers.json",
+        "size": 116,
+        "sha256": null,
+        "git_oid": "fd1b291129c607e5d49799f87cb219b27f98acdf"
+      }
+    ],
+    "model_directory": "models/all-MiniLM-L6-v2",
+    "sentence_transformers_check": [
+      {
+        "request": "e-001",
+        "index": 0,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-009",
+        "index": 3,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-013",
+        "index": 3,
+        "largest_difference": 0.0
+      }
+    ],
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 1274667,
+      "sha256": "bcba5e6d14070c1ecb73da38d4d942ba9c5107ffb3208f871b96b69352e675bf"
+    },
+    "hidden-states.json": {
+      "size": 1945,
+      "sha256": "4d9824caa93e47d4143825146a884396a69fbdd044f21c705242e0d2d9749157"
+    },
+    "hidden-states.bin": {
+      "size": 1763328,
+      "sha256": "29cba70c4e600aedb272f370c3c59acd3e419ee67a6cc4be7c7e6f83d2b38fc6"
+    },
+    "request-lengths.json": {
+      "size": 10468,
+      "sha256": "43e910ec6d8017359b58bf5b4967f02313813773e2a556bfe1ace3e7deef61c1"
+    }
+  },
+  "timings": {
+    "load_seconds": 3.112,
+    "closeness_seconds": 3.277,
+    "hidden_states_seconds": 1.606,
+    "lengths_seconds": 0.383,
+    "total_seconds": 8.516
+  },
+  "notes": [
+    "e-016 index 0: shortened; 583 tokens, over the limit of 256; the tokenizer cut the input to the first 256 tokens, special tokens kept",
+    "states: 224 ok, 1 shortened",
+    "sentence-transformers check on e-001 index 0: largest difference 0",
+    "sentence-transformers check on e-009 index 3: largest difference 0",
+    "sentence-transformers check on e-013 index 3: largest difference 0",
+    "request set: 40 of 40 requests agree with the facts file"
+  ]
+}

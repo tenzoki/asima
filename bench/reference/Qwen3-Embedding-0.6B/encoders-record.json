@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "runner": "encoders",
+  "date": "2026-11-09T22:10:43Z",
+  "producer": {
+    "libraries": {
+      "torch": "2.15.0",
+      "transformers": "5.22.2",
+      "tokenizers": "0.23.3",
+      "sentence-transformers": "6.2.0",
+      "wtpsplit": "2.2.2",
+      "numpy": "2.3.5",
+      "python": "3.11.8"
+    },
+    "settings": {
+      "library": "transformers",
+      "class": "Qwen3Model",
+      "tokenizer_class": "Qwen2Tokenizer",
+      "dtype": "float32",
+      "device": "cpu",
+      "attention": "sdpa",
+      "pooling": "last_token",
+      "normalize": true,
+      "cut_dimensions": [],
+      "cut_rule": "the first n dimensions of the normalised vector, normalised again",
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "passage_prefix": "",
+      "token_limit": 32768,
+      "trust_remote_code": false,
+      "config_overrides": {}
+    },
+    "model_files": [
+      {
+        "path": "model.safetensors",
+        "size": 1191586416,
+        "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
+        "git_oid": null
+      },
+      {
+        "path": "config.json",
+        "size": 727,
+        "sha256": null,
+        "git_oid": "cef2749ee93607b8f9a58ec72f4f6bfaf874e71d"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 11423705,
+        "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+        "git_oid": null
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 9706,
+        "sha256": null,
+        "git_oid": "7345216a0785dc7086e8c245b2a9d3896ce2b756"
+      },
+      {
+        "path": "modules.json",
+        "size": 349,
+        "sha256": null,
+        "git_oid": "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+      },
+      {
+        "path": "1_Pooling/config.json",
+        "size": 313,
+        "sha256": null,
+        "git_oid": "b6291baabbc39f9792d6759883a47d7d5bd0fbcf"
+      },
+      {
+        "path": "config_sentence_transformers.json",
+        "size": 215,
+        "sha256": null,
+        "git_oid": "76aef3ade63553ebb698fe3c2a3264040ed093f8"
+      }
+    ],
+    "model_directory": "models/Qwen3-Embedding-0.6B",
+    "sentence_transformers_check": [
+      {
+        "request": "e-003",
+        "index": 0,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-008",
+        "index": 2,
+        "largest_difference": 0.0
+      },
+      {
+        "request": "e-011",
+        "index": 11,
+        "largest_difference": 0.0
+      }
+    ],
+    "hf_home_writes": []
+  },
+  "files": {
+    "closeness.json": {
+      "size": 3899738,
+      "sha256": "67ce60a1ac7343edcb157e09982f4212bc1950dc89a05ef0f431694fa28cd1e6"
+    },
+    "hidden-states.json": {
+      "size": 1889,
+      "sha256": "54c3fdce68cca069b07c189600f581e897a9ecd121f5c97cb9e7de40806e5947"
+    },
+    "hidden-states.bin": {
+      "size": 19124224,
+      "sha256": "66bdd784cd6a3a799776ba6c26c89f53faf645cc2686fc608dc7060b0467b8b2"
+    },
+    "request-lengths.json": {
+      "size": 10635,
+      "sha256": "0ca577224610e92d87e1a60cafcaed906d231f666dc8887bf8e96724ab6f5d2b"
+    }
+  },
+  "timings": {
+    "load_seconds": 2.783,
+    "closeness_seconds": 413.438,
+    "hidden_states_seconds": 4.067,
+    "lengths_seconds": 0.284,
+    "total_seconds": 421.138
+  },
+  "notes": [
+    "e-049 index 0: shortened; 32932 tokens, over the limit of 32768; the tokenizer cut the input to the first 32768 tokens, special tokens kept",
+    "states: 257 ok, 1 shortened",
+    "sentence-transformers check on e-003 index 0: largest difference 0",
+    "sentence-transformers check on e-008 index 2: largest difference 0",
+    "sentence-transformers check on e-011 index 11: largest difference 0",
+    "request set: 40 of 40 requests agree with the facts file"
+  ]
+}

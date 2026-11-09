@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "model": "qwen3.5:9b",
+  "runner": "tokenizers",
+  "date": "2026-11-09T22:01:00Z",
+  "producer": {
+    "libraries": {
+      "tokenizers": "0.23.3",
+      "mistral_common": "1.13.1",
+      "python": "3.11.8"
+    },
+    "tokenizer_file": {
+      "path": "models/qwen3.5-9b/tokenizer.json",
+      "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+    },
+    "family": "bpe"
+  },
+  "files": {
+    "tokenizer.json": {
+      "size": 94104,
+      "sha256": "54f84861f6cf91fe5aa16d3ca8c59dce71053c3f83a5a1210df1d0ae18414da8"
+    }
+  },
+  "timings": {
+    "total_seconds": 0.21
+  },
+  "notes": []
+}
