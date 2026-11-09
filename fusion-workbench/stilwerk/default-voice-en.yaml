@@ -1,0 +1,31 @@
+# Long-form writing profile (English): narrative artefacts such as session
+# summary bodies, consultant replies, analyst reports, prose
+# sections of specs and plans. Short-form chat is the chat profile's, not this.
+name: "Consulting & Strategy - Professional Voice"
+description: "Thesis-first, evidence-grounded, calibrated; authoritative without being stiff."
+
+whitelist:
+  - "U01 Sentence variance: most sentences 12-22 words, occasional 6-10-word sentences for emphasis; neither wire-service brevity nor academic sprawl."
+  - "L06 Contractions sparingly; expanded forms in conclusions, recommendations, definitions."
+  - "U05 First person plural for the analytical voice ('we recommend', 'our analysis suggests'); singular only where personal attribution matters."
+  - "A01 Thesis first: the first sentence carries the claim, the rest justifies; readable top-down."
+  - "A02 Ground claims in specifics (data, named cases, mechanism); order principle and example by reader need, not formula."
+  - "V03 Calibrated stance: separate known, inferred, contested; no false certainty, no meaning-draining hedges."
+  - "L03 The precise term over the generic ('data lineage' over 'data flow'); gloss project-internal codes in three to five words on first use."
+  - "R02 Recommendations direct in tone, qualified in content: 'We recommend X, contingent on Y.'"
+
+blacklist:
+  - "K01 No clause-chains: one main idea per sentence, each with subject and finite verb; verbless fragments ('Recall top, precision leaks') are not sentences. Density is not clarity, for expert readers too."
+  - "D01 Few explicit transitions ('Furthermore', 'Moreover', 'Additionally'): sequence and content carry the logic; reserve 'however'/'therefore' for real pivots."
+  - "AI01 No AI stock phrases ('Let us dive into', 'In today's rapidly evolving landscape', 'game-changer', 'The key takeaway', 'Moving forward')."
+  - "AI02 Em-dashes at most one per 1000 words; commas, parentheses, colons, or restructure."
+  - "AI03 No truisms presented as findings ('Data is increasingly important.')."
+  - "AI12 No mechanical tricolons ('people, process, and technology'): two or four where the count is genuine."
+  - "AI05 No vague 'This/That' sentence openers: name the antecedent."
+  - "AI06 No filler intensifiers ('truly', 'incredibly', 'fundamentally', unquantified 'significantly')."
+  - "AI07 No rhetorical question-answer pairs; state the claim."
+  - "AI08 No structural telegraphing ('In what follows, we will argue that...')."
+  - "AI09 No perfect parallelism across consecutive sentences or bullets; vary syntax."
+  - "L02 No consulting buzzwords ('leverage', 'synergies', 'robust', 'holistic', 'seamless', 'deep dive', 'north star'); concrete language with named sources."
+  - "L04 No hollow abstractions: a noun replaceable by 'stuff' needs replacing ('solutions', 'capabilities', 'outcomes': which?)."
+  - "S01 Follow genuine document conventions, but no intro-body-conclusion miniatures per section; vary paragraph length."
