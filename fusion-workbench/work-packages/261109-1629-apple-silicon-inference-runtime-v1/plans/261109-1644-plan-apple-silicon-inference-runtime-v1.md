@@ -2,7 +2,8 @@
 
 **Date:** 2026-11-09
 **Spec:** `261109-1521-spec-apple-silicon-inference-runtime-v1.md`, approved by the user on 2026-11-09 with all its proposals. Analysis: `261109-1311-prior-art-and-rust-sme-status.md`. Work item: `261109-1629-apple-silicon-inference-runtime-v1.md`.
-**Decidability:** The load-bearing question is, per model, "is asima faster than the fastest comparison project beyond run-to-run variation, with results close to the uncompressed original?". The speed half is decidable: it is arithmetic on ten recorded runs per project under the spec's protocol. The closeness half is decidable for the models of the encoder part, whose thresholds the spec fixes. For the generative models it is not decidable today, because the closeness threshold is an open user decision (spec, `## User Decisions Pending`, item 3). The plan therefore measures the proposed quantity without a verdict (steps 15, 17) and makes the one step that needs the verdict (step 54) wait for the user's ruling. Two further questions are answered by a changed mechanism, which the spec already chose: operation on M1, 16 GB and 8 GB machines is not decidable on the reference machine and is replaced by a measured memory budget and a feature list. The early question "is a lead reachable at all" is decidable in one direction only: a synthetic forward pass that is already slower than the competitor rules a lead out, while a faster one proves nothing (steps 23 to 25).
+**Revised:** 2026-11-09, in place, after steps 1 and 2 were done. The 58 step numbers, their order and their executors are unchanged. The revision brings the plan into line with the report of step 1, `261109-1831-request-sets-and-comparison-protocol.md`, corrects four verification lines, records the user's answer on the checkpoint reader and adds the report's four questions. `## Revision record` at the end lists every change with the finding that caused it.
+**Decidability:** The load-bearing question is, per model, "is asima faster than the fastest comparison project beyond run-to-run variation, with results close to the uncompressed original?". The speed half is decidable: it is arithmetic on ten recorded runs per project under the spec's protocol. The closeness half is decidable for the models of the encoder part, whose thresholds the spec fixes. For the generative models it is not decidable today, because the closeness threshold is an open user decision (spec, `## User Decisions Pending`, item 3). The plan therefore measures the proposed quantity without a verdict (steps 15, 17) and makes the one step that needs the verdict (step 54) wait for the user's ruling. The bar the spec proposes there is itself measurable only where llama.cpp or mlx-lm can load the file Ollama runs, which is uncertain for the 9B model; step 17 establishes it and step 25 puts the case to the user. Two further questions are answered by a changed mechanism, which the spec already chose: operation on M1, 16 GB and 8 GB machines is not decidable on the reference machine and is replaced by a measured memory budget and a feature list. The early question "is a lead reachable at all" is decidable in one direction only: a synthetic forward pass that is already slower than the competitor rules a lead out, while a faster one proves nothing (steps 23 to 25).
 **Language proposal (needs the user's ruling, decision `261109-1644-which-language-is-the-runtime-written-in-now-that-third-party-packages-are-excluded.md`):** Rust on the stable toolchain with the standard library only for the runtime; one Objective-C module as the Metal host layer; Metal Shading Language for the GPU routines, compiled at run time; a hand-written C header as the published interface; a Go package over that header through cgo. Reasoning and what the choice forecloses are in `## Language proposal`.
 
 ## Directive
@@ -35,7 +36,13 @@ We verified the proposal's tool chain on the reference machine. A standard-libra
 
 ## Current State
 
-The repository holds an empty `README.md`, the fusion workbench, `fusion.json`, `.gitattributes` and `.gitignore`. It has no code, no build system, no `CLAUDE.md` and no tests. HEAD is `819b5a8` on `main`. The workbench holds no decision record and no issue besides the two decisions this plan files.
+When the plan was written the repository held an empty `README.md`, the fusion workbench, `fusion.json`, `.gitattributes` and `.gitignore`, and HEAD was `819b5a8` on `main`. Steps 1 and 2 are done since. The report of step 1 is `261109-1831-request-sets-and-comparison-protocol.md` (commit `02f9ce6`), and the skeleton of step 2 stands at `2cfa027`, which is HEAD. The tree still has no code, no `CLAUDE.md` and no tests. The workbench holds the two decision records this plan filed: the language decision is open, and the user answered the checkpoint-reader decision on 2026-11-09 with its option 1.
+
+### What step 2 built, and what later steps fit
+
+- **`Makefile`.** The file has one rule, `help`. Every target of this plan is documented by a comment line `## <target>: <description>` under a group line `##@ <heading>`, and `help` marks a documented target without a rule as `planned`. A step that adds a target writes its rule directly below that target's `##` line and leaves `help` alone. A target this plan did not foresee at step 2 (`request-sets`, `request-sets-selftest`) gets a `##` line of its own in the fitting group. `help` lists the variables `MODEL`, `PART`, `PROJECT` and `DRY`, and no step adds another.
+- **`.gitignore`.** The patterns are anchored at the repository root: `/models/`, `/build/`, `/target/`, `/bench/.venv/`, `/bench/.uv-cache/`, `/bench/vendor/`. A directory of the same name deeper in the tree is not ignored.
+- **`README.md` and `bench/README.md`.** Both describe the planned layout as a table. A step that creates a path the tables do not name adds the row.
 
 ### What we verified on the reference machine, and what we assume
 
@@ -49,12 +56,13 @@ The repository holds an empty `README.md`, the fusion workbench, `fusion.json`, 
 | Rust | rustc, cargo, clippy, rustfmt 1.97.1 installed; the default toolchain is 1.80.0 | verified |
 | Go | 1.26.0, cgo enabled | verified |
 | Python | 3.11.8 with torch 2.11.0, transformers 5.6.0, sentence-transformers 5.3.0, tokenizers 0.22.2, mlx 0.31.2, mlx-lm 0.31.3, onnxruntime 1.24.4; `uv` 0.10.10 | verified |
-| Ollama | 0.40.0 with `qwen3.5:9b` (nvfp4, MLX runner) and `ministral-3:14b` (Q4_K_M, llama.cpp runner) already pulled | verified (`ollama list`, `ollama show`) |
-| llama.cpp | **Not installed** | verified |
+| Ollama | 0.40.0 with `qwen3.5:9b` (nvfp4, MLX runner) and `ministral-3:14b` (Q4_K_M, llama.cpp runner) already pulled; the second tag holds two variants for two runners; 0.40.15 is published | verified (`ollama list`, `ollama show`); report of step 1, `### (d) The comparison projects` |
+| ONNX Runtime as ax-k2-1 ships it | 1.25.0; the library's SHA-256 equals ax-k2-1's pin. The `onnxruntime` 1.24.4 of the system Python is not the comparison project | report of step 1, `### (a) How ax-k2-1 calls each model today` |
+| llama.cpp | **Not installed**; the release current on 2026-11-09 is `v0.9.0`, commit `cd959bae` | verified; report of step 1, `### (d) The comparison projects` |
 | wtpsplit (reference for sat-3l-sm), mlx-embeddings | **Not installed** | verified |
 | System-wide GPU utilisation without `sudo` | Readable through `ioreg` | verified |
 | Free disk space | 285 GiB | verified |
-| Per-process GPU time without `sudo` | Not checked | assumption; step 4 establishes it |
+| Per-process GPU time and peak memory without `sudo` | Readable: `accumulatedGPUTime` per process through `ioreg`, peak footprint through `proc_pid_rusage`. The unit of the first and what the second counts are inferred, not confirmed | report of step 1, `### (f) Reading GPU use and peak memory`; step 4 confirms both |
 | SIMD-group matrix functions on the M1's GPU | Not checked | assumption; step 21 establishes it |
 | llama.cpp and MLX support for each model's architecture | Not checked | step 14 to 17 establish it per model |
 
@@ -68,7 +76,7 @@ We read `config.json`, the file list and the head of `tokenizer.json` of every m
 | bge-small-en-v1.5 | `BAAI/bge-small-en-v1.5` at `5c38ec7c` | safetensors, 127 MiB, fp32 | BERT, 12 layers of width 384, CLS pooling | WordPiece, lower-casing normaliser |
 | multilingual-e5-base | `intfloat/multilingual-e5-base` at `d1287505` | safetensors, 1 061 MiB, fp32 | XLM-RoBERTa, 12 layers of width 768, mean pooling | Unigram, precompiled character map |
 | bge-m3 | `BAAI/bge-m3` at `5617a9f6` | **`pytorch_model.bin` only**, 2 166 MiB, fp32 | XLM-RoBERTa, 24 layers of width 1 024, 8 194 positions, CLS pooling | Unigram, precompiled character map |
-| snowflake-arctic-embed-m-v2.0 | `Snowflake/snowflake-arctic-embed-m-v2.0` at `95c27414` | safetensors, 1 165 MiB, fp32 | GTE encoder, 12 layers of width 768, **rotary positions**, packed query-key-value weights, 8 192 positions, CLS pooling, vector cut to 256 | Unigram, precompiled character map |
+| snowflake-arctic-embed-m-v2.0 | `Snowflake/snowflake-arctic-embed-m-v2.0` at `95c27414` | safetensors, 1 165 MiB, fp32 | GTE encoder, 12 layers of width 768, **rotary positions**, packed query-key-value weights, 8 192 positions, CLS pooling, **768 dimensions**; a cut to 256 is an optional shortening (`matryoshka_dimensions`) that ax-k2-1 does not use | Unigram, precompiled character map |
 | Qwen3-Embedding-0.6B | `Qwen/Qwen3-Embedding-0.6B` at `97b0c614` | safetensors, 1 136 MiB, bf16 | Qwen3 decoder, 28 layers of width 1 024, grouped-query attention, last-token pooling | Byte-level BPE, NFC |
 | sat-3l-sm | `segment-any-text/sat-3l-sm` at `137da054` | safetensors, 815 MiB, fp32 | XLM-RoBERTa with a token-label head, 3 layers of width 768; reference code is wtpsplit | **None in the repository**; the base model's (`FacebookAI/xlm-roberta-base`), Unigram |
 | xlm-roberta-base-mapa_coarse-ner | `dmargutierrez/xlm-roberta-base-mapa_coarse-ner` at `79a4e9c0` | **`pytorch_model.bin` only**, 529 MiB, bf16 | XLM-RoBERTa with a token-label head, 13 labels | Unigram, precompiled character map |
@@ -78,24 +86,25 @@ We read `config.json`, the file list and the head of `tokenizer.json` of every m
 
 The following findings change what the spec assumed and are carried into the steps.
 
-- **Two encoder models publish no safetensors file.** The spec's stop condition "No usable original" is met for bge-m3 and the named-entity model before any work starts. We file it as decision `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md` and recommend an own reader (step 36).
+- **Two encoder models publish no safetensors file.** The spec's stop condition "No usable original" was met for bge-m3 and the named-entity model before any work started. We filed it as decision `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md`. The user answered it on 2026-11-09 with option 1: asima gets its own reader for PyTorch checkpoint archives (step 36), and both models stay in version 1.
 - **The uncompressed original of the 14B model is a separate repository.** `mistralai/Ministral-3-14B-Instruct-2512`, the repository ax-k2-1's configuration cites, holds the publisher's own 8-bit float compression (14.6 GiB). The uncompressed weights are in the repository with the suffix `-BF16`. We take that one as the reference and list the reading for confirmation.
 - **The 9B model is not a plain decoder.** Three of every four layers are linear-attention layers with a recurrent state. They need their own GPU routines (step 51) and a third decoder code path (step 52).
 - **Every Unigram tokenizer carries its normalisation rules inside `tokenizer.json`**, as a precompiled character map. For that family no normalisation table of our own is needed, only a reader for the map and grapheme segmentation.
-- **ax-k2-1 calls every encoder with one text per call**, and its 14B tasks use a response schema, which the spec puts out of scope. Both shape the request sets (step 1) and the second is an open question below.
+- **ax-k2-1 calls every encoder with one text per call.** Eleven of its tasks on the 14B model send a strict response schema, which the spec puts out of scope, and the others send none. The one task whose prompt and completion sizes ax-k2-1 records is a schema task. Both facts shape the request sets, and the second is an open question below.
 
 ### Workload shape read from ax-k2-1
 
-Read on 2026-11-09 from `codebase/config/task-model-mapping.yaml`, `codebase/config/llm-class-examples/local-16gb.yaml` and the Go packages `pkg/rag`, `pkg/satchunk`, `pkg/pseudonym/onnxrec`, `pkg/exclusion/nli`, `pkg/onnxlib` and `pkg/ai`. Nothing there was changed, and none of the excluded files was read.
+The table summarises the report of step 1, `261109-1831-request-sets-and-comparison-protocol.md`, `### (a) How ax-k2-1 calls each model today`, which carries the citations into ax-k2-1 at commit `a3c49958` and governs where this summary is shorter. Nothing in ax-k2-1 was changed, and none of the excluded files was read. Four entries differ from the plan as approved; they are items 1 to 4 of the report's `### Disagreements and defects`.
 
 | Model group | How ax-k2-1 runs it today |
 |---|---|
-| Embedder | ONNX Runtime 1.25.0 through `yalue/onnxruntime_go` v1.28.0, default session options, int8 model file, tokenizer through `daulet/tokenizers`; `EmbedBatch` loops over single texts; at most 512 tokens; prefix `query: ` for queries |
-| Sentence boundaries | Same runtime; windows of 512 tokens with stride 256, one window per call |
-| Named entities | Same runtime; windows of 512 tokens with stride 128, one window per call |
-| Zero-shot classifier | Same runtime; one premise and hypothesis pair per call, two hypotheses per sentence, at most 512 tokens |
-| ministral-3:14b | Ollama's OpenAI-compatible endpoint; Q4_K_M on the llama.cpp runner; temperature 0; JSON tasks with a response schema; measured prompt 11 497 tokens, completion mean 857 tokens |
-| qwen3.5:9b | Same endpoint; nvfp4 on Ollama's MLX runner; temperature 0, thinking off; measured prompt 1 179 tokens, completion mean 1 586 tokens |
+| Embedders | ONNX Runtime 1.25.0 through `yalue/onnxruntime_go` v1.28.0, default session options, int8 model file, tokenizer through `daulet/tokenizers` v1.27.0. `EmbedBatch` loops over single texts with tensors of shape `[1, seq]`. Chunks are packed to a target of 200 and **at most 256 tokens**; a text over the model's cap is **refused, never shortened**. The active embedder is snowflake-arctic-embed-m-v2.0 with 768 dimensions, a cap of 512 tokens and the prefix `query: ` for queries. Three more are configured and not active: all-MiniLM-L6-v2, bge-small-en-v1.5 and multilingual-e5-base. **The tokenizer file of all-MiniLM-L6-v2 pads every text to 128 tokens**, and ax-k2-1 keeps that padding |
+| Sentence boundaries | Same runtime; the text is tokenised without special tokens by the tokenizer of `xlm-roberta-base`; windows of 510 tokens advanced by 256, each wrapped in the two special tokens and run in its own call |
+| Named entities | Same runtime and tokenizer file; windows of 510 tokens advanced by 128, one window per call |
+| Zero-shot classifier | Same runtime; one premise and hypothesis pair per call, two hypotheses per sentence, at most 512 tokens per pair, a longer pair is refused |
+| ministral-3:14b | Ollama's OpenAI-compatible endpoint; Q4_K_M on the llama.cpp runner; temperature 0, `reasoning_effort` `none`, `max_tokens` 4 096; a strict response schema on eleven tasks, **none on the others**; measured prompt 11 497 tokens, completion mean 857 tokens |
+| qwen3.5:9b | Same endpoint; nvfp4 on Ollama's MLX runner; temperature 0, thinking off, never a schema, `max_tokens` 8 192; measured prompt 1 179 tokens, completion mean 1 586 tokens |
+| Ollama server | **The class `local-32gb`**, which ax-k2-1's loader keeps on the reference machine (its threshold is 32 GiB of physical memory): `OLLAMA_CONTEXT_LENGTH=32768` and no other variable |
 
 ## Approach
 
@@ -242,7 +251,87 @@ The C interface uses opaque handles and returns a status from every function, wi
 
 ### Measurement harness
 
-The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-k2-1 does. Every project is timed in its own process around the request loop, in process where the project allows it, so that no competitor is charged a network round trip it does not need. Ollama is the exception by its nature, and ax-k2-1 uses it over HTTP as well. Result files written by the harness are machine output and are committed unedited by the executor that ran it; hand-authored data (request sets, check sets, the model manifest) belongs to the data-implementer.
+The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-k2-1 does. Every project is timed in its own process around the request loop, in process where the project allows it, so that no competitor is charged a network round trip it does not need. Ollama is the exception by its nature, and ax-k2-1 uses it over HTTP as well. Result files written by the harness are machine output and are committed unedited by the executor that ran it; hand-authored data (the set descriptions, check sets, the model manifest) belongs to the data-implementer.
+
+The request sets stand between the two kinds. Every length in them is defined in tokens of a model's own tokenizer, so about 1 456 texts per embedder cannot be cut by hand. The code-implementer therefore writes one tool that cuts the source pages into units, counts and packs (step 7). The data-implementer writes the set descriptions, runs the tool, checks its output against the specification and freezes it (step 8).
+
+### Rules the report of step 1 fixes for several steps
+
+The report `261109-1831-request-sets-and-comparison-protocol.md` is the specification of the request sets and of the comparison protocol. We do not restate it; each step below names the sections it takes in a `Source:` line. Six rules bind several steps at once.
+
+- **Requests.** One request is one logical operation of ax-k2-1, and requests are issued one after another. Every project receives the same requests as text and may batch inside a request; the ONNX Runtime runner calls the model once per text, because ax-k2-1 does (`### Overview`).
+- **Lengths.** Every length is counted with the model's own reference tokenizer. No embedder text exceeds 256 tokens and no token-label text exceeds 510, so the timed sets need neither windowing nor shortening (`### (b) Request-set specifications`, b.0 to b.3).
+- **Token rule.** For every request every project generates exactly `max_tokens` tokens, 857 for ministral-3:14b and 1 586 for qwen3.5:9b. A timed run counts only if every request met the rule, and no time is scaled by a token count. llama.cpp, MLX and asima run with the end-token stop disabled; Ollama offers no such switch on the endpoint ax-k2-1 uses, so there the count rests on requests that ask for far more text than the limit (`### (c) The rule for the number of generated tokens`).
+- **Versions.** ONNX Runtime and Ollama stay at the versions ax-k2-1 runs, 1.25.0 and 0.40.0. llama.cpp and MLX are taken at the version current on the day their step runs and again on the day of each part comparison. The split is our reading of two statements of the spec that contradict each other when read alone: `## Measurement protocol`, step 4, and `## User Decisions Pending`, item 6 (`### Disagreements and defects`, item 5).
+- **Session.** Every project stays loaded for the whole session while the summed peak memory of the warm-up runs is at most 48 GiB. Above that, each round loads a project, sends the first request once untimed, takes the timed run and unloads. The record names the mode (`### (d) The comparison projects`, "The session").
+- **Closeness of the comparison configurations.** It is measured once per configuration, outside the timed session. ONNX Runtime and Ollama are taken as ax-k2-1 runs them whatever the figure. llama.cpp and MLX run in the fastest candidate that passes (`### (d) The comparison projects`, "Choosing the configuration"; `### (e) Measuring closeness`).
+
+### Order of the ground work and where the user's rulings enter
+
+The diagram shows steps 1 to 19 and the open questions that enter before step 20, grouped by the step that first needs them. It is the transitive reduction of the `Dependencies:` lines: an edge that follows from two others is not drawn. A step that carries no edge from a ruling proceeds under the proposal, as `## Open Questions` sets out.
+
+```mermaid
+flowchart TD
+  subgraph Rulings["Rulings of the user"]
+    RL["Language lines of CLAUDE.md"]
+    RS["Response schema of the 14B request set"]
+    RA["Text sources, reference repository of the 14B model, tokenizer of sat-3l-sm"]
+    RB["File for bge-small-en-v1.5, inactive embedders, participation, Ollama version"]
+  end
+  subgraph PhaseA["Phase A, ground work"]
+    S1["1 Report, done"]
+    S2["2 Skeleton, done"]
+    S3["3 CLAUDE.md"]
+    S4["4 Harness core"]
+    S5["5 Model manifest"]
+    S6["6 Harness environment"]
+    S7["7 Models, source pages, request-set tool"]
+    S8["8 Request sets, frozen"]
+    S9["9 Check sets, frozen"]
+    S10["10 Encoder references"]
+    S11["11 Generation references"]
+  end
+  subgraph PhaseB["Phase B, baseline"]
+    S12["12 ONNX Runtime"]
+    S13["13 Ollama"]
+    S14["14 llama.cpp, encoders"]
+    S15["15 llama.cpp, generation"]
+    S16["16 MLX, encoders"]
+    S17["17 MLX, generation"]
+    S18["18 Baseline run"]
+    S19["19 Baseline report"]
+  end
+  S1 -->|protocol| S4
+  S2 -->|Makefile| S3
+  S2 -->|Makefile| S4
+  S2 -->|Makefile| S6
+  S4 -->|manifest validator| S5
+  S5 -->|files to fetch| S7
+  S6 -->|tokenizer libraries| S7
+  S7 -->|tokenizer files, pages, tool| S8
+  S7 -->|tokenizer files, pages, tool| S9
+  S8 -->|request sets| S10
+  S9 -->|check sets| S10
+  S9 -->|check sets| S11
+  S8 -->|request sets| S13
+  S10 -->|reference records| S12
+  S10 -->|reference records| S14
+  S10 -->|reference records| S16
+  S11 -->|reference continuations| S15
+  S14 -->|build and runner| S15
+  S11 -->|reference continuations| S17
+  S16 -->|adapter| S17
+  S12 -->|adapter| S18
+  S13 -->|adapter and limit probe| S18
+  S15 -->|adapter and ladder| S18
+  S17 -->|adapter and ladder| S18
+  S18 -->|result records| S19
+  RL -->|decides the content| S3
+  RS -->|fixes the request format| S8
+  RA -->|fixes texts and tokenizers| S8
+  RA -->|fixes texts and tokenizers| S9
+  RB -->|fixes files and versions| S18
+```
 
 ## Implementation Steps
 
@@ -261,7 +350,7 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
     - Approval: none
     - Files: `Makefile`, `.gitignore`, `README.md`, `bench/README.md`
     - Changes: A `Makefile` with a `help` target that lists every target later steps add. `.gitignore` entries for `models/`, `build/`, `target/`, `bench/.venv/`, `bench/.uv-cache/`, `bench/vendor/`. A `README.md` that names the project, the layout (`runtime/`, `go/asima/`, `examples/`, `bench/`, `docs/`, `tools/`, `models/`) and the spec by its file name.
-    - Verification: `make help && git check-ignore -q models/x build/x target/x bench/.venv/x bench/.uv-cache/x bench/vendor/x`
+    - Verification: `make help && for p in models/x build/x target/x bench/.venv/x bench/.uv-cache/x bench/vendor/x; do git check-ignore -q "$p" || exit 1; done` (corrected on 2026-11-09: `git check-ignore -q` accepts one pathname and exits 128 when given six; the step was validated with this line, exit 0)
     - Dependencies: none
 
 3. **Write `CLAUDE.md`**
@@ -271,69 +360,96 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
     - CLAUDE.md: Every session edits or runs something in this tree, so every session needs the rules that no review would otherwise catch in time: the shipped runtime takes no third-party package; a frozen request set is never edited; ax-k2-1 is read-only and three of its paths are never read; downloaded models live in `models/` and never in git; the commands that validate a change. The language lines decide the language of every reply and every record.
     - Changes: At most 60 lines: what asima is in two sentences; the language lines exactly as the user rules on the open question below, or none; the rules named in the `CLAUDE.md:` line of this step; the validation entry point that exists at this step (`make help`, which lists every target); a pointer to the spec and this plan by file name.
     - Verification: `test "$(wc -l < CLAUDE.md)" -le 60 && grep -q 'third-party' CLAUDE.md && grep -q 'make help' CLAUDE.md`
-    - Dependencies: 2; the user's answer on the language lines
+    - Dependencies: 2; the user's ruling on the language lines (`## Open Questions`). The lines are this step's content, so it cannot proceed under the proposal. No step before step 20 depends on this one, so the ruling holds up nothing earlier.
 
 4. **Build the harness core**
     - Executor: code-implementer
     - Approval: none
-    - Files: `bench/harness/__init__.py`, `bench/harness/protocol.py`, `bench/harness/stats.py`, `bench/harness/records.py`, `bench/harness/machine.py`, `bench/harness/manifest.py`, `bench/harness/frozen.py`, `bench/harness/adapters/base.py`, `bench/harness/tests/`, `Makefile`
-    - Changes: Standard library only, runs on the installed Python 3.11. The protocol runner: one untimed warm-up, ten timed runs, projects alternating within one session. Statistics: median, spread as slowest minus fastest, and the lead test of the spec's protocol step 7. The result record (see `## Data Structures`). Machine checks before a run: mains power, load average. Readers for a process's peak memory and for GPU use, the per-process reading where the system offers one without `sudo`, the system-wide `ioreg` reading otherwise. A validator for the model manifest, which is TOML so that the standard library reads it, and a check that request-set files match their recorded hashes. An adapter interface that every project implements. Tests run against a fake adapter.
-    - Verification: `make bench-selftest`
-    - Dependencies: 1, 2
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications` (b.0, "File and fields"), `### (c) The rule for the number of generated tokens`, `### (d) The comparison projects` ("The session"), `### (f) Reading GPU use and peak memory`, `### Disagreements and defects` (items 12 and 13), `## Recommendations` (item 3)
+    - Files: `bench/harness/__init__.py`, `bench/harness/protocol.py`, `bench/harness/requests.py`, `bench/harness/stats.py`, `bench/harness/records.py`, `bench/harness/machine.py`, `bench/harness/readers.py`, `bench/harness/probes/readers_probe.py`, `bench/harness/manifest.py`, `bench/harness/frozen.py`, `bench/harness/adapters/base.py`, `bench/harness/tests/`, `bench/results/probes/readers.json` (generated), `Makefile`
+    - Changes: Standard library only, runs on the installed Python 3.11.
+        - **Request reader**, to the report's b.0: the four line kinds with their keys; `role` is required on `embed` lines and refused on every other kind; `max_tokens` is the exact number of tokens every project generates and is at least 1; the file rules of b.0 are checked (UTF-8, LF line ends, final newline). The reader carries no field for a response schema, which is the proposal.
+        - **Protocol runner**, to the spec's protocol and the report's "The session": requests one after another; one untimed warm-up run; ten rounds, each running every participating project once, with the starting project rotating from round to round. Two session modes, all-loaded and load-per-round, chosen by the 48 GiB rule of `### Rules the report of step 1 fixes for several steps`; the record names the mode. After the ten rounds the passes that do not decide: the first text of each request as a single call, one streamed pass for the time to the first non-empty piece, and the loading time. A dry mode, `DRY=1`, loads each project, performs the warm-up run and writes one record marked dry, without a timed run.
+        - **Token rule**: the adapter reports per request the number of generated tokens and the stop cause. A run in which a request misses `max_tokens` is recorded with `token_rule_met: false`, left out of the ten timed runs and repeated once; a second miss marks the project as unable to meet the rule for that request set.
+        - **Statistics**: median, spread as slowest minus fastest, and the lead test of the spec's protocol step 7. The result record of `## Data Structures`.
+        - **Machine checks** before a session: mains power, a one-minute load average under 1.0, an idle GPU reading under 5 percent.
+        - **Three readers**, as the report's part (f) describes them: the GPU time of one process (the sum of `accumulatedGPUTime` over the process's `AGXDeviceUserClient` entries, read after the warm-up run and after the last timed run while the process lives); the system-wide GPU use (sampled once per second during the warm-up run only); the peak memory of a process (`ri_lifetime_max_phys_footprint`, with the peak resident size beside it). Each reads a child of the harness and a process the harness did not start.
+        - **Probe of the readers**: it confirms or refutes the two statements part (f) marks as inference. The unit of `accumulatedGPUTime` is checked against a GPU load of known duration together with the system-wide reading. What the footprint counts is checked with a GPU buffer and a mapped file of known size. The probe alone imports `mlx` from the installed Python (0.31.2, verified); the harness core does not. Its result file is committed unedited, the header of `readers.py` states what was confirmed, and a refuted statement is corrected in the reader and named in the step's report.
+        - A validator for the manifest, which is TOML so that the standard library reads it. A check that the files a `FROZEN.sha256` names match their hashes; for request sets it also reads every file with the request reader. An adapter interface that every project implements. Tests run against a fake adapter and cover both session modes, the rotation, a missed token rule and the dry mode.
+    - Verification: `make bench-selftest && python3 -m bench.harness.probes.readers_probe --out bench/results/probes/readers.json` (the probe exits 0 when both readings were taken, whatever they show)
+    - Dependencies: 1, 2. The reader is built without a response-schema field; only step 8 needs that ruling. The readers record both memory figures; only step 43 needs the ruling on which one is held against the budgets of C8.
 
 5. **Write the model manifest**
     - Executor: data-implementer
     - Approval: yes (data step)
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications` (b.0, "Source documents"; b.1, "Prefixes and limits the manifest must carry"), `### (d) The comparison projects` (model files, tokenizer files, the Ollama table), `### Disagreements and defects` (items 4, 6, 7 and 10), `## Recommendations` (item 4)
     - Files: `bench/models.toml`
-    - Changes: One entry per model of the model set with repository, pinned revision, files to fetch with size and SHA-256 as the publisher's file list states them, published precision, architecture family, tokenizer family and tokenizer source, pooling, prefixes and token limit. The facts are those of `### Model facts read from the publishers' files`. Per model, the comparison files: ax-k2-1's ONNX file with its path under a root variable and its SHA-256, and the Ollama tag with its digest.
+    - Changes: One entry per model of the model set with repository, pinned revision, files to fetch with size and SHA-256 as the publisher's file list states them, published precision, architecture family, tokenizer family and tokenizer source, pooling, output dimension and optional cut dimensions, query prefix, passage prefix, the published token limit and, where ax-k2-1 sets a lower cap, that cap. The model facts are those of `### Model facts read from the publishers' files`; prefixes and limits are those of the report's table in b.1. snowflake-arctic-embed-m-v2.0 is entered with 768 dimensions and the optional cut 256. Two entries follow proposals: the repository with the suffix `-BF16` as the reference of the 14B model, and the tokenizer file of `FacebookAI/xlm-roberta-base` for sat-3l-sm.
+        - **Comparison files, ONNX Runtime**: for each of the seven models ax-k2-1 configures an ONNX file for, the file with its size and SHA-256 and the tokenizer file with its SHA-256, as the report's part (d) lists them. A file ax-k2-1 holds on disk is named by its path under a root variable; a file step 7 fetches is named by repository and revision. bge-small-en-v1.5 is entered with the configured int8 file and multilingual-e5-base with the int8 file of 278 184 162 bytes. Both, and the entries of the three inactive embedders as such, follow proposals.
+        - **Comparison files, Ollama**: per tag the ID, the runner and the quantisation. For `ministral-3:14b` also the digest of the `llamacpp` variant and the digest and size of its model blob, because the tag holds two variants.
+        - **Source documents**: a table of the five acts D1 to D5 with key, CELEX number, title, the two languages and the URL pattern of the report's b.0. Step 7 fetches the pages from it.
     - Verification: `python3 -m bench.harness.manifest --check bench/models.toml`
-    - Dependencies: 1, 4
+    - Dependencies: 1, 4. The step proceeds under five proposals. Step 8 needs the ruling on the reference repository of the 14B model and on the tokenizer of sat-3l-sm. Step 18 needs the ruling on the file for bge-small-en-v1.5, on the inactive embedders and on participation.
 
 6. **Create the harness environment**
     - Executor: code-implementer
     - Approval: **yes. Installs Python packages into `bench/.venv` inside the project tree** (torch, transformers, sentence-transformers, tokenizers, wtpsplit, mistral-common, mlx, mlx-lm, mlx-embeddings, onnxruntime, numpy, safetensors, gguf). The wheel cache is kept in `bench/.uv-cache`, so nothing is written outside the tree. Download size not established; we estimate about 1 GiB. mlx-embeddings is under GPL v3 and is used by the harness only.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (d) The comparison projects` ("Versions")
     - Files: `bench/harness/requirements.in`, `bench/harness/requirements.lock`, `Makefile`
-    - Changes: A pinned requirement set and a `venv` target that builds the environment with `uv` from the lock file.
+    - Changes: A pinned requirement set and a `venv` target that builds the environment with `uv` from the lock file. MLX is pinned at the versions current on the day the step runs, not at those of the system Python; on 2026-11-09 they were `mlx` 0.32.4, `mlx-lm` 0.32.2 and `mlx-embeddings` 0.1.0. The `onnxruntime` package of this environment is not the comparison project, which runs through Go in step 12.
     - Verification: `make venv && bench/.venv/bin/python -c "import torch, transformers, sentence_transformers, tokenizers, wtpsplit, mlx, mlx_lm, mlx_embeddings, onnxruntime"`
     - Dependencies: 2
 
-7. **Fetch the original models**
+7. **Fetch the original models and the source pages, and write the request-set tool**
     - Executor: code-implementer
-    - Approval: **yes. Downloads about 52 GiB into `models/` inside the project tree**: the encoder originals 8.1 GiB, `Qwen/Qwen3.5-9B` 18.0 GiB, `mistralai/Ministral-3-14B-Instruct-2512-BF16` 26.0 GiB (shards only, without the duplicate consolidated file). Also the int8 ONNX file ax-k2-1 configures for multilingual-e5-base, size not established.
-    - Files: `bench/tools/fetch_models.py`, `Makefile`
-    - Changes: A standard-library downloader that reads the manifest, fetches each file at its pinned revision, resumes, and verifies the SHA-256. Targets `fetch-models` and `verify-models`.
-    - Verification: `make fetch-models && make verify-models`
-    - Dependencies: 5
+    - Approval: **yes. Downloads about 52 GiB into `models/` inside the project tree**: the encoder originals 8.1 GiB, `Qwen/Qwen3.5-9B` 18.0 GiB, `mistralai/Ministral-3-14B-Instruct-2512-BF16` 26.0 GiB (shards only, without the duplicate consolidated file). Also the comparison files ax-k2-1 configures and does not hold on disk: the int8 ONNX file of multilingual-e5-base (278 184 162 bytes), the int8 ONNX file of bge-small-en-v1.5 (33 760 831 bytes) and the tokenizer files of both. **Also fetches the ten EUR-Lex pages of the five acts, in English and German, into `bench/vendor/eurlex/` inside the project tree**, which git ignores; their size is not established.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications` (b.0 in full; the fill rules of b.5 and b.6; b.7), `### (d) The comparison projects` (model files), `### (g) Sources and licences of the texts`, `### Disagreements and defects` (item 8), `## Recommendations` (item 2)
+    - Files: `bench/tools/fetch_models.py`, `bench/tools/request_sets.py`, `bench/tools/tests/test_request_sets.py`, `bench/sources/pages.json` (generated), `bench/README.md`, `Makefile`
+    - Changes: Two tools.
+        - **The downloader**, standard library only: reads the manifest, fetches each file at its pinned revision, resumes, and verifies the SHA-256. It also fetches each page of the manifest's source table once and writes `bench/sources/pages.json` with key, language, URL, size, SHA-256 and fetch date per page. Targets `fetch-models` and `verify-models`.
+        - **The request-set tool**, run with the environment of step 6. It implements the report's b.0 once: the unit lists per document and language (paragraphs, articles with title and body, preamble) by the extraction rules stated there; token counting per kind with the tokenizer file the manifest names, truncation and padding off, generation prompts rendered through the published `chat_template.jinja`; the packer and the stream. From a set description (`## Data Structures`) it builds the request file of one model, with the fill rules of b.5 and b.6 selected by name. Beside each request file it writes a facts file with what b.7 asks a statement to carry. One subcommand lists the units of a document with their token counts, which step 9 uses for D5. The same pages, tokenizer files and description give the same bytes. Unit extraction is a module of its own, so that a ruling for other text sources replaces that module only. The tool states the format of the set description in its help text and in `bench/README.md`. Targets `request-sets` (all models, or one with `MODEL`) and `request-sets-selftest`.
+        - **Tests of the tool**: extraction on a sample page held as a string in the test file; the packer with an over-long paragraph and with a text discarded as too short; the alternation of languages; identical bytes on a second run; for each model of the manifest the count of one fixed sentence with the fetched tokenizer file.
+    - Verification: `make fetch-models && make verify-models && make request-sets-selftest`
+    - Dependencies: 5, 6 (the tool counts and renders with the libraries of the harness environment). The step proceeds under three proposals: the `-BF16` repository, which decides 26 GiB of the download; public text sources, which decide the page fetch and the extraction module; the int8 files of the inactive embedders. Step 8 needs the first two ruled, step 18 the third.
 
 8. **Author and freeze the request sets**
     - Executor: data-implementer
     - Approval: yes (data step)
-    - Files: `bench/requests/<model>/requests.jsonl` and `bench/requests/<model>/STATEMENT.md` for each model of the model set, `bench/requests/FROZEN.sha256`
-    - Changes: One request set per model to the specification of step 1, in the format of `## Data Structures`, from the public sources step 1 names. Each statement says how the set reflects ax-k2-1's workload. `FROZEN.sha256` records the hash of every request file; from this step on the files are not edited.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications` (b.0 to b.7), `### (c) The rule for the number of generated tokens`, `### (g) Sources and licences of the texts`, `### Design under the three open points`, `### Disagreements and defects` (items 2 and 8), `## Recommendations` (item 5)
+    - Files: `bench/requests/sets.toml`; `bench/requests/<model>/requests.jsonl`, `bench/requests/<model>/facts.json` (both written by the tool) and `bench/requests/<model>/STATEMENT.md` for each of the eleven model directories the report's b.0 names; `bench/requests/FROZEN.sha256`
+    - Changes: The set descriptions of the eleven models, transcribed from the report's b.1 to b.6 in the format step 7's tool documents: blocks, requests, texts per request, text unit, packer parameters, documents and languages; for the two generative models the system message, the user message with its slots, the prompt window, `template_vars` and `max_tokens` (857 and 1 586). `make request-sets` then writes every request file and facts file. The data-implementer checks each file against its specification: number of requests and texts, length ranges, alternation of languages, no embedder text over 256 tokens, no token-label text over 510, every prompt inside its window. A set the tool cannot build to its specification stops the step, with the block and the shortfall named; no request file is edited by hand. Each `STATEMENT.md` carries what b.7 lists, taken from the facts file, and the attribution line of part (g); the statement of the 14B set records that no schema is sent although ax-k2-1 sends one on the task the set reflects. `FROZEN.sha256` holds one `shasum -a 256` line per `requests.jsonl`; from this step on the request files are not edited.
     - Verification: `python3 -m bench.harness.frozen --check bench/requests`
-    - Dependencies: 1, 4; the user's answers on the response schema and on the text sources
+    - Dependencies: 1, 4, 5, 7 (step 7 delivers the tokenizer and template files, the source pages and the tool). The user's rulings on the response schema, on the text sources, on the reference repository of the 14B model and on the tokenizer of sat-3l-sm. This step is the first that needs them, because it freezes texts and token counts taken with those files.
 
 9. **Author the check sets**
     - Executor: data-implementer
     - Approval: yes (data step)
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications` (b.0, document D5), `### (e) Measuring closeness` ("Check sets"), `### (g) Sources and licences of the texts`, `## Recommendations` (item 6)
     - Files: `bench/checksets/tokenizer/texts.jsonl`, `bench/checksets/closeness/<model>.jsonl`, `bench/checksets/chat/conversations.jsonl`, `bench/checksets/generation/<model>.jsonl`, `bench/checksets/SOURCES.md`, `bench/checksets/FROZEN.sha256`
-    - Changes: The tokenizer check set covers each script ax-k2-1 declares in `embedder.scripts`, mixed-script text, emoji, control characters, empty input, and code points assigned in the last three Unicode versions. A closeness check set per model, with one text over the model's token limit. Chat conversations with and without system message, with several turns, and with thinking switched on and off. Generation check prompts for the two generative models.
-    - Verification: `python3 -m bench.harness.frozen --check bench/checksets` and `make bench-selftest`
-    - Dependencies: 1, 4
+    - Changes: Texts come from the reserved act D5, cut with the unit listing of step 7's tool, so that no check text is a timed text.
+        - **Tokenizer check set**: each script ax-k2-1 declares in `embedder.scripts`, mixed-script text, emoji, control characters, empty input, and code points assigned in the last three Unicode versions. D5 supplies the Latin text. For every other script the data-implementer writes short strings for this project, as the report's part (g) recommends, which carries no licence.
+        - **Closeness check sets**, sized as the report's part (e) states. Per embedder at least 200 texts from 4 tokens up to the model's token limit, and one text over the limit. Per token-label model at least 20 000 tokens in texts of at most 510 tokens, and one longer text. For the classifier 1 000 pairs. A text longer than D5 supplies in one language is built from D5's paragraphs in order, English then German, and `SOURCES.md` says so.
+        - **Generation check prompts**: 16 per generative model, 12 of 64 to 512 prompt tokens and 4 at the prompt size of the model's request set. Step 11 records 256 continuation tokens for each.
+        - **Chat conversations** with and without system message, with several turns, and with thinking switched on and off.
+        - `SOURCES.md` carries the attribution line of part (g) and names which texts were written for this project.
+    - Verification: `python3 -m bench.harness.frozen --check bench/checksets && make bench-selftest`
+    - Dependencies: 1, 4, 7. The user's rulings on the text sources, on the reference repository of the 14B model and on the tokenizer of sat-3l-sm, for the reason step 8 gives.
 
 10. **Reference runners for tokenizers and encoders, and their records**
     - Executor: code-implementer
     - Approval: none
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (e) Measuring closeness` ("Reference"; procedure, points 3 and 5), `### Disagreements and defects` (item 4)
     - Files: `bench/harness/reference/tokenizers.py`, `bench/harness/reference/encoders.py`, `bench/harness/reference/raw.py`, `bench/reference/<model>/` (generated), `Makefile`
-    - Changes: Runs each model's reference tokenizer and reference implementation at the published precision. Records per model: token ids and normalised strings for the tokenizer check set; vectors, token labels or pair labels with probabilities for the closeness check set; hidden states after every layer for three texts; the token lengths of the request set. For sat-3l-sm the reference is wtpsplit. For the 14B model the step records whether the ids of `tokenizer.json` and of the publisher's own `tekken.json` agree on the check set.
+    - Changes: Runs each model's reference tokenizer and reference implementation on the weights as published. The encoders are computed in 32-bit floats on the CPU, which widens 16-bit weights exactly and is repeatable. The reference applies the prefixes and limits of the manifest. Records per model: token ids and normalised strings for the tokenizer check set; vectors at the model's full output dimension, token labels or pair labels with probabilities for the closeness check set; what the reference does with the text over the limit; hidden states after every layer for three texts; the token lengths of the request set. For snowflake-arctic-embed-m-v2.0 the full vectors have 768 dimensions, and the vectors cut to 256 as the publisher's implementation cuts them are recorded beside them for the feature test of step 38. For sat-3l-sm the reference is wtpsplit with its threshold of 0.25. For the 14B model the step records whether the ids of `tokenizer.json` and of the publisher's own `tekken.json` agree on the check set.
     - Verification: `make reference PART=encoders && make reference-check PART=encoders` (the check reruns three texts per model and compares)
     - Dependencies: 6, 7, 8, 9
 
 11. **Reference runner for the generative models and the chat templates, and its records**
     - Executor: code-implementer
     - Approval: none
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (e) Measuring closeness` ("Check sets"; "Generated text: a measurement without a verdict")
     - Files: `bench/harness/reference/generation.py`, `bench/harness/reference/chat.py`, `bench/reference/<model>/` (generated), `Makefile`
-    - Changes: For both generative originals at their published bf16 precision: the original's own continuation of each check prompt at temperature 0, and under that continuation the most likely next token and the five highest scores at every position. The rendered prompt of every check conversation through the published `chat_template.jinja`. Decoded text for the tokenizer check set. The step states how the 14B original was run within 64 GiB; fp32 would need about 56 GiB and is not viable.
+    - Changes: For both generative originals at their published bf16 precision: the original's own continuation of each check prompt at temperature 0, 256 tokens long, and under that continuation the most likely next token and the five highest scores at every position. The token ids of every check prompt, which steps 15 and 17 feed to the comparison files. The rendered prompt of every check conversation through the published `chat_template.jinja`. Decoded text for the tokenizer check set. The step states how the 14B original was run within 64 GiB; fp32 would need about 56 GiB and is not viable.
     - Verification: `make reference PART=generation && make reference-check PART=generation`
     - Dependencies: 6, 7, 9
 
@@ -342,64 +458,72 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
 12. **ONNX Runtime as ax-k2-1 runs it**
     - Executor: code-implementer
     - Approval: **yes. Downloads third-party Go modules (`yalue/onnxruntime_go` v1.28.0, `daulet/tokenizers` v1.27.0), the ONNX Runtime 1.25.0 library and the tokenizer library into `bench/vendor/` inside the project tree** (the Go module cache is redirected there). Reads ax-k2-1's model files in place and changes nothing there.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (a) How ax-k2-1 calls each model today` (first paragraph), `### (d) The comparison projects` ("Participation"; "ONNX Runtime: invocation and settings"; model files and tokenizer files), `### (e) Measuring closeness` (procedure), `### Disagreements and defects` (items 1, 5, 6 and 7), `## Recommendations` (item 7)
     - Files: `bench/ort-go/go.mod`, `bench/ort-go/go.sum`, `bench/ort-go/main.go`, `bench/harness/adapters/ort.py`, `Makefile`
-    - Changes: A separate Go module that mirrors ax-k2-1's call shape per model group: one text per call, default session options, no padding, pair format for the classifier. It reads a request set, times the loop in process, and returns results for the closeness measurement. The step confirms the runtime version ax-k2-1 ships.
-    - Verification: `make baseline PROJECT=ort DRY=1` writes one valid record per model ax-k2-1 runs and a "does not take part" record with reason for the others
-    - Dependencies: 4, 5, 8, 10
+    - Changes: A separate Go module that mirrors ax-k2-1's call shape per model group, in one process with the model loaded once. Per text: one tokenisation with the tokenizer file ax-k2-1 uses, `int64` tensors of shape `[1, seq]`, one `Run`, post-processing in Go; default session options and the runtime's default threads. The tokenizer file is handled as ax-k2-1 handles it: truncation is removed, and **the padding stays as each file has it**, so all-MiniLM-L6-v2 runs padded to 128 tokens. Embedders add the role prefix of the manifest, pool as the model prescribes and normalise; a text over the cap is refused, as ax-k2-1 refuses it. The token-label models wrap each text in the two special tokens with an all-ones mask whose element type follows the graph's declaration. The classifier builds the pair and caches the token ids of each distinct hypothesis. The runner reads a request set, times the loop in process and returns results for the closeness measurement. ONNX Runtime stays at 1.25.0, the version ax-k2-1 ships; the step checks that the library's SHA-256 equals ax-k2-1's pin, which the report's part (a) quotes. The project takes part for the seven models ax-k2-1 configures an ONNX file for.
+    - Verification: `make baseline PROJECT=ort DRY=1` writes one valid dry record for each of the seven models and a "does not take part" record with reason for bge-m3, Qwen3-Embedding-0.6B and the two generative models
+    - Dependencies: 4, 5, 8, 10. The step proceeds under the proposals on the file for bge-small-en-v1.5, on the inactive embedders and on participation; step 18 needs them ruled.
 
 13. **Ollama as ax-k2-1 runs it**
     - Executor: code-implementer
-    - Approval: **yes. Restarts the local Ollama server with the settings of ax-k2-1's class for this machine and restores the previous state afterwards.** Uses the two models already pulled; pulls nothing.
+    - Approval: **yes. Restarts the local Ollama server with the settings of ax-k2-1's class for this machine, which is `local-32gb`: `OLLAMA_CONTEXT_LENGTH=32768` and no other variable. Restores the previous state afterwards.** Uses the two models already pulled; pulls nothing. Ollama stays at the installed 0.40.0.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (a) How ax-k2-1 calls each model today` ("Which class applies on the reference machine"), `### (c) The rule for the number of generated tokens` (the Ollama row; "Sampling"), `### (d) The comparison projects` ("Ollama: invocation and settings"), `### Disagreements and defects` (items 3, 5 and 10), `## Implications` (third paragraph), `## Recommendations` (item 7)
     - Files: `bench/harness/adapters/ollama.py`, `Makefile`
-    - Changes: Calls the OpenAI-compatible endpoint as ax-k2-1 does: temperature 0, thinking off, the token rule of step 1. Records the model digests and server settings. Records that next-token scores cannot be read through this endpoint.
-    - Verification: `make baseline PROJECT=ollama DRY=1`
-    - Dependencies: 4, 5, 8
+    - Changes: Calls `POST /v1/chat/completions`, not streamed, with exactly the fields ax-k2-1 sends: `model`, `messages`, `max_tokens`, `temperature` 0, `reasoning_effort` `none`, and no `response_format`. Each model's session loads its own model, and the server's prompt cache stays on. The adapter records per session the Ollama version, the server settings, the output of `ollama show` with the stored default parameters, the runner `ollama ps` names, and `size` and `size_vram`. **For `ministral-3:14b` it records the runner and the variant digest and checks both against the manifest**, because the tag holds two variants. Per request it records `usage.completion_tokens`, `finish_reason` and the cached prompt tokens; the token rule is met when the count equals `max_tokens` and the reason is `length`. The readers of step 4 read the runner process, a child of `ollama serve`. The adapter records that next-token scores cannot be read through this endpoint. **The dry run sends both generative request sets once, and the step reports for every request whether it ended on the limit.** A request that ends early is a finding of this step; the step changes no request file, and what follows is a clause of `## Where this work stops`.
+    - Verification: `make baseline PROJECT=ollama DRY=1` writes one dry record per generative model that carries, for every request, the completion-token count, the finish reason and `token_rule_met`
+    - Dependencies: 4, 5, 8. The step proceeds at Ollama 0.40.0 and under the proposal on participation; step 18 needs both ruled.
 
 14. **llama.cpp: build, runner, encoder models**
     - Executor: code-implementer
-    - Approval: **yes. Clones and builds llama.cpp at a pinned commit in `bench/vendor/llama.cpp` inside the project tree; nothing is installed system-wide.** Converts the encoder originals to its file format, about 8 GiB more. Size of the checkout and build not established.
+    - Approval: **yes. Clones and builds llama.cpp at a pinned commit in `bench/vendor/llama.cpp` inside the project tree; nothing is installed system-wide.** The commit is the release current on the day the step runs; on 2026-11-09 that was `v0.9.0`, commit `cd959bae`. Converts the encoder originals to its file format, about 8 GiB more. Size of the checkout and build not established.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (d) The comparison projects` ("Participation"; "Versions"; "llama.cpp: invocation and settings"; "Choosing the configuration of llama.cpp and MLX"), `### (e) Measuring closeness` (procedure), `## Recommendations` (item 7)
     - Files: `bench/tools/build_llamacpp.sh`, `bench/llamacpp/CMakeLists.txt`, `bench/llamacpp/runner.cpp`, `bench/harness/adapters/llamacpp.py`, `Makefile`
-    - Changes: An in-process runner against llama.cpp's own C interface, on the GPU. For each model of the encoder part either a working configuration or a record that the project cannot run it, with the reason (C1.3). Where settings exist, the candidates are recorded so that the fastest one passing closeness can be chosen.
+    - Changes: An in-process runner against llama.cpp's own C interface, built in release mode with Metal, all layers on the GPU. Model files are converted from the originals with the project's own converter at the same commit. Embedders run with the pooling type the model prescribes and are normalised by the runner; all texts of a request go into the runner in one call. For each model of the encoder part the step delivers either a working configuration or a record that the project cannot run it, with the reason (C1.3). The report found no ready route for the GTE architecture and for the token-label heads in the published sources; the step establishes each case. Candidates are the output type (`f32` or `f16`), the batch layout and the number of sequences per batch. The configuration is chosen as the report states: every candidate runs on the closeness check set, a failing one is discarded, each survivor is timed with one warm-up and three runs, and the lowest median goes into the full protocol. Candidates, closeness figures and screening times are recorded.
     - Verification: `make baseline PROJECT=llamacpp PART=encoders DRY=1`
     - Dependencies: 4, 5, 6, 7, 8, 10
 
 15. **llama.cpp: generative models**
     - Executor: code-implementer
     - Approval: none beyond step 14; uses about 80 GiB more disk for the converted files (estimate). The rungs are built one at a time, free space is checked first, and the step stops and reports below 30 GiB free.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens` (the llama.cpp row), `### (d) The comparison projects` ("llama.cpp: invocation and settings"), `### (e) Measuring closeness` ("Generated text: a measurement without a verdict")
     - Files: `bench/llamacpp/runner.cpp`, `bench/harness/adapters/llamacpp.py`
-    - Changes: Converts both originals and builds a ladder of weight sizes (16-bit, 8-bit, about 4-bit). Runs requests with the token rule of step 1. Measures, under the original's continuation, the share of positions whose most likely token equals the original's, for every rung and for the model file Ollama uses for the 14B model. Records the share as a measurement without verdict. Records whether the project can run the 9B model's architecture.
+    - Changes: Converts both originals and builds a ladder of weight sizes (16-bit, 8-bit, about 4-bit) with the project's quantiser. **Token rule**: the runner drives the decode loop itself, stops after `max_tokens` tokens and never on an end token; end-of-generation tokens are excluded from the choice; it reports its token count and the stop cause. **Agreement**: the runner is fed the token ids of each check prompt followed by the reference continuation and reads the scores at every position. Per rung it records the share of positions whose most likely token equals the original's, the share where that token is among the original's five highest, and per prompt the first position that differs. The same three figures are recorded for the model file Ollama uses for the 14B model, loaded directly from the blob the manifest names. The figures are a measurement without verdict. The step records whether the project can run the 9B model's architecture.
     - Verification: `make baseline PROJECT=llamacpp PART=generation DRY=1`
     - Dependencies: 11, 14
 
 16. **MLX: encoder models**
     - Executor: code-implementer
     - Approval: none beyond step 6; about 8 GiB more disk
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (d) The comparison projects` ("Participation"; "MLX: invocation and settings"; "Choosing the configuration of llama.cpp and MLX"), `### (e) Measuring closeness` (procedure)
     - Files: `bench/harness/adapters/mlx_enc.py`, `Makefile`
-    - Changes: Runs the encoder models through mlx-embeddings on the GPU, in process. Per model a working configuration or a "cannot run" record with reason.
+    - Changes: Runs the encoder models through `mlx_embeddings.load` on the GPU, in process. The adapter takes the pooling the model prescribes from the last hidden state, because the package's ready-made text embedding pools by mean for the BERT and XLM-RoBERTa families. Candidates are the published precision or 16-bit floats, and the whole request padded to its longest text or length-sorted sub-batches; the configuration is chosen as in step 14. Per model a working configuration or a "cannot run" record with reason.
     - Verification: `make baseline PROJECT=mlx PART=encoders DRY=1`
     - Dependencies: 4, 5, 6, 7, 8, 10
 
 17. **MLX: generative models**
     - Executor: code-implementer
     - Approval: none beyond step 6; about 80 GiB more disk (estimate), under the same rule as step 15
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens` (the MLX row), `### (d) The comparison projects` ("MLX: invocation and settings"), `### (e) Measuring closeness` ("Generated text: a measurement without a verdict", with its last paragraph), `### Disagreements and defects` (item 11)
     - Files: `bench/harness/adapters/mlx_gen.py`
-    - Changes: As step 15, through mlx-lm: the ladder of weight sizes, the token rule, the share of agreeing next tokens per rung, and the same share for the file Ollama uses for the 9B model where MLX can load it.
-    - Verification: `make baseline PROJECT=mlx PART=generation DRY=1`
+    - Changes: As step 15, through mlx-lm. The ladder is built with `mlx_lm.convert`. **Token rule**: `generate_step` with `max_tokens` and a logits processor that excludes the end tokens; the adapter reports the count of yielded tokens. **Agreement**: the three figures of step 15 per rung, read from one forward pass over prompt and continuation; the step establishes that the pass returns the scores of every position. **The file Ollama runs for the 9B model** is stored as 788 tensor blobs in the nvfp4 format, and mlx-lm may be unable to load it. The step establishes that first. Where the file loads, its three figures are recorded. Where it does not, the step writes a record "agreement share not measurable" with the reason and goes on; step 19 reports the gap and step 25 puts it to the user.
+    - Verification: `make baseline PROJECT=mlx PART=generation DRY=1`, with either the agreement record or the "not measurable" record for the file Ollama runs for the 9B model
     - Dependencies: 11, 16
 
 18. **Run and record the baseline**
     - Executor: code-implementer
     - Approval: none; the machine must be on mains power and otherwise idle for the run, which takes hours
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens` ("When the rule is missed"), `### (d) The comparison projects` ("The session"), `### (f) Reading GPU use and peak memory` ("Procedure"), `### Disagreements and defects` (item 12)
     - Files: `bench/results/baseline/` (generated), `docs/measurement.md`, `Makefile`
-    - Changes: The full protocol for every model and every project that can run it. One command per project, written down in `docs/measurement.md` with the preconditions. A check target that confirms every pair of model and project has either ten timed runs with median and spread or a "cannot run" record, and every configuration a closeness record. One model's baseline is run a second time to confirm that the medians fall within the recorded spread.
+    - Changes: The full protocol for every model and every project that can run it, in the session mode the 48 GiB rule selects, with the GPU and memory readings and the passes that do not decide. Before the Ollama sessions the step compares the server's version and the model digests with what step 13 recorded; where one differs it repeats step 13's dry run first. One command per project, written down in `docs/measurement.md` with the preconditions. A check target that confirms every pair of model and project has either ten timed runs with median and spread, a "cannot run" record or a "cannot meet the token rule" record, and every configuration a closeness record. One model's baseline is run a second time to confirm that the medians fall within the recorded spread.
     - Verification: `make baseline && make baseline-check`
-    - Dependencies: 12, 13, 14, 15, 16, 17
+    - Dependencies: 12, 13, 14, 15, 16, 17. The user's rulings on the file for bge-small-en-v1.5, on the inactive embedders, on the participation of ONNX Runtime and Ollama, and on the Ollama version. Where step 13 reported a request that ended before the limit: the user's decision on that request set.
 
 19. **Report the baseline to the user**
     - Executor: analyst
     - Approval: none; the report goes to the user
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens` ("When the rule is missed"), `### Disagreements and defects` (item 11), `## Implications`
     - Files: one analysis report in the work item's analysis store, topic `baseline-of-the-comparison-projects`
-    - Changes: Per model: every project's median and spread, the fastest, the configurations and their closeness, and the projects that cannot run it. A clear statement for each model for which no project can run it. The agreement shares of the generative ladders, as input to the open decision on closeness.
+    - Changes: Per model: every project's median and spread, the fastest, the configurations and their closeness, and the projects that cannot run it. A clear statement for each model for which no project can run it. For each model with a single competitor: which project it is, on which device it ran and at which weight precision, because a lead over a CPU project on int8 files reads differently from a lead over a GPU project. Every project that could not meet the token rule for a request set, with the counts. The agreement figures of the generative ladders and of the files Ollama runs, as input to the open decision on closeness, and a plain statement where such a figure could not be measured.
     - Verification: no command exists. The orchestrator checks every figure in the report against `bench/results/baseline/`.
     - Dependencies: 18
 
@@ -448,9 +572,10 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
 
 25. **Feasibility assessment and the first gate**
     - Executor: analyst
-    - Approval: **yes, by its purpose: the report is put to the user, who decides whether the work continues for each model whose bound rules a lead out.** The open decision on closeness for generated text is put to the user with this report.
+    - Approval: **yes, by its purpose: the report is put to the user, who decides whether the work continues for each model whose bound rules a lead out.** The open decision on closeness for generated text is put to the user with this report. Where step 17 could not measure the agreement of the file Ollama runs for the 9B model, that gap is put to the user with the same decision.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (e) Measuring closeness` (last paragraph), `### Disagreements and defects` (item 11)
     - Files: one analysis report in the work item's analysis store, topic `is-a-lead-reachable`
-    - Changes: Per encoder model, the bound of step 23 against the fastest baseline median. Per generative model and weight size, the bound of step 24 against the fastest baseline figure, beside the agreement share of the comparison files at that size. For each model one of two statements: "a lead is ruled out with these routines" or "not ruled out", with the reasoning that the second proves nothing.
+    - Changes: Per encoder model, the bound of step 23 against the fastest baseline median. Per generative model and weight size, the bound of step 24 against the fastest baseline figure, beside the agreement share of the comparison files at that size. For each model one of two statements: "a lead is ruled out with these routines" or "not ruled out", with the reasoning that the second proves nothing. Where the file Ollama runs for the 9B model could not be loaded by mlx-lm, the report says that the bar the spec proposes for generated text (spec, `## User Decisions Pending`, item 3) has no figure for that model, and names what the user can decide instead.
     - Verification: no command exists. The orchestrator checks every figure against `bench/results/`.
     - Dependencies: 19, 23, 24
 
@@ -527,7 +652,7 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
     - Approval: none
     - Files: `runtime/src/tokenizer/unigram.rs`, `runtime/src/tokenizer/metaspace.rs`, `runtime/src/tokenizer/whitespace_split.rs`
     - Changes: The Unigram model with scores and the unknown token, the Metaspace stage in both variants the files use, the whitespace split.
-    - Verification: `make tok-check MODEL=<m>` with zero differing texts for multilingual-e5-base, bge-m3, snowflake-arctic-embed-m-v2.0, xlm-roberta-base-mapa_coarse-ner, bge-m3-zeroshot-v2.0-c and sat-3l-sm
+    - Verification: `for m in multilingual-e5-base bge-m3 snowflake-arctic-embed-m-v2.0 xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c sat-3l-sm; do make tok-check MODEL="$m" || exit 1; done`, zero differing texts for each
     - Dependencies: 33
 
 35. **XLM-RoBERTa variant and multilingual-e5-base**
@@ -540,25 +665,27 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
 
 36. **Reader for PyTorch checkpoint archives, and bge-m3**
     - Executor: code-implementer
-    - Approval: none. **Runs only if the user answers decision `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md` with its option 1; otherwise the step is skipped.**
+    - Approval: none. The step runs: the user answered decision `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md` on 2026-11-09 with its option 1.
+    - Source: `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md`, option 1 and its `Answered:` line
     - Files: `runtime/src/weights/torch_zip.rs`, `runtime/src/weights/pickle.rs`, `runtime/tests/weights_torch.rs`
     - Changes: Walks the ZIP directory of uncompressed entries, interprets the fixed set of pickle instructions a state dictionary uses, executes nothing, and refuses any other instruction with an error naming it. Maps tensor data as step 27 does. bge-m3 end to end with its dense vector, including a text shortened at 8 192 tokens. An interim comparison is recorded.
     - Verification: `cargo test --offline --test weights_torch && make closeness MODEL=bge-m3 && make compare MODEL=bge-m3`
-    - Dependencies: 35; the decision named above
+    - Dependencies: 35
 
 37. **Label heads: sentence boundaries, named entities, zero-shot classifier**
     - Executor: code-implementer
     - Approval: none
     - Files: `runtime/src/model/heads.rs`, `runtime/src/pipeline/label_tokens.rs`, `runtime/src/pipeline/label_pairs.rs`
-    - Changes: The token-label head and the sequence-label head on the XLM-RoBERTa path, pair encoding, labels with scores per token and class probabilities per pair. sat-3l-sm with its three layers. The named-entity model if step 36 ran. Interim comparisons are recorded.
-    - Verification: `make closeness MODEL=sat-3l-sm && make closeness MODEL=bge-m3-zeroshot-v2.0-c && make closeness MODEL=xlm-roberta-base-mapa_coarse-ner` (the last only if step 36 ran), then `make compare MODEL=<m>` for each; thresholds as C7 states them
-    - Dependencies: 35; 36 for the named-entity model
+    - Changes: The token-label head and the sequence-label head on the XLM-RoBERTa path, pair encoding, labels with scores per token and class probabilities per pair. sat-3l-sm with its three layers. The named-entity model, whose weights the reader of step 36 loads. Interim comparisons are recorded.
+    - Verification: `for m in sat-3l-sm bge-m3-zeroshot-v2.0-c xlm-roberta-base-mapa_coarse-ner; do make closeness MODEL="$m" && make compare MODEL="$m" || exit 1; done`; thresholds as C7 states them
+    - Dependencies: 35, 36. Issue `261109-1901-plan-compares-the-label-models-through-go-before-any-step-gives-the-timing-runner-label-requests.md` is closed before this step starts: as written, the comparison of the label models has no Go entry point to time.
 
 38. **GTE variant and snowflake-arctic-embed-m-v2.0**
     - Executor: code-implementer
     - Approval: none
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications` (b.1, last paragraph), `### Disagreements and defects` (item 4)
     - Files: `runtime/src/model/encoder_gte.rs`, `runtime/gpu/kernels/attention.metal`, `runtime/src/gpu/routines/attention.rs`
-    - Changes: The encoder with rotary positions and packed query-key-value weights, read from the model code the publisher ships in the repository. Rotary positions enter `attention_packed` as an option with its own routine test. Query prefix and the cut to 256 dimensions. An interim comparison is recorded.
+    - Changes: The encoder with rotary positions and packed query-key-value weights, read from the model code the publisher ships in the repository. Rotary positions enter `attention_packed` as an option with its own routine test. The query prefix. The model returns 768 dimensions, and the closeness test and the comparison use the full vector. The cut to 256 dimensions is the optional shortening of C2; the model's closeness target tests it apart, against the cut vectors step 10 recorded. An interim comparison is recorded.
     - Verification: `cargo test --offline --release --test kernel_encoder && make closeness PART=encoders && make compare MODEL=snowflake-arctic-embed-m-v2.0`
     - Dependencies: 35
 
@@ -597,14 +724,16 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
 43. **Memory, GPU use and CPU steps of the encoder part**
     - Executor: code-implementer
     - Approval: none
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (f) Reading GPU use and peak memory` ("Procedure" and the paragraph after it)
     - Files: `bench/harness/memory.py`, `bench/results/memory/` (generated), `docs/cpu-steps.md`, `Makefile`
-    - Changes: Peak memory per encoder model on the reference machine, checked against the 12 GiB budget, and the list of models at or under 5 GiB. The GPU reading during a run. The list of steps kept on the CPU, each with its stage-timer figure. Remaining throughput work the timers point to.
+    - Changes: Peak memory per encoder model on the reference machine, recorded as both readings of step 4, the peak footprint and the peak resident size. The reading the user ruled is checked against the 12 GiB budget and decides the list of models at or under 5 GiB. The GPU reading during a run. The list of steps kept on the CPU, each with its stage-timer figure. Remaining throughput work the timers point to.
     - Verification: `make mem PART=encoders && make closeness PART=encoders`
-    - Dependencies: 42
+    - Dependencies: 42; the user's ruling on which memory reading is held against the budgets of C8. This step is the first that compares a figure with a budget.
 
 44. **Run the encoder part comparison**
     - Executor: code-implementer
-    - Approval: none for the run. **If the comparison projects are rebuilt or updated to the versions current on that day, as the spec's protocol proposes, that update needs approval (rebuild of llama.cpp, new packages in `bench/.venv`).** The machine must be idle.
+    - Approval: none for the run. **If the comparison projects are rebuilt or updated to the versions current on that day, as the spec's protocol proposes, that update needs approval (rebuild of llama.cpp, new packages in `bench/.venv`).** Under the reading of versions in `## Approach` the update concerns llama.cpp and MLX; ONNX Runtime and Ollama stay at the versions ax-k2-1 runs, and an update of either needs the same approval. The machine must be idle.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (d) The comparison projects` ("Versions"), `### Disagreements and defects` (item 5)
     - Files: `bench/results/compare-encoders/` (generated)
     - Changes: The full protocol for every model of the encoder part, asima timed through its Go interface, together with a fresh closeness run and the GPU reading.
     - Verification: `make compare PART=encoders && make compare-check PART=encoders`
@@ -613,8 +742,9 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
 45. **Report the encoder part comparison; second gate**
     - Executor: analyst
     - Approval: **yes, by its purpose: if any model shows no lead, the work halts and the user decides between continuing, a thin layer over an existing project, and ending.**
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `## Implications` (second paragraph)
     - Files: one analysis report in the work item's analysis store, topic `encoder-part-comparison`
-    - Changes: Per model: asima's median and spread, the fastest competitor's, the lead test of the protocol, closeness figures, peak memory, GPU reading. One line per model: lead or no lead.
+    - Changes: Per model: asima's median and spread, the fastest competitor's, the lead test of the protocol, closeness figures, peak memory, GPU reading. One line per model: lead or no lead. For a model with a single competitor the line names that project, the device it ran on and its weight precision.
     - Verification: no command exists. The orchestrator checks every figure against `bench/results/compare-encoders/`.
     - Dependencies: 44
 
@@ -679,8 +809,9 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
 53. **Generation loop and the generation interface in C and Go**
     - Executor: code-implementer
     - Approval: none
-    - Files: `runtime/src/pipeline/generate.rs`, `runtime/src/pipeline/sampler.rs`, `runtime/src/pipeline/stop.rs`, `runtime/src/capi/generate.rs`, `runtime/include/asima.h`, `go/asima/generate.go`, `go/asima/generate_test.go`, `examples/c/generate.c`, `examples/go/generate/main.go`, `docs/interface.md`, `docs/cpu-steps.md`
-    - Changes: Temperature, top-k, top-p, repetition penalty, stop sequences held back while a partial match is possible, maximum length. Prompt or chat conversation as input. Complete output and pull-style streaming in both interfaces. One test per control shows the documented change of the output; at temperature 0 the same request returns the same text in 20 runs. The choice of the next token is measured on the CPU against a GPU form and the result is listed.
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens` (the asima row), `### Disagreements and defects` (item 9), `## Recommendations` (item 8)
+    - Files: `runtime/src/pipeline/generate.rs`, `runtime/src/pipeline/sampler.rs`, `runtime/src/pipeline/stop.rs`, `runtime/src/capi/generate.rs`, `runtime/include/asima.h`, `go/asima/generate.go`, `go/asima/generate_test.go`, `examples/c/generate.c`, `examples/go/generate/main.go`, `bench/asima-go/main.go`, `bench/harness/adapters/asima.py`, `docs/interface.md`, `docs/cpu-steps.md`
+    - Changes: Temperature, top-k, top-p, repetition penalty, stop sequences held back while a partial match is possible, maximum length. Prompt or chat conversation as input. Complete output and pull-style streaming in both interfaces. **An option to continue past the end token**, off by default: with it set, generation ends only on a stop sequence or on the maximum length. **The number of generated tokens and the stop cause** (end token, stop sequence, limit) are readable in both interfaces, for the complete form and for a stream; `## API Changes` outlines them. One test per control shows the documented change of the output, the new option included; at temperature 0 the same request returns the same text in 20 runs. The choice of the next token is measured on the CPU against a GPU form and the result is listed. The timing runner and the harness adapter of step 31 gain generation requests: they set the option, generate exactly `max_tokens` tokens and report count and stop cause per request, as the token rule requires.
     - Verification: `make test && make examples && make test-go`
     - Dependencies: 42, 48, 50, 52
 
@@ -688,7 +819,7 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
     - Executor: code-implementer
     - Approval: none. **Starts only after the user has ruled on the closeness of generated text (spec, `## User Decisions Pending`, item 3).**
     - Files: `runtime/src/weights/quantize.rs`, `runtime/src/weights/cache.rs`, `runtime/src/model/generative.rs`, `runtime/tests/quantize.rs`, `bench/harness/closeness_generation.py`, `Makefile`
-    - Changes: asima compresses the weights itself from the originals, group-wise, in the layout of `## Data Structures`, and keeps the result in a cache directory the caller names. Both decoder paths run on `qlinear`. The closeness test for generated text as the user ruled it. Per model the configurations that pass, and among them the ones within the 12 GiB budget. If no configuration of a model both passes and fits, the step stops and reports.
+    - Changes: asima compresses the weights itself from the originals, group-wise, in the layout of `## Data Structures`, and keeps the result in a cache directory the caller names. Both decoder paths run on `qlinear`. The closeness test for generated text as the user ruled it. Per model the configurations that pass, and among them the ones within the 12 GiB budget, read with the memory reading ruled for step 43. If no configuration of a model both passes and fits, the step stops and reports.
     - Verification: `cargo test --offline --test quantize && make closeness MODEL=qwen3.5-9b && make closeness MODEL=ministral-3-14b`
     - Dependencies: 53; the user's ruling named above
 
@@ -696,23 +827,25 @@ The harness is Python, plus one Go program that runs ONNX Runtime exactly as ax-
     - Executor: code-implementer
     - Approval: none
     - Files: `runtime/src/pipeline/generate.rs`, `runtime/src/gpu/routines/` and `runtime/gpu/kernels/` as the stage timers direct, `bench/results/memory/` (generated), `docs/hardware.md`, `docs/cpu-steps.md`
-    - Changes: Fewer dispatches per token, chunked prompt pass, cache layout, as the timers direct. Peak memory of both models in their passing configurations. `docs/hardware.md`: the processor and GPU features the runtime uses with the statement that the M1 has each; the models expected to run within 5 GiB; whether supporting 8 GB cost anything in the sense of the spec; the statement that operation on M1, 16 GB and 8 GB machines was not tested on real hardware.
+    - Changes: Fewer dispatches per token, chunked prompt pass, cache layout, as the timers direct. Peak memory of both models in their passing configurations, as both readings of step 4, with the ruled one held against the budgets. `docs/hardware.md`: the processor and GPU features the runtime uses with the statement that the M1 has each; the models expected to run within 5 GiB; whether supporting 8 GB cost anything in the sense of the spec; the statement that operation on M1, 16 GB and 8 GB machines was not tested on real hardware.
     - Verification: `make mem PART=generation && make closeness PART=generation && make closeness PART=encoders && make test`
     - Dependencies: 54
 
 56. **Run the generation part comparison**
     - Executor: code-implementer
     - Approval: as step 44
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens`, `### (d) The comparison projects` ("The session"), `### Disagreements and defects` (items 5 and 9)
     - Files: `bench/results/compare-generation/` (generated)
-    - Changes: The full protocol for both generative models. The llama.cpp and MLX configurations are the fastest rungs of their ladders that pass the closeness test the user ruled; Ollama runs as ax-k2-1 runs it. Time to the first token and loading time are recorded and do not decide.
+    - Changes: The full protocol for both generative models, in the session mode the 48 GiB rule selects. The llama.cpp and MLX configurations are the fastest rungs of their ladders that pass the closeness test the user ruled; Ollama runs as ax-k2-1 runs it. Every project generates exactly `max_tokens` tokens per request. asima runs with the end-token stop disabled and reports the token count and the stop cause of every request through its Go interface; a run in which any project misses the rule is handled as in step 18. Time to the first token and loading time are recorded and do not decide.
     - Verification: `make compare PART=generation && make compare-check PART=generation`
     - Dependencies: 55
 
 57. **Report the generation part comparison; third gate**
     - Executor: analyst
     - Approval: **yes, by its purpose, as step 45.**
+    - Source: `261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens` ("When the rule is missed")
     - Files: one analysis report in the work item's analysis store, topic `generation-part-comparison`
-    - Changes: As step 45, for the two generative models, with the configuration each project ran.
+    - Changes: As step 45, for the two generative models, with the configuration each project ran. Per project and request set the report states whether the token rule was met, and names every project that could not meet it.
     - Verification: no command exists. The orchestrator checks every figure against `bench/results/compare-generation/`.
     - Dependencies: 56
 
@@ -745,6 +878,17 @@ Each clause is answered yes or no at closure. A "no" on a clause that names the 
 - Does `make check` pass, including the own-code audit?
 - Is every acceptance criterion of C1 to C8 either met with a recorded figure or named in a report to the user as not met, with the reason?
 
+The revision of 2026-11-09 adds the clauses below. They follow from the report of step 1 and remove none of the clauses above.
+
+- Were the request sets frozen (step 8) only after the user had ruled on the response schema of the 14B request set?
+- Were the request sets and the check sets frozen (steps 8 and 9) only after the user had ruled on the text sources, the reference repository of the 14B model and the tokenizer of sat-3l-sm?
+- Did the baseline run (step 18) start only after the user had ruled on the file for bge-small-en-v1.5, the inactive embedders, the participation of ONNX Runtime and Ollama, and the Ollama version?
+- Was the memory reading that is held against the budgets of C8 ruled by the user before step 43 compared a figure with a budget?
+- For every proposal the work proceeded under and the user then ruled otherwise: was the change that followed carried out and closed before the step that needs the ruling started?
+- Did the dry run of step 13 show every request of both generative request sets ending on the limit under Ollama? If not: was that put to the user before step 18, and was the request set either built and frozen anew before any timed run, or Ollama reported in step 19 as unable to meet the token rule for it? (The antecedent is a measurement this plan performs.)
+- For every project that missed the token rule twice for a request set in a baseline or comparison run: was it reported to the user (steps 19 and 57) as unable to meet the rule, and did the user decide what its figure counts for?
+- Could the agreement of the file Ollama runs with the original be measured for both generative models? If not: was the gap reported in step 19 and put to the user in step 25 together with the decision on closeness? (The antecedent is a measurement this plan performs.)
+
 This plan tags and releases nothing. A release of asima is a later act and would need its own precondition; the plan sets none.
 
 ## Spec coverage
@@ -753,8 +897,9 @@ Cn.k is the k-th acceptance criterion under capability Cn of the spec.
 
 | Criterion | Steps |
 |---|---|
-| C1.1 request set per model with workload statement | 1, 8 |
-| C1.2 ten runs, median, spread, version, settings, model file | 4, 12 to 18 |
+| C1.1 request set per model with workload statement | 1, 7, 8 |
+| Protocol step 3, the same number of generated tokens for every project | 4, 13, 15, 17, 18, 53, 56 |
+| C1.2 ten runs, median, spread, version, settings, model file | 4, 5, 12 to 18 |
 | C1.3 "cannot run" recorded with reason | 12 to 18 |
 | C1.4 closeness of every comparison configuration | 10, 11, 12 to 18; for generated text as a measurement without verdict until the user rules |
 | C1.5 repeatable with one command per project | 18, 58 |
@@ -772,7 +917,7 @@ Cn.k is the k-th acceptance criterion under capability Cn of the spec.
 | C4.1 identical token ids on the check set, every model | 9, 10, 28, 29, 33, 34, 39, 40, 46 |
 | C4.2 decoding returns the reference text | 11, 46 |
 | C4.3 no tokenizer code from outside | 20, 58 |
-| C5.1 loads from the publisher's files, no conversion | 27, 36, 50, 52; for two models only under the open decision |
+| C5.1 loads from the publisher's files, no conversion | 27, 36, 50, 52 |
 | C5.2 error names file and reason, caller keeps running | 26, 27, 42 |
 | C5.3 refusal before computing, with need and available amount | 27, 50 |
 | C5.4 no file-reading code from outside | 20, 58 |
@@ -789,15 +934,28 @@ Cn.k is the k-th acceptance criterion under capability Cn of the spec.
 | C8.4 no feature the M1 lacks; features listed | 20, 21, 55 |
 | C8.5 documentation states what was not tested | 55, 58 |
 
-No criterion is left without a step. Two are conditional on open decisions and are marked.
+No criterion is left without a step. C3.4 and C7.4 wait for the user's ruling on closeness for generated text and are marked. C5.1 no longer waits on a decision, because the user answered the one on the checkpoint reader.
 
 ## Data Structures
 
-**Request set**, one JSON object per line. Encoder requests: `{"id": "...", "kind": "embed" | "label_tokens" | "label_pairs", "role": "query" | "passage", "texts": ["..."]}`, with `"pairs": [["premise", "hypothesis"]]` in place of `texts` for the classifier. Generation requests: `{"id": "...", "messages": [{"role": "...", "content": "..."}], "template_vars": {"enable_thinking": false}, "max_tokens": 0, "temperature": 0}`.
+**Request set**, one JSON object per line, as the report of step 1 fixes it (`261109-1831-request-sets-and-comparison-protocol.md`, `### (b) Request-set specifications`, b.0). The file is UTF-8 with LF line ends and a final newline, and its keys stand in the order shown.
 
-**Result record**, one JSON file per model, project and session: model, project, project version, settings, model file with SHA-256, hash of the request set, the ten run times, median, spread, loading time, time to first token or for a single text, GPU reading, peak memory, machine state at start, date.
+| Kind | Line |
+|---|---|
+| Embedding | `{"id": "e-001", "kind": "embed", "role": "passage", "texts": ["...", "..."]}`, with `role` `query` or `passage` |
+| Token labels | `{"id": "t-001", "kind": "label_tokens", "texts": ["...", "..."]}` |
+| Pair labels | `{"id": "p-001", "kind": "label_pairs", "pairs": [["premise", "hypothesis"]]}` |
+| Generation | `{"id": "g-001", "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}], "template_vars": {}, "max_tokens": 857, "temperature": 0}` |
 
-**Model manifest** (`bench/models.toml`): the fields listed in step 5.
+`role` stands on `embed` lines only. `max_tokens` is the number of tokens every project generates, not an upper bound that may go unused. A request text never contains a prefix; the project applies the prefix the manifest names for the role.
+
+**Set description** (`bench/requests/sets.toml`), the input of step 7's tool, written in step 8. Per model it names the languages and an ordered list of blocks. An encoder block carries the columns of the report's tables in b.1 to b.4: kind, role, texts per request as a list with one entry per request, text unit, documents, packer parameters or length range, and for pairs the hypotheses. A generation block carries what b.5 and b.6 fix: the name of the fill rule, the system message, the user message with its slots, document and language per request, the prompt window, `template_vars` and `max_tokens`. Step 7 settles the field names and documents them.
+
+**Facts file** (`bench/requests/<model>/facts.json`), written by the tool beside each request file: per request the document, the language, the unit indices and the token count; the token-length histogram in bins of 32 and the total; the tokenizer file with its hash; the hashes of the source pages. The token count of a generation request in this file is the reference prompt size that every project's own count is compared with.
+
+**Result record**, one JSON file per model, project and session: model, project, project version, settings, model file with SHA-256, hash of the request set, session mode, the ten run times, median, spread, loading time, time to first token or for a single text, machine state at start, date. For the GPU: the process's GPU time between the warm-up run and the last timed run, its ratio to the summed wall time of the ten runs, and mean and maximum of the system-wide reading during the warm-up run. For memory: the peak footprint and the peak resident size. For generation, per request: prompt tokens and their difference from the facts file, generated tokens, stop cause and `token_rule_met`. For Ollama also the runner, the variant digest and the cached prompt tokens per request. A dry record carries the same fields without timed runs and is marked dry.
+
+**Model manifest** (`bench/models.toml`): the fields listed in step 5, and the table of source documents.
 
 **Compressed weights**, starting design, fixed by measurement in step 54: weights of a linear map in groups of 64 consecutive values along the input dimension; per group a 16-bit scale and a 16-bit offset; values as 4-bit or 8-bit codes packed little-endian. The cache file is asima's own: a JSON header that names the format version, the source files with their hashes, the scheme and the tensor table, followed by raw data aligned for mapping.
 
@@ -823,6 +981,9 @@ int  asima_label_pairs(asima_model *m, const asima_pair *pairs, size_t n, const 
 
 int  asima_generate_start(asima_model *m, const asima_prompt *p, const asima_generate_options *opt, asima_generation **out, asima_error **err);
 int  asima_generate_next(asima_generation *g, asima_piece *piece, asima_error **err);   /* ASIMA_OK with a piece, ASIMA_DONE at the end */
+/* asima_generate_options carries, beside the controls of C3, ignore_end_token: generation continues past the end token and ends on a stop sequence or the maximum length */
+size_t asima_generation_token_count(const asima_generation *g);   /* tokens generated so far */
+int    asima_generation_stop_cause(const asima_generation *g);    /* ASIMA_STOP_NONE while running, then ASIMA_STOP_END_TOKEN, ASIMA_STOP_SEQUENCE or ASIMA_STOP_LIMIT */
 void asima_generation_release(asima_generation *g);
 
 int         asima_error_code(const asima_error *e);
@@ -830,12 +991,13 @@ const char *asima_error_message(const asima_error *e);
 void        asima_error_free(asima_error *e);
 ```
 
-The Go package `asima` in `go/asima` mirrors it: `Load`, `(*Model).Close`, `Embed`, `LabelTokens`, `LabelPairs`, `Generate`, `GenerateStream`, with Go `error` values that carry the code. Names and option fields are settled in steps 31, 42 and 53 and written into `docs/interface.md`.
+The Go package `asima` in `go/asima` mirrors it: `Load`, `(*Model).Close`, `Embed`, `LabelTokens`, `LabelPairs`, `Generate`, `GenerateStream`, with Go `error` values that carry the code. `Generate` returns the text together with the number of generated tokens and the stop cause, and a stream offers both after its last piece. The generation options carry the switch that continues past the end token. The report of step 1 requires the switch and the two accessors for the token rule (`261109-1831-request-sets-and-comparison-protocol.md`, `### (c) The rule for the number of generated tokens`; `### Disagreements and defects`, item 9). Names and option fields are settled in steps 31, 42 and 53 and written into `docs/interface.md`.
 
 ## Testing Strategy
 
 Tests exist on the levels below, each with its command.
 
+- **Harness** (`make bench-selftest`, `make request-sets-selftest`): the protocol runner against a fake adapter, with both session modes, a missed token rule and the dry mode; the request-set tool on a sample page and with the fetched tokenizer files. The frozen check reads every request file with the request reader.
 - **Units and routines** (`make test`): the JSON reader, the weight readers on synthetic and damaged files, the Unicode tables against the Unicode test files, every GPU routine against a CPU reference. They need no model and run in every session.
 - **Exactness against the references** (`make tok-check`, `make template-check`): token ids, decoded text and rendered prompts compared with the records of steps 10 and 11. They need the downloaded models and run as ignored tests behind the make targets.
 - **Closeness** (`make closeness`): the C7 tests per model, and the layer-by-layer test that names the first deviating layer.
@@ -851,7 +1013,12 @@ A step that changes a GPU routine reruns that routine's tests and the closeness 
 |---|---|
 | No lead on the small models, where dispatch count and tokenisation dominate | The bound of step 23 and the interim comparison of step 32 arrive before breadth is built; gates G2 and G3 |
 | Decoding is bound by memory traffic, so a lead needs weights as small as the competitor's, and their admissibility is undecided | Steps 15, 17 and 24 measure both sides of the trade; step 25 puts the decision to the user with figures; step 54 waits for the ruling |
-| Ollama cannot be made to emit a fixed number of tokens | Step 1 designs the token rule and states how each project meets it; a project that cannot meet it is reported in step 19 |
+| Ollama cannot be made to emit a fixed number of tokens: the endpoint ax-k2-1 uses has no switch against the end token | The request sets ask for far more text than the limit. The dry run of step 13 shows whether every request ends on the limit, before any timed run. A miss goes to the user before step 18; a project that cannot meet the rule is reported in step 19 |
+| The file Ollama runs for the 9B model cannot be loaded by mlx-lm, so the bar the spec proposes for generated text has no figure for that model | Step 17 establishes it, step 19 reports it, and step 25 puts it to the user with the decision on closeness |
+| With every project loaded at once, the 16-bit rungs of the 14B model exceed the machine's memory | The load-per-round session mode of step 4; the record names the mode |
+| For the active embedder and the two token-label models ONNX Runtime on the CPU may be the only competitor | The spec accepts a single competitor. Step 19 names device and weight precision of the competitor for each such model, so that a lead is read for what it is |
+| The work proceeds under a proposal and the user rules otherwise | Each open question names the steps that proceed, the step that waits and what the other answer costs. The change is filed as an issue and closed before the waiting step starts |
+| An EUR-Lex page changes after the request sets were built | The page hashes are recorded, and the request sets are frozen; nothing is rebuilt from the pages after step 8 |
 | The 14B original at 16-bit precision strains 64 GiB in the reference implementation | Step 11 states how it was run; fp32 is ruled out beforehand |
 | The reference tokenizer's components use different Unicode versions | Tables per named version; the check set includes recently assigned code points |
 | The hand-mirrored header and host declarations drift from their counterparts | A layout test (step 31) and example programs compiled against the header |
@@ -865,21 +1032,68 @@ A step that changes a GPU routine reruns that routine's tests and the closeness 
 
 ## Open Questions
 
+Every question below is the user's, and none is answered by this plan. The work item runs in autonomous mode by the user's word; that mode answers none of these questions and removes no `Approval:` flag of a step.
+
+**How the work proceeds while a question is open.** Each question names its proposal, the steps that proceed under the proposal and the first step that needs the ruling. A step that proceeds under a proposal is done when its work under the proposal is done. A ruling against the proposal does not reopen that step: the change it causes is filed as an issue for the executor that owns the files, and the step that needs the ruling does not start before that issue is closed. Step 3 is the exception, because the ruling is its content.
+
 Decision records, cited and not held here:
 
-- [ ] Implementation language: `261109-1644-which-language-is-the-runtime-written-in-now-that-third-party-packages-are-excluded.md`. Needed before step 20.
-- [ ] The two models without a safetensors file: `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md`. Needed before step 36; decides whether bge-m3 and the named-entity model are in the encoder part.
+- [ ] Implementation language: `261109-1644-which-language-is-the-runtime-written-in-now-that-third-party-packages-are-excluded.md`, open. Proposal: Rust with an Objective-C module for Metal. Needed before step 20; steps 3 to 19 do not depend on it.
+- [x] The two models without a safetensors file: `261109-1644-two-models-publish-no-safetensors-does-version-1-read-pytorch-checkpoints-or-drop-them.md`. Answered by the user on 2026-11-09 with option 1: asima gets its own reader for PyTorch checkpoint archives. Step 36 runs, and bge-m3 and the named-entity model stay in the encoder part.
 
 The spec's open user decision, which we do not answer:
 
-- [ ] Closeness for generated text (spec, `## User Decisions Pending`, item 3). Steps 15 and 17 measure the proposed quantity without a verdict. Step 25 puts the question to the user with figures. Steps 54, 56 and 57 depend on the answer, and it must be given before step 54 starts.
+- [ ] Closeness for generated text (spec, `## User Decisions Pending`, item 3). Steps 15 and 17 measure the proposed quantity without a verdict. Step 25 puts the question to the user with figures, and with the gap for the 9B model where step 17 found one. Steps 54, 56 and 57 depend on the answer, and it must be given before step 54 starts.
 
-Questions only this plan needs answered:
+Questions that were open in the plan as approved:
 
-- [ ] ax-k2-1's tasks on the 14B model send a response schema, which the spec puts out of scope. Do the request sets run every project without a schema (our proposal, with the deviation from "as ax-k2-1 runs it" recorded), or is constrained output wanted in version 1 after all? Needed before step 8 freezes the request sets.
-- [ ] The request sets take their texts from public sources and copy nothing from ax-k2-1 (our proposal). Needed before step 8.
-- [ ] Does `CLAUDE.md` declare `**Language:** de` for replies and `**Artifact language:** en` for records, or nothing? Needed for step 3.
-- [ ] The spec names no oldest macOS version. We propose macOS 15 as the build target and state that only 27.2 is tested. Needed before step 20.
-- [ ] Tables derived from the Unicode Character Database ship inside the runtime. We read them as data, like a model's vocabulary, not as third-party code. Needed before step 28.
-- [ ] Readings for confirmation: the reference for `ministral-3:14b` is the repository with the suffix `-BF16`; for sat-3l-sm the tokenizer file is the base model's, because its own repository publishes none; ONNX Runtime and Ollama take part only for the models ax-k2-1 runs through them.
+- [ ] **Language lines of `CLAUDE.md`.** Proposal: `**Language:** de` for replies and `**Artifact language:** en` for records. The alternative is no line, and replies and records are then both English. First step that needs the ruling: 3. Nothing before step 20 waits for step 3.
+- [ ] **Response schema of the 14B request set.** Eleven of ax-k2-1's tasks on the 14B model send a strict response schema, which the spec puts out of scope. Proposal: no project receives a schema, the request asks for a JSON object in words, and the statement of the set records the deviation. Proceeds under it: step 4. First step that needs the ruling: 8. The other answer adds a `response_schema` field to the request format, the reader and every adapter, may remove MLX as a competitor for this model, and changes the spec, because asima would then need constrained output.
+- [ ] **Text sources.** Proposal: public texts only, the five EU acts from EUR-Lex, and nothing copied from ax-k2-1. Proceeds under it: step 7 (page fetch and the tool's extraction module). First steps that need the ruling: 8 and 9. The other answer replaces the extraction module and the generative message texts, and brings text with real names into this repository.
+- [ ] **Reading: the reference of `ministral-3:14b` is the repository with the suffix `-BF16`.** Proceeds under it: steps 5 and 7 (26 GiB of the download). First steps that need the ruling: 8 and 9. The other answer makes the publisher's 8-bit float file the reference: one manifest entry, a further download of about 15.7 GB, new token counts, and other closeness figures for the model throughout.
+- [ ] **Reading: sat-3l-sm takes the tokenizer file of its base model**, because its own repository publishes none and the reference code loads the base model's. Proceeds under it: steps 5 and 7. First steps that need the ruling: 8 and 9. A "no" meets the spec's stop condition "No usable original" for this model.
+- [ ] **Reading: ONNX Runtime and Ollama take part only for the models ax-k2-1 runs through them.** Proceeds under it: steps 5, 12 and 13. First step that needs the ruling: 18. The other answer adds ONNX files for bge-m3 and Qwen3-Embedding-0.6B and embedding models for Ollama, both downloads that need approval, and an embedding adapter for Ollama.
+- [ ] **Oldest macOS version.** The spec names none. Proposal: macOS 15 as the build target, with the statement that only 27.2 is tested. Needed before step 20.
+- [ ] **Unicode tables as data.** Tables derived from the Unicode Character Database ship inside the runtime. Proposal: they count as data, like a model's vocabulary, not as third-party code. Needed before step 28.
 - [ ] The offline shader compiler is not installed. The plan compiles shaders at run time and needs no install. Installing the component would shorten model loading only; say so if it is wanted.
+
+Questions the report of step 1 adds (`261109-1831-request-sets-and-comparison-protocol.md`, `## Open Questions`):
+
+- [ ] **Which file counts for bge-small-en-v1.5 under ONNX Runtime.** ax-k2-1's configuration names an int8 file that is not on its disk; the file on its disk is the fp32 export. Proposal: the configured int8 file, fetched at its pinned revision. Proceeds under it: steps 5, 7 and 12. First step that needs the ruling: 18. The other answer changes one manifest entry and reads the file in place.
+- [ ] **Do the three configured but inactive embedders count as models ax-k2-1 runs through ONNX Runtime?** They are all-MiniLM-L6-v2, bge-small-en-v1.5 and multilingual-e5-base. Proposal: yes. Proceeds under it: steps 5, 7 and 12. First step that needs the ruling: 18. Under "no", ONNX Runtime takes part for the active embedder and the three non-embedding encoders only, and the three models keep llama.cpp and MLX as their possible competitors.
+- [ ] **Which memory reading is held against the budgets of C8.** The peak footprint leaves out clean pages of mapped weight files, the peak resident size includes them; a runtime that maps its weights shows a low footprint and a high resident size. Proposal: the larger of the two. Proceeds under it: step 4, which records both. First step that needs the ruling: 43; steps 54 and 55 use it as well.
+- [ ] **Does Ollama stay at 0.40.0?** That version is installed and is the one ax-k2-1 was read against; 0.40.15 is published. Proposal: it stays. Proceeds under it: step 13. First step that needs the ruling: 18. The other answer is an update that needs approval, after which step 18 repeats the dry run of step 13.
+
+Established by a step and not asked of the user:
+
+- Whether llama.cpp and MLX can run each encoder model: steps 14 and 16.
+- Whether Ollama ends every request of the two generative sets on the limit: the dry run of step 13.
+- Whether mlx-lm can load the file Ollama runs for the 9B model: step 17.
+- The unit of `accumulatedGPUTime` and what the memory footprint counts: the probe of step 4.
+- The realised token-length histograms of the request sets: the facts files of step 8.
+- The check-set texts in the scripts EUR-Lex lacks: step 9 writes them for this project, as the report recommends.
+
+## Revision record
+
+Revision of 2026-11-09, in place. Step numbers, order and executors are unchanged; steps 1 and 2 are done and were not changed beyond the verification line of step 2. "Report" is `261109-1831-request-sets-and-comparison-protocol.md`, and an item number is a row of its `### Disagreements and defects`.
+
+| Cause | What changed | Where |
+|---|---|---|
+| Item 1, padding kept | The ONNX Runtime runner keeps each tokenizer file's padding | Workload table, step 12 |
+| Item 2, embedder texts | At most 256 tokens per text; an over-long text is refused by ax-k2-1 | Workload table, steps 8 and 12 |
+| Item 3, class `local-32gb` | Ollama runs with `OLLAMA_CONTEXT_LENGTH=32768` only | Workload table, step 13 |
+| Item 4, 768 dimensions | Full output is timed and compared; the cut to 256 is a feature test | Model table, steps 5, 10 and 38 |
+| Item 5, versions | ax-k2-1's versions for ONNX Runtime and Ollama, current ones for llama.cpp and MLX | `## Approach`, steps 6, 12, 13, 14, 44 and 56 |
+| Items 6 and 7, ONNX files | Entered under the proposals; two open questions added | Steps 5, 7, 12 and 18, `## Open Questions` |
+| Item 8, step 8 | Runs after step 7; the tool that cuts, counts and packs is the code-implementer's in step 7; the set descriptions are data in step 8 | Steps 5, 7, 8 and 9, `## Data Structures` |
+| Item 9, token rule in asima | Option to continue past the end token; accessors for token count and stop cause; generation requests in the timing runner | Steps 53 and 56, `## API Changes` |
+| Item 10, two variants of a tag | Runner and variant digest recorded and checked | Steps 5 and 13 |
+| Item 11, the 9B file under mlx-lm | "Not measurable" record; reported and put to the user | Steps 17, 19 and 25, `**Decidability:**` |
+| Item 12, memory with all projects loaded | Two session modes | Steps 4, 18 and 56 |
+| Item 13, request format | `role` on embed lines only; `max_tokens` is the exact number | Step 4, `## Data Structures` |
+| Report, parts (c) to (f) and `## Implications` | Token rule, session, choice of configuration, three readers with their probe, check-set sizes, reference in 32-bit floats; what the reports to the user name | Steps 4, 9, 10, 11, 13 to 19, 45 and 57 |
+| Report, `## Open Questions` | Four questions added; each question names the steps that proceed and the step that waits | `## Open Questions`, `Dependencies:` of steps 3, 4, 5, 7, 8, 9, 12, 13, 18 and 43 |
+| User's answer of 2026-11-09 | The checkpoint reader is decided; step 36 runs unconditionally | Model facts, steps 36 and 37, spec coverage, `## Open Questions` |
+| Defective verification lines | Step 2: `git check-ignore -q` takes one pathname. Steps 34 and 37: the placeholder `<m>` is no shell word. Step 9: two commands joined by prose | Steps 2, 9, 34 and 37 |
+| What step 2 built | `Makefile` and `.gitignore` conventions stated for later steps | `## Current State` |
+| Defect found and not fixed here | Issue `261109-1901-plan-compares-the-label-models-through-go-before-any-step-gives-the-timing-runner-label-requests.md` | Step 37 cites it |

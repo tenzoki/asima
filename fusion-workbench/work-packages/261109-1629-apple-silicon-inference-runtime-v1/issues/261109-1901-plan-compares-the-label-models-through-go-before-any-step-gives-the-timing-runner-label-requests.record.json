@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "4923c781-d6ba-40b3-8d1f-19e86615bf29",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261109-1901-plan-compares-the-label-models-through-go-before-any-step-gives-the-timing-runner-label-requests.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}
