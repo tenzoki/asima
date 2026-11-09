@@ -1,1 +1,13 @@
 /tmp
+
+# Downloaded model files. They are fetched at pinned revisions and never committed.
+/models/
+
+# Build output.
+/build/
+/target/
+
+# Measurement harness: Python environment, wheel cache, third-party checkouts and libraries.
+/bench/.venv/
+/bench/.uv-cache/
+/bench/vendor/
