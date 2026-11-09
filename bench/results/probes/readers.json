@@ -1,0 +1,109 @@
+{
+  "probe": "readers",
+  "schema": 1,
+  "date": "2026-11-09T18:33:27Z",
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.81201171875,
+    "gpu_utilisation_percent": 0.0,
+    "checked": false,
+    "failures": []
+  },
+  "python": "3.11.8",
+  "mlx": "0.31.2",
+  "statements": {
+    "the unit of accumulatedGPUTime is nanoseconds": "confirmed",
+    "the footprint counts GPU allocations": "confirmed",
+    "the footprint leaves out clean pages of a mapped file": "confirmed",
+    "the resident size counts clean pages of a mapped file": "confirmed"
+  },
+  "observations": {
+    "the resident size counts GPU allocations": "refuted"
+  },
+  "gpu_time": {
+    "loads": [
+      {
+        "requested_seconds": 3.0,
+        "wall_ns": 3010285167,
+        "iterations": 221,
+        "gpu_connections": 1,
+        "accumulated_gpu_time_growth": 2975443834,
+        "gpu_share_if_nanoseconds": 0.9884259028407192,
+        "system_utilisation_samples_percent": [
+          97.0,
+          98.0
+        ],
+        "system_utilisation_mean_percent": 97.5
+      },
+      {
+        "requested_seconds": 6.0,
+        "wall_ns": 6005362792,
+        "iterations": 361,
+        "gpu_connections": 1,
+        "accumulated_gpu_time_growth": 5923657541,
+        "gpu_share_if_nanoseconds": 0.9863946186383872,
+        "system_utilisation_samples_percent": [
+          98.0,
+          98.0,
+          98.0,
+          99.0,
+          99.0
+        ],
+        "system_utilisation_mean_percent": 98.4
+      }
+    ]
+  },
+  "memory": {
+    "gpu_buffer": {
+      "bytes": 536870912,
+      "footprint_growth_bytes": 536936448,
+      "resident_growth_bytes": 131072,
+      "before": {
+        "footprint_bytes": 325370648,
+        "peak_footprint_bytes": 325370648,
+        "resident_bytes": 39534592
+      },
+      "after": {
+        "footprint_bytes": 862307096,
+        "peak_footprint_bytes": 862307096,
+        "resident_bytes": 39665664
+      }
+    },
+    "mapped_file": {
+      "bytes": 268435456,
+      "footprint_growth_bytes": 131264,
+      "resident_growth_bytes": 268435456,
+      "before": {
+        "footprint_bytes": 863372056,
+        "peak_footprint_bytes": 863372056,
+        "resident_bytes": 40730624
+      },
+      "after": {
+        "footprint_bytes": 863503320,
+        "peak_footprint_bytes": 863503320,
+        "resident_bytes": 309166080
+      }
+    },
+    "largest_resident_reading_bytes": 309166080,
+    "peak_footprint_bytes": 863503320,
+    "wait4_peak_resident_bytes": 309166080
+  },
+  "foreign_process": {
+    "gpu_time": {
+      "taken": true,
+      "process": "the process with the largest GPU time among the others",
+      "connections": 2,
+      "accumulated_gpu_time": 1541224334290
+    },
+    "memory": {
+      "taken": true,
+      "process": "the parent process of the probe",
+      "footprint_bytes": 1835440,
+      "peak_footprint_bytes": 1835440,
+      "resident_bytes": 2883584
+    }
+  }
+}

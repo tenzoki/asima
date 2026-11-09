@@ -71,6 +71,11 @@ help:
 
 ##@ Measurement harness (bench/)
 ## bench-selftest: Run the harness's own tests against a fake adapter
+bench-selftest:
+	python3 -B -m unittest discover -s bench/harness/tests -t .
+# -B: the run leaves no bytecode cache in the tree.
+.PHONY: bench-selftest
+
 ## venv: Build the harness's Python environment in bench/.venv from the lock file
 ## fetch-models: Download the original models named in the manifest into models/
 ## verify-models: Verify the SHA-256 of every downloaded model file
