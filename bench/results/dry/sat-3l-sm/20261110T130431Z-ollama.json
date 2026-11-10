@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": true,
+  "model": "sat-3l-sm",
+  "project": "ollama",
+  "date": "2026-11-10T13:04:31Z",
+  "session": {
+    "id": "20261110T130431Z"
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67",
+    "kind": "label_tokens",
+    "requests": 24
+  },
+  "reason": "ax-k2-1 runs sat-3l-sm not through Ollama"
+}

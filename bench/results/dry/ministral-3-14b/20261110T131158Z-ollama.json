@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "status": "dry",
+  "dry": true,
+  "model": "ministral-3:14b",
+  "project": "ollama",
+  "configuration": "default",
+  "date": "2026-11-10T13:11:58Z",
+  "session": {
+    "id": "20261110T131158Z",
+    "mode": "all_loaded",
+    "projects": [
+      "ollama"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 16779034624,
+    "warmup_memory_sum_bytes": 16779034624
+  },
+  "request_set": {
+    "path": "bench/requests/ministral-3-14b/requests.jsonl",
+    "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb",
+    "kind": "generate",
+    "requests": 2
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.12451171875,
+    "gpu_utilisation_percent": 0.0,
+    "checked": true,
+    "failures": [
+      "one-minute load average 2.12 is not under 1.0",
+      "no 3 consecutive idle readings within 601 seconds"
+    ],
+    "wait": {
+      "seconds": 601.0264975419268,
+      "passed": false,
+      "last_readings": [
+        {
+          "load_average_1m": 2.12451171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.12451171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.12451171875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.40.0",
+  "settings": {
+    "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+    "stream": false,
+    "request_fields": [
+      "model",
+      "messages",
+      "max_tokens",
+      "temperature",
+      "reasoning_effort"
+    ],
+    "temperature": 0,
+    "reasoning_effort": "none",
+    "response_format": null,
+    "template_vars": "no field of the endpoint; enable_thinking=false is expressed by reasoning_effort none",
+    "server": {
+      "OLLAMA_CONTEXT_LENGTH": 32768,
+      "context_length_applied": 32768,
+      "class": "local-32gb",
+      "prompt_cache": "on, the server's default; the cached prompt tokens of every answer are recorded"
+    },
+    "stored_parameters": {
+      "temperature": "0.15"
+    },
+    "show": {
+      "text": "  Model\n    architecture         mistral3                          \n    parameters           13.9B                             \n    context length       262144                            \n    embedding length     5120                              \n    quantization         Q4_K_M                            \n    runner               llamacpp                          \n    available runners    llamacpp:sha256:129e04c05b56,     \n                           ggml:sha256:ea48518bc8c1          \n\n  Capabilities\n    completion    \n    vision        \n    tools         \n\n  Projector\n    architecture        clip       \n    parameters          438.96M    \n    embedding length    1024       \n    dimensions          16384      \n\n  Parameters\n    temperature    0.15    \n\n  License\n    Apache License               \n    Version 2.0, January 2004    \n    ...                          \n\n",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "mistral3",
+        "families": [
+          "mistral3",
+          "clip"
+        ],
+        "parameter_size": "13.9B",
+        "quantization_level": "Q4_K_M",
+        "runner": "llamacpp"
+      },
+      "capabilities": [
+        "completion",
+        "vision",
+        "tools"
+      ],
+      "parameters": "temperature                    0.15"
+    },
+    "ps": {
+      "text": "NAME               ID              SIZE     PROCESSOR    CONTEXT    RUNNER      UNTIL              \nministral-3:14b    129e04c05b56    13 GB    100% GPU     32768      llamacpp    4 minutes from now    \n",
+      "api": {
+        "name": "ministral-3:14b",
+        "model": "ministral-3:14b",
+        "size": 13644458884,
+        "digest": "129e04c05b562f6e6ea7ec07ef0b0a61ef1aeaedb91ac524e67a1672eba7bb36",
+        "details": {
+          "parent_model": "",
+          "format": "gguf",
+          "family": "mistral3",
+          "families": [
+            "mistral3",
+            "clip"
+          ],
+          "parameter_size": "13.9B",
+          "quantization_level": "Q4_K_M"
+        },
+        "expires_at": "2026-11-10T14:27:03.314985+01:00",
+        "size_vram": 13644458884,
+        "context_length": 32768,
+        "runner": "llamacpp"
+      }
+    },
+    "timing": "wall time around the HTTP calls over the loopback interface; the endpoint reports no duration"
+  },
+  "model_files": [
+    {
+      "path": "ministral-3:14b",
+      "sha256": "129e04c05b562f6e6ea7ec07ef0b0a61ef1aeaedb91ac524e67a1672eba7bb36"
+    },
+    {
+      "path": "/Users/kai/.ollama/models/blobs/sha256-ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed",
+      "sha256": "ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed"
+    }
+  ],
+  "project_details": {
+    "runner": "llamacpp",
+    "variant_digest": "sha256:129e04c05b562f6e6ea7ec07ef0b0a61ef1aeaedb91ac524e67a1672eba7bb36",
+    "variants": [
+      {
+        "digest": "sha256:129e04c05b562f6e6ea7ec07ef0b0a61ef1aeaedb91ac524e67a1672eba7bb36",
+        "runner": "llamacpp"
+      },
+      {
+        "digest": "sha256:ea48518bc8c1ee148f95763fce4b182e5300142ae0f3031e66173c1a0b865c29",
+        "runner": "ggml"
+      }
+    ],
+    "quantisation": "Q4_K_M",
+    "size": 13644458884,
+    "size_vram": 13644458884,
+    "context_length": 32768,
+    "runner_process": {
+      "pid": 71856,
+      "command": "/opt/homebrew/Cellar/ollama/0.40.0/libexec/lib/ollama/llama-server --model /Users/kai/.ollama/models/blobs/sha256-ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed --port 54703 --host 127.0.0.1 --no-webui --offline -c 32768 -np 1 --log-verbosity 4 --no-log-prefix --no-log-timestamps --no-jinja --chat-template chatml --mmproj /Users/kai/.ollama/models/blobs/sha256-595dcf01520fa2ee9b7e45033051a4e294dd2d26613da00a61c34dde0254cfd7 --flash-attn auto -b 1024 -ub 1024 --context-shift --keep 4"
+    },
+    "next_token_scores": "not readable through /v1/chat/completions; the closeness of this file is measured through a candidate of llama.cpp or MLX that stands in for Ollama (plan steps 15 and 17)"
+  },
+  "loading_seconds": 3.558566667023115,
+  "warmup": {
+    "seconds": 207.22463062498719,
+    "token_rule_met": true,
+    "requests": [
+      {
+        "id": "g-001",
+        "max_tokens": 857,
+        "prompt_tokens": 11870,
+        "reference_prompt_tokens": 11456,
+        "prompt_token_difference": 414,
+        "generated_tokens": 857,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "finish_reason": "length",
+          "cached_prompt_tokens": 0,
+          "content_characters": 4130,
+          "reasoning_characters": 0
+        }
+      },
+      {
+        "id": "g-002",
+        "max_tokens": 857,
+        "prompt_tokens": 11906,
+        "reference_prompt_tokens": 11431,
+        "prompt_token_difference": 475,
+        "generated_tokens": 857,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "finish_reason": "length",
+          "cached_prompt_tokens": 30,
+          "content_characters": 3589,
+          "reasoning_characters": 0
+        }
+      }
+    ]
+  },
+  "runs": [],
+  "run_seconds": [],
+  "median_seconds": null,
+  "spread_seconds": null,
+  "single_text_seconds": null,
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": null,
+    "wall_seconds": null,
+    "ratio": null,
+    "system_utilisation_mean_percent": 97.06060606060606,
+    "system_utilisation_max_percent": 100.0,
+    "system_samples": 198
+  },
+  "memory": {
+    "peak_footprint_bytes": 8565584496,
+    "peak_resident_bytes": 16779034624,
+    "peak_resident_source": "largest ri_resident_size read between runs"
+  },
+  "token_rule": {
+    "applies": true,
+    "met": null,
+    "misses": 0
+  }
+}

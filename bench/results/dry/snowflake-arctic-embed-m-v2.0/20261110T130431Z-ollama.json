@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": true,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "ollama",
+  "date": "2026-11-10T13:04:31Z",
+  "session": {
+    "id": "20261110T130431Z"
+  },
+  "request_set": {
+    "path": "bench/requests/snowflake-arctic-embed-m-v2.0/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 runs snowflake-arctic-embed-m-v2.0 not through Ollama"
+}

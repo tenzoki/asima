@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": true,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "ollama",
+  "date": "2026-11-10T13:04:31Z",
+  "session": {
+    "id": "20261110T130431Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2",
+    "kind": "label_pairs",
+    "requests": 16
+  },
+  "reason": "ax-k2-1 runs bge-m3-zeroshot-v2.0-c not through Ollama"
+}

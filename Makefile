@@ -174,6 +174,42 @@ baseline: $(ORT_RUNNER_NEEDED)
 # sessions only. The runner reads the newest selection record of each project
 # and model under bench/results/selection/.
 .PHONY: baseline
+## ollama-serve: Restart the local Ollama server with the settings of ax-k2-1's class local-32gb, OLLAMA_CONTEXT_LENGTH=32768 and no other variable (plan step 13)
+ollama-serve:
+	$(OLLAMA_STOP)
+	mkdir -p build/ollama && (nohup env $(OLLAMA_UNSET) OLLAMA_CONTEXT_LENGTH=$(OLLAMA_CONTEXT_LENGTH) ollama serve >> build/ollama/serve.log 2>&1 &) && $(OLLAMA_WAIT)
+# Stops the server that listens on 127.0.0.1:11434 (SIGTERM, which unloads
+# its runners), then starts `ollama serve` detached with every inherited
+# OLLAMA_* variable removed and the one variable of the class set, so that
+# the server binds the default address and runs with the class's context and
+# nothing else. The log goes to build/ollama/serve.log, which git ignores.
+# The subshell holds nothing but the background start, so the server is
+# reparented to launchd at once; a `cd` inside it would leave the recipe's
+# shell alive as the server's parent (tried on 2026-11-10).
+# `make ollama-restore` puts the previous server back; the adapter
+# bench/harness/adapters/ollama.py refuses a session when the loaded model does
+# not report this context.
+.PHONY: ollama-serve
+## ollama-restore: Stop the benchmark server and start `ollama serve` again as it ran before (OLLAMA_RESTORE_ENV, OLLAMA_RESTORE_LOG)
+ollama-restore:
+	$(OLLAMA_STOP)
+	mkdir -p $(dir $(OLLAMA_RESTORE_LOG)) && (nohup env $(OLLAMA_UNSET) $(OLLAMA_RESTORE_ENV) ollama serve >> $(OLLAMA_RESTORE_LOG) 2>&1 &) && $(OLLAMA_WAIT)
+# The defaults are what the reference machine ran on 2026-11-10 before step 13:
+# `ollama serve` detached by nohup with OLLAMA_HOST=127.0.0.1:11434 as its only
+# OLLAMA_* variable, no launchd agent and no Homebrew service. Pass
+# OLLAMA_RESTORE_ENV="VAR=value ..." and OLLAMA_RESTORE_LOG=<file> where a
+# machine ran it differently; the server's previous environment is read with
+# `ps eww -o command -p <pid>` and its log file with `lsof -p <pid> -d 1`.
+.PHONY: ollama-restore
+OLLAMA_CONTEXT_LENGTH = 32768
+OLLAMA_RESTORE_ENV = OLLAMA_HOST=127.0.0.1:11434
+OLLAMA_RESTORE_LOG = build/ollama/serve-restored.log
+# Every OLLAMA_* variable of the inherited environment, as `-u` flags for env.
+OLLAMA_UNSET = $$(env | sed -n 's/^\(OLLAMA_[A-Za-z0-9_]*\)=.*/-u \1/p' | tr '\n' ' ')
+# Stop the server on the default address and wait until the port is free, at most 60 seconds.
+OLLAMA_STOP = @pid=$$(lsof -nP -iTCP:11434 -sTCP:LISTEN -t | head -1); if [ -n "$$pid" ]; then echo "stopping ollama serve (pid $$pid, $$(ps eww -o command= -p $$pid | tr ' ' '\n' | grep '^OLLAMA_' | tr '\n' ' '))"; kill $$pid; i=0; while lsof -nP -iTCP:11434 -sTCP:LISTEN -t >/dev/null 2>&1; do i=$$((i+1)); [ $$i -lt 60 ] || { echo "the server did not stop within 60 seconds" >&2; exit 1; }; sleep 1; done; else echo "no server listens on 127.0.0.1:11434"; fi
+# Wait until the new server answers, at most 60 seconds, then name it.
+OLLAMA_WAIT = i=0; until curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; do i=$$((i+1)); [ $$i -lt 60 ] || { echo "the server did not answer within 60 seconds" >&2; exit 1; }; sleep 1; done; pid=$$(lsof -nP -iTCP:11434 -sTCP:LISTEN -t | head -1); echo "ollama serve pid $$pid, $$(curl -s http://127.0.0.1:11434/api/version), $$(ps eww -o command= -p $$pid | tr ' ' '\n' | grep '^OLLAMA_' | tr '\n' ' ')"
 ## baseline-check: Confirm that every pair of model and project has ten timed runs or a "cannot run" record
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 ## compare: Run asima and the comparison projects under the full protocol in one session (MODEL or PART)
