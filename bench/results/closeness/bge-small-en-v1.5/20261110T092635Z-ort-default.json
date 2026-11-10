@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-small-en-v1.5",
+  "project": "ort",
+  "configuration": "default",
+  "measured_through": {
+    "project": "ort",
+    "candidate": "default"
+  },
+  "kind": "embed",
+  "date": "2026-11-10T09:26:35Z",
+  "session": {
+    "id": "20261110T092635Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-small-en-v1.5.jsonl",
+    "sha256": "884ecb127140793070de1b9cd55bfe30e117b583ebff628030fd05bb23a421c2"
+  },
+  "reason": null,
+  "project_version": "1.25.0",
+  "settings": {
+    "cap": 512,
+    "dimension": 384,
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask",
+      "token_type_ids"
+    ],
+    "kind": "embed",
+    "normalise": "L2",
+    "output": "last_hidden_state",
+    "over_cap": "refused, never shortened",
+    "passage_prefix": "",
+    "pooling": "cls",
+    "query_prefix": "",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "tensors": "int64 input_ids, attention_mask and, where declared, token_type_ids of shape [1, seq]",
+    "threads": "the runtime's default",
+    "tokenizer_padding": "as the file has it",
+    "tokenizer_truncation": "removed from the file",
+    "library": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/ort/tokenizer.json",
+      "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/ort/onnx/model_int8.onnx",
+      "sha256": "bf64d05457cb391fa88d045faf5927a15ea36d96228ddf23ea970087afdc1197"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/ort/tokenizer.json",
+      "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-small-en-v1.5/closeness.json",
+    "sha256": "b398403a21035ce4e136416abc5a856f570ef10256832f0087b8a13044dee46c"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-small-en-v1.5/20261110T092635Z-ort-default.json",
+    "sha256": "b724e766a189fdd84ae7ea4d37e585c6bcfac0862b25261473f998e48ac7e7f0"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9221035468899746,
+    "cosine_first_percentile": 0.9473942483056206,
+    "cosine_mean": 0.9738143301545448,
+    "texts_below_threshold": 224,
+    "every_text_reaches_threshold": false
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "583 tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+      "configuration_state": "refused",
+      "configuration_note": "583 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "fail",
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure"
+}

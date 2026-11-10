@@ -4,10 +4,12 @@ and small request sets. Nothing here runs a model or reads the machine."""
 from __future__ import annotations
 
 import json
-from typing import Sequence
+import types
+from typing import Callable, Mapping, Sequence
 
-from bench.harness import machine, readers
+from bench.harness import machine, raw, readers
 from bench.harness.adapters.base import (
+    DEFAULT_CONFIGURATION,
     STOP_END_TOKEN,
     STOP_LIMIT,
     Adapter,
@@ -67,6 +69,10 @@ class FakeAdapter(Adapter):
     runs in which the first request stops one token short, and
     `ends_on_end_token` those in which it reaches the count but reports the
     end token as its stop cause.
+
+    `configuration` is the name the adapter runs in. `results_by_position`
+    scripts `results`: one `raw` result per (request, index) of the check set;
+    without it, `results` raises `NotImplementedError` as the base class does.
     """
 
     GPU_NS_PER_FULL_RUN = 1_000_000
@@ -85,8 +91,12 @@ class FakeAdapter(Adapter):
         ends_on_end_token: Sequence[int] = (),
         own_child: bool = True,
         broken_outcomes: bool = False,
+        configuration: str = DEFAULT_CONFIGURATION,
+        results_by_position: Mapping[tuple[str, int], raw.Result] | None = None,
     ) -> None:
         self.project = project
+        self.configuration = configuration
+        self.results_by_position = results_by_position
         self.log = log
         self.memory_bytes = memory_bytes
         self.base_seconds = base_seconds
@@ -171,6 +181,14 @@ class FakeAdapter(Adapter):
         self.log.append((self.project, "first-pieces", len(requests)))
         return [0.2 * (1 + number) for number in range(len(requests))]
 
+    def results(self, requests: Sequence[Request]) -> Sequence[raw.Result]:
+        assert self.loaded, "results asked of an unloaded project"
+        if self.results_by_position is None:
+            return super().results(requests)
+        self.log.append((self.project, "results", len(requests)))
+        request_set = RequestSet(source="", sha256="", kind=requests[0].kind, requests=tuple(requests))
+        return [self.results_by_position[position] for position in raw.positions(request_set)]
+
     def unload(self) -> int | None:
         assert self.loaded, "unloaded twice"
         self.loaded = False
@@ -239,6 +257,15 @@ def busy_machine() -> machine.MachineReport:
 
 def unchecked_machine() -> machine.MachineReport:
     return machine.MachineReport(state=_STATE, checked=False, failures=())
+
+
+def fake_module(create: Callable, candidates: Callable | None = None) -> types.SimpleNamespace:
+    """An adapter module as `protocol.find_adapter_module` returns one: a
+    `create` function and, where the project has candidates, `candidates`."""
+    module = types.SimpleNamespace(create=create)
+    if candidates is not None:
+        module.candidates = candidates
+    return module
 
 
 # A manifest that passes the check: an embedder with both forms of a

@@ -14,8 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from bench.harness import protocol, records
-from bench.harness.adapters.base import CannotRun, DoesNotTakePart
+from bench.harness import configurations, protocol, records
+from bench.harness.adapters.base import CannotRun, DoesNotTakePart, NeedsConfiguration
 from bench.harness.tests.fakes import (
     EMBED_LINES,
     GENERATE_LINES,
@@ -28,6 +28,39 @@ from bench.harness.tests.fakes import (
 
 STARTED = datetime(2026, 11, 9, 20, 15, 0, tzinfo=timezone.utc)
 SESSION = "20261109T201500Z"
+SECOND_SESSION = "20261109T201501Z"
+
+
+def selection_record(project, selected, reason=None, model="tiny-embedder", kind="embed"):
+    """A selection record as `configurations` writes one, with each selected
+    name listed as a candidate."""
+    return {
+        "schema": 1,
+        "model": model,
+        "project": project,
+        "kind": kind,
+        "project_version": "1.2.3",
+        "date": "2026-11-09T20:00:00Z",
+        "session": {"id": "20261109T200000Z"},
+        "request_set": {"path": "x", "sha256": "ab" * 32},
+        "machine": None,
+        "candidates": [
+            {
+                "name": name,
+                "stands_in_for": None,
+                "settings": {},
+                "model_files": [],
+                "closeness": None,
+                "dropped": False,
+                "reason": None,
+                "screening": None,
+                "selected": True,
+            }
+            for name in selected
+        ],
+        "selected": list(selected),
+        "reason": reason,
+    }
 
 
 class CommandLineTest(unittest.TestCase):
@@ -57,11 +90,16 @@ class CommandLineTest(unittest.TestCase):
                 raise DoesNotTakePart("ax-k2-1 does not run this model through it")
             if project == "broken":
                 raise CannotRun("no route for the architecture")
-            adapter = FakeAdapter(project, self.log)
+            if project == "ladder" and context.configuration is None:
+                raise NeedsConfiguration("ladder has candidates")
+            adapter = FakeAdapter(project, self.log, configuration=context.configuration or "default")
             self.readers.adapters.append(adapter)
             return adapter
 
         return create
+
+    def write_selection(self, project, selected, reason=None):
+        configurations.write(selection_record(project, selected, reason), self.root / "selection" / "tiny-embedder")
 
     def run_cli(self, *arguments):
         output, errors = io.StringIO(), io.StringIO()
@@ -70,6 +108,7 @@ class CommandLineTest(unittest.TestCase):
                 [
                     "--manifest", str(self.root / "models.toml"),
                     "--requests", str(self.root / "requests"),
+                    "--selection", str(self.root / "selection"),
                     "--out", str(self.out),
                     *arguments,
                 ],
@@ -151,6 +190,65 @@ class CommandLineTest(unittest.TestCase):
     def test_a_model_without_a_request_set_is_an_error(self):
         self.assertEqual(self.run_cli("--model", "tiny-labels", "--project", "fake"), 1)
         self.assertIn("requests.jsonl", self.errors)
+
+    # --- Sessions derived from the selection records ---------------------------
+
+    def test_a_project_without_a_selection_record_runs_in_default(self):
+        self.assertEqual(self.run_cli("--model", "tiny-embedder", "--project", "fake", "--dry"), 0)
+        self.assertIsNone(self.contexts[0][2].configuration)
+        self.assertEqual(self.record("tiny-embedder", "fake")["configuration"], "default")
+
+    def test_two_selected_configurations_give_two_sessions_by_position(self):
+        self.write_selection("ladder", ["q4", "f16"])
+        code = self.run_cli("--model", "tiny-embedder", "--project", "ladder", "--project", "fake", "--dry")
+        self.assertEqual((code, self.errors), (0, ""))
+        first_ladder = self.record("tiny-embedder", "ladder")
+        self.assertEqual((first_ladder["configuration"], first_ladder["session"]["id"]), ("q4", SESSION))
+        self.assertEqual(first_ladder["session"]["projects"], ["ladder", "fake"])
+        second_ladder = json.loads((self.out / "tiny-embedder" / f"{SECOND_SESSION}-ladder.json").read_text("utf-8"))
+        self.assertEqual((second_ladder["configuration"], second_ladder["session"]["id"]), ("f16", SECOND_SESSION))
+        # The project with a single configuration runs in the first session only.
+        self.assertEqual(second_ladder["session"]["projects"], ["ladder"])
+        self.assertEqual(self.record("tiny-embedder", "fake")["configuration"], "default")
+        self.assertFalse((self.out / "tiny-embedder" / f"{SECOND_SESSION}-fake.json").exists())
+        names = [context.configuration for project, _, context in self.contexts if project == "ladder"]
+        self.assertEqual(names, ["q4", "f16"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(records.main(["--check", str(self.out)]), 0)
+
+    def test_a_selection_that_selects_nothing_writes_cannot_run_with_its_reason(self):
+        self.write_selection("ladder", [], reason="no candidate remains: f16 (its closeness verdict is fail)")
+        self.assertEqual(self.run_cli("--model", "tiny-embedder", "--project", "ladder", "--dry"), 0)
+        record = self.record("tiny-embedder", "ladder")
+        self.assertEqual(record["status"], "cannot_run")
+        self.assertIn("no candidate remains", record["reason"])
+        self.assertEqual(self.log, [])
+
+    def test_a_project_with_candidates_and_no_record_stops_before_any_load(self):
+        self.assertEqual(self.run_cli("--model", "tiny-embedder", "--project", "ladder", "--project", "fake"), 1)
+        self.assertIn("make configurations", self.errors)
+        self.assertEqual(self.log, [])
+        self.assertFalse(self.out.exists())
+
+    def test_an_adapter_that_runs_in_another_configuration_than_selected_is_refused(self):
+        self.write_selection("stubborn", ["q4"])
+
+        def find_factory(project, part):
+            def create(context):
+                return FakeAdapter(project, self.log, configuration="f16")
+
+            return create
+
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code = protocol.main(
+                ["--manifest", str(self.root / "models.toml"), "--requests", str(self.root / "requests"), "--selection", str(self.root / "selection"), "--out", str(self.out), "--model", "tiny-embedder", "--project", "stubborn", "--dry"],
+                find_factory=find_factory,
+                readers=self.readers,
+                machine_check=ready_machine,
+                now=lambda: STARTED,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("not in the selected q4", errors.getvalue())
 
 
 class FindAdapterFactoryTest(unittest.TestCase):

@@ -13,9 +13,12 @@ A record has one of five statuses.
     cannot_run              the project cannot run the model, with the reason
     does_not_take_part      the project does not take part for the model, with the reason
 
-The first three are run records and carry the same fields; a field a status
-has no figure for is `null` or empty. A record file is machine output: it is
-written once, never overwritten, and committed as written.
+The first three are run records and carry the same fields, among them
+`configuration`, the name of the configuration the project ran in (`default`
+for a project with a single one); a field a status has no figure for is
+`null` or empty. The two others name no configuration: nothing ran. A record
+file is machine output: it is written once, never overwritten, and committed
+as written.
 
 Check record files from the command line:
 
@@ -100,6 +103,7 @@ def run_record(
     status: str,
     model: str,
     project: str,
+    configuration: str,
     date: str,
     request_set: RequestSet,
     session: Mapping[str, Any],
@@ -129,6 +133,7 @@ def run_record(
         "dry": status == STATUS_DRY,
         "model": model,
         "project": project,
+        "configuration": configuration,
         "date": date,
         "session": dict(session),
         "request_set": request_set_field(request_set),
@@ -209,6 +214,7 @@ def problems(record: Any) -> list[str]:
 
     if record.get("dry") != (status == STATUS_DRY):
         found.append('"dry" is true exactly when the status is dry')
+    check.text("configuration")
     inner = _Check(session, found, "session.")
     if session.get("mode") not in MODES:
         found.append(f"session.mode is {session.get('mode')!r}, not one of {', '.join(MODES)}")

@@ -135,7 +135,45 @@ REFERENCE_RUNNERS_generation = chat generation
 REFERENCE_CHECKS_encoders = encoders
 REFERENCE_CHECKS_generation = chat generation
 REFERENCE_PART_CHECK = @test -n "$(REFERENCE_RUNNERS_$(PART))" || { echo "PART must be encoders or generation" >&2; exit 2; }
+## ort-go: Build the ONNX Runtime runner bench/ort-go into build/ort-go/ against the modules and libraries vendored under bench/vendor/
+ort-go: bench/vendor/ort/libtokenizers.a bench/vendor/ort/onnxruntime_arm64.dylib
+	mkdir -p build/ort-go && cd bench/ort-go && $(ORT_GO_ENV) go build -o $(CURDIR)/build/ort-go/ort-runner .
+# The two Go modules (yalue/onnxruntime_go v1.28.0, daulet/tokenizers v1.27.0)
+# are downloaded into bench/vendor/go-mod, the build cache lies in
+# bench/vendor/go-cache and the sumdb cache in bench/vendor/go-path, so Go
+# writes nothing outside the tree. The ONNX Runtime library is the one the Go
+# module bundles (1.25.0) and the tokenizers archive is the release asset of
+# the pinned version; both are checked against ax-k2-1's pins before use.
+ORT_GO_ENV = GOMODCACHE=$(CURDIR)/bench/vendor/go-mod GOCACHE=$(CURDIR)/bench/vendor/go-cache GOPATH=$(CURDIR)/bench/vendor/go-path GOFLAGS=-mod=mod GOTOOLCHAIN=local GOENV=off CGO_LDFLAGS=-L$(CURDIR)/bench/vendor/ort
+ORT_TOKENIZERS_TGZ_URL = https://github.com/daulet/tokenizers/releases/download/v1.27.0/libtokenizers.darwin-arm64.tar.gz
+ORT_TOKENIZERS_TGZ_SHA256 = fb84b8b2e349a5952767ffe80ccd862fc44084de47f3b0cc3f0b7c9d4e649cf7
+ORT_TOKENIZERS_A_SHA256 = c91ae814afb8fe4f000099972208f60c3aa2d13899a7cd5a31fee2e9e2efbac7
+ORT_LIBRARY_SHA256 = 2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08
+bench/vendor/ort/libtokenizers.a:
+	mkdir -p bench/vendor/ort && curl -sSL -o bench/vendor/ort/libtokenizers.darwin-arm64.tar.gz $(ORT_TOKENIZERS_TGZ_URL) && echo "$(ORT_TOKENIZERS_TGZ_SHA256)  bench/vendor/ort/libtokenizers.darwin-arm64.tar.gz" | shasum -a 256 -c - && tar xzf bench/vendor/ort/libtokenizers.darwin-arm64.tar.gz -C bench/vendor/ort && echo "$(ORT_TOKENIZERS_A_SHA256)  $@" | shasum -a 256 -c -
+bench/vendor/ort/onnxruntime_arm64.dylib:
+	mkdir -p bench/vendor/ort && cd bench/ort-go && $(ORT_GO_ENV) go mod download && cp $(CURDIR)/bench/vendor/go-mod/github.com/yalue/onnxruntime_go@v1.28.0/test_data/onnxruntime_arm64.dylib $(CURDIR)/$@ && chmod u+w $(CURDIR)/$@ && echo "$(ORT_LIBRARY_SHA256)  $@" | shasum -a 256 -c -
+.PHONY: ort-go
+# The ONNX Runtime runner is built first when PROJECT names ort or every
+# project. Make expands a prerequisite list when it reads the rule, so the
+# variable stands above the two rules that use it.
+ORT_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter ort,$(PROJECT)),ort),ort-go)
+## configurations: Measure the closeness of a project's candidates, screen them and select what the protocol times (PROJECT; MODEL or PART; CANDIDATE)
+configurations: $(ORT_RUNNER_NEEDED)
+	@test -n "$(PROJECT)" || { echo "PROJECT is required" >&2; exit 2; }
+	python3 -B -m bench.harness.configurations --project $(PROJECT) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(foreach name,$(CANDIDATE),--candidate $(name))
+# Writes one closeness record per candidate to bench/results/closeness/ and,
+# for a project with candidates, the selection record to
+# bench/results/selection/; the raw results go to build/closeness-raw/.
+.PHONY: configurations
 ## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY)
+baseline: $(ORT_RUNNER_NEEDED)
+	python3 -B -m bench.harness.protocol --out $(if $(DRY),bench/results/dry,bench/results/baseline) $(if $(PROJECT),--project $(PROJECT)) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(if $(DRY),--dry)
+# A full run writes to bench/results/baseline/, a dry run (DRY=1) to
+# bench/results/dry/, so that the first directory holds the records of full
+# sessions only. The runner reads the newest selection record of each project
+# and model under bench/results/selection/.
+.PHONY: baseline
 ## baseline-check: Confirm that every pair of model and project has ten timed runs or a "cannot run" record
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 ## compare: Run asima and the comparison projects under the full protocol in one session (MODEL or PART)

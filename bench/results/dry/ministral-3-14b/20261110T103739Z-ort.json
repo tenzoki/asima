@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": true,
+  "model": "ministral-3:14b",
+  "project": "ort",
+  "date": "2026-11-10T10:37:39Z",
+  "session": {
+    "id": "20261110T103739Z"
+  },
+  "request_set": {
+    "path": "bench/requests/ministral-3-14b/requests.jsonl",
+    "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb",
+    "kind": "generate",
+    "requests": 2
+  },
+  "reason": "ax-k2-1 configures no ONNX file for ministral-3:14b"
+}

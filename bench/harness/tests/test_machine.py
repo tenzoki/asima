@@ -55,6 +55,64 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(len(found), 3)
 
 
+class WaitingCheckTest(unittest.TestCase):
+    """The waiting check against readings a test supplies. The clock advances
+    by the interval on every sleep, so the seconds waited are the readings
+    taken less one."""
+
+    def wait(self, readings, limit_seconds=600.0):
+        clock = [0.0]
+        taken = iter(readings)
+
+        def read():
+            load, gpu = next(taken)
+            return machine.Reading(load_average_1m=load, gpu_utilisation_percent=gpu)
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        return machine.wait_for_idle(read, sleep=sleep, clock=lambda: clock[0], limit_seconds=limit_seconds)
+
+    def test_an_idle_machine_passes_at_the_third_reading(self):
+        wait = self.wait([(0.5, 1.0), (0.4, 2.0), (0.3, 0.0), (9.0, 99.0)])
+        self.assertTrue(wait.passed)
+        self.assertEqual(wait.seconds, 2.0)
+        self.assertEqual([reading.load_average_1m for reading in wait.last_readings], [0.5, 0.4, 0.3])
+
+    def test_a_busy_reading_restarts_the_count(self):
+        # The GPU spikes once after two idle readings; three idle readings
+        # follow, so the check passes at the sixth reading.
+        wait = self.wait([(0.5, 1.0), (0.4, 2.0), (0.4, 98.0), (0.4, 1.0), (0.4, 1.0), (0.4, 1.0)])
+        self.assertTrue(wait.passed)
+        self.assertEqual(wait.seconds, 5.0)
+        self.assertEqual([reading.gpu_utilisation_percent for reading in wait.last_readings], [1.0, 1.0, 1.0])
+
+    def test_a_load_average_of_one_is_not_idle(self):
+        wait = self.wait([(1.0, 0.0), (0.9, 0.0), (0.9, 0.0), (0.9, 0.0)])
+        self.assertTrue(wait.passed)
+        self.assertEqual(wait.seconds, 3.0)
+
+    def test_the_wait_refuses_after_the_limit(self):
+        wait = self.wait([(2.0, 50.0)] * 20, limit_seconds=10.0)
+        self.assertFalse(wait.passed)
+        self.assertEqual(wait.seconds, 10.0)
+        self.assertEqual(len(wait.last_readings), 3)
+        self.assertEqual(wait.last_readings[-1].load_average_1m, 2.0)
+
+    def test_the_limit_is_ten_minutes_at_one_reading_per_second(self):
+        self.assertEqual(machine.WAIT_LIMIT_SECONDS, 600.0)
+        self.assertEqual(machine.READING_INTERVAL_SECONDS, 1.0)
+        self.assertEqual(machine.CONSECUTIVE_READINGS, 3)
+
+    def test_the_wait_enters_the_record(self):
+        wait = self.wait([(0.5, 1.0)] * 3)
+        record = machine.MachineReport(READY, checked=True, failures=(), wait=wait).as_record()
+        self.assertEqual(record["wait"]["seconds"], 2.0)
+        self.assertTrue(record["wait"]["passed"])
+        self.assertEqual(len(record["wait"]["last_readings"]), 3)
+        self.assertEqual(record["wait"]["last_readings"][0], {"load_average_1m": 0.5, "gpu_utilisation_percent": 1.0})
+
+
 class ReportTest(unittest.TestCase):
     def test_a_checked_state_without_failures_is_ready(self):
         self.assertTrue(machine.MachineReport(READY, checked=True, failures=()).ready)
@@ -68,6 +126,8 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(record["load_average_1m"], 0.99)
         self.assertEqual(record["gpu_utilisation_percent"], 4.0)
         self.assertEqual((record["checked"], record["failures"]), (True, ["x"]))
+        # A report that did not wait says so.
+        self.assertIsNone(record["wait"])
 
 
 if __name__ == "__main__":

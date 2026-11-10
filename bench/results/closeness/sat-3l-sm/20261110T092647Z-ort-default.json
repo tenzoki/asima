@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "sat-3l-sm",
+  "project": "ort",
+  "configuration": "default",
+  "measured_through": {
+    "project": "ort",
+    "candidate": "default"
+  },
+  "kind": "label_tokens",
+  "date": "2026-11-10T09:26:47Z",
+  "session": {
+    "id": "20261110T092647Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/sat-3l-sm.jsonl",
+    "sha256": "21fd21d8519016199de95a24261b005a4bfe0b1894cee093df6b766b4b9b484c"
+  },
+  "reason": null,
+  "project_version": "1.25.0",
+  "settings": {
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "label_tokens",
+    "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+    "labels": 1,
+    "last_window": "full",
+    "logits_type": "ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT",
+    "mask": "all ones, element type ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT",
+    "output": "logits",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "special_positions": "drop",
+    "stride": 256,
+    "threads": "the runtime's default",
+    "tokenizer": "the file as it is; texts encoded without special tokens",
+    "window": 512,
+    "library": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/xlm-roberta-base-tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/sat-3l-sm-int8.onnx",
+      "sha256": "205c038f1a5257090a9cdfb6e56c62aee0a82c6d1717345dedfe0efe3d0e910b"
+    },
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/xlm-roberta-base-tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/sat-3l-sm/closeness.json",
+    "sha256": "b046b96dd3eddaeb0d3765707e8f91f56f9985903f622b9d96487d02f8184d76"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/sat-3l-sm/20261110T092647Z-ort-default.json",
+    "sha256": "06ac1743de7415331451bf5ff8b6b1bfdad718cf4923f4e536f3773a0765c28d"
+  },
+  "figures": {
+    "texts_compared": 145,
+    "texts_unanswered": 0,
+    "tokens_total": 28468,
+    "tokens_identical": 28459,
+    "identical_share": 0.9996838555571168,
+    "ids_differ": []
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure"
+}

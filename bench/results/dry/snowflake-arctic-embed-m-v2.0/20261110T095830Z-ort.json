@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "status": "dry",
+  "dry": true,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "ort",
+  "configuration": "default",
+  "date": "2026-11-10T09:58:30Z",
+  "session": {
+    "id": "20261110T095830Z",
+    "mode": "all_loaded",
+    "projects": [
+      "ort"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 1231603776,
+    "warmup_memory_sum_bytes": 1231603776
+  },
+  "request_set": {
+    "path": "bench/requests/snowflake-arctic-embed-m-v2.0/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 0.98681640625,
+    "gpu_utilisation_percent": 0.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 448.40104695793707,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.98681640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.98681640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.98681640625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "1.25.0",
+  "settings": {
+    "cap": 512,
+    "dimension": 768,
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "embed",
+    "normalise": "L2",
+    "output": "token_embeddings",
+    "over_cap": "refused, never shortened",
+    "passage_prefix": "",
+    "pooling": "cls",
+    "query_prefix": "query: ",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "tensors": "int64 input_ids, attention_mask and, where declared, token_type_ids of shape [1, seq]",
+    "threads": "the runtime's default",
+    "tokenizer_padding": "as the file has it",
+    "tokenizer_truncation": "removed from the file",
+    "library": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/snowflake-arctic-embed-m-v2.0.onnx",
+      "sha256": "03d923bb1850ebdccb068e2f3abd8aa43fe81c50d07d037ef103fe3d0fb78e3b"
+    },
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    }
+  ],
+  "project_details": {
+    "go_version": "go1.26.0",
+    "library": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+    "model_file": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/snowflake-arctic-embed-m-v2.0.onnx",
+    "modules": {
+      "github.com/daulet/tokenizers": "v1.27.0",
+      "github.com/yalue/onnxruntime_go": "v1.28.0"
+    },
+    "program": "bench/ort-go",
+    "tokenizer": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json"
+  },
+  "loading_seconds": 0.614838834,
+  "warmup": {
+    "seconds": 32.718548458,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [],
+  "run_seconds": [],
+  "median_seconds": null,
+  "spread_seconds": null,
+  "single_text_seconds": null,
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": null,
+    "wall_seconds": null,
+    "ratio": null,
+    "system_utilisation_mean_percent": 0.0,
+    "system_utilisation_max_percent": 0.0,
+    "system_samples": 31
+  },
+  "memory": {
+    "peak_footprint_bytes": 1231603776,
+    "peak_resident_bytes": 1323712512,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

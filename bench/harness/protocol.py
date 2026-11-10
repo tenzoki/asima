@@ -32,6 +32,9 @@ A session
 
 A dry session ends after step 2 and writes one record per project, marked dry.
 
+A screening (`bench/harness/configurations.py`) is a session of one candidate
+with three rounds in place of ten and without step 5; it writes no record.
+
 The projects are loaded one after another during the warm-up, and the mode is
 decided on the running sum. The moment the sum passes the limit, everything is
 unloaded and each further project is warmed up alone. The running sum can only
@@ -68,6 +71,22 @@ The model's entry of the manifest, the request file
 `<requests>/<dir>/facts.json`, from which it takes the reference prompt size of
 every request: an object with the key `requests`, a list of objects with `id`
 and `tokens`.
+
+How a session learns its configuration
+--------------------------------------
+
+For each project the runner looks for the newest selection record of the
+model under `--selection` (`bench/results/selection/<dir>/<session>-<project>.json`).
+Where one exists, it passes each selected name to `create(context)`; a record
+that selects nothing makes the runner write a `cannot_run` record with the
+record's reason. Where none exists, it passes no name: a project with a
+single configuration runs in `default`, and a project with candidates raises
+`NeedsConfiguration`, which stops the run before any load and names
+`make configurations`. Where a project has several selected configurations,
+the runner runs one session per position: the first session holds every
+project in its first selected configuration, the second every project that
+has a second one, and so on. Each session has its own identifier, so each
+record file has its own name.
 """
 
 from __future__ import annotations
@@ -80,7 +99,7 @@ import math
 import re
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -91,8 +110,10 @@ from bench.harness.adapters.base import (
     Adapter,
     AdapterContext,
     AdapterContractError,
+    AdapterError,
     CannotRun,
     DoesNotTakePart,
+    NeedsConfiguration,
     ProjectInfo,
     RunResult,
 )
@@ -111,6 +132,9 @@ MEMORY_LIMIT_BYTES = 48 * 2**30
 
 # The comparison projects, in the order of their first round.
 COMPARISON_PROJECTS = ("ort", "ollama", "llamacpp", "mlx")
+
+# Where the selection records lie, relative to the repository root.
+SELECTION_ROOT = "bench/results/selection"
 
 _ADAPTER_SUFFIX = {manifest.PART_ENCODERS: "enc", manifest.PART_GENERATION: "gen"}
 _PROJECT_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -206,9 +230,13 @@ class Session:
         readers: Readers | None = None,
         machine_check: Callable[[], machine.MachineReport] = machine.check,
         memory_limit_bytes: int = MEMORY_LIMIT_BYTES,
+        rounds: int = TIMED_RUNS,
+        passes_that_do_not_decide: bool = True,
     ) -> None:
         if not adapters:
             raise ProtocolError("a session needs at least one project")
+        if rounds < 1:
+            raise ProtocolError(f"a session needs at least one round, not {rounds}")
         names = [adapter.project for adapter in adapters]
         if len(set(names)) != len(names):
             raise ProtocolError(f"a project is named twice: {', '.join(names)}")
@@ -227,6 +255,8 @@ class Session:
         self._readers: Readers = readers or SystemReaders()
         self._machine_check = machine_check
         self._memory_limit = memory_limit_bytes
+        self._rounds_count = rounds
+        self._with_passes = passes_that_do_not_decide
         self._mode = MODE_ALL_LOADED
         self._memory_sum = 0
 
@@ -238,7 +268,8 @@ class Session:
             self._warm_up_all()
             if not self._dry:
                 self._rounds()
-                self._passes_that_do_not_decide()
+                if self._with_passes:
+                    self._passes_that_do_not_decide()
         finally:
             self._unload_all()
         return SessionResult(
@@ -255,7 +286,7 @@ class Session:
         if project.loading_seconds is None:
             project.loading_seconds = seconds
         if project.info is None:
-            project.info = _checked_info(project.name, project.adapter.info())
+            project.info = checked_info(project.name, project.adapter.info())
 
     def _unload(self, project: _Project) -> None:
         # Marked first: an unload that fails must not be tried again in `finally`.
@@ -299,7 +330,7 @@ class Session:
     # --- The timed rounds ------------------------------------------------------
 
     def _rounds(self) -> None:
-        for round_index in range(TIMED_RUNS):
+        for round_index in range(self._rounds_count):
             order = rotation(self._projects, round_index)
             for position, project in enumerate(order, start=1):
                 if project.unable:
@@ -310,7 +341,7 @@ class Session:
                     self._first_request_untimed(project)
                     project.gpu_mark_ns = self._readers.gpu_time_ns(project.adapter.process_id())
                 self._timed_run(project, round_index + 1, position)
-                last = round_index == TIMED_RUNS - 1
+                last = round_index == self._rounds_count - 1
                 if per_round or last or project.unable:
                     self._close_gpu_interval(project)
                 if per_round or project.unable:
@@ -479,6 +510,7 @@ class Session:
             status=status,
             model=self._model,
             project=project.name,
+            configuration=project.adapter.configuration,
             date=iso_date(self._started),
             request_set=self._request_set,
             session={
@@ -512,7 +544,7 @@ class Session:
         )
 
 
-def _checked_info(project: str, info: ProjectInfo) -> ProjectInfo:
+def checked_info(project: str, info: ProjectInfo) -> ProjectInfo:
     """Refuse at the first load what the record check would refuse at the end
     of the session, when the runs are already spent."""
     if not isinstance(info.version, str) or not info.version:
@@ -542,20 +574,25 @@ def _seconds(value: Any, what: str) -> float:
 AdapterFactory = Callable[[AdapterContext], Adapter]
 
 
-def find_adapter_factory(project: str, part: str) -> AdapterFactory:
-    """Find the `create` function of a project's adapter module, by the naming
-    rule `adapters/base.py` states."""
+def find_adapter_module(project: str, part: str) -> Any:
+    """Find a project's adapter module, by the naming rule `adapters/base.py`
+    states. The module exposes `create` and may expose `candidates`."""
     if not _PROJECT_NAME.fullmatch(project):
         raise ProtocolError(f"{project!r} is not a project name")
     for name in (f"{project}_{_ADAPTER_SUFFIX[part]}", project):
         module_name = f"bench.harness.adapters.{name}"
         if importlib.util.find_spec(module_name) is None:
             continue
-        create = getattr(importlib.import_module(module_name), "create", None)
-        if create is None:
+        module = importlib.import_module(module_name)
+        if getattr(module, "create", None) is None:
             raise ProtocolError(f"{module_name} has no function create")
-        return create
+        return module
     raise ProtocolError(f"no adapter module for the project {project} and the part {part}")
+
+
+def find_adapter_factory(project: str, part: str) -> AdapterFactory:
+    """The `create` function of a project's adapter module."""
+    return find_adapter_module(project, part).create
 
 
 def read_reference_prompt_tokens(path: Path, request_set: RequestSet) -> dict[str, int]:
@@ -580,20 +617,9 @@ def read_reference_prompt_tokens(path: Path, request_set: RequestSet) -> dict[st
     return tokens
 
 
-def run_model(
-    *,
-    model: Mapping[str, Any],
-    models: manifest.Manifest,
-    projects: Sequence[str],
-    requests_root: Path,
-    out: Path,
-    dry: bool,
-    started: datetime,
-    find_factory: Callable[[str, str], AdapterFactory],
-    readers: Readers | None,
-    machine_check: Callable[[], machine.MachineReport],
-) -> list[Path]:
-    """Run one model's session over the named projects and write its records."""
+def read_request_set(requests_root: Path, model: Mapping[str, Any]) -> tuple[RequestSet, dict[str, int] | None]:
+    """Read a model's request set and, for a generation set, the reference
+    prompt sizes of its facts file."""
     request_path = requests_root / model["dir"] / "requests.jsonl"
     try:
         request_set = read_request_file(request_path)
@@ -607,55 +633,160 @@ def run_model(
     reference = None
     if request_set.kind == KIND_GENERATE:
         reference = read_reference_prompt_tokens(request_path.with_name("facts.json"), request_set)
+    return request_set, reference
 
+
+@dataclass(frozen=True)
+class Selected:
+    """What the newest selection record of a model and project says: the
+    configuration names to time, in order, or the reason none is selected.
+    `names` is `(None,)` for a project without a record."""
+
+    names: tuple[str | None, ...]
+    reason: str | None = None
+
+
+def read_selected(selection_root: Path, model_dir: str, project: str) -> Selected:
+    """The selected configurations of a project for a model, from its newest
+    selection record; `(None,)` where no record exists."""
+    directory = selection_root / model_dir
+    files = sorted(directory.glob(f"*-{project}.json")) if directory.is_dir() else []
+    if not files:
+        return Selected(names=(None,))
+    # `configurations` imports this module for the screening session, so the
+    # selection reader is imported here and not at the top.
+    from bench.harness import configurations
+
+    record = configurations.read(files[-1])
+    if not record["selected"]:
+        return Selected(names=(), reason=record["reason"])
+    return Selected(names=tuple(record["selected"]))
+
+
+def run_model(
+    *,
+    model: Mapping[str, Any],
+    models: manifest.Manifest,
+    projects: Sequence[str],
+    requests_root: Path,
+    selection_root: Path | None,
+    out: Path,
+    dry: bool,
+    now: Callable[[], datetime],
+    find_factory: Callable[[str, str], AdapterFactory],
+    readers: Readers | None,
+    machine_check: Callable[[], machine.MachineReport],
+) -> list[Path]:
+    """Run one model's sessions over the named projects, one per selected
+    position, and write their records. `selection_root` None means no
+    selection record is read and every project receives no name."""
+    request_set, reference = read_request_set(requests_root, model)
     part = manifest.part_of(model)
-    context = AdapterContext(
-        model=model, manifest=models, request_set=request_set, repository_root=Path.cwd()
-    )
-    adapters: list[Adapter] = []
-    not_run: list[dict] = []
-    for project in projects:
-        try:
-            adapter = find_factory(project, part)(context)
-        except (DoesNotTakePart, CannotRun) as reason:
-            status = (
-                records.STATUS_DOES_NOT_TAKE_PART
-                if isinstance(reason, DoesNotTakePart)
-                else records.STATUS_CANNOT_RUN
-            )
-            not_run.append(
-                records.not_run_record(
-                    status=status,
-                    model=model["name"],
-                    project=project,
-                    session_id=session_id(started),
-                    date=iso_date(started),
-                    dry=dry,
-                    request_set=request_set,
-                    reason=str(reason),
-                )
-            )
-            continue
-        if adapter.project != project:
-            raise AdapterContractError(
-                f"the adapter for {project} names itself {adapter.project}"
-            )
-        adapters.append(adapter)
+    started = _next_start(now(), None)
 
-    run: tuple[dict, ...] = ()
-    if adapters:
-        run = Session(
-            model=model["name"],
-            request_set=request_set,
-            adapters=adapters,
-            dry=dry,
-            started=started,
-            reference_prompt_tokens=reference,
-            readers=readers,
-            machine_check=machine_check,
-        ).run().records
+    selected = {
+        project: (
+            Selected(names=(None,))
+            if selection_root is None
+            else read_selected(selection_root, model["dir"], project)
+        )
+        for project in projects
+    }
+    not_run: list[dict] = []
+
+    def record_not_run(project: str, status: str, reason: str) -> None:
+        not_run.append(
+            records.not_run_record(
+                status=status,
+                model=model["name"],
+                project=project,
+                session_id=session_id(started),
+                date=iso_date(started),
+                dry=dry,
+                request_set=request_set,
+                reason=reason,
+            )
+        )
+
+    for project, choice in selected.items():
+        if not choice.names:
+            record_not_run(project, records.STATUS_CANNOT_RUN, choice.reason or "no configuration selected")
+
+    positions = max((len(choice.names) for choice in selected.values()), default=0)
+    sessions: list[tuple[datetime, list[Adapter]]] = []
+    for position in range(positions):
+        adapters: list[Adapter] = []
+        for project, choice in selected.items():
+            if position >= len(choice.names):
+                continue
+            name = choice.names[position]
+            context = AdapterContext(
+                model=model,
+                manifest=models,
+                request_set=request_set,
+                repository_root=Path.cwd(),
+                configuration=name,
+            )
+            try:
+                adapter = find_factory(project, part)(context)
+            except (DoesNotTakePart, CannotRun) as reason:
+                if position > 0:
+                    # The first position passed, so the project's part in the
+                    # comparison is settled; a later refusal is a defect.
+                    raise ProtocolError(
+                        f"{project} refuses the configuration {name} after running another: {reason}"
+                    ) from reason
+                status = (
+                    records.STATUS_DOES_NOT_TAKE_PART
+                    if isinstance(reason, DoesNotTakePart)
+                    else records.STATUS_CANNOT_RUN
+                )
+                record_not_run(project, status, str(reason))
+                continue
+            except NeedsConfiguration as reason:
+                raise ProtocolError(
+                    f"{project} has candidates for {model['name']} and no selection record names one; "
+                    f"run make configurations PROJECT={project} MODEL={model['dir']} first ({reason})"
+                ) from reason
+            if adapter.project != project:
+                raise AdapterContractError(f"the adapter for {project} names itself {adapter.project}")
+            if name is not None and adapter.configuration != name:
+                raise AdapterContractError(
+                    f"the adapter for {project} runs in the configuration {adapter.configuration}, "
+                    f"not in the selected {name}"
+                )
+            adapters.append(adapter)
+        if adapters:
+            sessions.append((started, adapters))
+            started = _next_start(now(), started)
+
+    run: list[dict] = []
+    for session_started, adapters in sessions:
+        run.extend(
+            Session(
+                model=model["name"],
+                request_set=request_set,
+                adapters=adapters,
+                dry=dry,
+                started=session_started,
+                reference_prompt_tokens=reference,
+                readers=readers,
+                machine_check=machine_check,
+            )
+            .run()
+            .records
+        )
     # Written only now, so that a session that fails leaves no record behind.
     return [records.write(record, out / model["dir"]) for record in [*not_run, *run]]
+
+
+def _next_start(now: datetime, previous: datetime | None) -> datetime:
+    """A start time whose session identifier differs from the previous one:
+    two sessions of one model within the same second would otherwise name
+    the same record file."""
+    if previous is not None and session_id(now) <= session_id(previous):
+        return previous + timedelta(seconds=1)
+    return now
 
 
 def main(
@@ -685,6 +816,11 @@ def main(
     chosen.add_argument("--part", choices=manifest.PARTS, help="every model of one part")
     parser.add_argument("--dry", action="store_true", help="load and warm up only; write records marked dry")
     parser.add_argument(
+        "--selection",
+        default=SELECTION_ROOT,
+        help="the directory of the selection records, one subdirectory per model",
+    )
+    parser.add_argument(
         "--skip-machine-checks",
         action="store_true",
         help="record the machine state without checking it; the record says so",
@@ -710,9 +846,10 @@ def main(
                 models=models,
                 projects=projects,
                 requests_root=Path(options.requests),
+                selection_root=Path(options.selection),
                 out=Path(options.out),
                 dry=options.dry,
-                started=now(),
+                now=now,
                 find_factory=find_factory,
                 readers=readers,
                 machine_check=machine_check,
@@ -725,6 +862,7 @@ def main(
     except (
         ProtocolError,
         AdapterContractError,
+        AdapterError,
         RequestFileError,
         manifest.ManifestError,
         records.RecordError,

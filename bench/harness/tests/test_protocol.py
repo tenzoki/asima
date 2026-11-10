@@ -404,6 +404,38 @@ class DrySessionTest(unittest.TestCase):
         self.assertEqual(len(result.records[0]["machine"]["failures"]), 1)
 
 
+class ScreeningSessionTest(unittest.TestCase):
+    def test_three_rounds_without_the_passes_that_do_not_decide(self):
+        log = []
+        adapters = [FakeAdapter("a", log, configuration="f16")]
+        session = protocol.Session(
+            model="test-model",
+            request_set=embed_set(),
+            adapters=adapters,
+            started=STARTED,
+            readers=FakeReaders(adapters),
+            machine_check=ready_machine,
+            rounds=3,
+            passes_that_do_not_decide=False,
+        )
+        record = session.run().records[0]
+        # A warm-up run and three timed runs, no single-text pass.
+        self.assertEqual(events(log, "run"), [("a", 0), ("a", 1), ("a", 2), ("a", 3)])
+        self.assertNotIn("single-texts", {event for _, event, _ in log})
+        self.assertEqual(len(record["run_seconds"]), 3)
+        self.assertIsNone(record["single_text_seconds"])
+        self.assertEqual(record["configuration"], "f16")
+        self.assertEqual(events(log, "unload"), [("a", 1)])
+
+    def test_a_session_needs_at_least_one_round(self):
+        with self.assertRaises(protocol.ProtocolError):
+            run_session([FakeAdapter("a", [])], embed_set(), rounds=0)
+
+    def test_the_record_names_the_configuration_the_adapter_runs_in(self):
+        record = run_session([FakeAdapter("a", [])], embed_set()).records[0]
+        self.assertEqual(record["configuration"], "default")
+
+
 class MachineCheckTest(unittest.TestCase):
     def test_a_timed_session_does_not_start_on_a_machine_that_fails_a_check(self):
         log = []

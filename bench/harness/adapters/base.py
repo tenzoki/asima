@@ -19,6 +19,19 @@ exposes
 
 which returns an adapter, or raises `DoesNotTakePart` or `CannotRun` with the
 reason. The runner writes the matching record for either.
+
+Configurations. A configuration is a named setting of one project for one
+model (plan, `### Configurations, closeness and screening`). A project with
+several of them exposes, beside `create`,
+
+    def candidates(context: AdapterContext) -> Sequence[Candidate]
+
+the names in a fixed order, for a ladder the smallest weights first; it may
+raise `CannotRun`. `create` then receives the chosen name in
+`context.configuration` and raises `NeedsConfiguration` when it receives none.
+A project with a single configuration has no `candidates`, receives `None`
+and runs in the configuration `default`. `make configurations` measures the
+closeness of every candidate and selects what the protocol runner times.
 """
 
 from __future__ import annotations
@@ -28,7 +41,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from bench.harness.raw import Result
 from bench.harness.requests import Request, RequestSet
+
+# The name of a project's single configuration.
+DEFAULT_CONFIGURATION = "default"
 
 # Why a generation ended. The token rule is met by `STOP_LIMIT` only.
 STOP_LIMIT = "limit"
@@ -47,8 +64,29 @@ class CannotRun(Exception):
     reason the record carries (spec, C1, third criterion)."""
 
 
+class NeedsConfiguration(Exception):
+    """A project with candidates received no configuration name. The runner
+    stops before any load and names `make configurations`."""
+
+
 class AdapterContractError(RuntimeError):
     """An adapter returned something the interface does not allow."""
+
+
+class AdapterError(RuntimeError):
+    """An adapter cannot be set up: a file, a library or a program it needs is
+    missing or differs from what the manifest records. Not a property of the
+    model, so neither `CannotRun` nor `DoesNotTakePart`."""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One configuration a project offers for a model. A candidate that stands
+    in for another project (llama.cpp or MLX running the file Ollama runs) has
+    its closeness recorded under that project's name and is never timed."""
+
+    name: str
+    stands_in_for: str | None = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +140,9 @@ class AdapterContext:
     manifest: Any
     request_set: RequestSet
     repository_root: Path
+    # The name `create` builds the adapter for. A project without candidates
+    # receives `None`.
+    configuration: str | None = None
 
 
 class Adapter(abc.ABC):
@@ -109,6 +150,10 @@ class Adapter(abc.ABC):
 
     # The project's name in records and on the command line.
     project: str
+    # The configuration the adapter runs in. The runner writes it into the
+    # result record and refuses an adapter that names another configuration
+    # than the one asked for.
+    configuration: str = DEFAULT_CONFIGURATION
 
     @abc.abstractmethod
     def load(self) -> float:
@@ -139,6 +184,21 @@ class Adapter(abc.ABC):
         """Generation: one streamed pass; per request, the seconds from sending
         it to the first non-empty piece of text."""
         raise NotImplementedError(f"{type(self).__name__} does not serve generation requests")
+
+    def results(self, requests: Sequence[Request]) -> Sequence[Result]:
+        """Encoder kinds: the result of every text or pair of the requests, in
+        the order `raw.positions` gives, in the types of `bench/harness/raw.py`.
+        The closeness measurement reads them; `request` and `index` name the
+        position, `state` says whether the text was answered."""
+        raise NotImplementedError(f"{type(self).__name__} returns no results")
+
+    def most_likely_tokens(self, sequences: Sequence[Sequence[int]]) -> Sequence[Sequence[int]]:
+        """Generation: for each sequence of prompt ids followed by continuation
+        ids, the most likely next token after each of its positions, one per
+        id of the sequence, from one prompt pass; the entry at position `i` is
+        the token the model puts after `sequence[:i + 1]`. The closeness
+        module reads off the entries that stand for the continuation."""
+        raise NotImplementedError(f"{type(self).__name__} returns no scores")
 
     @abc.abstractmethod
     def unload(self) -> int | None:

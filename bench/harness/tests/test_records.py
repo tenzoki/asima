@@ -108,6 +108,16 @@ class CheckTest(unittest.TestCase):
         found = self.changed(lambda record: record.update(dry=True))
         self.assertEqual(found, ['"dry" is true exactly when the status is dry'])
 
+    def test_a_run_record_carries_its_configuration_and_a_not_run_record_none(self):
+        self.assertEqual(self.timed["configuration"], "default")
+        self.assertEqual(session_record(embed_set(), configuration="q4_k_m")["configuration"], "q4_k_m")
+        self.assertNotIn("configuration", not_run())
+        found = self.changed(lambda record: record.pop("configuration"))
+        self.assertEqual(found, ["configuration is missing"])
+        found = self.changed(lambda record: record.update(configuration=""))
+        self.assertEqual(len(found), 1)
+        self.assertIn("configuration", found[0])
+
     def test_a_missing_field_is_named(self):
         for key in ("project_version", "settings", "model_files", "loading_seconds", "gpu", "memory", "machine", "token_rule", "first_piece_seconds"):
             with self.subTest(key=key):
