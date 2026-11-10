@@ -251,7 +251,7 @@ def ready_machine() -> machine.MachineReport:
 
 def busy_machine() -> machine.MachineReport:
     return machine.MachineReport(
-        state=_STATE, checked=True, failures=("one-minute load average 3.00 is not under 1.0",)
+        state=_STATE, checked=True, failures=("one-minute load average 4.00 is not under 3.0",)
     )
 
 

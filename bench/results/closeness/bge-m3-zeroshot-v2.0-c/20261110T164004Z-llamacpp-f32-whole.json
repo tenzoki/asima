@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "llamacpp",
+  "configuration": "f32-whole",
+  "measured_through": {
+    "project": "llamacpp",
+    "candidate": "f32-whole"
+  },
+  "kind": "label_pairs",
+  "date": "2026-11-10T16:40:04Z",
+  "session": {
+    "id": "20261110T164004Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-m3-zeroshot-v2.0-c.jsonl",
+    "sha256": "871794fa4e3a3cd6a18f8ce836a676dabe2335eda3985d53f51e7f2e307e9f74"
+  },
+  "reason": null,
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "class_labels": [
+      "entailment",
+      "not_entailment"
+    ],
+    "flash_attention": "auto, as the library decides per model",
+    "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+    "kind": "label_pairs",
+    "kv_unified": true,
+    "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+    "labels": 2,
+    "layout": "whole",
+    "limit": 512,
+    "model_file_type": "all F32",
+    "n_batch": 8192,
+    "n_ctx": 8192,
+    "n_seq_max": 256,
+    "n_ubatch": 8192,
+    "over_limit": "refused, never shortened",
+    "pair": "<s> premise </s></s> hypothesis </s>",
+    "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+    "sequences_per_batch": "as many as the budget allows",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 8192,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f32-whole"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f32.gguf",
+      "sha256": "a962311c882c3130b77eec2b571a81798d7b7cdb65a90105a88909ff1eca21e7"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-m3-zeroshot-v2.0-c/closeness.json",
+    "sha256": "d790867e992db42f28626fa486e9e66c423eae3c2c1c65cb79305fc058837f12"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f32-whole.json",
+    "sha256": "1214b1bfcb40eb6d045ad6e58b42b6f864a4ad81c10e58a0c40b49bdb6195469"
+  },
+  "figures": {
+    "pairs_compared": 1000,
+    "pairs_unanswered": 0,
+    "pairs_identical": 998,
+    "identical_share": 0.998,
+    "mean_absolute_probability_difference": 0.0011115297879348215
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.995,
+    "mean_absolute_probability_difference_maximum": 0.01
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}

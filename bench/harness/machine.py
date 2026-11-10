@@ -2,15 +2,23 @@
 
 The report `261109-1831-request-sets-and-comparison-protocol.md`, part (d),
 "The session", fixes three checks: the machine is on mains power, the
-one-minute load average is under 1.0 and the idle GPU reads under 5 percent.
-The two thresholds are the report's choice.
+one-minute load average is under a bar and the idle GPU reads under 5
+percent. The report put the load bar at 1.0. On the reference machine that
+bar is not reached while a session runs (step 12 waited out six of seven dry
+sessions on it, and step 14's screening waited ten minutes on it on
+2026-11-10), so the user ruled on 2026-11-10 that the load bar is a parameter
+with the default 3.0, a quarter of the twelve cores; the GPU bar stays at 5
+percent. The environment variable `ASIMA_BENCH_LOAD_MAX` overrides the
+default (the `Makefile` passes `LOAD_MAX` through to it), and every machine
+record carries the bars in force (`load_max`, `gpu_max_percent`) so that a
+result record names the limit it ran under.
 
 The check waits (plan step 12, "Machine checks that wait"). One screening
 follows the next directly, and a single reading taken right after a run
 would refuse the next candidate: the load average stays up for a while, and
 the idle GPU was once read at 98 percent with no harness load running. So the
 check reads the load average and the GPU once per second and passes at the
-first three consecutive readings in which both are under their thresholds; it
+first three consecutive readings in which both are under their bars; it
 refuses when ten minutes pass without them. Mains power is read once and does
 not wait. The report carries the seconds waited and the last readings.
 
@@ -27,13 +35,17 @@ import platform
 import re
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Callable
 
 from bench.harness import readers
 
-MAX_LOAD_AVERAGE = 1.0
+# The load bar of the report, kept for the record of where the default came from.
+REPORT_MAX_LOAD_AVERAGE = 1.0
+# The bars in force unless the environment overrides the load bar.
+DEFAULT_MAX_LOAD_AVERAGE = 3.0
 MAX_IDLE_GPU_PERCENT = 5.0
+LOAD_MAX_VARIABLE = "ASIMA_BENCH_LOAD_MAX"
 
 # The wait: one reading per second, three consecutive passing readings, at
 # most ten minutes.
@@ -47,7 +59,34 @@ _POWER_SOURCE = re.compile(r"Now drawing from '([^']*)'")
 
 
 class MachineError(RuntimeError):
-    """The machine state could not be read."""
+    """The machine state could not be read, or the environment names no usable bar."""
+
+
+@dataclass(frozen=True)
+class Bars:
+    """The two bars a reading is held to."""
+
+    load_max: float = DEFAULT_MAX_LOAD_AVERAGE
+    gpu_max_percent: float = MAX_IDLE_GPU_PERCENT
+
+    def as_record(self) -> dict:
+        return {"load_max": self.load_max, "gpu_max_percent": self.gpu_max_percent}
+
+
+def bars_in_force(environment: dict[str, str] | None = None) -> Bars:
+    """The default bars, with the load bar overridden by the environment
+    variable where it is set. A value that is not a positive number is an error."""
+    environment = os.environ if environment is None else environment
+    value = environment.get(LOAD_MAX_VARIABLE)
+    if value is None:
+        return Bars()
+    try:
+        load_max = float(value)
+    except ValueError as error:
+        raise MachineError(f"{LOAD_MAX_VARIABLE}={value!r} is not a number") from error
+    if not load_max > 0:
+        raise MachineError(f"{LOAD_MAX_VARIABLE}={value!r} is not a positive number")
+    return Bars(load_max=load_max)
 
 
 @dataclass(frozen=True)
@@ -57,9 +96,8 @@ class Reading:
     load_average_1m: float
     gpu_utilisation_percent: float
 
-    @property
-    def idle(self) -> bool:
-        return self.load_average_1m < MAX_LOAD_AVERAGE and self.gpu_utilisation_percent < MAX_IDLE_GPU_PERCENT
+    def idle(self, bars: Bars) -> bool:
+        return self.load_average_1m < bars.load_max and self.gpu_utilisation_percent < bars.gpu_max_percent
 
 
 @dataclass(frozen=True)
@@ -92,7 +130,8 @@ class Wait:
 @dataclass(frozen=True)
 class MachineReport:
     """The state at the start of a session and what the checks made of it.
-    `state` carries the last reading of the load average and the GPU."""
+    `state` carries the last reading of the load average and the GPU, `bars`
+    the bars it was held to."""
 
     state: MachineState
     # False when the state was recorded without being checked.
@@ -100,6 +139,7 @@ class MachineReport:
     failures: tuple[str, ...]
     # None when the check did not wait: a stand-in, or `read_unchecked`.
     wait: Wait | None = None
+    bars: Bars = field(default_factory=Bars)
 
     @property
     def ready(self) -> bool:
@@ -108,6 +148,7 @@ class MachineReport:
     def as_record(self) -> dict:
         return {
             **asdict(self.state),
+            **self.bars.as_record(),
             "checked": self.checked,
             "failures": list(self.failures),
             "wait": None if self.wait is None else self.wait.as_record(),
@@ -141,18 +182,20 @@ def read_state(reading: Reading | None = None) -> MachineState:
     )
 
 
-def failures(state: MachineState) -> tuple[str, ...]:
-    """Name every check one state fails. Each check is independent of the others."""
+def failures(state: MachineState, bars: Bars | None = None) -> tuple[str, ...]:
+    """Name every check one state fails under the bars. Each check is
+    independent of the others."""
+    bars = bars or bars_in_force()
     found = []
     if state.power_source != MAINS_POWER:
         found.append(f"not on mains power: drawing from {state.power_source}")
-    if not state.load_average_1m < MAX_LOAD_AVERAGE:
+    if not state.load_average_1m < bars.load_max:
         found.append(
-            f"one-minute load average {state.load_average_1m:.2f} is not under {MAX_LOAD_AVERAGE}"
+            f"one-minute load average {state.load_average_1m:.2f} is not under {bars.load_max}"
         )
-    if not state.gpu_utilisation_percent < MAX_IDLE_GPU_PERCENT:
+    if not state.gpu_utilisation_percent < bars.gpu_max_percent:
         found.append(
-            f"GPU reads {state.gpu_utilisation_percent:.0f} percent, not under {MAX_IDLE_GPU_PERCENT:.0f}"
+            f"GPU reads {state.gpu_utilisation_percent:.0f} percent, not under {bars.gpu_max_percent:.0f}"
         )
     return tuple(found)
 
@@ -160,43 +203,48 @@ def failures(state: MachineState) -> tuple[str, ...]:
 def wait_for_idle(
     read: Callable[[], Reading] = read_reading,
     *,
+    bars: Bars | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     interval_seconds: float = READING_INTERVAL_SECONDS,
     consecutive: int = CONSECUTIVE_READINGS,
     limit_seconds: float = WAIT_LIMIT_SECONDS,
 ) -> Wait:
-    """Read once per interval until `consecutive` readings in a row are idle,
-    or until the limit passes. The first reading is taken at once, so a
-    machine that is idle costs two intervals of waiting and no more."""
+    """Read once per interval until `consecutive` readings in a row are idle
+    under the bars, or until the limit passes. The first reading is taken at
+    once, so a machine that is idle costs two intervals of waiting and no more."""
+    bars = bars or bars_in_force()
     started = clock()
     readings: list[Reading] = []
     while True:
         readings.append(read())
-        if len(readings) >= consecutive and all(reading.idle for reading in readings[-consecutive:]):
+        if len(readings) >= consecutive and all(reading.idle(bars) for reading in readings[-consecutive:]):
             return Wait(seconds=clock() - started, passed=True, last_readings=tuple(readings[-consecutive:]))
         if clock() - started >= limit_seconds:
             return Wait(seconds=clock() - started, passed=False, last_readings=tuple(readings[-consecutive:]))
         sleep(interval_seconds)
 
 
-def check() -> MachineReport:
-    """Read the power source once, wait for the idle readings, and judge."""
-    wait = wait_for_idle()
+def check(bars: Bars | None = None) -> MachineReport:
+    """Read the power source once, wait for the idle readings under the bars
+    in force, and judge."""
+    bars = bars or bars_in_force()
+    wait = wait_for_idle(bars=bars)
     state = read_state(wait.last_readings[-1])
     # A passed wait ends on an idle reading, so `failures` can then name the
     # power source only; a failed wait adds the line that says it timed out.
-    found = list(failures(state))
+    found = list(failures(state, bars))
     if not wait.passed:
         found.append(
             f"no {CONSECUTIVE_READINGS} consecutive idle readings within {wait.seconds:.0f} seconds"
         )
-    return MachineReport(state=state, checked=True, failures=tuple(found), wait=wait)
+    return MachineReport(state=state, checked=True, failures=tuple(found), wait=wait, bars=bars)
 
 
-def read_unchecked() -> MachineReport:
-    """Read the state once and record it without checking or waiting."""
-    return MachineReport(state=read_state(), checked=False, failures=())
+def read_unchecked(bars: Bars | None = None) -> MachineReport:
+    """Read the state once and record it, with the bars in force, without
+    checking or waiting."""
+    return MachineReport(state=read_state(), checked=False, failures=(), bars=bars or bars_in_force())
 
 
 def _command(*arguments: str) -> str:

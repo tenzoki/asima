@@ -1,0 +1,499 @@
+{
+  "schema": 1,
+  "model": "bge-small-en-v1.5",
+  "project": "llamacpp",
+  "kind": "embed",
+  "project_version": "0.9.0",
+  "date": "2026-11-10T15:46:25Z",
+  "session": {
+    "id": "20261110T154625Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-small-en-v1.5/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a"
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.63671875,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 2.1335357079515234,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.0830078125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.0830078125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.63671875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "whole",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 256,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "as many as the budget allows",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-whole"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f16.gguf",
+          "sha256": "5c3d5aea65bf6ab92a8224b6dd1f60c5865311e563d38d3a1c5c632a1afd052f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f16-whole.json",
+        "sha256": "1bfd34edf1ff1931712aa5105783b5c01b72221230018bf71d9a4986620b2da1",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 3.4667615,
+        "run_seconds": [
+          3.42346275,
+          3.4105685,
+          3.417486959
+        ],
+        "median_seconds": 3.417486959,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 1,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "1",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s1"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f16.gguf",
+          "sha256": "5c3d5aea65bf6ab92a8224b6dd1f60c5865311e563d38d3a1c5c632a1afd052f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f16-sorted-s1.json",
+        "sha256": "1699996ff752068c79543c2f7c4559a4b7cc0b4713a715cf50fd2e2d5479a991",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 7.792792333,
+        "run_seconds": [
+          6.2340385,
+          6.240269542,
+          6.548432709
+        ],
+        "median_seconds": 6.240269542,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 4,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "4",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s4"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f16.gguf",
+          "sha256": "5c3d5aea65bf6ab92a8224b6dd1f60c5865311e563d38d3a1c5c632a1afd052f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f16-sorted-s4.json",
+        "sha256": "a395be68c30fc96af8205ac88f7d32703d9fe15be66376a5fcc97297df074118",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 3.336384417,
+        "run_seconds": [
+          3.254591459,
+          3.186869042,
+          3.204670042
+        ],
+        "median_seconds": 3.204670042,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 16,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "16",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s16"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f16.gguf",
+          "sha256": "5c3d5aea65bf6ab92a8224b6dd1f60c5865311e563d38d3a1c5c632a1afd052f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f16-sorted-s16.json",
+        "sha256": "8fb399850e1307f7aa2157e7c9c085d53257a1807a597299515f5c37f4c190d7",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 2.859476583,
+        "run_seconds": [
+          2.811705917,
+          2.806888875,
+          2.834350875
+        ],
+        "median_seconds": 2.811705917,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "whole",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 256,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "as many as the budget allows",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-whole"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f32.gguf",
+          "sha256": "2c0b530d7da8357bf1bea1a2aef9d1be662d5f733540f8070429746fee8ebb94"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f32-whole.json",
+        "sha256": "48b62e85fc88e638ebd2ee032a3109b607ad48bea7febcc94bb1aaea60d3f225",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 3.521381333,
+        "run_seconds": [
+          3.4623685,
+          3.554104166,
+          3.469392292
+        ],
+        "median_seconds": 3.469392292,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 1,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "1",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s1"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f32.gguf",
+          "sha256": "2c0b530d7da8357bf1bea1a2aef9d1be662d5f733540f8070429746fee8ebb94"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f32-sorted-s1.json",
+        "sha256": "9ea23f38f229c7d7af1bfc2abc419e47b9829cbd93db81aadc42d0133318e93a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 8.603802167,
+        "run_seconds": [
+          6.58149675,
+          6.585358625,
+          6.54912125
+        ],
+        "median_seconds": 6.58149675,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 4,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "4",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s4"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f32.gguf",
+          "sha256": "2c0b530d7da8357bf1bea1a2aef9d1be662d5f733540f8070429746fee8ebb94"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f32-sorted-s4.json",
+        "sha256": "ed7297fdfaebb0f125832e4d624c43d958b7c275aadfe67900a689dd0c16b3c4",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 3.385508291,
+        "run_seconds": [
+          3.298035875,
+          3.343210292,
+          3.305470959
+        ],
+        "median_seconds": 3.305470959,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 384,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 16,
+        "n_ubatch": 8192,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "cls",
+        "query_prefix": "",
+        "sequences_per_batch": "16",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s16"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f32.gguf",
+          "sha256": "2c0b530d7da8357bf1bea1a2aef9d1be662d5f733540f8070429746fee8ebb94"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261110T154625Z-llamacpp-f32-sorted-s16.json",
+        "sha256": "ce3a7293a94c2d58ffb8a919e97f8de4ba3d37ad1965a2759cb9fac9c68d9f2c",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 2.954166167,
+        "run_seconds": [
+          2.891806166,
+          2.88766025,
+          2.887106334
+        ],
+        "median_seconds": 2.88766025,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

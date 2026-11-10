@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "status": "dry",
+  "dry": true,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "llamacpp",
+  "configuration": "f16-sorted-s16",
+  "date": "2026-11-10T16:47:52Z",
+  "session": {
+    "id": "20261110T164752Z",
+    "mode": "all_loaded",
+    "projects": [
+      "llamacpp"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 5280186368,
+    "warmup_memory_sum_bytes": 5280186368
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 0.67333984375,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1830153750488535,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.64501953125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.67333984375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.67333984375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": false,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "dimension": 1024,
+    "flash_attention": "auto, as the library decides per model",
+    "kind": "embed",
+    "kv_unified": true,
+    "layout": "sorted",
+    "limit": 32768,
+    "model_file_type": "F16",
+    "n_batch": 32768,
+    "n_ctx": 32768,
+    "n_seq_max": 16,
+    "n_ubatch": 32768,
+    "normalise": "L2, in this runner",
+    "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+    "passage_prefix": "",
+    "pooling": "last",
+    "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "sequences_per_batch": "16",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 32768,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f16-sorted-s16"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+      "sha256": "3fe617c7ddecb506c57f913a363f85ae97234854427ad543ad8eb3cbca7002e0"
+    }
+  ],
+  "project_details": {
+    "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+    "model_bytes": 1191684096,
+    "model_description": "qwen3 0.6B F16",
+    "model_file": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+    "model_parameters": 595776512,
+    "n_ctx_train": 32768,
+    "program": "bench/llamacpp",
+    "system_info": "MTL : EMBED_LIBRARY = 1 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | MATMUL_INT8 = 1 | DOTPROD = 1 | ACCELERATE = 1 | REPACK = 1 | ",
+    "tag": "v0.9.0"
+  },
+  "loading_seconds": 0.501590042,
+  "warmup": {
+    "seconds": 23.1392025,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [],
+  "run_seconds": [],
+  "median_seconds": null,
+  "spread_seconds": null,
+  "single_text_seconds": null,
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": null,
+    "wall_seconds": null,
+    "ratio": null,
+    "system_utilisation_mean_percent": 93.72727272727273,
+    "system_utilisation_max_percent": 99.0,
+    "system_samples": 22
+  },
+  "memory": {
+    "peak_footprint_bytes": 4052505040,
+    "peak_resident_bytes": 5280219136,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

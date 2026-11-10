@@ -1,0 +1,531 @@
+{
+  "schema": 1,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "llamacpp",
+  "kind": "label_pairs",
+  "project_version": "0.9.0",
+  "date": "2026-11-10T16:40:04Z",
+  "session": {
+    "id": "20261110T164004Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2"
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 0.49658203125,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1939585419604555,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.36572265625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.49658203125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.49658203125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "whole",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 256,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "as many as the budget allows",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-whole"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f16.gguf",
+          "sha256": "61d5173bbf88d7e7f98e2e9e1e7efadbc1c4bf9f50a2af75148cccabf422e084"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f16-whole.json",
+        "sha256": "cb475bcc8e7ae31d02e910f5bf600e657658fed23b5a03c64fedd4dde9b1a692",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.002811458,
+        "run_seconds": [
+          5.808031708,
+          5.760878333,
+          5.789339125
+        ],
+        "median_seconds": 5.789339125,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 1,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "1",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s1"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f16.gguf",
+          "sha256": "61d5173bbf88d7e7f98e2e9e1e7efadbc1c4bf9f50a2af75148cccabf422e084"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f16-sorted-s1.json",
+        "sha256": "1c69903b41e974d6722b0cc537bdfa6607afef23a0eb4f081d628b9e60067a66",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 15.5833615,
+        "run_seconds": [
+          15.120972042,
+          15.228657875,
+          15.141221542
+        ],
+        "median_seconds": 15.141221542,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 4,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "4",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s4"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f16.gguf",
+          "sha256": "61d5173bbf88d7e7f98e2e9e1e7efadbc1c4bf9f50a2af75148cccabf422e084"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f16-sorted-s4.json",
+        "sha256": "ed6bf24ead6f006805b5786099ba34985d3aef15c5e707e946b25479c2a622a8",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 6.590944625,
+        "run_seconds": [
+          6.969573125,
+          7.148390125,
+          7.159366833
+        ],
+        "median_seconds": 7.148390125,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "F16",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 16,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "16",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s16"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f16.gguf",
+          "sha256": "61d5173bbf88d7e7f98e2e9e1e7efadbc1c4bf9f50a2af75148cccabf422e084"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f16-sorted-s16.json",
+        "sha256": "ae4c982f48176f8730dd20350affdc926f9a806755e1580ac3d2717d24b7b758",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 4.912132917,
+        "run_seconds": [
+          5.749455584,
+          5.7017285,
+          5.721381083
+        ],
+        "median_seconds": 5.721381083,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "whole",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 256,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "as many as the budget allows",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-whole"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f32.gguf",
+          "sha256": "a962311c882c3130b77eec2b571a81798d7b7cdb65a90105a88909ff1eca21e7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f32-whole.json",
+        "sha256": "e58930b2c1d4aa525a72399264ceb0a4b05af0ba92d01308f9b7df02b86e58ef",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.353426833,
+        "run_seconds": [
+          6.189628125,
+          6.155079375,
+          6.139559208
+        ],
+        "median_seconds": 6.155079375,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 1,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "1",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s1"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f32.gguf",
+          "sha256": "a962311c882c3130b77eec2b571a81798d7b7cdb65a90105a88909ff1eca21e7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f32-sorted-s1.json",
+        "sha256": "5e1cf016b3755c8fc8974bd80dbd115b72d087ebacbd8991890cbb01bf0818d0",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 16.625387333,
+        "run_seconds": [
+          16.022440334,
+          16.069614084,
+          16.080731916
+        ],
+        "median_seconds": 16.069614084,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 4,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "4",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s4"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f32.gguf",
+          "sha256": "a962311c882c3130b77eec2b571a81798d7b7cdb65a90105a88909ff1eca21e7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f32-sorted-s4.json",
+        "sha256": "5ff0fc5b5d70813b504adc5c48698ce9e4bf4b44418da3101ad2eaec7ed340dd",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 7.037350542,
+        "run_seconds": [
+          7.762467,
+          7.751653209,
+          7.786532208
+        ],
+        "median_seconds": 7.762467,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "class_labels": [
+          "entailment",
+          "not_entailment"
+        ],
+        "flash_attention": "auto, as the library decides per model",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "kind": "label_pairs",
+        "kv_unified": true,
+        "label_rule": "argmax over the scores of the head; probabilities are the softmax",
+        "labels": 2,
+        "layout": "sorted",
+        "limit": 512,
+        "model_file_type": "all F32",
+        "n_batch": 8192,
+        "n_ctx": 8192,
+        "n_seq_max": 16,
+        "n_ubatch": 8192,
+        "over_limit": "refused, never shortened",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "pooling": "rank: the classification head on the first token, as llama.cpp attaches it",
+        "sequences_per_batch": "16",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 8192,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s16"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-m3-zeroshot-v2.0-c-f32.gguf",
+          "sha256": "a962311c882c3130b77eec2b571a81798d7b7cdb65a90105a88909ff1eca21e7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261110T164004Z-llamacpp-f32-sorted-s16.json",
+        "sha256": "7d8d2d0f7fc0ea6d9b906c514c63d66b389367897e97da806d23b77fb2599883",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.345535166,
+        "run_seconds": [
+          6.186808,
+          6.13382025,
+          6.14723325
+        ],
+        "median_seconds": 6.14723325,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

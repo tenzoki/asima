@@ -154,26 +154,42 @@ bench/vendor/ort/libtokenizers.a:
 bench/vendor/ort/onnxruntime_arm64.dylib:
 	mkdir -p bench/vendor/ort && cd bench/ort-go && $(ORT_GO_ENV) go mod download && cp $(CURDIR)/bench/vendor/go-mod/github.com/yalue/onnxruntime_go@v1.28.0/test_data/onnxruntime_arm64.dylib $(CURDIR)/$@ && chmod u+w $(CURDIR)/$@ && echo "$(ORT_LIBRARY_SHA256)  $@" | shasum -a 256 -c -
 .PHONY: ort-go
-# The ONNX Runtime runner is built first when PROJECT names ort or every
-# project. Make expands a prerequisite list when it reads the rule, so the
-# variable stands above the two rules that use it.
+## llamacpp: Clone llama.cpp at the pinned release into bench/vendor/llama.cpp, build it with Metal, build the runner bench/llamacpp into build/llamacpp/ and convert the encoder originals to GGUF under bench/vendor/gguf/ (plan step 14)
+llamacpp:
+	bench/tools/build_llamacpp.sh
+# Every step is skipped when its result is there: the checkout at the pinned
+# commit, the static libraries installed under bench/vendor/llama.cpp/install,
+# the runner, and one GGUF file per model and output type. The script's
+# header names the pins and the one model family it stages before converting.
+# Needs the harness environment of `make venv` for the converter.
+.PHONY: llamacpp
+# The ONNX Runtime and llama.cpp runners are built first when PROJECT names
+# their project or every project. Make expands a prerequisite list when it
+# reads the rule, so the variables stand above the two rules that use them.
 ORT_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter ort,$(PROJECT)),ort),ort-go)
-## configurations: Measure the closeness of a project's candidates, screen them and select what the protocol times (PROJECT; MODEL or PART; CANDIDATE)
-configurations: $(ORT_RUNNER_NEEDED)
+LLAMACPP_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter llamacpp,$(PROJECT)),llamacpp),llamacpp)
+## configurations: Measure the closeness of a project's candidates, screen them and select what the protocol times (PROJECT; MODEL or PART; CANDIDATE; LOAD_MAX)
+configurations: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED)
 	@test -n "$(PROJECT)" || { echo "PROJECT is required" >&2; exit 2; }
-	python3 -B -m bench.harness.configurations --project $(PROJECT) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(foreach name,$(CANDIDATE),--candidate $(name))
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.configurations --project $(PROJECT) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(foreach name,$(CANDIDATE),--candidate $(name))
 # Writes one closeness record per candidate to bench/results/closeness/ and,
 # for a project with candidates, the selection record to
 # bench/results/selection/; the raw results go to build/closeness-raw/.
+# LOAD_MAX=<bar> sets the load bar of the machine check for this run.
 .PHONY: configurations
-## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY)
-baseline: $(ORT_RUNNER_NEEDED)
-	python3 -B -m bench.harness.protocol --out $(if $(DRY),bench/results/dry,bench/results/baseline) $(if $(PROJECT),--project $(PROJECT)) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(if $(DRY),--dry)
+## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY, LOAD_MAX)
+baseline: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED)
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.protocol --out $(if $(DRY),bench/results/dry,bench/results/baseline) $(if $(PROJECT),--project $(PROJECT)) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(if $(DRY),--dry)
 # A full run writes to bench/results/baseline/, a dry run (DRY=1) to
 # bench/results/dry/, so that the first directory holds the records of full
 # sessions only. The runner reads the newest selection record of each project
-# and model under bench/results/selection/.
+# and model under bench/results/selection/. LOAD_MAX=<bar> sets the load bar
+# of the machine check for this run.
 .PHONY: baseline
+# The load bar of the machine check (bench/harness/machine.py): 3.0 by default
+# by the user's ruling of 2026-11-10, where the report had 1.0. LOAD_MAX=<bar>
+# passes another bar through the environment variable the harness reads.
+LOAD_MAX_ENV = $(if $(LOAD_MAX),ASIMA_BENCH_LOAD_MAX=$(LOAD_MAX))
 ## ollama-serve: Restart the local Ollama server with the settings of ax-k2-1's class local-32gb, OLLAMA_CONTEXT_LENGTH=32768 and no other variable (plan step 13)
 ollama-serve:
 	$(OLLAMA_STOP)

@@ -42,16 +42,33 @@ class ChecksTest(unittest.TestCase):
         (failure,) = self.failures(power_source="Battery Power")
         self.assertIn("not on mains power", failure)
 
-    def test_the_load_average_has_to_be_under_one(self):
-        self.assertEqual(len(self.failures(load_average_1m=1.0)), 1)
-        self.assertIn("load average 1.37", self.failures(load_average_1m=1.37)[0])
+    def test_the_load_average_has_to_be_under_the_bar_of_three_by_default(self):
+        # 3.0 is the user's ruling of 2026-11-10; 1.0 was the report's value.
+        self.assertEqual(machine.DEFAULT_MAX_LOAD_AVERAGE, 3.0)
+        self.assertEqual(machine.REPORT_MAX_LOAD_AVERAGE, 1.0)
+        self.assertEqual(self.failures(load_average_1m=2.5), ())
+        self.assertEqual(len(self.failures(load_average_1m=3.0)), 1)
+        self.assertIn("load average 3.37 is not under 3.0", self.failures(load_average_1m=3.37)[0])
+
+    def test_a_lower_bar_refuses_what_the_default_passes(self):
+        state = dataclasses.replace(READY, load_average_1m=2.5)
+        (failure,) = machine.failures(state, machine.Bars(load_max=1.0))
+        self.assertIn("load average 2.50 is not under 1.0", failure)
+
+    def test_the_environment_overrides_the_load_bar_and_nothing_else(self):
+        self.assertEqual(machine.bars_in_force({}), machine.Bars(load_max=3.0, gpu_max_percent=5.0))
+        self.assertEqual(machine.bars_in_force({machine.LOAD_MAX_VARIABLE: "1.5"}), machine.Bars(load_max=1.5, gpu_max_percent=5.0))
+        for bad in ("", "three", "0", "-1"):
+            with self.subTest(value=bad):
+                with self.assertRaises(machine.MachineError):
+                    machine.bars_in_force({machine.LOAD_MAX_VARIABLE: bad})
 
     def test_the_idle_gpu_has_to_read_under_five_percent(self):
         self.assertEqual(len(self.failures(gpu_utilisation_percent=5.0)), 1)
         self.assertIn("GPU reads 40 percent", self.failures(gpu_utilisation_percent=40.0)[0])
 
     def test_every_failed_check_is_named(self):
-        found = self.failures(power_source="Battery Power", load_average_1m=2.0, gpu_utilisation_percent=9.0)
+        found = self.failures(power_source="Battery Power", load_average_1m=4.0, gpu_utilisation_percent=9.0)
         self.assertEqual(len(found), 3)
 
 
@@ -60,7 +77,7 @@ class WaitingCheckTest(unittest.TestCase):
     by the interval on every sleep, so the seconds waited are the readings
     taken less one."""
 
-    def wait(self, readings, limit_seconds=600.0):
+    def wait(self, readings, limit_seconds=600.0, bars=None):
         clock = [0.0]
         taken = iter(readings)
 
@@ -71,7 +88,9 @@ class WaitingCheckTest(unittest.TestCase):
         def sleep(seconds):
             clock[0] += seconds
 
-        return machine.wait_for_idle(read, sleep=sleep, clock=lambda: clock[0], limit_seconds=limit_seconds)
+        return machine.wait_for_idle(
+            read, bars=bars or machine.Bars(), sleep=sleep, clock=lambda: clock[0], limit_seconds=limit_seconds
+        )
 
     def test_an_idle_machine_passes_at_the_third_reading(self):
         wait = self.wait([(0.5, 1.0), (0.4, 2.0), (0.3, 0.0), (9.0, 99.0)])
@@ -87,10 +106,16 @@ class WaitingCheckTest(unittest.TestCase):
         self.assertEqual(wait.seconds, 5.0)
         self.assertEqual([reading.gpu_utilisation_percent for reading in wait.last_readings], [1.0, 1.0, 1.0])
 
-    def test_a_load_average_of_one_is_not_idle(self):
-        wait = self.wait([(1.0, 0.0), (0.9, 0.0), (0.9, 0.0), (0.9, 0.0)])
+    def test_a_load_average_at_the_bar_is_not_idle(self):
+        wait = self.wait([(3.0, 0.0), (2.5, 0.0), (2.5, 0.0), (2.5, 0.0)])
         self.assertTrue(wait.passed)
         self.assertEqual(wait.seconds, 3.0)
+
+    def test_the_bar_of_the_report_refuses_a_reading_of_two_and_a_half(self):
+        wait = self.wait([(2.5, 0.0)] * 6, limit_seconds=4.0, bars=machine.Bars(load_max=1.0))
+        self.assertFalse(wait.passed)
+        wait = self.wait([(0.9, 0.0)] * 3, bars=machine.Bars(load_max=1.0))
+        self.assertTrue(wait.passed)
 
     def test_the_wait_refuses_after_the_limit(self):
         wait = self.wait([(2.0, 50.0)] * 20, limit_seconds=10.0)
@@ -128,6 +153,12 @@ class ReportTest(unittest.TestCase):
         self.assertEqual((record["checked"], record["failures"]), (True, ["x"]))
         # A report that did not wait says so.
         self.assertIsNone(record["wait"])
+
+    def test_the_record_carries_the_bars_in_force(self):
+        record = machine.MachineReport(READY, checked=True, failures=()).as_record()
+        self.assertEqual((record["load_max"], record["gpu_max_percent"]), (3.0, 5.0))
+        lowered = machine.MachineReport(READY, checked=True, failures=(), bars=machine.Bars(load_max=1.0)).as_record()
+        self.assertEqual((lowered["load_max"], lowered["gpu_max_percent"]), (1.0, 5.0))
 
 
 if __name__ == "__main__":

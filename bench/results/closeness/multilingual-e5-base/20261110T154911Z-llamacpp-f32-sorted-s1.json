@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "multilingual-e5-base",
+  "project": "llamacpp",
+  "configuration": "f32-sorted-s1",
+  "measured_through": {
+    "project": "llamacpp",
+    "candidate": "f32-sorted-s1"
+  },
+  "kind": "embed",
+  "date": "2026-11-10T15:49:11Z",
+  "session": {
+    "id": "20261110T154911Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/multilingual-e5-base.jsonl",
+    "sha256": "5b4a2a15bb42d7c71fff68832b8750a736f080dfb035c13923c864fc802cbd37"
+  },
+  "reason": null,
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "dimension": 768,
+    "flash_attention": "auto, as the library decides per model",
+    "kind": "embed",
+    "kv_unified": true,
+    "layout": "sorted",
+    "limit": 512,
+    "model_file_type": "all F32",
+    "n_batch": 8192,
+    "n_ctx": 8192,
+    "n_seq_max": 1,
+    "n_ubatch": 8192,
+    "normalise": "L2, in this runner",
+    "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+    "passage_prefix": "passage: ",
+    "pooling": "mean",
+    "query_prefix": "query: ",
+    "sequences_per_batch": "1",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 8192,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f32-sorted-s1"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/multilingual-e5-base-f32.gguf",
+      "sha256": "196f41e6891e63dcd3ce8e5529072cf7cd753bcbf9a25f5cb0f46643b8ec0057"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/multilingual-e5-base/closeness.json",
+    "sha256": "25f83110982701c10a84210e4ba281395963bdbcd83707a0753c5f0f5cd7319d"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/multilingual-e5-base/20261110T154911Z-llamacpp-f32-sorted-s1.json",
+    "sha256": "d20e61626471a7bc7e4b4a7c4b79f23179b1f2edfd933dbdde1ba05e50fe0b3a"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999650232798275,
+    "cosine_first_percentile": 0.9999725086743798,
+    "cosine_mean": 0.9999918283735665,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "642 tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "642 tokens, over the limit of 512; the runner kept the first 511 tokens and the closing special token"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}
