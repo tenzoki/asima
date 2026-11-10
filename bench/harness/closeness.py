@@ -46,9 +46,38 @@ Figures per kind
                    original's, the share where it is among the original's five
                    highest, and per prompt the first position that differs.
                    No threshold and the verdict `none`, until the user has
-                   ruled (plan step 54). The reader of the reference
-                   continuations is step 15's; `generation_measurement` takes
-                   the parsed reference
+                   ruled (plan step 54). `read_generation_reference` reads the
+                   record step 11 wrote (`bench/reference/<model>/generation.json`,
+                   the layout of `bench/tools/reference/generation.py`), and
+                   `generation_measurement` takes the parsed reference with
+                   what `Adapter.most_likely_tokens` returned
+
+Reference tie positions of generated text
+-----------------------------------------
+
+The reference's scores were computed in float32 over the bf16 hidden state;
+the publisher's own implementation rounds them to bf16, which ties the two
+highest scores at about one position in a hundred, and the record lists
+those positions per prompt (`bf16_tie_positions`). The figures treat such a
+position like every other: the configuration's token is compared with the
+token the reference resolved in float32. The record states the treatment
+(`tie_treatment`) and carries, beside the shares, the number of tie
+positions, the number of them where the configuration differs, and the
+share of equal tokens outside them, so that a reader can set a difference
+at a tie apart from one elsewhere.
+
+The configuration's tokens of generated text
+--------------------------------------------
+
+`bench/harness/raw.py` has no shape for generated text, so the tokens a
+configuration returned are stored by `write_generation_tokens` under
+`build/closeness-raw/<model directory>/`, one JSON object: `schema`, `kind`
+`generate`, `model`, `check_set` and `reference` (path and SHA-256),
+`producer` (project, configuration, version, settings) and `prompts`, one
+entry per check prompt with `id`, `prompt_tokens`, `continuation_tokens`
+and `most_likely`, the token the configuration puts after every position of
+the prompt followed by the continuation. The closeness record points to the
+file with its hash under `raw_results`.
 
 Thresholds (spec C7, proposals): every cosine at least 0.999; identical
 token labels for at least 99.9 percent of the tokens; identical pair labels
@@ -130,6 +159,18 @@ THRESHOLDS: Mapping[str, Mapping[str, float]] = {
 # The note a record carries when its verdict does not decide participation.
 PARTICIPATION_NOTE = "the configuration is taken as ax-k2-1 runs it whatever the figure"
 
+# How a reference tie position enters the figures of generated text.
+TIE_TREATMENT = (
+    "a position where the reference's two highest scores round to the same bfloat16 value "
+    "(bf16_tie_positions) counts like every other position: the configuration's token is compared "
+    "with the token the reference resolved in float32; the counts of such positions and of those "
+    "where the configuration differs stand beside the shares, with the equal share outside them"
+)
+
+GENERATION_REFERENCE_SCHEMA = 1
+GENERATION_TOKENS_SCHEMA = 1
+TOP_SCORES = 5
+
 CONFIGURATION_NAME = re.compile(r"[a-z0-9._-]+")
 
 _FROZEN_LINE = re.compile(r"([0-9a-f]{64}) [ *](.+)")
@@ -153,15 +194,119 @@ class Measurement:
 
 @dataclass(frozen=True)
 class GenerationReference:
-    """One check prompt of the reference record of step 11, as step 15's
-    reader hands it over: the length of the prompt in token ids, and per
-    continuation position the original's most likely token and its five
-    highest-scoring tokens."""
+    """One check prompt of the reference record of step 11, as
+    `read_generation_reference` hands it over: the length of the prompt in
+    token ids, per continuation position the original's most likely token
+    and its five highest-scoring tokens, the ids of the prompt and of the
+    continuation (`sequence` is what the configuration is fed), and the
+    positions where the publisher's bf16 rounding would have tied."""
 
     prompt_id: str
     prompt_length: int
     most_likely: tuple[int, ...]
     top_five: tuple[tuple[int, ...], ...]
+    prompt_ids: tuple[int, ...] = ()
+    continuation_ids: tuple[int, ...] = ()
+    tie_positions: tuple[int, ...] = ()
+
+    @property
+    def sequence(self) -> tuple[int, ...]:
+        return self.prompt_ids + self.continuation_ids
+
+
+def read_generation_reference(path: str | Path) -> tuple[GenerationReference, ...]:
+    """Read the record step 11 wrote for a generative model and hand over one
+    `GenerationReference` per check prompt. Raises `ClosenessError` when the
+    file breaks the layout `bench/tools/reference/generation.py` states."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ClosenessError(f"{path}: not a JSON file: {error}") from error
+    found = generation_reference_problems(data)
+    if found:
+        raise ClosenessError(f"{path}: " + "; ".join(found))
+    prompts = []
+    for entry in data["prompts"]:
+        continuation = tuple(entry["continuation_ids"])
+        prompts.append(
+            GenerationReference(
+                prompt_id=entry["id"],
+                prompt_length=len(entry["prompt_ids"]),
+                most_likely=continuation,
+                top_five=tuple(tuple(row) for row in entry["top_ids"]),
+                prompt_ids=tuple(entry["prompt_ids"]),
+                continuation_ids=continuation,
+                tie_positions=tuple(entry["bf16_tie_positions"]),
+            )
+        )
+    return tuple(prompts)
+
+
+def generation_reference_problems(data: Any) -> list[str]:
+    """Name everything in which a reference record of generated text departs
+    from its layout: the header keys, and per prompt the ids of prompt and
+    continuation, the five highest tokens at every continuation position
+    (among which the continuation's token stands) and the tie positions."""
+    if not isinstance(data, dict):
+        return ["the record is not a JSON object"]
+    found: list[str] = []
+    if data.get("schema") != GENERATION_REFERENCE_SCHEMA:
+        found.append(f"schema is not {GENERATION_REFERENCE_SCHEMA}")
+    if data.get("kind") != KIND_GENERATE:
+        found.append(f"kind is {data.get('kind')!r}, not {KIND_GENERATE}")
+    _text(data, "model", found)
+    for key in ("check_set", "template", "tokenizer"):
+        _file_reference(data.get(key), key, found)
+    prompts = data.get("prompts")
+    if not isinstance(prompts, list) or not prompts:
+        found.append("prompts is not a non-empty list")
+        return found
+    seen: set[str] = set()
+    for number, entry in enumerate(prompts):
+        where = f"prompts[{number}]"
+        if not isinstance(entry, dict):
+            found.append(f"{where} is not an object")
+            continue
+        prompt_id = entry.get("id")
+        if not isinstance(prompt_id, str) or not prompt_id:
+            found.append(f"{where}.id is not a non-empty string")
+        elif prompt_id in seen:
+            found.append(f"{where}.id {prompt_id} is listed twice")
+        else:
+            seen.add(prompt_id)
+        prompt_ids = entry.get("prompt_ids")
+        continuation = entry.get("continuation_ids")
+        if not _ids(prompt_ids):
+            found.append(f"{where}.prompt_ids is not a non-empty list of integers")
+        elif entry.get("prompt_tokens") != len(prompt_ids):
+            found.append(f"{where}.prompt_tokens does not count prompt_ids")
+        if not _ids(continuation):
+            found.append(f"{where}.continuation_ids is not a non-empty list of integers")
+            continue
+        if entry.get("continuation_tokens") != len(continuation):
+            found.append(f"{where}.continuation_tokens does not count continuation_ids")
+        top_ids = entry.get("top_ids")
+        if not isinstance(top_ids, list) or len(top_ids) != len(continuation):
+            found.append(f"{where}.top_ids does not hold one list per continuation position")
+        else:
+            for position, (row, token) in enumerate(zip(top_ids, continuation)):
+                if not _ids(row) or len(row) != TOP_SCORES:
+                    found.append(f"{where}.top_ids[{position}] is not a list of {TOP_SCORES} integers")
+                elif token not in row:
+                    found.append(f"{where}.top_ids[{position}] does not hold the continuation's token {token}")
+        scores = entry.get("top_scores")
+        if not isinstance(scores, list) or len(scores) != len(continuation):
+            found.append(f"{where}.top_scores does not hold one list per continuation position")
+        ties = entry.get("bf16_tie_positions")
+        if not isinstance(ties, list) or not all(type(p) is int and 0 <= p < len(continuation) for p in ties):
+            found.append(f"{where}.bf16_tie_positions is not a list of continuation positions")
+        elif entry.get("bf16_top_ties") != len(ties):
+            found.append(f"{where}.bf16_top_ties does not count bf16_tie_positions")
+    return found
+
+
+def _ids(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(type(item) is int and item >= 0 for item in value)
 
 
 # --- Figures -------------------------------------------------------------------
@@ -339,7 +484,7 @@ def generation_measurement(
     `prompt_length - 1` on, as many as the continuation has positions."""
     if len(reference) != len(tokens):
         raise ClosenessError(f"{len(tokens)} token sequences for {len(reference)} prompts")
-    positions = equal = in_top_five = 0
+    positions = equal = in_top_five = ties = ties_differing = 0
     per_prompt = []
     for prompt, sequence in zip(reference, tokens):
         count = len(prompt.most_likely)
@@ -352,21 +497,41 @@ def generation_measurement(
                 f"{prompt.prompt_length} and a continuation of {count}"
             )
         predicted = list(sequence[start : start + count])
+        tied = set(prompt.tie_positions)
         first_difference = None
+        prompt_ties_differing = 0
         for index, (expected, actual) in enumerate(zip(prompt.most_likely, predicted)):
             positions += 1
             if actual == expected:
                 equal += 1
-            elif first_difference is None:
-                first_difference = index
+            else:
+                if first_difference is None:
+                    first_difference = index
+                if index in tied:
+                    prompt_ties_differing += 1
             if actual in prompt.top_five[index]:
                 in_top_five += 1
-        per_prompt.append({"id": prompt.prompt_id, "positions": count, "first_differing_position": first_difference})
+        ties += len(tied)
+        ties_differing += prompt_ties_differing
+        per_prompt.append(
+            {
+                "id": prompt.prompt_id,
+                "positions": count,
+                "first_differing_position": first_difference,
+                "tie_positions": len(tied),
+                "tie_positions_differing": prompt_ties_differing,
+            }
+        )
+    outside = positions - ties
     figures = {
         "positions": positions,
         "most_likely_equal_share": equal / positions if positions else None,
         "most_likely_in_top_five_share": in_top_five / positions if positions else None,
         "prompts": per_prompt,
+        "tie_positions": ties,
+        "tie_positions_differing": ties_differing,
+        "most_likely_equal_share_outside_ties": (equal - (ties - ties_differing)) / outside if outside else None,
+        "tie_treatment": TIE_TREATMENT,
     }
     return Measurement(
         kind=KIND_GENERATE,
@@ -376,6 +541,58 @@ def generation_measurement(
         thresholds=THRESHOLDS[KIND_GENERATE],
         verdict=VERDICT_NONE,
     )
+
+
+def generation_tokens_record(
+    *,
+    model: str,
+    check_set: Mapping[str, str],
+    reference: Mapping[str, str],
+    producer: Mapping[str, Any],
+    prompts: Sequence[GenerationReference],
+    tokens: Sequence[Sequence[int]],
+) -> dict:
+    """The tokens a configuration returned for the check prompts, in the
+    layout the module header states. Raises `ClosenessError` when the tokens
+    do not match the prompts."""
+    if len(prompts) != len(tokens):
+        raise ClosenessError(f"{len(tokens)} token sequences for {len(prompts)} prompts")
+    entries = []
+    for prompt, sequence in zip(prompts, tokens):
+        if len(sequence) != len(prompt.sequence):
+            raise ClosenessError(
+                f"{prompt.prompt_id}: {len(sequence)} tokens for a sequence of {len(prompt.sequence)} ids"
+            )
+        if not all(type(token) is int for token in sequence):
+            raise ClosenessError(f"{prompt.prompt_id}: the tokens are not all integers")
+        entries.append(
+            {
+                "id": prompt.prompt_id,
+                "prompt_tokens": prompt.prompt_length,
+                "continuation_tokens": len(prompt.continuation_ids),
+                "most_likely": list(sequence),
+            }
+        )
+    return {
+        "schema": GENERATION_TOKENS_SCHEMA,
+        "kind": KIND_GENERATE,
+        "model": model,
+        "check_set": dict(check_set),
+        "reference": dict(reference),
+        "producer": dict(producer),
+        "prompts": entries,
+    }
+
+
+def write_generation_tokens(path: str | Path, record: Mapping[str, Any]) -> None:
+    """Write a record of `generation_tokens_record`, one prompt per line."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = {key: value for key, value in record.items() if key != "prompts"}
+    text = json.dumps(header, ensure_ascii=False, allow_nan=False)
+    lines = [json.dumps(entry, ensure_ascii=False, allow_nan=False) for entry in record["prompts"]]
+    body = text[:-1] + ', "prompts": [\n' + ",\n".join(lines) + "\n]}\n"
+    path.write_text(body, encoding="utf-8", newline="\n")
 
 
 # --- The record -----------------------------------------------------------------
@@ -529,7 +746,10 @@ _FIGURE_KEYS = {
     ),
     KIND_LABEL_TOKENS: ("texts_compared", "texts_unanswered", "tokens_total", "tokens_identical", "identical_share", "ids_differ"),
     KIND_LABEL_PAIRS: ("pairs_compared", "pairs_unanswered", "pairs_identical", "identical_share", "mean_absolute_probability_difference"),
-    KIND_GENERATE: ("positions", "most_likely_equal_share", "most_likely_in_top_five_share", "prompts"),
+    KIND_GENERATE: (
+        "positions", "most_likely_equal_share", "most_likely_in_top_five_share", "prompts",
+        "tie_positions", "tie_positions_differing", "most_likely_equal_share_outside_ties", "tie_treatment",
+    ),
 }
 
 

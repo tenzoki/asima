@@ -1,24 +1,24 @@
 """llama.cpp: the adapter of the project `llamacpp`, serving the encoder part
-through the candidates of plan step 14. The generative part of step 15 is to
-be served from this module as well; its hooks are named at the end and
-implement nothing yet.
+through the candidates of plan step 14 and the generative part through the
+ladder of plan step 15.
 
 The project is pinned to the release `v0.9.0` of llama.cpp, commit
 `cd959bae99ff4bed22bef2604f45241c09bbb8c8` (2026-11-04), cloned into
 `bench/vendor/llama.cpp` and built in release mode with Metal by
 `bench/tools/build_llamacpp.sh` (`make llamacpp`), which also builds the
-in-process runner `bench/llamacpp/runner.cpp` into `build/llamacpp/` and
-converts the encoder originals with the project's own converter at that
-commit into `bench/vendor/gguf/<dir>-<outtype>.gguf`. The adapter starts the
-runner as its child, one process per model and configuration, and drives it
-over standard input and output with one JSON object per line, the wire shape
-of `bench/ort-go` (the protocol is in the runner's header). The runner
-measures every time in its own process.
+in-process runner `bench/llamacpp/runner.cpp` into `build/llamacpp/`,
+converts the originals with the project's own converter at that commit into
+`bench/vendor/gguf/<dir>-<type>.gguf` and builds the generative ladder with
+the project's quantiser. The adapter starts the runner as its child, one
+process per model and configuration, and drives it over standard input and
+output with one JSON object per line, the wire shape of `bench/ort-go` (the
+protocol is in the runner's header). The runner measures every time in its
+own process.
 
-Candidates. A configuration of this project names the output type of the
-converted file (`f16` or `f32`), the batch layout and the number of sequences
-per batch (analysis `261109-1831-request-sets-and-comparison-protocol.md`,
-part (d), "llama.cpp: invocation and settings"):
+Encoder candidates. A configuration names the output type of the converted
+file (`f16` or `f32`), the batch layout and the number of sequences per batch
+(analysis `261109-1831-request-sets-and-comparison-protocol.md`, part (d),
+"llama.cpp: invocation and settings"):
 
     <outtype>-whole        every text of a request packed into as few batches
                            as the token budget allows, in request order
@@ -51,11 +51,51 @@ The pair classifier runs through the pooling type RANK, under which llama.cpp
 attaches the classification head of `XLMRobertaForSequenceClassification`
 to the graph; the runner composes each pair as the tokenizer does and reads
 the two class scores (`bench/llamacpp/runner.cpp`).
+
+The generative ladder (plan step 15). A configuration of a generative model
+names a rung of weight sizes, the smallest weights first:
+
+    q4_k_m   the converted file quantised with llama-quantize to Q4_K_M, the
+             type Ollama's file of the 14B model uses (about 4.5 to 5 bits
+             per weight)
+    q8_0     the converted file quantised with llama-quantize to Q8_0
+    bf16     the converter's bf16 output: the published 16-bit precision of
+             both originals, every weight as the publisher stored it
+
+and, for a model whose manifest names the blob Ollama runs (`[models.ollama]`
+with `model_blob_digest`, the 14B model), one more candidate,
+`ollama-<quantisation>`, which loads that blob directly from Ollama's store
+(`$OLLAMA_MODELS` or `~/.ollama/models`, `blobs/sha256-<digest>`) after
+checking its size and SHA-256 against the manifest. That candidate stands
+in for the project `ollama`: its closeness is recorded under that name and
+it is never timed (`Candidate.stands_in_for`). The 9B model has no such
+candidate: Ollama runs it through its MLX runner from 788 nvfp4 safetensors
+blobs, which llama.cpp does not read. Whether the project runs the 9B
+model's architecture was established on 2026-11-10 against the pinned
+commit: the converter registers `Qwen3_5ForConditionalGeneration` and the
+library carries the architecture `qwen35`; the converted file loads, renders
+every check prompt to the reference's token ids and generates, so no
+`CannotRun` is raised for it.
+
+Every rung runs with every layer on the GPU, a context of `CONTEXT_SIZE`
+tokens (the smallest power of two above the longest prompt plus
+`max_tokens` of either frozen request set, 12 313 tokens, and the longest
+scored sequence of either check set, 11 745), the prompt fed in chunks of
+`PROMPT_BATCH` tokens and a scored sequence in chunks of `SCORE_BATCH`. The
+chat template is the one embedded in the GGUF file, which the converter
+copied from the publisher's `chat_template.jinja`, rendered by llama.cpp's
+own jinja engine as llama-server renders it (the runner's header); the
+record states whether it equals the published file. The runner drives the
+decode loop, stops after exactly `max_tokens` tokens and never on an end
+token (the report's token rule, part (c)), and serves `most_likely_tokens`
+for the agreement measurement of `bench/harness/closeness.py`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -76,7 +116,7 @@ from bench.harness.adapters.base import (
 )
 from bench.harness.frozen import sha256_of
 from bench.harness.manifest import PART_GENERATION, part_of
-from bench.harness.requests import KIND_EMBED, KIND_LABEL_PAIRS, Request
+from bench.harness.requests import KIND_EMBED, KIND_GENERATE, KIND_LABEL_PAIRS, GenerateRequest, Request
 
 PROJECT = "llamacpp"
 
@@ -87,6 +127,7 @@ COMMIT = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
 
 RUNNER = Path("build/llamacpp/llamacpp-runner")
 GGUF_ROOT = Path("bench/vendor/gguf")
+MODELS_ROOT = Path("models")
 BUILD_TARGET = "make llamacpp"
 
 OUTTYPES = ("f16", "f32")
@@ -97,6 +138,19 @@ SEQUENCES_PER_BATCH = (1, 4, 16)
 # The token budget of a batch, which is also the context size: at least this
 # many tokens, and never fewer than the model's limit.
 MINIMUM_BUDGET = 8192
+
+# The generative ladder, the smallest weights first, and the file type each
+# rung is built in (the converter's output type or llama-quantize's type).
+RUNGS = ("q4_k_m", "q8_0", "bf16")
+RUNG_TYPES: Mapping[str, str] = {"q4_k_m": "Q4_K_M", "q8_0": "Q8_0", "bf16": "bf16"}
+STAND_IN_PROJECT = "ollama"
+OLLAMA_MODELS_VARIABLE = "OLLAMA_MODELS"
+OLLAMA_MODELS_DEFAULT = "~/.ollama/models"
+
+# The context and the two chunk sizes of a generative run (module header).
+CONTEXT_SIZE = 16384
+PROMPT_BATCH = 2048
+SCORE_BATCH = 512
 
 # The pooling names of the manifest and the runner's flag for each.
 _POOLING_FLAG = {"mean": "mean", "cls": "cls", "last_token": "last"}
@@ -132,7 +186,7 @@ _RESULT_TYPES = {
 }
 
 # SHA-256 of a model file, computed once per process: a candidate set builds
-# eight adapters over the same two files.
+# eight adapters over the same two files, and the 14B blob is 8 GiB.
 _DIGESTS: dict[str, str] = {}
 
 
@@ -140,7 +194,7 @@ _DIGESTS: dict[str, str] = {}
 
 
 def candidate_names() -> list[str]:
-    """The configuration names in their fixed order."""
+    """The encoder configuration names in their fixed order."""
     names = []
     for outtype in OUTTYPES:
         names.append(f"{outtype}-{LAYOUT_WHOLE}")
@@ -149,9 +203,9 @@ def candidate_names() -> list[str]:
 
 
 def parse_candidate(name: str) -> tuple[str, str, int]:
-    """(outtype, layout, sequences per batch) of a candidate name; 0 sequences
-    stands for the whole layout. Raises `ValueError` for a name the project
-    does not offer."""
+    """(outtype, layout, sequences per batch) of an encoder candidate name;
+    0 sequences stands for the whole layout. Raises `ValueError` for a name
+    the project does not offer."""
     if name not in candidate_names():
         raise ValueError(f"{name!r} is not a candidate of {PROJECT}; the candidates are {', '.join(candidate_names())}")
     outtype, layout, *rest = name.split("-")
@@ -160,18 +214,37 @@ def parse_candidate(name: str) -> tuple[str, str, int]:
     return outtype, layout, int(rest[0][1:])
 
 
+def stand_in_name(model: Mapping[str, Any]) -> str | None:
+    """The name of the candidate that loads Ollama's file of the model, or
+    None where the manifest names no blob for it."""
+    table = model.get("ollama")
+    if table is None or table.get("model_blob_digest") is None:
+        return None
+    return f"{STAND_IN_PROJECT}-{str(table['quantisation']).lower()}"
+
+
+def generative_candidates(model: Mapping[str, Any]) -> list[Candidate]:
+    """The rungs, the smallest weights first, and the stand-in where the
+    manifest names Ollama's blob."""
+    found = [Candidate(rung) for rung in RUNGS]
+    name = stand_in_name(model)
+    if name is not None:
+        found.append(Candidate(name, stands_in_for=STAND_IN_PROJECT))
+    return found
+
+
 def _refuse_if_cannot_run(model: Mapping[str, Any]) -> None:
-    if part_of(model) == PART_GENERATION:
-        raise CannotRun(f"the generative part of {PROJECT} is plan step 15's and is not implemented")
     reason = CANNOT_RUN.get(model["name"])
     if reason is not None:
         raise CannotRun(reason)
-    if model["kind"] not in _RESULT_TYPES:
+    if part_of(model) != PART_GENERATION and model["kind"] not in _RESULT_TYPES:
         raise CannotRun(f"{PROJECT} serves no model of the kind {model['kind']}")
 
 
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
     _refuse_if_cannot_run(context.model)
+    if part_of(context.model) == PART_GENERATION:
+        return generative_candidates(context.model)
     return [Candidate(name) for name in candidate_names()]
 
 
@@ -183,14 +256,16 @@ def create(context: AdapterContext) -> Adapter:
     _refuse_if_cannot_run(model)
     if context.configuration is None:
         raise NeedsConfiguration(f"{PROJECT} has candidates for {model['name']} and received no configuration name")
-    try:
-        outtype, layout, sequences = parse_candidate(context.configuration)
-    except ValueError as error:
-        raise AdapterError(str(error)) from error
     root = context.repository_root
     runner = root / RUNNER
     if not runner.is_file():
         raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
+    if part_of(model) == PART_GENERATION:
+        return _create_generative(context, runner)
+    try:
+        outtype, layout, sequences = parse_candidate(context.configuration)
+    except ValueError as error:
+        raise AdapterError(str(error)) from error
     gguf = root / GGUF_ROOT / f"{model['dir']}-{outtype}.gguf"
     if not gguf.is_file():
         raise AdapterError(f"{gguf} is missing; convert the model with {BUILD_TARGET}")
@@ -204,6 +279,59 @@ def create(context: AdapterContext) -> Adapter:
     )
 
 
+def _create_generative(context: AdapterContext, runner: Path) -> Adapter:
+    model = context.model
+    root = context.repository_root
+    name = context.configuration
+    if name in RUNGS:
+        gguf = root / GGUF_ROOT / f"{model['dir']}-{name}.gguf"
+        if not gguf.is_file():
+            raise AdapterError(f"{gguf} is missing; build the ladder with {BUILD_TARGET}")
+        model_file = ModelFile(path=str(gguf), sha256=_digest(gguf))
+    elif name is not None and name == stand_in_name(model):
+        model_file = ollama_blob(model["ollama"])
+    else:
+        offered = ", ".join(candidate.name for candidate in generative_candidates(model))
+        raise AdapterError(f"{name!r} is not a candidate of {PROJECT} for {model['name']}; the candidates are {offered}")
+    template = root / MODELS_ROOT / model["dir"] / "chat_template.jinja"
+    return LlamaCppAdapter(
+        root=root,
+        runner=runner,
+        model_file=model_file,
+        configuration=name,
+        arguments=generative_arguments(),
+        kind=KIND_GENERATE,
+        published_template=template if template.is_file() else None,
+    )
+
+
+def ollama_models_root() -> Path:
+    """Ollama's model store: `$OLLAMA_MODELS`, else `~/.ollama/models`."""
+    return Path(os.environ.get(OLLAMA_MODELS_VARIABLE) or OLLAMA_MODELS_DEFAULT).expanduser()
+
+
+def ollama_blob_path(table: Mapping[str, Any], store: Path | None = None) -> Path:
+    """The blob the manifest's `[models.ollama]` table names, in the store."""
+    digest = str(table["model_blob_digest"])
+    hexdigest = digest[len("sha256:"):] if digest.startswith("sha256:") else digest
+    return (store or ollama_models_root()) / "blobs" / f"sha256-{hexdigest}"
+
+
+def ollama_blob(table: Mapping[str, Any], store: Path | None = None) -> ModelFile:
+    """Ollama's model file, checked by size and SHA-256 against the manifest.
+    Raises `AdapterError` when it is missing or differs."""
+    path = ollama_blob_path(table, store)
+    if not path.is_file():
+        raise AdapterError(f"{path} is missing; Ollama's store holds no blob {table['model_blob_digest']}")
+    size = path.stat().st_size
+    if size != table["model_blob_size"]:
+        raise AdapterError(f"{path} has {size} bytes; the manifest records {table['model_blob_size']}")
+    digest = _digest(path)
+    if digest != path.name[len("sha256-"):]:
+        raise AdapterError(f"{path} hashes to {digest}, not to the digest its name and the manifest state")
+    return ModelFile(path=str(path), sha256=digest)
+
+
 def _digest(path: Path) -> str:
     key = str(path)
     if key not in _DIGESTS:
@@ -212,7 +340,7 @@ def _digest(path: Path) -> str:
 
 
 def _arguments(model: Mapping[str, Any], layout: str, sequences: int) -> list[str]:
-    """The runner's flags for the model and the candidate, beside the file."""
+    """The runner's flags for an encoder model and the candidate, beside the file."""
     kind = model["kind"]
     limit = model.get("token_cap", model["token_limit"])
     arguments = [
@@ -232,6 +360,16 @@ def _arguments(model: Mapping[str, Any], layout: str, sequences: int) -> list[st
     return arguments
 
 
+def generative_arguments() -> list[str]:
+    """The runner's flags for a generative model, the same for every rung."""
+    return [
+        "--kind", KIND_GENERATE,
+        "--ctx", str(CONTEXT_SIZE),
+        "--batch", str(PROMPT_BATCH),
+        "--score-batch", str(SCORE_BATCH),
+    ]
+
+
 # --- The adapter -----------------------------------------------------------------
 
 
@@ -247,6 +385,7 @@ class LlamaCppAdapter(Adapter):
         configuration: str,
         arguments: Sequence[str],
         kind: str,
+        published_template: Path | None = None,
     ) -> None:
         self.configuration = configuration
         self._root = root
@@ -254,6 +393,7 @@ class LlamaCppAdapter(Adapter):
         self._model_file = model_file
         self._arguments = list(arguments)
         self._kind = kind
+        self._published_template = published_template
         self._process: subprocess.Popen | None = None
 
     # --- The child process ---------------------------------------------------------
@@ -326,22 +466,41 @@ class LlamaCppAdapter(Adapter):
         settings = dict(reply["settings"])
         settings["configuration"] = self.configuration
         details["tag"] = TAG
+        if self._kind == KIND_GENERATE:
+            details["chat_template"] = template_summary(details.get("chat_template"), self._published_template)
+            settings["rung_type"] = RUNG_TYPES.get(self.configuration, "Ollama's file as its store holds it")
         return ProjectInfo(version=version, settings=settings, model_files=(self._model_file,), details=details)
 
     def run(self, requests: Sequence[Request]) -> RunResult:
         reply = self._call({"op": "run", "requests": [request_object(request) for request in requests]})
-        return RunResult(
-            seconds=reply["seconds"],
-            outcomes=tuple(RequestOutcome(outcome["id"]) for outcome in reply["outcomes"]),
-        )
+        return RunResult(seconds=reply["seconds"], outcomes=tuple(parse_outcome(outcome) for outcome in reply["outcomes"]))
 
     def single_text_times(self, requests: Sequence[Request]) -> Sequence[float]:
+        if self._kind == KIND_GENERATE:
+            return super().single_text_times(requests)
         reply = self._call({"op": "single", "requests": [request_object(request) for request in requests]})
         return list(reply["seconds"])
 
+    def first_piece_times(self, requests: Sequence[Request]) -> Sequence[float]:
+        if self._kind != KIND_GENERATE:
+            return super().first_piece_times(requests)
+        reply = self._call({"op": "first_piece", "requests": [request_object(request) for request in requests]})
+        return list(reply["seconds"])
+
     def results(self, requests: Sequence[Request]) -> Sequence[raw.Result]:
+        if self._kind == KIND_GENERATE:
+            return super().results(requests)
         reply = self._call({"op": "results", "requests": [request_object(request) for request in requests]})
         return parse_results(self._kind, reply["results"])
+
+    def most_likely_tokens(self, sequences: Sequence[Sequence[int]]) -> Sequence[Sequence[int]]:
+        if self._kind != KIND_GENERATE:
+            return super().most_likely_tokens(sequences)
+        reply = self._call({"op": "scores", "sequences": [list(sequence) for sequence in sequences]})
+        tokens = [list(entry) for entry in reply["tokens"]]
+        if [len(entry) for entry in tokens] != [len(sequence) for sequence in sequences]:
+            raise AdapterContractError(f"{PROJECT}: the runner returned token lists that do not match the sequences")
+        return tokens
 
 
 def request_object(request: Request) -> dict:
@@ -350,7 +509,29 @@ def request_object(request: Request) -> dict:
         return {"id": request.id, "role": request.role, "texts": list(request.texts)}
     if request.kind == KIND_LABEL_PAIRS:
         return {"id": request.id, "pairs": [list(pair) for pair in request.pairs]}
+    if isinstance(request, GenerateRequest):
+        return {
+            "id": request.id,
+            "messages": [{"role": message.role, "content": message.content} for message in request.messages],
+            "template_vars": dict(request.template_vars),
+            "max_tokens": request.max_tokens,
+            "temperature": request.temperature,
+        }
     raise AdapterContractError(f"{PROJECT}: a request of the kind {request.kind} cannot be sent to the runner")
+
+
+def parse_outcome(outcome: Mapping[str, Any]) -> RequestOutcome:
+    """A runner outcome as the protocol runner reads it: the three token
+    fields of a generation request, nothing else for an encoder request."""
+    if "generated_tokens" not in outcome:
+        return RequestOutcome(outcome["id"])
+    return RequestOutcome(
+        outcome["id"],
+        prompt_tokens=outcome["prompt_tokens"],
+        generated_tokens=outcome["generated_tokens"],
+        stop_cause=outcome["stop_cause"],
+        details=dict(outcome.get("details", {})),
+    )
 
 
 def parse_results(kind: str, entries: Sequence[Mapping[str, Any]]) -> list[raw.Result]:
@@ -366,11 +547,18 @@ def parse_results(kind: str, entries: Sequence[Mapping[str, Any]]) -> list[raw.R
     return results
 
 
-# --- The generative part (plan step 15) ------------------------------------------------
-#
-# Step 15 adds the ladder of the generative models here: `candidates` lists
-# its rungs after the encoder check above, `create` builds an adapter that
-# serves `run`, `first_piece_times` and `most_likely_tokens` through the same
-# runner, and a rung that loads the file Ollama runs stands in for `ollama`.
-# Until then `_refuse_if_cannot_run` answers the generative part with
-# `CannotRun`.
+def template_summary(source: Any, published: Path | None) -> dict:
+    """What the record keeps of the template the runner rendered: its hash
+    and size, and whether it equals the publisher's chat_template.jinja."""
+    if not isinstance(source, str):
+        return {"present": False}
+    summary: dict[str, Any] = {
+        "present": True,
+        "sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "characters": len(source),
+        "published_file": None if published is None else str(published),
+        "equals_published_file": None,
+    }
+    if published is not None:
+        summary["equals_published_file"] = published.read_text(encoding="utf-8") == source
+    return summary

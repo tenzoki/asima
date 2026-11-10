@@ -264,16 +264,149 @@ class GenerationFiguresTest(unittest.TestCase):
         self.assertEqual(
             measurement.figures["prompts"],
             [
-                {"id": "g-001", "positions": 4, "first_differing_position": 2},
-                {"id": "g-002", "positions": 2, "first_differing_position": None},
+                {"id": "g-001", "positions": 4, "first_differing_position": 2, "tie_positions": 0, "tie_positions_differing": 0},
+                {"id": "g-002", "positions": 2, "first_differing_position": None, "tie_positions": 0, "tie_positions_differing": 0},
             ],
         )
+        self.assertEqual(measurement.figures["tie_positions"], 0)
+        self.assertEqual(measurement.figures["tie_treatment"], closeness.TIE_TREATMENT)
+        self.assertAlmostEqual(measurement.figures["most_likely_equal_share_outside_ties"], 4 / 6)
         self.assertEqual(measurement.thresholds, {})
+
+    def test_a_reference_tie_position_counts_like_every_other_and_is_counted_apart(self):
+        # Positions 2 and 3 of the continuation are ties; the configuration differs at 1 and 3.
+        reference = [
+            closeness.GenerationReference(
+                "g-001", 2, (10, 11, 12, 13), ((10, 1, 2, 3, 4),) * 4, prompt_ids=(5, 6), continuation_ids=(10, 11, 12, 13), tie_positions=(2, 3)
+            )
+        ]
+        measurement = closeness.generation_measurement(reference, [[0, 10, 99, 12, 98]])
+        figures = measurement.figures
+        self.assertEqual(figures["positions"], 4)
+        self.assertAlmostEqual(figures["most_likely_equal_share"], 2 / 4)
+        self.assertEqual(figures["tie_positions"], 2)
+        self.assertEqual(figures["tie_positions_differing"], 1)
+        # Outside the ties: positions 0 and 1, one of them equal.
+        self.assertAlmostEqual(figures["most_likely_equal_share_outside_ties"], 1 / 2)
+        self.assertEqual(figures["prompts"][0]["first_differing_position"], 1)
+        self.assertEqual(figures["prompts"][0]["tie_positions_differing"], 1)
+        self.assertEqual(reference[0].sequence, (5, 6, 10, 11, 12, 13))
 
     def test_a_sequence_too_short_for_its_continuation_is_refused(self):
         reference = [closeness.GenerationReference("g-001", 3, (10, 11), ((10,), (11,)))]
         with self.assertRaises(closeness.ClosenessError):
             closeness.generation_measurement(reference, [[0, 0, 10]])
+
+
+def reference_record(prompts) -> dict:
+    """A record in the layout of bench/tools/reference/generation.py."""
+    return {
+        "schema": 1,
+        "kind": "generate",
+        "model": "tiny:1b",
+        "check_set": {"path": "bench/checksets/generation/tiny-1b.jsonl", "sha256": "ab" * 32},
+        "template": {"path": "models/tiny-1b/chat_template.jinja", "sha256": "cd" * 32},
+        "tokenizer": {"path": "models/tiny-1b/tokenizer.json", "sha256": "ef" * 32},
+        "producer": {"library": "transformers"},
+        "prompts": prompts,
+    }
+
+
+def reference_prompt(prompt_id, prompt_ids, continuation, ties=()) -> dict:
+    return {
+        "id": prompt_id,
+        "prompt_tokens": len(prompt_ids),
+        "continuation_tokens": len(continuation),
+        "end_token_positions": [],
+        "bf16_top_ties": len(ties),
+        "bf16_tie_positions": list(ties),
+        "prompt_ids": list(prompt_ids),
+        "continuation_ids": list(continuation),
+        "top_ids": [[token, 1, 2, 3, 4] for token in continuation],
+        "top_scores": [[9.5, 8.0, 7.0, 6.0, 5.0] for _ in continuation],
+        "text": "x" * len(continuation),
+    }
+
+
+class GenerationReferenceReaderTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "generation.json"
+
+    def write(self, record) -> Path:
+        self.path.write_text(json.dumps(record), encoding="utf-8")
+        return self.path
+
+    def test_the_record_a_test_writes_is_read_back_prompt_by_prompt(self):
+        record = reference_record(
+            [reference_prompt("g-001", [7, 8, 9], [10, 11, 12, 13], ties=(1, 3)), reference_prompt("g-002", [5], [20, 21])]
+        )
+        prompts = closeness.read_generation_reference(self.write(record))
+        self.assertEqual([p.prompt_id for p in prompts], ["g-001", "g-002"])
+        first = prompts[0]
+        self.assertEqual(first.prompt_length, 3)
+        self.assertEqual(first.prompt_ids, (7, 8, 9))
+        self.assertEqual(first.continuation_ids, (10, 11, 12, 13))
+        self.assertEqual(first.most_likely, (10, 11, 12, 13))
+        self.assertEqual(first.top_five, ((10, 1, 2, 3, 4), (11, 1, 2, 3, 4), (12, 1, 2, 3, 4), (13, 1, 2, 3, 4)))
+        self.assertEqual(first.tie_positions, (1, 3))
+        self.assertEqual(first.sequence, (7, 8, 9, 10, 11, 12, 13))
+        self.assertEqual(prompts[1].sequence, (5, 20, 21))
+        # The figures over the read record, against the reference's own continuation.
+        measurement = closeness.generation_measurement(prompts, [list(p.sequence[1:]) + [0] for p in prompts])
+        self.assertEqual(measurement.figures["most_likely_equal_share"], 1.0)
+        self.assertEqual(measurement.figures["tie_positions"], 2)
+
+    def test_a_broken_record_is_refused_with_the_problem_named(self):
+        good = reference_prompt("g-001", [7, 8], [10, 11])
+        cases = {
+            "schema": {**reference_record([good]), "schema": 2},
+            "kind": {**reference_record([good]), "kind": "embed"},
+            "no prompts": reference_record([]),
+            "continuation_tokens": reference_record([{**good, "continuation_tokens": 3}]),
+            "top_ids": reference_record([{**good, "top_ids": [[1, 2, 3, 4, 5], [11, 1, 2, 3, 4]]}]),
+            "top_ids rows": reference_record([{**good, "top_ids": [[10, 1, 2]]}]),
+            "tie position": reference_record([{**good, "bf16_tie_positions": [7], "bf16_top_ties": 1}]),
+            "tie count": reference_record([{**good, "bf16_tie_positions": [1], "bf16_top_ties": 2}]),
+            "duplicate id": reference_record([good, good]),
+            "prompt_ids": reference_record([{**good, "prompt_ids": []}]),
+        }
+        for name, record in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(closeness.ClosenessError):
+                    closeness.read_generation_reference(self.write(record))
+        self.path.write_text("{", encoding="utf-8")
+        with self.assertRaises(closeness.ClosenessError):
+            closeness.read_generation_reference(self.path)
+
+
+class GenerationTokensTest(unittest.TestCase):
+    def test_the_tokens_file_round_trips_and_refuses_a_mismatch(self):
+        reference = (
+            closeness.GenerationReference("g-001", 2, (10, 11), ((10, 1, 2, 3, 4), (11, 1, 2, 3, 4)), prompt_ids=(7, 8), continuation_ids=(10, 11)),
+        )
+        record = closeness.generation_tokens_record(
+            model="tiny:1b",
+            check_set={"path": "c.jsonl", "sha256": "ab" * 32},
+            reference={"path": "generation.json", "sha256": "cd" * 32},
+            producer={"project": "fake", "configuration": "q8"},
+            prompts=reference,
+            tokens=[[1, 10, 11, 0]],
+        )
+        self.assertEqual(record["prompts"], [{"id": "g-001", "prompt_tokens": 2, "continuation_tokens": 2, "most_likely": [1, 10, 11, 0]}])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "raw" / "tokens.json"
+            closeness.write_generation_tokens(path, record)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), record)
+        with self.assertRaises(closeness.ClosenessError):
+            closeness.generation_tokens_record(
+                model="tiny:1b", check_set={}, reference={}, producer={}, prompts=reference, tokens=[[1, 10, 11]]
+            )
+        with self.assertRaises(closeness.ClosenessError):
+            closeness.generation_tokens_record(
+                model="tiny:1b", check_set={}, reference={}, producer={}, prompts=reference, tokens=[[1, 10], [1, 10]]
+            )
 
 
 def measured_record(**changes) -> dict:

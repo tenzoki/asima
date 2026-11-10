@@ -159,9 +159,12 @@ llamacpp:
 	bench/tools/build_llamacpp.sh
 # Every step is skipped when its result is there: the checkout at the pinned
 # commit, the static libraries installed under bench/vendor/llama.cpp/install,
-# the runner, and one GGUF file per model and output type. The script's
-# header names the pins and the one model family it stages before converting.
-# Needs the harness environment of `make venv` for the converter.
+# llama-quantize and the common library in the checkout's build tree, the
+# runner, one GGUF file per encoder model and output type, and per generative
+# model the bf16 file and the ladder llama-quantize builds from it (plan step
+# 15: q8_0 and q4_k_m). The script's header names the pins and the two
+# directories it stages before converting. Needs the harness environment of
+# `make venv` for the converter.
 .PHONY: llamacpp
 # The ONNX Runtime and llama.cpp runners are built first when PROJECT names
 # their project or every project. Make expands a prerequisite list when it

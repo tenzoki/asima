@@ -265,23 +265,102 @@ class CommandTest(unittest.TestCase):
 
     # --- A kind without a verdict ----------------------------------------------
 
-    def test_generated_text_selects_every_runnable_candidate_without_a_measurement(self):
+    def write_generation_reference(self):
+        """The reference record of the generative model: one check prompt of
+        three prompt ids and four continuation ids, the second a tie."""
+        directory = self.root / "reference" / "tiny-1b"
+        directory.mkdir(parents=True)
+        record = {
+            "schema": 1,
+            "kind": "generate",
+            "model": "tiny:1b",
+            "check_set": {"path": "bench/checksets/generation/tiny-1b.jsonl", "sha256": "ab" * 32},
+            "template": {"path": "models/tiny-1b/chat_template.jinja", "sha256": "cd" * 32},
+            "tokenizer": {"path": "models/tiny-1b/tokenizer.json", "sha256": "ef" * 32},
+            "producer": {"library": "transformers"},
+            "prompts": [
+                {
+                    "id": "g-001",
+                    "prompt_tokens": 3,
+                    "continuation_tokens": 4,
+                    "end_token_positions": [],
+                    "bf16_top_ties": 1,
+                    "bf16_tie_positions": [1],
+                    "prompt_ids": [7, 8, 9],
+                    "continuation_ids": [10, 11, 12, 13],
+                    "top_ids": [[10, 1, 2, 3, 4], [11, 1, 2, 3, 4], [12, 1, 2, 3, 4], [13, 1, 2, 3, 4]],
+                    "top_scores": [[9.0, 8.0, 7.0, 6.0, 5.0]] * 4,
+                    "text": "xxxx",
+                }
+            ],
+        }
+        (directory / "generation.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def test_generated_text_is_measured_through_most_likely_tokens_and_every_runnable_candidate_is_selected(self):
+        self.write_generation_reference()
+
+        def exact(sequences):
+            # The token after every position: the next id of the sequence, then 0.
+            return [list(sequence[1:]) + [0] for sequence in sequences]
+
+        def off_at_the_tie(sequences):
+            return [[8, 9, 10, 99, 12, 13, 0] for _ in sequences]
+
         module = self.module(
-            [Candidate("f16"), Candidate("q8"), Candidate("broken")],
-            {"f16": {}, "q8": {}, "broken": CannotRun("cannot load")},
+            [Candidate("q4"), Candidate("q8"), Candidate("ollama-q4", stands_in_for="ollama"), Candidate("blind"), Candidate("broken")],
+            {
+                "q4": {"most_likely": off_at_the_tie},
+                "q8": {"most_likely": exact},
+                "ollama-q4": {"most_likely": off_at_the_tie},
+                "blind": {},
+                "broken": CannotRun("cannot load"),
+            },
         )
         self.assertEqual(self.run_cli(module, "--model", "tiny:1b"), 0, self.errors)
         selection = self.selection("tiny-1b")
-        self.assertEqual(selection["selected"], ["f16", "q8"])
+        # No verdict: every candidate the project can run is selected, the stand-in never.
+        self.assertEqual(selection["selected"], ["q4", "q8", "blind"])
         self.assertEqual(selection["kind"], "generate")
         by_name = {entry["name"]: entry for entry in selection["candidates"]}
         self.assertTrue(by_name["broken"]["dropped"])
-        self.assertFalse(by_name["f16"]["dropped"])
-        self.assertIsNone(by_name["f16"]["screening"])
-        record = self.closeness_record("tiny-1b", "fake", "f16")
-        self.assertEqual(record["status"], "not_measurable")
-        self.assertIn("step 15", record["reason"])
-        self.assertEqual(self.log, [])
+        self.assertFalse(by_name["q4"]["dropped"])
+        self.assertIsNone(by_name["q4"]["screening"])
+        self.assertFalse(by_name["ollama-q4"]["selected"])
+        exact_record = self.closeness_record("tiny-1b", "fake", "q8")
+        self.assertEqual((exact_record["status"], exact_record["verdict"]), ("measured", "none"))
+        self.assertEqual(exact_record["figures"]["most_likely_equal_share"], 1.0)
+        self.assertEqual(exact_record["figures"]["positions"], 4)
+        self.assertFalse(exact_record["verdict_does_not_decide_participation"])
+        off_record = self.closeness_record("tiny-1b", "fake", "q4")
+        self.assertEqual(off_record["figures"]["most_likely_equal_share"], 0.75)
+        self.assertEqual(off_record["figures"]["most_likely_in_top_five_share"], 0.75)
+        self.assertEqual(off_record["figures"]["tie_positions_differing"], 1)
+        self.assertEqual(off_record["figures"]["most_likely_equal_share_outside_ties"], 1.0)
+        self.assertEqual(off_record["figures"]["prompts"][0]["first_differing_position"], 1)
+        # The stand-in's record speaks for ollama in its single configuration.
+        standin = self.closeness_record("tiny-1b", "ollama", "default")
+        self.assertEqual(standin["measured_through"], {"project": "fake", "candidate": "ollama-q4"})
+        self.assertTrue(standin["verdict_does_not_decide_participation"])
+        self.assertEqual(standin["figures"]["most_likely_equal_share"], 0.75)
+        # A candidate without scores is not measurable and still selected.
+        blind = self.closeness_record("tiny-1b", "fake", "blind")
+        self.assertEqual(blind["status"], "not_measurable")
+        self.assertIn("no scores", blind["reason"])
+        # The tokens of every measured candidate lie under --raw and are pointed to.
+        tokens = json.loads(Path(exact_record["raw_results"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(tokens["prompts"][0]["most_likely"], [8, 9, 10, 11, 12, 13, 0])
+        self.assertEqual(tokens["reference"], exact_record["reference"])
+        self.assertEqual(
+            sorted(path.name for path in (self.root / "raw" / "tiny-1b").iterdir()),
+            [f"{SESSION}-fake-ollama-q4.json", f"{SESSION}-fake-q4.json", f"{SESSION}-fake-q8.json"],
+        )
+        # Nothing was screened: no run was taken.
+        self.assertEqual([event for event in self.log if event[1] == "run"], [])
+
+    def test_a_missing_generation_reference_stops_the_run(self):
+        module = self.module([Candidate("q8")], {"q8": {"most_likely": lambda sequences: []}})
+        self.assertEqual(self.run_cli(module, "--model", "tiny:1b"), 1)
+        self.assertIn("generation.json", self.errors)
 
     # --- A project without candidates -----------------------------------------
 

@@ -1,10 +1,12 @@
 """The llama.cpp adapter without a model: the candidate names and their
-order, the `create` paths (no configuration, a model the project cannot
-run, the generative part, a missing runner or file, an unknown name), the
-runner's flags, the request objects and the result parsing."""
+order, the generative ladder with its stand-in, the `create` paths (no
+configuration, a model the project cannot run, a missing runner, file or
+blob, an unknown name), the runner's flags, the request objects, the result
+and outcome parsing and the template summary."""
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +34,18 @@ EMBEDDER = {
 CAPPED_EMBEDDER = {**EMBEDDER, "name": "capped", "dir": "capped", "pooling": "last_token", "token_limit": 32768, "token_cap": 512}
 CLASSIFIER = {"name": "tiny-nli", "dir": "tiny-nli", "kind": "label_pairs", "token_limit": 512}
 GENERATIVE = {"name": "tiny:1b", "dir": "tiny-1b", "kind": "generate", "token_limit": 4096}
+BLOB_DIGEST = "sha256:" + "0123456789abcdef" * 4
+GENERATIVE_WITH_BLOB = {
+    **GENERATIVE,
+    "ollama": {
+        "tag": "tiny:1b",
+        "id": "01234567",
+        "runner": "llamacpp",
+        "quantisation": "Q4_K_M",
+        "model_blob_digest": BLOB_DIGEST,
+        "model_blob_size": 4,
+    },
+}
 
 
 def context(model, configuration=None, root=Path("/nowhere")):
@@ -71,11 +85,16 @@ class CandidateTest(unittest.TestCase):
                 with self.assertRaises(CannotRun):
                     llamacpp.create(context(model, "f16-whole"))
 
-    def test_the_generative_part_is_refused_until_step_15(self):
-        with self.assertRaises(CannotRun):
-            llamacpp.candidates(context(GENERATIVE))
-        with self.assertRaises(CannotRun):
-            llamacpp.create(context(GENERATIVE, "f16-whole"))
+    def test_a_generative_model_offers_the_rungs_smallest_first_and_a_stand_in_where_ollama_has_a_blob(self):
+        plain = llamacpp.candidates(context(GENERATIVE))
+        self.assertEqual([candidate.name for candidate in plain], ["q4_k_m", "q8_0", "bf16"])
+        self.assertTrue(all(candidate.stands_in_for is None for candidate in plain))
+        with_blob = llamacpp.candidates(context(GENERATIVE_WITH_BLOB))
+        self.assertEqual([candidate.name for candidate in with_blob], ["q4_k_m", "q8_0", "bf16", "ollama-q4_k_m"])
+        self.assertEqual(with_blob[-1].stands_in_for, "ollama")
+        self.assertIsNone(llamacpp.stand_in_name(GENERATIVE))
+        # A tag without a blob (the 9B model, which Ollama runs from safetensors blobs) has no stand-in.
+        self.assertIsNone(llamacpp.stand_in_name({**GENERATIVE, "ollama": {"tag": "tiny:1b", "quantisation": "nvfp4"}}))
 
 
 class CreateTest(unittest.TestCase):
@@ -99,6 +118,53 @@ class CreateTest(unittest.TestCase):
             with self.assertRaises(AdapterError) as caught:
                 llamacpp.create(context(EMBEDDER, "f16-whole", root))
             self.assertIn("tiny-embedder-f16.gguf", str(caught.exception))
+
+    def test_a_rung_names_its_file_and_the_stand_in_loads_the_checked_blob(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / llamacpp.RUNNER
+            runner.parent.mkdir(parents=True)
+            runner.write_text("", encoding="utf-8")
+            with self.assertRaises(AdapterError) as caught:
+                llamacpp.create(context(GENERATIVE, "q8_0", root))
+            self.assertIn("tiny-1b-q8_0.gguf", str(caught.exception))
+            gguf = root / llamacpp.GGUF_ROOT / "tiny-1b-q8_0.gguf"
+            gguf.parent.mkdir(parents=True)
+            gguf.write_bytes(b"GGUF")
+            adapter = llamacpp.create(context(GENERATIVE, "q8_0", root))
+            self.assertEqual(adapter.configuration, "q8_0")
+            self.assertEqual(adapter._model_file.path, str(gguf))
+            self.assertEqual(adapter._kind, "generate")
+            flags = dict(zip(adapter._arguments[::2], adapter._arguments[1::2]))
+            self.assertEqual(flags["--kind"], "generate")
+            self.assertEqual(flags["--ctx"], str(llamacpp.CONTEXT_SIZE))
+            self.assertEqual(flags["--batch"], str(llamacpp.PROMPT_BATCH))
+            self.assertEqual(flags["--score-batch"], str(llamacpp.SCORE_BATCH))
+            with self.assertRaises(AdapterError):
+                llamacpp.create(context(GENERATIVE, "f16-whole", root))
+            # The stand-in: the blob is found in the store, its size and hash checked.
+            store = root / "ollama-store"
+            table = GENERATIVE_WITH_BLOB["ollama"]
+            blob = llamacpp.ollama_blob_path(table, store)
+            self.assertEqual(blob, store / "blobs" / ("sha256-" + "0123456789abcdef" * 4))
+            with self.assertRaises(AdapterError) as caught:
+                llamacpp.ollama_blob(table, store)
+            self.assertIn("missing", str(caught.exception))
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(b"12345")
+            with self.assertRaises(AdapterError) as caught:
+                llamacpp.ollama_blob(table, store)
+            self.assertIn("5 bytes", str(caught.exception))
+            blob.write_bytes(b"1234")
+            with self.assertRaises(AdapterError) as caught:
+                llamacpp.ollama_blob(table, store)
+            self.assertIn("hashes to", str(caught.exception))
+            real = hashlib.sha256(b"1234").hexdigest()
+            table = {**table, "model_blob_digest": "sha256:" + real}
+            real_blob = store / "blobs" / f"sha256-{real}"
+            real_blob.write_bytes(b"1234")
+            self.assertEqual(llamacpp.ollama_blob(table, store).sha256, real)
+            self.assertEqual(llamacpp.ollama_models_root(), llamacpp.ollama_models_root().expanduser())
 
     def test_an_adapter_names_its_configuration_and_its_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -159,6 +225,37 @@ class WireTest(unittest.TestCase):
         ).requests[0]
         self.assertEqual(llamacpp.request_object(embed), {"id": "e-001", "role": "query", "texts": ["a", "b"]})
         self.assertEqual(llamacpp.request_object(pairs), {"id": "p-001", "pairs": [["p", "h"]]})
+        generate = parse_request_bytes(
+            request_bytes(
+                [{"id": "g-001", "messages": [{"role": "user", "content": "u"}], "template_vars": {"enable_thinking": False}, "max_tokens": 5, "temperature": 0}]
+            ),
+            "generate.jsonl",
+        ).requests[0]
+        self.assertEqual(
+            llamacpp.request_object(generate),
+            {"id": "g-001", "messages": [{"role": "user", "content": "u"}], "template_vars": {"enable_thinking": False}, "max_tokens": 5, "temperature": 0},
+        )
+
+    def test_outcomes_parse_into_the_token_fields_of_a_generation_request(self):
+        outcome = llamacpp.parse_outcome(
+            {"id": "g-001", "prompt_tokens": 87, "generated_tokens": 5, "stop_cause": "limit", "details": {"generated_bytes": 20}}
+        )
+        self.assertEqual((outcome.request_id, outcome.prompt_tokens, outcome.generated_tokens, outcome.stop_cause), ("g-001", 87, 5, "limit"))
+        self.assertEqual(outcome.details, {"generated_bytes": 20})
+        plain = llamacpp.parse_outcome({"id": "e-001"})
+        self.assertEqual((plain.request_id, plain.prompt_tokens, plain.generated_tokens, plain.stop_cause), ("e-001", None, None, None))
+
+    def test_the_template_summary_hashes_the_source_and_compares_it_with_the_published_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            published = Path(directory) / "chat_template.jinja"
+            published.write_text("{{ bos_token }}", encoding="utf-8")
+            summary = llamacpp.template_summary("{{ bos_token }}", published)
+            self.assertTrue(summary["present"])
+            self.assertTrue(summary["equals_published_file"])
+            self.assertEqual(summary["characters"], 15)
+            self.assertFalse(llamacpp.template_summary("{{ eos_token }}", published)["equals_published_file"])
+            self.assertIsNone(llamacpp.template_summary("{{ eos_token }}", None)["equals_published_file"])
+            self.assertEqual(llamacpp.template_summary(None, published), {"present": False})
 
     def test_results_parse_into_the_raw_types_with_states_and_notes(self):
         embed = llamacpp.parse_results(

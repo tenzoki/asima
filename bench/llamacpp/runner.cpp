@@ -1,6 +1,7 @@
-// llamacpp-runner runs one encoder model through llama.cpp's C interface
-// (include/llama.h) for the measurement harness (plan step 14), in process,
-// with every layer on the GPU through Metal.
+// llamacpp-runner runs one model through llama.cpp's C interface
+// (include/llama.h) for the measurement harness (plan steps 14 and 15), in
+// process, with every layer on the GPU through Metal: an encoder model
+// (--kind embed or label_pairs) or a generative model (--kind generate).
 //
 // The harness adapter bench/harness/adapters/llamacpp.py starts this program
 // as its child, one process per model and configuration, with the model
@@ -10,21 +11,23 @@
 //   {"op": "load"}                       -> {"ok": true, "seconds": s}
 //   {"op": "info"}                       -> {"ok": true, "version": "0.9.0", "settings": {...}, "details": {...}}
 //   {"op": "run", "requests": [...]}     -> {"ok": true, "seconds": s, "outcomes": [{"id": ...}, ...]}
-//   {"op": "single", "requests": [...]}  -> {"ok": true, "seconds": [s, ...]}
-//   {"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}
+//   {"op": "single", "requests": [...]}  -> {"ok": true, "seconds": [s, ...]}           (encoders)
+//   {"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}              (encoders)
+//   {"op": "first_piece", "requests": [...]} -> {"ok": true, "seconds": [s, ...]}       (generate)
+//   {"op": "render", "requests": [...]}  -> {"ok": true, "prompts": [{"id", "tokens", "ids", "text"}, ...]} (generate)
+//   {"op": "scores", "sequences": [[id, ...], ...]} -> {"ok": true, "tokens": [[id, ...], ...]}  (generate)
 //   {"op": "exit"}                       -> the process ends
 //
-// A request is {"id", "role", "texts"} for an embedder and {"id", "pairs":
-// [[premise, hypothesis], ...]} for the classifier. "run" takes every request
-// in turn, all its texts in one call, and times the loop in this process from
-// the first request to the last result. "single" times the first text or pair
-// of each request as one call. "results" returns one entry per text or pair
-// in the layout of bench/harness/raw.py: request, index, state, note, tokens
-// and, by the kind, the vector or the label with the class probabilities. A
-// failure reports {"ok": false, "error": "..."} for the whole operation.
+// A request is {"id", "role", "texts"} for an embedder, {"id", "pairs":
+// [[premise, hypothesis], ...]} for the classifier and {"id", "messages":
+// [{"role", "content"}, ...], "template_vars": {...}, "max_tokens",
+// "temperature"} for a generative model. "run" takes every request in turn
+// and times the loop in this process from the first request to the last
+// result. A failure reports {"ok": false, "error": "..."} for the whole
+// operation.
 //
-// What one call does. Every text of the request is tokenised by the model's
-// own tokenizer from the GGUF file (the special tokens as the file's
+// Encoders. Every text of the request is tokenised by the model's own
+// tokenizer from the GGUF file (the special tokens as the file's
 // add_bos_token and add_eos_token say; a text that exceeds --limit keeps its
 // first limit-1 tokens and its last token, the closing special token, and is
 // reported as shortened). The sequences are then packed into batches of at
@@ -37,7 +40,9 @@
 // prescribes (mean, CLS or last token, --pooling), normalised here to unit
 // length; or, for the classifier, the scores of the classification head
 // that the pooling type RANK attaches to the graph (llama.h, line 184), the
-// label as their argmax and the probabilities as their softmax.
+// label as their argmax and the probabilities as their softmax. "single"
+// times the first text or pair of each request as one call. "results"
+// returns one entry per text or pair in the layout of bench/harness/raw.py.
 //
 // A pair is encoded as the XLM-RoBERTa tokenizer encodes it, <s> premise
 // </s></s> hypothesis </s>, from the bos and eos tokens of the vocabulary and
@@ -45,12 +50,49 @@
 // distinct hypothesis are encoded once and cached, as ax-k2-1 does. A pair
 // over the limit is refused, never shortened.
 //
-// Context: n_ctx = n_batch = n_ubatch = --budget, n_seq_max = --seqs (or the
-// library's maximum for "whole"), one unified KV buffer, flash attention as
-// the library decides ("auto"), the thread count the library defaults to.
-// Models of the BERT family have no KV cache in llama.cpp; the Qwen3 embedder
-// has one, cleared before every batch.
+// Encoder context: n_ctx = n_batch = n_ubatch = --budget, n_seq_max = --seqs
+// (or the library's maximum for "whole"), one unified KV buffer, flash
+// attention as the library decides ("auto"), the thread count the library
+// defaults to. Models of the BERT family have no KV cache in llama.cpp; the
+// Qwen3 embedder has one, cleared before every batch.
+//
+// Generative models (plan step 15). The prompt is built as llama-server
+// builds it: the chat template embedded in the GGUF file (the converter
+// copies the publisher's chat_template.jinja into it) is rendered by
+// llama.cpp's own jinja engine (common/chat.cpp, common_chat_templates_apply)
+// with add_generation_prompt and the request's template_vars as
+// chat_template_kwargs, enable_thinking read from them as the server reads
+// it; when the vocabulary adds a bos token, the engine strips the bos the
+// template rendered so that tokenisation (add_special, parse_special) adds it
+// once. The runner then drives the decode loop itself: the prompt is fed in
+// chunks of --batch tokens, and every further token is the choice of a
+// sampler chain of llama_sampler_init_logit_bias, which puts -infinity on
+// every end-of-generation token of the vocabulary, and
+// llama_sampler_init_greedy (temperature 0, the lowest id on an exact tie).
+// The loop stops after exactly max_tokens tokens and never on an end token;
+// the stop cause reported is therefore always "limit", and the count is the
+// runner's own (the report's token rule, part (c)). "first_piece" repeats the
+// loop per request only until the first token whose piece is a non-empty
+// string, and reports the seconds from the start of the request to it.
+// "render" returns the rendered prompt and its token ids without generating.
+// A file without an embedded template (Ollama's blob, whose template lives
+// in Ollama's own model layer) loads and serves "scores", and refuses "run",
+// "first_piece" and "render": the stand-in is measured, never timed.
+//
+// "scores" serves the agreement measurement: each sequence is the token ids
+// of a reference prompt followed by the reference continuation; the runner
+// feeds it in chunks of --score-batch tokens with the scores requested at
+// every position, reads them with llama_get_logits_ith and returns the
+// most likely token after every position (argmax over the whole vocabulary,
+// the lowest id on an exact tie, nothing excluded). The memory of the
+// context, KV cache and recurrent state alike, is cleared before every
+// request and every sequence. Generative context: n_ctx = --ctx, n_batch =
+// n_ubatch = --batch, one sequence, flash attention "auto", the KV types the
+// library defaults to.
 #include "llama.h"
+
+#include "chat.h"
+#include "common.h"
 
 #include <nlohmann/json.hpp>
 
@@ -61,6 +103,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <stdexcept>
@@ -77,23 +120,30 @@ namespace {
 
 const char * KIND_EMBED = "embed";
 const char * KIND_LABEL_PAIRS = "label_pairs";
+const char * KIND_GENERATE = "generate";
 
 const char * STATE_OK = "ok";
 const char * STATE_SHORTENED = "shortened";
 const char * STATE_REFUSED = "refused";
 
+// The stop cause the harness reads (bench/harness/adapters/base.py, STOP_LIMIT).
+const char * STOP_LIMIT = "limit";
+
 struct Options {
     std::string model;
     std::string kind;
     std::string pooling;     // embed: mean | cls | last
-    int limit = 0;           // tokens per text or pair, special tokens included
-    std::string layout;      // whole | sorted
-    int seqs = 0;            // sequences per batch; 0 = as many as the library allows
-    int budget = 0;          // tokens per batch: n_ctx = n_batch = n_ubatch
+    int limit = 0;           // encoders: tokens per text or pair, special tokens included
+    std::string layout;      // encoders: whole | sorted
+    int seqs = 0;            // encoders: sequences per batch; 0 = as many as the library allows
+    int budget = 0;          // encoders: tokens per batch: n_ctx = n_batch = n_ubatch
     std::string query_prefix;
     std::string passage_prefix;
     int dimension = 0;       // embed: the width the model must yield
     int labels = 0;          // label_pairs: the number of classes the head must yield; 0 leaves it unchecked
+    int ctx = 0;             // generate: the context size
+    int batch = 0;           // generate: tokens per llama_decode call while the prompt is fed
+    int score_batch = 0;     // generate: tokens per llama_decode call while a sequence is scored
 };
 
 struct Failure : std::runtime_error {
@@ -121,10 +171,19 @@ Options parse_options(int argc, char ** argv) {
         else if (flag == "--passage-prefix") o.passage_prefix = value(i);
         else if (flag == "--dimension") o.dimension = std::stoi(value(i));
         else if (flag == "--labels") o.labels = std::stoi(value(i));
+        else if (flag == "--ctx") o.ctx = std::stoi(value(i));
+        else if (flag == "--batch") o.batch = std::stoi(value(i));
+        else if (flag == "--score-batch") o.score_batch = std::stoi(value(i));
         else throw Failure("unknown flag " + flag);
     }
     if (o.model.empty()) throw Failure("--model is required");
-    if (o.kind != KIND_EMBED && o.kind != KIND_LABEL_PAIRS) throw Failure("--kind must be embed or label_pairs");
+    if (o.kind == KIND_GENERATE) {
+        if (o.ctx <= 0) throw Failure("--ctx must be positive");
+        if (o.batch <= 0) throw Failure("--batch must be positive");
+        if (o.score_batch <= 0 || o.score_batch > o.batch) throw Failure("--score-batch must be positive and at most --batch");
+        return o;
+    }
+    if (o.kind != KIND_EMBED && o.kind != KIND_LABEL_PAIRS) throw Failure("--kind must be embed, label_pairs or generate");
     if (o.limit < 3) throw Failure("--limit must exceed the special tokens of a text");
     if (o.layout != "whole" && o.layout != "sorted") throw Failure("--layout must be whole or sorted");
     if (o.seqs < 0) throw Failure("--seqs must be 0 or positive");
@@ -153,11 +212,20 @@ struct Sequence {
     std::string note;
 };
 
+struct Message {
+    std::string role;
+    std::string content;
+};
+
 struct Request {
     std::string id;
     std::string role;
     std::vector<std::string> texts;
     std::vector<std::pair<std::string, std::string>> pairs;
+    std::vector<Message> messages;
+    json template_vars = json::object();
+    int max_tokens = 0;
+    double temperature = 0.0;
 };
 
 Request parse_request(const json & object) {
@@ -171,6 +239,17 @@ Request parse_request(const json & object) {
             r.pairs.emplace_back(pair[0].get<std::string>(), pair[1].get<std::string>());
         }
     }
+    if (object.contains("messages")) {
+        for (const auto & message : object.at("messages")) {
+            r.messages.push_back({message.at("role").get<std::string>(), message.at("content").get<std::string>()});
+        }
+        if (object.contains("template_vars")) {
+            r.template_vars = object.at("template_vars");
+            if (!r.template_vars.is_object()) throw Failure("request " + r.id + ": template_vars is not an object");
+        }
+        r.max_tokens = object.at("max_tokens").get<int>();
+        r.temperature = object.value("temperature", 0.0);
+    }
     return r;
 }
 
@@ -179,6 +258,7 @@ public:
     explicit Runner(Options options) : o_(std::move(options)) {}
 
     ~Runner() {
+        if (sampler_) llama_sampler_free(sampler_);
         if (ctx_) llama_free(ctx_);
         if (model_) llama_model_free(model_);
     }
@@ -190,7 +270,166 @@ public:
         model_ = llama_model_load_from_file(o_.model.c_str(), mparams);
         if (model_ == nullptr) throw Failure("llama_model_load_from_file failed for " + o_.model);
         vocab_ = llama_model_get_vocab(model_);
+        if (o_.kind == KIND_GENERATE) {
+            load_generative();
+        } else {
+            load_encoder();
+        }
+        const auto ended = std::chrono::steady_clock::now();
+        return std::chrono::duration<double>(ended - started).count();
+    }
 
+    json info() const {
+        json settings = {
+            {"kind", o_.kind},
+            {"backend", "Metal, every layer offloaded (n_gpu_layers 999)"},
+            {"flash_attention", "auto, as the library decides per model"},
+            {"n_ctx", llama_n_ctx(ctx_)},
+            {"n_batch", llama_n_batch(ctx_)},
+            {"n_ubatch", llama_n_ubatch(ctx_)},
+            {"n_seq_max", llama_n_seq_max(ctx_)},
+            {"threads", llama_n_threads(ctx_)},
+            {"threads_batch", llama_n_threads_batch(ctx_)},
+            {"add_bos_token", llama_vocab_get_add_bos(vocab_)},
+            {"add_eos_token", llama_vocab_get_add_eos(vocab_)},
+            {"model_file_type", ftype_name()},
+        };
+        json details;
+        if (o_.kind == KIND_GENERATE) {
+            generative_info(settings, details);
+        } else {
+            encoder_info(settings);
+        }
+        char description[256];
+        llama_model_desc(model_, description, sizeof(description));
+        details["program"] = "bench/llamacpp";
+        details["commit"] = LLAMACPP_COMMIT;
+        details["model_file"] = o_.model;
+        details["model_description"] = description;
+        details["model_parameters"] = llama_model_n_params(model_);
+        details["model_bytes"] = llama_model_size(model_);
+        details["n_ctx_train"] = llama_model_n_ctx_train(model_);
+        details["system_info"] = llama_print_system_info();
+        return {{"ok", true}, {"version", llama_version()}, {"settings", settings}, {"details", details}};
+    }
+
+    // run: every request in turn; for an encoder all its texts or pairs in
+    // one call, for a generative model the prompt and max_tokens tokens.
+    json run(const std::vector<Request> & requests) {
+        const auto started = std::chrono::steady_clock::now();
+        json outcomes = json::array();
+        for (const auto & r : requests) {
+            if (o_.kind == KIND_GENERATE) {
+                outcomes.push_back(generate(r, r.max_tokens, false).outcome);
+            } else {
+                std::vector<Sequence> sequences = sequences_of(r, -1);
+                compute(sequences);
+                outcomes.push_back({{"id", r.id}});
+            }
+        }
+        const auto ended = std::chrono::steady_clock::now();
+        return {{"ok", true}, {"seconds", std::chrono::duration<double>(ended - started).count()}, {"outcomes", outcomes}};
+    }
+
+    // single: the first text or pair of each request as one call.
+    json single(const std::vector<Request> & requests) {
+        require_encoder("single");
+        json seconds = json::array();
+        for (const auto & r : requests) {
+            const auto started = std::chrono::steady_clock::now();
+            std::vector<Sequence> sequences = sequences_of(r, 0);
+            compute(sequences);
+            const auto ended = std::chrono::steady_clock::now();
+            seconds.push_back(std::chrono::duration<double>(ended - started).count());
+        }
+        return {{"ok", true}, {"seconds", seconds}};
+    }
+
+    json results(const std::vector<Request> & requests) {
+        require_encoder("results");
+        json results = json::array();
+        for (const auto & r : requests) {
+            std::vector<Sequence> sequences = sequences_of(r, -1);
+            std::vector<std::vector<float>> outputs = compute(sequences);
+            for (size_t i = 0; i < sequences.size(); ++i) {
+                json entry = {{"request", r.id}, {"index", (int) i}, {"state", sequences[i].state}, {"tokens", (int) sequences[i].ids.size()}};
+                if (!sequences[i].note.empty()) entry["note"] = sequences[i].note;
+                if (sequences[i].state == STATE_REFUSED) {
+                    results.push_back(entry);
+                    continue;
+                }
+                if (o_.kind == KIND_EMBED) {
+                    entry["vector"] = outputs[i];
+                } else {
+                    const std::vector<float> & scores = outputs[i];
+                    int label = 0;
+                    for (int j = 1; j < (int) scores.size(); ++j) {
+                        if (scores[j] > scores[label]) label = j;
+                    }
+                    entry["label"] = label;
+                    entry["probabilities"] = softmax(scores);
+                }
+                results.push_back(entry);
+            }
+        }
+        return {{"ok", true}, {"results", results}};
+    }
+
+    // first_piece: per request the seconds from its start to the first
+    // token whose piece is a non-empty string.
+    json first_piece(const std::vector<Request> & requests) {
+        require_generative("first_piece");
+        json seconds = json::array();
+        for (const auto & r : requests) {
+            Generation g = generate(r, r.max_tokens, true);
+            if (g.first_piece_seconds < 0) throw Failure("request " + r.id + ": no token of " + std::to_string(r.max_tokens) + " has a non-empty piece");
+            seconds.push_back(g.first_piece_seconds);
+        }
+        return {{"ok", true}, {"seconds", seconds}};
+    }
+
+    // render: the prompt of each request as the decode loop would see it.
+    json render(const std::vector<Request> & requests) {
+        require_generative("render");
+        json prompts = json::array();
+        for (const auto & r : requests) {
+            Prompt p = prompt_of(r);
+            prompts.push_back({{"id", r.id}, {"tokens", (int) p.ids.size()}, {"ids", p.ids}, {"text", p.text}});
+        }
+        return {{"ok", true}, {"prompts", prompts}};
+    }
+
+    // scores: the most likely token after every position of each sequence.
+    json scores(const std::vector<std::vector<llama_token>> & sequences) {
+        require_generative("scores");
+        json tokens = json::array();
+        const int n_vocab = llama_vocab_n_tokens(vocab_);
+        for (const auto & ids : sequences) {
+            if (ids.empty()) throw Failure("a sequence to score is empty");
+            if ((int) ids.size() > (int) llama_n_ctx(ctx_)) {
+                throw Failure("a sequence of " + std::to_string(ids.size()) + " tokens exceeds the context of " + std::to_string(llama_n_ctx(ctx_)));
+            }
+            llama_memory_clear(llama_get_memory(ctx_), true);
+            std::vector<llama_token> most_likely;
+            most_likely.reserve(ids.size());
+            for (size_t at = 0; at < ids.size(); at += o_.score_batch) {
+                const int n = (int) std::min<size_t>(o_.score_batch, ids.size() - at);
+                feed(ids, at, n, true);
+                for (int i = 0; i < n; ++i) {
+                    const float * logits = llama_get_logits_ith(ctx_, i);
+                    if (logits == nullptr) throw Failure("llama_get_logits_ith returned nothing for position " + std::to_string(at + i));
+                    most_likely.push_back(argmax(logits, n_vocab));
+                }
+            }
+            tokens.push_back(most_likely);
+        }
+        return {{"ok", true}, {"tokens", tokens}};
+    }
+
+private:
+    // --- Loading -----------------------------------------------------------------
+
+    void load_encoder() {
         n_seq_max_ = o_.seqs == 0 ? (int) llama_max_parallel_sequences() : o_.seqs;
         if (n_seq_max_ > (int) llama_max_parallel_sequences()) {
             throw Failure("--seqs exceeds the library's maximum of " + std::to_string(llama_max_parallel_sequences()));
@@ -223,31 +462,51 @@ public:
                 throw Failure("the vocabulary adds no bos and eos tokens, so a pair cannot be composed as the tokenizer composes it");
             }
         }
-        const auto ended = std::chrono::steady_clock::now();
-        return std::chrono::duration<double>(ended - started).count();
     }
 
-    json info() const {
-        json settings = {
-            {"kind", o_.kind},
-            {"backend", "Metal, every layer offloaded (n_gpu_layers 999)"},
-            {"flash_attention", "auto, as the library decides per model"},
-            {"n_ctx", llama_n_ctx(ctx_)},
-            {"n_batch", llama_n_batch(ctx_)},
-            {"n_ubatch", llama_n_ubatch(ctx_)},
-            {"n_seq_max", llama_n_seq_max(ctx_)},
-            {"kv_unified", true},
-            {"threads", llama_n_threads(ctx_)},
-            {"threads_batch", llama_n_threads_batch(ctx_)},
-            {"layout", o_.layout},
-            {"sequences_per_batch", o_.seqs == 0 ? "as many as the budget allows" : std::to_string(o_.seqs)},
-            {"token_budget_per_batch", o_.budget},
-            {"limit", o_.limit},
-            {"tokenizer", "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say"},
-            {"add_bos_token", llama_vocab_get_add_bos(vocab_)},
-            {"add_eos_token", llama_vocab_get_add_eos(vocab_)},
-            {"model_file_type", ftype_name()},
-        };
+    void load_generative() {
+        llama_context_params cparams = llama_context_default_params();
+        cparams.n_ctx = o_.ctx;
+        cparams.n_batch = o_.batch;
+        cparams.n_ubatch = o_.batch;
+        cparams.n_seq_max = 1;
+        cparams.embeddings = false;
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+        ctx_ = llama_init_from_model(model_, cparams);
+        if (ctx_ == nullptr) throw Failure("llama_init_from_model failed");
+        batch_ = llama_batch_init(o_.batch, 0, 1);
+        batch_allocated_ = true;
+        // A file without a template (Ollama's blob, whose template lives in
+        // Ollama's own model layer) loads and serves "scores"; rendering a
+        // prompt for it is refused, because the fallback template the common
+        // library would substitute is not the project's handling of the model.
+        if (llama_model_chat_template(model_, nullptr) != nullptr) {
+            templates_ = common_chat_templates_init(model_, "");
+        }
+
+        const int n_vocab = llama_vocab_n_tokens(vocab_);
+        std::vector<llama_logit_bias> biases;
+        for (llama_token id = 0; id < n_vocab; ++id) {
+            if (llama_vocab_is_eog(vocab_, id)) {
+                biases.push_back({id, -std::numeric_limits<float>::infinity()});
+                end_tokens_.push_back(id);
+            }
+        }
+        if (end_tokens_.empty()) throw Failure("the vocabulary names no end-of-generation token");
+        sampler_ = llama_sampler_chain_init(llama_sampler_chain_default_params());
+        llama_sampler_chain_add(sampler_, llama_sampler_init_logit_bias(n_vocab, (int32_t) biases.size(), biases.data()));
+        llama_sampler_chain_add(sampler_, llama_sampler_init_greedy());
+    }
+
+    // --- Info ------------------------------------------------------------------------
+
+    void encoder_info(json & settings) const {
+        settings["kv_unified"] = true;
+        settings["layout"] = o_.layout;
+        settings["sequences_per_batch"] = o_.seqs == 0 ? "as many as the budget allows" : std::to_string(o_.seqs);
+        settings["token_budget_per_batch"] = o_.budget;
+        settings["limit"] = o_.limit;
+        settings["tokenizer"] = "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say";
         if (o_.kind == KIND_EMBED) {
             settings["pooling"] = o_.pooling;
             settings["normalise"] = "L2, in this runner";
@@ -269,77 +528,161 @@ public:
             }
             settings["class_labels"] = labels;
         }
-        char description[256];
-        llama_model_desc(model_, description, sizeof(description));
-        json details = {
-            {"program", "bench/llamacpp"},
-            {"commit", LLAMACPP_COMMIT},
-            {"model_file", o_.model},
-            {"model_description", description},
-            {"model_parameters", llama_model_n_params(model_)},
-            {"model_bytes", llama_model_size(model_)},
-            {"n_ctx_train", llama_model_n_ctx_train(model_)},
-            {"system_info", llama_print_system_info()},
+    }
+
+    void generative_info(json & settings, json & details) const {
+        json end_tokens = json::array();
+        for (llama_token id : end_tokens_) {
+            end_tokens.push_back({{"id", id}, {"piece", common_token_to_piece(vocab_, id, true)}});
+        }
+        settings["template"] = {
+            {"source", "the chat template embedded in the GGUF file (tokenizer.chat_template, copied from the publisher's chat_template.jinja by the converter), rendered by llama.cpp's own jinja engine (common/chat.cpp) as llama-server renders it"},
+            {"add_generation_prompt", true},
+            {"chat_template_kwargs", "the request's template_vars, each value as JSON; enable_thinking is read from them as llama-server reads it"},
+            {"bos", llama_vocab_get_add_bos(vocab_) ? "the bos the template renders is stripped and tokenisation adds it once" : "as the template renders it"},
         };
-        return {{"ok", true}, {"version", llama_version()}, {"settings", settings}, {"details", details}};
+        settings["tokenizer"] = "the model's own, from the GGUF file; the rendered prompt is tokenised in one call with add_special and parse_special, as llama-server tokenises a chat prompt";
+        settings["sampling"] = {
+            {"temperature", 0},
+            {"rule", "greedy: the token with the highest score, the lowest id on an exact tie (llama_sampler_init_greedy)"},
+            {"end_token_exclusion", "llama_sampler_init_logit_bias puts -infinity on every end-of-generation token of the vocabulary"},
+            {"end_tokens_excluded", end_tokens},
+        };
+        settings["token_rule"] = "the runner drives the decode loop and stops after exactly max_tokens tokens, never on an end token; the stop cause is the limit";
+        settings["prompt_feed"] = "chunks of n_batch tokens, scores requested for the last token only";
+        settings["first_piece"] = "the seconds from the start of a request to the first generated token whose piece is a non-empty string";
+        settings["scores"] = {
+            {"read", "llama_get_logits_ith at every position of prompt and continuation, fed in chunks"},
+            {"chunk", o_.score_batch},
+            {"rule", "argmax over the whole vocabulary, the lowest id on an exact tie, no token excluded"},
+        };
+        settings["memory"] = "KV cache and recurrent state cleared before every request and every scored sequence";
+        details["chat_template"] = templates_ ? json(common_chat_templates_source(templates_.get())) : json(nullptr);
+        details["recurrent"] = llama_model_is_recurrent(model_);
+        details["hybrid"] = llama_model_is_hybrid(model_);
     }
 
-    // run: every text or pair of every request, all of a request in one call.
-    json run(const std::vector<Request> & requests) {
+    void require_encoder(const std::string & op) const {
+        if (o_.kind == KIND_GENERATE) throw Failure(op + " is an encoder operation; this runner serves a generative model");
+    }
+
+    void require_generative(const std::string & op) const {
+        if (o_.kind != KIND_GENERATE) throw Failure(op + " is a generation operation; this runner serves an encoder");
+    }
+
+    // --- Generation ---------------------------------------------------------------------
+
+    struct Prompt {
+        std::string text;
+        std::vector<llama_token> ids;
+    };
+
+    Prompt prompt_of(const Request & r) {
+        if (r.messages.empty()) throw Failure("request " + r.id + " carries no messages");
+        if (!templates_) throw Failure("request " + r.id + ": the model file carries no chat template, so the prompt cannot be built as llama-server builds it");
+        if (r.temperature != 0.0) throw Failure("request " + r.id + ": the runner samples greedily and serves temperature 0 only, not " + std::to_string(r.temperature));
+        common_chat_templates_inputs inputs;
+        inputs.use_jinja = true;
+        inputs.add_generation_prompt = true;
+        for (const Message & m : r.messages) {
+            common_chat_msg message;
+            message.role = m.role;
+            message.content = m.content;
+            inputs.messages.push_back(message);
+        }
+        for (const auto & [key, value] : r.template_vars.items()) {
+            inputs.chat_template_kwargs[key] = value.dump();
+        }
+        // As tools/server/server-common.cpp reads the kwarg into enable_thinking.
+        const auto thinking = inputs.chat_template_kwargs.find("enable_thinking");
+        if (thinking != inputs.chat_template_kwargs.end()) {
+            if (thinking->second == "true") inputs.enable_thinking = true;
+            else if (thinking->second == "false") inputs.enable_thinking = false;
+            else throw Failure("request " + r.id + ": enable_thinking is not a boolean");
+        }
+        common_chat_params params = common_chat_templates_apply(templates_.get(), inputs);
+        Prompt p;
+        p.text = params.prompt.str();
+        p.ids = common_tokenize(vocab_, p.text, true, true);
+        if (p.ids.empty()) throw Failure("request " + r.id + ": the prompt encodes to no tokens");
+        return p;
+    }
+
+    struct Generation {
+        json outcome;
+        double first_piece_seconds = -1.0;
+    };
+
+    // The decode loop of one request. `until_first_piece` ends it at the
+    // first token with a non-empty piece, which is what first_piece needs.
+    Generation generate(const Request & r, int max_tokens, bool until_first_piece) {
         const auto started = std::chrono::steady_clock::now();
-        json outcomes = json::array();
-        for (const auto & r : requests) {
-            std::vector<Sequence> sequences = sequences_of(r, -1);
-            compute(sequences);
-            outcomes.push_back({{"id", r.id}});
+        if (max_tokens <= 0) throw Failure("request " + r.id + ": max_tokens must be positive");
+        Prompt p = prompt_of(r);
+        const int n_ctx = (int) llama_n_ctx(ctx_);
+        if ((int) p.ids.size() + max_tokens > n_ctx) {
+            throw Failure("request " + r.id + ": a prompt of " + std::to_string(p.ids.size()) + " tokens and " + std::to_string(max_tokens) + " generated tokens exceed the context of " + std::to_string(n_ctx));
         }
-        const auto ended = std::chrono::steady_clock::now();
-        return {{"ok", true}, {"seconds", std::chrono::duration<double>(ended - started).count()}, {"outcomes", outcomes}};
-    }
-
-    // single: the first text or pair of each request as one call.
-    json single(const std::vector<Request> & requests) {
-        json seconds = json::array();
-        for (const auto & r : requests) {
-            const auto started = std::chrono::steady_clock::now();
-            std::vector<Sequence> sequences = sequences_of(r, 0);
-            compute(sequences);
-            const auto ended = std::chrono::steady_clock::now();
-            seconds.push_back(std::chrono::duration<double>(ended - started).count());
+        llama_memory_clear(llama_get_memory(ctx_), true);
+        llama_sampler_reset(sampler_);
+        for (size_t at = 0; at < p.ids.size(); at += o_.batch) {
+            const int n = (int) std::min<size_t>(o_.batch, p.ids.size() - at);
+            feed(p.ids, at, n, false);
         }
-        return {{"ok", true}, {"seconds", seconds}};
-    }
-
-    json results(const std::vector<Request> & requests) {
-        json results = json::array();
-        for (const auto & r : requests) {
-            std::vector<Sequence> sequences = sequences_of(r, -1);
-            std::vector<std::vector<float>> outputs = compute(sequences);
-            for (size_t i = 0; i < sequences.size(); ++i) {
-                json entry = {{"request", r.id}, {"index", (int) i}, {"state", sequences[i].state}, {"tokens", (int) sequences[i].ids.size()}};
-                if (!sequences[i].note.empty()) entry["note"] = sequences[i].note;
-                if (sequences[i].state == STATE_REFUSED) {
-                    results.push_back(entry);
-                    continue;
-                }
-                if (o_.kind == KIND_EMBED) {
-                    entry["vector"] = outputs[i];
-                } else {
-                    const std::vector<float> & scores = outputs[i];
-                    int label = 0;
-                    for (int j = 1; j < (int) scores.size(); ++j) {
-                        if (scores[j] > scores[label]) label = j;
-                    }
-                    entry["label"] = label;
-                    entry["probabilities"] = softmax(scores);
-                }
-                results.push_back(entry);
+        Generation g;
+        int generated = 0;
+        size_t characters = 0;
+        std::vector<llama_token> last(1);
+        while (generated < max_tokens) {
+            const llama_token token = llama_sampler_sample(sampler_, ctx_, -1);
+            ++generated;
+            const std::string piece = common_token_to_piece(vocab_, token, false);
+            characters += piece.size();
+            if (g.first_piece_seconds < 0 && !piece.empty()) {
+                g.first_piece_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+                if (until_first_piece) break;
             }
+            if (generated == max_tokens) break;
+            last[0] = token;
+            feed(last, 0, 1, false, (llama_pos) (p.ids.size() + generated - 1));
         }
-        return {{"ok", true}, {"results", results}};
+        g.outcome = {
+            {"id", r.id},
+            {"prompt_tokens", (int) p.ids.size()},
+            {"generated_tokens", generated},
+            {"stop_cause", STOP_LIMIT},
+            {"details", {{"prompt_characters", p.text.size()}, {"generated_bytes", characters}}},
+        };
+        return g;
     }
 
-private:
+    // Decode `n` tokens of `ids` from `at`, at positions from `at` (or from
+    // `position` when given), as the single sequence 0; scores for every
+    // token when `all_logits`, else for the last one only.
+    void feed(const std::vector<llama_token> & ids, size_t at, int n, bool all_logits, llama_pos position = -1) {
+        batch_.n_tokens = 0;
+        for (int i = 0; i < n; ++i) {
+            const int b = batch_.n_tokens++;
+            batch_.token[b] = ids[at + i];
+            batch_.pos[b] = position < 0 ? (llama_pos) (at + i) : position + i;
+            batch_.n_seq_id[b] = 1;
+            batch_.seq_id[b][0] = 0;
+            batch_.logits[b] = all_logits || i == n - 1;
+        }
+        const int status = llama_decode(ctx_, batch_);
+        if (status != 0) throw Failure("llama_decode returned " + std::to_string(status) + " for a batch of " + std::to_string(n) + " tokens");
+    }
+
+    static llama_token argmax(const float * logits, int n_vocab) {
+        llama_token best = 0;
+        for (llama_token id = 1; id < n_vocab; ++id) {
+            if (logits[id] > logits[best]) best = id;
+        }
+        return best;
+    }
+
+    // --- Encoders -------------------------------------------------------------------------
+
     enum llama_pooling_type pooling_type() const {
         if (o_.kind == KIND_LABEL_PAIRS) return LLAMA_POOLING_TYPE_RANK;
         if (o_.pooling == "mean") return LLAMA_POOLING_TYPE_MEAN;
@@ -513,6 +856,10 @@ private:
     int n_seq_max_ = 1;
     int n_out_ = 0;
     std::map<std::string, std::vector<llama_token>> hypotheses_;
+    // Generation only.
+    common_chat_templates_ptr templates_;
+    llama_sampler * sampler_ = nullptr;
+    std::vector<llama_token> end_tokens_;
 
 public:
     void free_batch() {
@@ -573,6 +920,9 @@ int serve(const Options & options) {
             else if (op == "run") reply(runner->run(requests));
             else if (op == "single") reply(runner->single(requests));
             else if (op == "results") reply(runner->results(requests));
+            else if (op == "first_piece") reply(runner->first_piece(requests));
+            else if (op == "render") reply(runner->render(requests));
+            else if (op == "scores") reply(runner->scores(command.at("sequences").get<std::vector<std::vector<llama_token>>>()));
             else throw Failure("unknown op " + op);
         } catch (const std::exception & error) {
             reply(fail(error.what()));

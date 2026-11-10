@@ -17,15 +17,19 @@ What the command does per model and project
    `candidates` raises `CannotRun` gets a selection record that selects
    nothing, with the reason; one that raises `DoesNotTakePart` gets no record.
 2. Closeness of every candidate: the adapter is built for the candidate's
-   name, loaded, and runs the check set through `results`; the results are
-   stored in `raw.py`'s format under `--raw` (`build/closeness-raw/`, which git
-   ignores) and measured against the reference record (`bench/harness/closeness.py`).
-   One closeness record per candidate goes to `--closeness`. A candidate whose
+   name, loaded, and runs the check set: an encoder kind through `results`,
+   whose results are stored in `raw.py`'s format under `--raw`
+   (`build/closeness-raw/`, which git ignores) and measured against the
+   reference record `closeness.json`; generated text through
+   `most_likely_tokens`, fed the prompt and continuation ids of the reference
+   record `generation.json` (step 11, read by `closeness.read_generation_reference`),
+   whose tokens are stored under `--raw` as `closeness.write_generation_tokens`
+   lays them out and measured by `closeness.generation_measurement`. One
+   closeness record per candidate goes to `--closeness`. A candidate whose
    results cannot be read, because the project cannot run it or its adapter
    returns none, gets a record with the status `not_measurable` and the reason.
    A candidate that stands in for another project gets its record under that
-   project's name. For generated text the reference reader is step 15's, so
-   every candidate is `not_measurable` until then, and none drops out for it.
+   project's name.
 3. The choice, in two cases that are disjoint and complete because the kind of
    result is a fact of the model:
    - the kind has a verdict (the three encoder kinds): a candidate drops out
@@ -78,7 +82,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence, Union
 
 from bench.harness import closeness, machine, manifest, protocol, raw, records, stats
 from bench.harness.adapters.base import (
@@ -115,9 +119,13 @@ RAW_ROOT = "build/closeness-raw"
 CHECKSETS_ROOT = "bench/checksets"
 REFERENCE_ROOT = "bench/reference"
 
-# The check-set directory per kind, and the reference file of the encoder kinds.
+# The check-set directory and the reference file per kind.
 _CHECKSET_DIRECTORY = {**{kind: "closeness" for kind in ENCODER_KINDS}, KIND_GENERATE: "generation"}
-_REFERENCE_FILE = "closeness.json"
+_REFERENCE_FILE = {**{kind: "closeness.json" for kind in ENCODER_KINDS}, KIND_GENERATE: "generation.json"}
+
+# The reference of one model: the raw results of an encoder kind, or the
+# check prompts of generated text.
+Reference = Union[raw.RawResults, tuple[closeness.GenerationReference, ...]]
 
 _PROJECT_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -270,19 +278,22 @@ class Run:
         except OSError as error:
             raise ConfigurationsError(f"{path}: {error.strerror}") from error
 
-    def reference(self) -> raw.RawResults | None:
-        """The reference record of an encoder model; None for generated text,
-        whose reader step 15 adds."""
-        if self.kind == KIND_GENERATE:
-            return None
-        path = self.paths.reference / self.model["dir"] / _REFERENCE_FILE
+    def reference_path(self) -> Path:
+        return self.paths.reference / self.model["dir"] / _REFERENCE_FILE[self.kind]
+
+    def reference(self) -> Reference:
+        """The reference record of the model: the raw results of an encoder
+        kind, or the check prompts of generated text."""
+        path = self.reference_path()
         try:
+            if self.kind == KIND_GENERATE:
+                return closeness.read_generation_reference(path)
             return raw.read(path)
         except OSError as error:
             raise ConfigurationsError(f"{path}: {error.strerror}") from error
 
     def measure(
-        self, candidate: Candidate, check_set: RequestSet, reference: raw.RawResults | None, single: bool = False
+        self, candidate: Candidate, check_set: RequestSet, reference: Reference, single: bool = False
     ) -> _Measured:
         """Measure one candidate's closeness and write its record. `single`
         marks the one configuration of a project without candidates, whose
@@ -327,11 +338,8 @@ class Run:
                 f"the adapter for {self.project} runs in the configuration {adapter.configuration}, "
                 f"not in the candidate {candidate.name}"
             )
-        if reference is None:
-            return not_measurable(
-                "the reader of the reference continuations is step 15's; "
-                "the closeness of generated text is not measured yet"
-            )
+        if isinstance(reference, tuple):
+            return self._measure_generation(measured, adapter, candidate, check_set, reference, common, not_measurable)
 
         results: list[raw.Result] | None = None
         no_results = "no reason given"
@@ -369,13 +377,76 @@ class Run:
         raw.write(raw_path, stored)
 
         measurement = closeness.measure(reference, stored, check_set)
-        reference_path = self.paths.reference / self.model["dir"] / _REFERENCE_FILE
         measured.closeness_record = closeness.closeness_record(
             **common,
             project_version=measured.info.version,
             settings=measured.info.settings,
             model_files=[{"path": file.path, "sha256": file.sha256} for file in measured.info.model_files],
-            reference=closeness.file_reference(reference_path),
+            reference=closeness.file_reference(self.reference_path()),
+            raw_results=closeness.file_reference(raw_path),
+            measurement=measurement,
+        )
+        measured.closeness_path = self._write_closeness(measured.closeness_record)
+        return measured
+
+    def _measure_generation(
+        self,
+        measured: _Measured,
+        adapter: Adapter,
+        candidate: Candidate,
+        check_set: RequestSet,
+        reference: tuple[closeness.GenerationReference, ...],
+        common: Mapping[str, Any],
+        not_measurable: Callable[[str], _Measured],
+    ) -> _Measured:
+        """The agreement of generated text: the adapter is fed the prompt and
+        continuation ids of every check prompt and returns its most likely
+        token at every position."""
+        expected = [prompt.prompt_id for prompt in reference]
+        given = [request.id for request in check_set.requests]
+        if expected != given:
+            raise ConfigurationsError(
+                f"{self.reference_path()} holds the prompts {', '.join(expected)}; the check set holds {', '.join(given)}"
+            )
+        tokens: list[list[int]] | None = None
+        no_scores = "no reason given"
+        adapter.load()
+        try:
+            measured.info = protocol.checked_info(self.project, adapter.info())
+            try:
+                tokens = [list(entry) for entry in adapter.most_likely_tokens([list(prompt.sequence) for prompt in reference])]
+            except NotImplementedError as reason:
+                no_scores = str(reason)
+        finally:
+            adapter.unload()
+        if tokens is None:
+            return not_measurable(f"the adapter returns no scores: {no_scores}")
+        reference_file = closeness.file_reference(self.reference_path())
+        try:
+            stored = closeness.generation_tokens_record(
+                model=self.model["name"],
+                check_set={"path": check_set.source, "sha256": check_set.sha256},
+                reference=reference_file,
+                producer={
+                    "project": self.project,
+                    "configuration": candidate.name,
+                    "project_version": measured.info.version,
+                    "settings": dict(measured.info.settings),
+                },
+                prompts=reference,
+                tokens=tokens,
+            )
+        except closeness.ClosenessError as error:
+            raise AdapterContractError(f"{self.project}: the tokens do not fit the check prompts: {error}") from error
+        raw_path = self.paths.raw / self.model["dir"] / f"{self.session_id}-{self.project}-{candidate.name}.json"
+        closeness.write_generation_tokens(raw_path, stored)
+        measurement = closeness.generation_measurement(reference, tokens)
+        measured.closeness_record = closeness.closeness_record(
+            **common,
+            project_version=measured.info.version,
+            settings=measured.info.settings,
+            model_files=[{"path": file.path, "sha256": file.sha256} for file in measured.info.model_files],
+            reference=reference_file,
             raw_results=closeness.file_reference(raw_path),
             measurement=measurement,
         )

@@ -73,6 +73,8 @@ class FakeAdapter(Adapter):
     `configuration` is the name the adapter runs in. `results_by_position`
     scripts `results`: one `raw` result per (request, index) of the check set;
     without it, `results` raises `NotImplementedError` as the base class does.
+    `most_likely` scripts `most_likely_tokens`: a function from the sequences
+    to the token lists; without it the base class's `NotImplementedError`.
     """
 
     GPU_NS_PER_FULL_RUN = 1_000_000
@@ -93,10 +95,12 @@ class FakeAdapter(Adapter):
         broken_outcomes: bool = False,
         configuration: str = DEFAULT_CONFIGURATION,
         results_by_position: Mapping[tuple[str, int], raw.Result] | None = None,
+        most_likely: Callable[[Sequence[Sequence[int]]], Sequence[Sequence[int]]] | None = None,
     ) -> None:
         self.project = project
         self.configuration = configuration
         self.results_by_position = results_by_position
+        self.most_likely = most_likely
         self.log = log
         self.memory_bytes = memory_bytes
         self.base_seconds = base_seconds
@@ -188,6 +192,13 @@ class FakeAdapter(Adapter):
         self.log.append((self.project, "results", len(requests)))
         request_set = RequestSet(source="", sha256="", kind=requests[0].kind, requests=tuple(requests))
         return [self.results_by_position[position] for position in raw.positions(request_set)]
+
+    def most_likely_tokens(self, sequences: Sequence[Sequence[int]]) -> Sequence[Sequence[int]]:
+        assert self.loaded, "scores asked of an unloaded project"
+        if self.most_likely is None:
+            return super().most_likely_tokens(sequences)
+        self.log.append((self.project, "scores", len(sequences)))
+        return self.most_likely(sequences)
 
     def unload(self) -> int | None:
         assert self.loaded, "unloaded twice"
