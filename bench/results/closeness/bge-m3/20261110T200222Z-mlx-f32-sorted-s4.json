@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-m3",
+  "project": "mlx",
+  "configuration": "f32-sorted-s4",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "f32-sorted-s4"
+  },
+  "kind": "embed",
+  "date": "2026-11-10T20:02:22Z",
+  "session": {
+    "id": "20261110T200222Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-m3.jsonl",
+    "sha256": "142241489b37796efc5a010f7d765de528fcf0a59374d5fa1563b346433dd93c"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "embed",
+    "precision": "f32",
+    "dtype": "mlx.core.float32",
+    "layout": "sorted",
+    "sequences_per_batch": "4",
+    "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+    "limit": 8192,
+    "device": "Device(gpu, 0)",
+    "model_type": "xlm_roberta",
+    "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/bge-m3",
+    "conversion": {
+      "schema": 1,
+      "source": {
+        "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/pytorch_model.bin",
+        "size": 2271145830,
+        "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+      },
+      "reasons": [
+        "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+      ],
+      "body_file": "model.safetensors",
+      "body_tensors": 391,
+      "renamed_prefix": null,
+      "head_file": null,
+      "head_tensors": [],
+      "config_changes": {},
+      "copied": [
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "values": "every tensor as published; no cast, no change of values",
+      "written": "2026-11-10T19:46:42Z"
+    },
+    "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+    "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+    "mask_dtype": "mlx.core.float32",
+    "pooling": "cls",
+    "pooling_source": "the last hidden state the package returns, pooled in this runner",
+    "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+    "dimension": 1024,
+    "query_prefix": "",
+    "passage_prefix": "",
+    "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+    "configuration": "f32-sorted-s4",
+    "tokenizer_file": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/tokenizer.json",
+      "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/pytorch_model.bin",
+      "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+      "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/tokenizer.json",
+      "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-m3/closeness.json",
+    "sha256": "af16f14a2473fe2fdf827b3b3763bf5e55dd61e1d2d36cc7eb744bf69edc182a"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-m3/20261110T200222Z-mlx-f32-sorted-s4.json",
+    "sha256": "2f999e906f3b338c278d6eaf54f4ae402494a34cf47523b67d8c3010414148a1"
+  },
+  "figures": {
+    "texts_compared": 254,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999999942048367,
+    "cosine_first_percentile": 0.9999999991240366,
+    "cosine_mean": 0.9999999999318449,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-046",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}

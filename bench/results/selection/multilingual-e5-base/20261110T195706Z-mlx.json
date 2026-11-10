@@ -1,0 +1,539 @@
+{
+  "schema": 1,
+  "model": "multilingual-e5-base",
+  "project": "mlx",
+  "kind": "embed",
+  "project_version": "0.32.4",
+  "date": "2026-11-10T19:57:06Z",
+  "session": {
+    "id": "20261110T195706Z"
+  },
+  "request_set": {
+    "path": "bench/requests/multilingual-e5-base/requests.jsonl",
+    "sha256": "6b0e011328c91cf46e1230a50e63f589e86d4020c73a28ac529001030cf0d782"
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.62451171875,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.222398667014204,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.62451171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.62451171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.62451171875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f16-whole.json",
+        "sha256": "d9c00c723e25efef2c4c5f399d3eb3af23dcc3990bc94fa2768dc835bfa12e45",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.0439904580125585,
+        "run_seconds": [
+          5.783776875003241,
+          5.8505383329465985,
+          5.891491875052452
+        ],
+        "median_seconds": 5.8505383329465985,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f16-sorted-s1.json",
+        "sha256": "c58fd85bfcdf6d7697692fac11fbe60ccd474d3053f1c394525cb3d5fa798211",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 8.416293417103589,
+        "run_seconds": [
+          8.506765250000171,
+          8.555854749982245,
+          8.864694916992448
+        ],
+        "median_seconds": 8.555854749982245,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f16-sorted-s4.json",
+        "sha256": "d7720a564f9f94b59f2590527c3d8347980d80e44f00a1e79ef85af4ba0d5755",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.171498207957484,
+        "run_seconds": [
+          5.425354000064544,
+          5.677446041954681,
+          5.698363958043046
+        ],
+        "median_seconds": 5.677446041954681,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f16-sorted-s16.json",
+        "sha256": "d687a4d03a04394ad084bc46715326add562280c959015cc1fe28de956af3dd5",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 4.5919333749916404,
+        "run_seconds": [
+          5.179426459013484,
+          5.332580582937226,
+          5.356279792031273
+        ],
+        "median_seconds": 5.332580582937226,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-whole",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f32-whole.json",
+        "sha256": "e6f23d71a24df0801007755cfe82c9dda6bf2c4a2de9e4d0594510d6b3839abc",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 7.03766295791138,
+        "run_seconds": [
+          6.834058374981396,
+          7.053759125061333,
+          7.2570832499768585
+        ],
+        "median_seconds": 7.053759125061333,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s1",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f32-sorted-s1.json",
+        "sha256": "6369503db20e3fc5296d3b93d5f814f5d32a906d18ae96fbb0e9430d0e9d11db",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 9.950550458044745,
+        "run_seconds": [
+          10.087676709052175,
+          10.241789416992106,
+          10.544884165981784
+        ],
+        "median_seconds": 10.241789416992106,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s4",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f32-sorted-s4.json",
+        "sha256": "fb59f859d752f492611aac7e93db7fe8eea3bb97b8c0a6e85dc0573cc5f63d1c",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 6.120741332997568,
+        "run_seconds": [
+          6.2624062079703435,
+          6.606007791007869,
+          6.585208333097398
+        ],
+        "median_seconds": 6.585208333097398,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base",
+        "conversion": null,
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 768,
+        "query_prefix": "query: ",
+        "passage_prefix": "passage: ",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s16",
+        "tokenizer_file": {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261110T195706Z-mlx-f32-sorted-s16.json",
+        "sha256": "92315de5f648a27ff0219b832448daf5dd6489fbe624d2342954deadecddbbd9",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.249657833017409,
+        "run_seconds": [
+          6.326203375007026,
+          6.200355708017014,
+          6.8673065840266645
+        ],
+        "median_seconds": 6.326203375007026,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

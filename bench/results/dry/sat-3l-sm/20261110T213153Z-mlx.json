@@ -1,0 +1,184 @@
+{
+  "schema": 1,
+  "status": "dry",
+  "dry": true,
+  "model": "sat-3l-sm",
+  "project": "mlx",
+  "configuration": "f16-whole",
+  "date": "2026-11-10T21:31:53Z",
+  "session": {
+    "id": "20261110T213153Z",
+    "mode": "all_loaded",
+    "projects": [
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 13080513392,
+    "warmup_memory_sum_bytes": 13080513392
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67",
+    "kind": "label_tokens",
+    "requests": 24
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.2060546875,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.219239500002004,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.2060546875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.2060546875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.2060546875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "label_tokens",
+    "precision": "f16",
+    "dtype": "mlx.core.float16",
+    "layout": "whole",
+    "sequences_per_batch": "every sequence of the request",
+    "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+    "limit": 512,
+    "device": "Device(gpu, 0)",
+    "model_type": "xlm_roberta",
+    "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/sat-3l-sm",
+    "conversion": {
+      "schema": 1,
+      "source": {
+        "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/model.safetensors",
+        "size": 854658420,
+        "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+      },
+      "reasons": [
+        "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+        "the body tensors carry the prefix roberta., which the package's model does not",
+        "the checkpoint carries a classification head, which the package's model has no place for"
+      ],
+      "body_file": "model.safetensors",
+      "body_tensors": 53,
+      "renamed_prefix": "roberta.",
+      "head_file": "head.safetensors",
+      "head_tensors": [
+        "classifier.bias",
+        "classifier.weight"
+      ],
+      "config_changes": {
+        "model_type": {
+          "from": "xlm-token",
+          "to": "xlm-roberta"
+        },
+        "add_pooling_layer": false
+      },
+      "copied": [
+        "tokenizer.json"
+      ],
+      "values": "every tensor as published; no cast, no change of values",
+      "written": "2026-11-10T19:45:45Z"
+    },
+    "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+    "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+    "mask_dtype": "mlx.core.float16",
+    "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+    "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+    "window": 512,
+    "stride": 256,
+    "last_window": "full",
+    "special_positions": "drop",
+    "labels": 1,
+    "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+    "threshold": 0.25,
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+    "configuration": "f16-whole",
+    "tokenizer_file": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/model.safetensors",
+      "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+      "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+      "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "project_details": {
+    "program": "bench/mlx/enc.py",
+    "mlx_embeddings": "0.1.0",
+    "transformers": "5.22.2",
+    "tokenizers": "0.23.3",
+    "python": "3.11.8",
+    "device_info": {
+      "device_name": "Apple M2 Max",
+      "max_recommended_working_set_size": 55662788608,
+      "memory_size": 68719476736,
+      "architecture": "applegpu_g14s",
+      "max_buffer_length": 41747087360,
+      "resource_limit": 499000
+    },
+    "parameters": 213662208
+  },
+  "loading_seconds": 1.2469094999833032,
+  "warmup": {
+    "seconds": 1.7602564999833703,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [],
+  "run_seconds": [],
+  "median_seconds": null,
+  "spread_seconds": null,
+  "single_text_seconds": null,
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": null,
+    "wall_seconds": null,
+    "ratio": null,
+    "system_utilisation_mean_percent": 90.0,
+    "system_utilisation_max_percent": 90.0,
+    "system_samples": 1
+  },
+  "memory": {
+    "peak_footprint_bytes": 13080513392,
+    "peak_resident_bytes": 1894416384,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}
