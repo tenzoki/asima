@@ -22,7 +22,9 @@ variable; `make ollama-serve` restarts the server that way and
 `make ollama-restore` puts the previous one back. The adapter does not start
 the server. After every load it reads `/api/ps` and refuses the session when
 the loaded model does not report that context, because the figures would then
-belong to another server configuration.
+belong to another server configuration. The load call itself sets
+`keep_alive` -1 (`LOAD_KEEP_ALIVE`), so that the runner stays loaded for the
+whole session as the protocol requires; `unload` sets it to 0.
 
 Tag, variant and runner. `ollama list` and `/api/tags` show `ministral-3:14b`
 once per variant (`llamacpp` and `ggml`), so the adapter never takes the first
@@ -100,6 +102,16 @@ CHAT_PATH = "/v1/chat/completions"
 # The server setting of ax-k2-1's class `local-32gb`, and the target that applies it.
 CONTEXT_LENGTH = 32768
 SERVER_TARGET = "make ollama-serve"
+
+# The keep-alive the adapter's own load call sets: -1 keeps the runner loaded
+# until `unload` sends 0. Without it the server's default of five minutes
+# unloads the runner between Ollama's turns of an alternating session, as the
+# first baseline session of qwen3.5:9b showed on 2026-11-11, and the next
+# request loads a new runner process whose pid the readers do not know. The
+# chat requests still carry none of it: a request without the field leaves the
+# runner's keep-alive as the load set it (`/api/ps` `expires_at`, read on
+# 2026-11-11 against Ollama 0.40.0).
+LOAD_KEEP_ALIVE = -1
 
 # The fields ax-k2-1 sends beside `model`, `messages` and `max_tokens`.
 REASONING_EFFORT = "none"
@@ -379,7 +391,9 @@ class OllamaAdapter(Adapter):
         if self._loaded is not None:
             raise AdapterContractError("ollama: load called while the model is loaded")
         started = time.perf_counter()
-        reply = self._host.json("POST", "/api/generate", {"model": self._tag}, CALL_TIMEOUT_SECONDS)
+        reply = self._host.json(
+            "POST", "/api/generate", {"model": self._tag, "keep_alive": LOAD_KEEP_ALIVE}, CALL_TIMEOUT_SECONDS
+        )
         seconds = time.perf_counter() - started
         if reply.get("done_reason") != "load":
             raise AdapterError(f"ollama: loading {self._tag} answered {reply}, not done_reason load")
@@ -494,6 +508,11 @@ class OllamaAdapter(Adapter):
                 "context_length_applied": loaded.get("context_length"),
                 "class": "local-32gb",
                 "prompt_cache": "on, the server's default; the cached prompt tokens of every answer are recorded",
+                "keep_alive": {
+                    "load": LOAD_KEEP_ALIVE,
+                    "unload": 0,
+                    "requests": "no field; the runner keeps the keep-alive the load set",
+                },
             },
             "stored_parameters": parse_parameters(show.get("parameters") or ""),
             "show": {

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "qwen3.5:9b",
+  "project": "ort",
+  "date": "2026-11-11T13:06:44Z",
+  "session": {
+    "id": "20261111T130644Z"
+  },
+  "request_set": {
+    "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+    "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7",
+    "kind": "generate",
+    "requests": 4
+  },
+  "reason": "ax-k2-1 configures no ONNX file for qwen3.5:9b"
+}

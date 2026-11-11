@@ -364,6 +364,18 @@ class AdapterOverFakeHostTest(unittest.TestCase):
         unload = [body for method, path, body in self.host.calls if path == "/api/generate" and body.get("keep_alive") == 0]
         self.assertEqual(unload, [{"model": TAG, "keep_alive": 0}])
 
+    def test_the_load_keeps_the_runner_for_the_session_and_the_requests_carry_no_keep_alive(self):
+        self.adapter.load()
+        loads = [body for method, path, body in self.host.calls if path == "/api/generate"]
+        self.assertEqual(loads, [{"model": TAG, "keep_alive": -1}])
+        self.assertEqual(self.adapter.info().settings["server"]["keep_alive"]["load"], -1)
+        self.assertEqual(self.adapter.info().settings["server"]["keep_alive"]["unload"], 0)
+        self.adapter.run(generate_set().requests)
+        sent = [body for method, path, body in self.host.calls if path == ollama.CHAT_PATH]
+        self.assertTrue(sent)
+        for body in sent:
+            self.assertEqual(set(body), set(ollama.REQUEST_FIELDS))
+
     def test_a_server_without_the_class_context_is_refused(self):
         adapter = ollama.OllamaAdapter(table=TWO_VARIANTS, model_name=TAG, host=FakeHost(context_length=4096))
         with self.assertRaises(AdapterError) as raised:
