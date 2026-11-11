@@ -229,7 +229,14 @@ OLLAMA_UNSET = $$(env | sed -n 's/^\(OLLAMA_[A-Za-z0-9_]*\)=.*/-u \1/p' | tr '\n
 OLLAMA_STOP = @pid=$$(lsof -nP -iTCP:11434 -sTCP:LISTEN -t | head -1); if [ -n "$$pid" ]; then echo "stopping ollama serve (pid $$pid, $$(ps eww -o command= -p $$pid | tr ' ' '\n' | grep '^OLLAMA_' | tr '\n' ' '))"; kill $$pid; i=0; while lsof -nP -iTCP:11434 -sTCP:LISTEN -t >/dev/null 2>&1; do i=$$((i+1)); [ $$i -lt 60 ] || { echo "the server did not stop within 60 seconds" >&2; exit 1; }; sleep 1; done; else echo "no server listens on 127.0.0.1:11434"; fi
 # Wait until the new server answers, at most 60 seconds, then name it.
 OLLAMA_WAIT = i=0; until curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; do i=$$((i+1)); [ $$i -lt 60 ] || { echo "the server did not answer within 60 seconds" >&2; exit 1; }; sleep 1; done; pid=$$(lsof -nP -iTCP:11434 -sTCP:LISTEN -t | head -1); echo "ollama serve pid $$pid, $$(curl -s http://127.0.0.1:11434/api/version), $$(ps eww -o command= -p $$pid | tr ' ' '\n' | grep '^OLLAMA_' | tr '\n' ' ')"
-## baseline-check: Confirm that every pair of model and project has ten timed runs or a "cannot run" record
+## baseline-check: Confirm that every pair of model and project shows, in each selected configuration, ten timed runs on a checked machine with the frozen request set and a closeness record that passes, or a "cannot meet token rule", "cannot run" or "does not take part" record (PART)
+baseline-check:
+	python3 -B -m bench.harness.baseline_check $(if $(PART),--part $(PART))
+# Reads bench/results/baseline/, bench/results/selection/ and
+# bench/results/closeness/ and joins them by model, project and configuration
+# (plan step 18). compare-check (step 32) calls the same module with the
+# comparison directory and --must-be-timed asima.
+.PHONY: baseline-check
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 ## compare: Run asima and the comparison projects under the full protocol in one session (MODEL or PART)
 ## compare-check: Check the comparison records of one part (PART)

@@ -119,8 +119,10 @@ RAW_ROOT = "build/closeness-raw"
 CHECKSETS_ROOT = "bench/checksets"
 REFERENCE_ROOT = "bench/reference"
 
-# The check-set directory and the reference file per kind.
-_CHECKSET_DIRECTORY = {**{kind: "closeness" for kind in ENCODER_KINDS}, KIND_GENERATE: "generation"}
+# The check-set directory and the reference file per kind. The directory is
+# public: `baseline_check` joins a closeness record's check set on the model
+# through it.
+CHECKSET_DIRECTORY = {**{kind: "closeness" for kind in ENCODER_KINDS}, KIND_GENERATE: "generation"}
 _REFERENCE_FILE = {**{kind: "closeness.json" for kind in ENCODER_KINDS}, KIND_GENERATE: "generation.json"}
 
 # The reference of one model: the raw results of an encoder kind, or the
@@ -272,7 +274,7 @@ class Run:
     # --- Closeness ------------------------------------------------------------
 
     def check_set(self) -> RequestSet:
-        path = self.paths.checksets / _CHECKSET_DIRECTORY[self.kind] / f"{self.model['dir']}.jsonl"
+        path = self.paths.checksets / CHECKSET_DIRECTORY[self.kind] / f"{self.model['dir']}.jsonl"
         try:
             return read_request_file(path)
         except OSError as error:

@@ -1,0 +1,385 @@
+"""The check behind `make baseline-check`: every pair of model and project
+has a deciding result record of an allowed status, in the configurations the
+selection record names, and every timed figure rests on a checked machine,
+the frozen request set and a closeness record that passes.
+
+    python3 -m bench.harness.baseline_check
+    python3 -m bench.harness.baseline_check --part encoders
+    python3 -m bench.harness.baseline_check --results bench/results/compare --must-be-timed asima
+
+The design is plan step 18, "The check behind `baseline-check`". The
+directories, the project names and the projects that have to be timed are
+arguments with defaults, so that the check of a comparison (plan step 32,
+`compare-check`) calls the same module with another results directory and
+`asima` among the projects that have to be timed.
+
+What is read
+------------
+
+The manifest, every result record under `--results` through the record
+check of `records.py`, the selection records under `--selection` through
+`configurations.py` and the closeness records under `--closeness` through
+`closeness.py`. A file that fails its check is a failure that names the file.
+
+Which record decides
+--------------------
+
+Per model and project:
+
+- With a selection record under `--selection`, the newest one names the
+  configurations the pair has to show, and for each the newest result
+  record with that `configuration` decides. A selected configuration
+  without a result record fails.
+- A pair whose newest selection record selects nothing has to show
+  `cannot_run`: the newest result record of the pair decides and has to
+  carry that status.
+- A pair without a selection record has one configuration: the newest
+  result record of the pair decides.
+
+The status of a deciding record has to be `timed`, which the record check
+holds to ten counted runs with median and spread, `cannot_meet_token_rule`,
+`cannot_run` or `does_not_take_part`; a `dry` record decides nothing. A
+project named by `--must-be-timed` has to show `timed`. A pair without a
+record fails and is named.
+
+The two halves of a timed record
+--------------------------------
+
+A `timed` record also fails when its machine state was not checked or names
+a failure, or when the SHA-256 of its request set is not the one
+`--requests-frozen` (`bench/requests/FROZEN.sha256`) holds for that model's
+file. The check joins on the model name and never on the hash: two models
+have byte-identical request sets, so a hash alone names no model.
+
+For every deciding record that is `timed` or `cannot_meet_token_rule` the
+check takes the newest closeness record of the same model, project and
+configuration. It fails when no such record exists; when the hash of its
+check set is not the one `--checksets-frozen` (`bench/checksets/FROZEN.sha256`)
+holds for that model's file, joined on the model name as above; when it was
+measured through the project itself and names another project version or
+other model files than the result record; when its verdict is `fail` and the
+record does not carry the flag that the configuration is taken as ax-k2-1
+runs it (ONNX Runtime and Ollama carry it, llama.cpp, MLX and asima do not);
+and when its status is `not_measurable` and the model is of an encoder kind.
+A record of generated text passes with the verdict `none`, and with the
+status `not_measurable`, whose reason the record check requires: the case
+plan steps 17 and 19 report.
+
+Every failure names the model, the project and the configuration.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from bench.harness import closeness, configurations, manifest, protocol, records
+from bench.harness.requests import ENCODER_KINDS
+
+# The statuses a deciding record may carry.
+DECIDING_STATUSES = (
+    records.STATUS_TIMED,
+    records.STATUS_CANNOT_MEET_TOKEN_RULE,
+    records.STATUS_CANNOT_RUN,
+    records.STATUS_DOES_NOT_TAKE_PART,
+)
+# The statuses whose figure rests on a closeness record.
+STATUSES_WITH_CLOSENESS = (records.STATUS_TIMED, records.STATUS_CANNOT_MEET_TOKEN_RULE)
+
+RESULTS_ROOT = "bench/results/baseline"
+REQUESTS_FROZEN = "bench/requests/FROZEN.sha256"
+CHECKSETS_FROZEN = "bench/checksets/FROZEN.sha256"
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One line of the check: a pair in one configuration, and whether it
+    passed. `configuration` is None where no configuration applies, for a
+    pair that ran nothing or has no record at all."""
+
+    model: str
+    project: str
+    configuration: str | None
+    passed: bool
+    text: str
+
+    def line(self) -> str:
+        where = f"{self.model}  {self.project}  {self.configuration or '-'}"
+        return f"ok      {where}  {self.text}" if self.passed else f"FAILED  {where}: {self.text}"
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """Where the check reads, and what it holds the records to."""
+
+    results: Path
+    selection: Path
+    closeness: Path
+    requests_frozen: Mapping[str, str]
+    checksets_frozen: Mapping[str, str]
+    projects: Sequence[str]
+    must_be_timed: Sequence[str]
+
+
+def check(models: Sequence[Mapping[str, Any]], inputs: Inputs) -> list[Finding]:
+    """Every finding over the given models, failures and passes alike."""
+    findings: list[Finding] = []
+    by_pair = _read_results(inputs.results, findings)
+    for model in models:
+        for project in inputs.projects:
+            findings.extend(_check_pair(model, project, by_pair.get((model["name"], project), []), inputs))
+    return findings
+
+
+# --- Reading ---------------------------------------------------------------------
+
+
+def _read_results(results: Path, findings: list[Finding]) -> dict[tuple[str, str], list[dict]]:
+    """Every result record below `results`, keyed by model and project. A
+    file that fails the record check is a failure naming the file."""
+    by_pair: dict[tuple[str, str], list[dict]] = {}
+    for path in sorted(results.rglob("*.json")) if results.is_dir() else []:
+        try:
+            record = records.read(path)
+        except (records.RecordError, OSError) as error:
+            findings.append(Finding(str(path), "-", None, False, f"not a result record: {error}"))
+            continue
+        by_pair.setdefault((record["model"], record["project"]), []).append(record)
+    return by_pair
+
+
+def _newest(found: Sequence[dict]) -> dict:
+    return max(found, key=lambda record: record["session"]["id"])
+
+
+def _read_selection(root: Path, model: Mapping[str, Any], project: str, findings: list[Finding]) -> dict | None:
+    """The newest selection record of the pair, or None where none exists."""
+    found = []
+    directory = root / model["dir"]
+    for path in sorted(directory.glob(f"*-{project}.json")) if directory.is_dir() else []:
+        try:
+            record = configurations.read(path)
+        except (configurations.SelectionRecordError, OSError) as error:
+            findings.append(Finding(model["name"], project, None, False, f"not a selection record: {error}"))
+            continue
+        if record["model"] == model["name"] and record["project"] == project:
+            found.append(record)
+    return _newest(found) if found else None
+
+
+def _read_closeness(
+    root: Path, model: Mapping[str, Any], project: str, configuration: str, findings: list[Finding]
+) -> dict | None:
+    """The newest closeness record of the model, project and configuration,
+    or None where none exists."""
+    found = []
+    directory = root / model["dir"]
+    for path in sorted(directory.glob(f"*-{project}-{configuration}.json")) if directory.is_dir() else []:
+        try:
+            record = closeness.read(path)
+        except (closeness.ClosenessError, OSError) as error:
+            findings.append(Finding(model["name"], project, configuration, False, f"not a closeness record: {error}"))
+            continue
+        if (
+            record["model"] == model["name"]
+            and record["project"] == project
+            and record["configuration"] == configuration
+        ):
+            found.append(record)
+    return _newest(found) if found else None
+
+
+# --- One pair ----------------------------------------------------------------------
+
+
+def _check_pair(model: Mapping[str, Any], project: str, found: Sequence[dict], inputs: Inputs) -> list[Finding]:
+    findings: list[Finding] = []
+    name = model["name"]
+    selection = _read_selection(inputs.selection, model, project, findings)
+
+    if selection is None:
+        if not found:
+            findings.append(Finding(name, project, None, False, "no result record"))
+            return findings
+        deciding: list[tuple[str | None, dict]] = [(None, _newest(found))]
+    elif not selection["selected"]:
+        if not found:
+            findings.append(Finding(name, project, None, False, "the selection record selects nothing and no result record shows cannot_run"))
+            return findings
+        record = _newest(found)
+        if record["status"] != records.STATUS_CANNOT_RUN:
+            findings.append(
+                Finding(
+                    name, project, record.get("configuration"), False,
+                    f"the selection record selects nothing, so the pair has to show cannot_run; the newest record is {record['status']}",
+                )
+            )
+            return findings
+        deciding = [(None, record)]
+    else:
+        deciding = []
+        for configuration in selection["selected"]:
+            in_configuration = [record for record in found if record.get("configuration") == configuration]
+            if not in_configuration:
+                findings.append(Finding(name, project, configuration, False, "the selected configuration has no result record"))
+                continue
+            deciding.append((configuration, _newest(in_configuration)))
+
+    for configuration, record in deciding:
+        findings.extend(_check_record(model, project, configuration, record, inputs))
+    return findings
+
+
+def _check_record(
+    model: Mapping[str, Any], project: str, configuration: str | None, record: dict, inputs: Inputs
+) -> list[Finding]:
+    """The deciding record of one configuration: its status, and for a timed
+    one its machine state, its request set and its closeness record."""
+    name = model["name"]
+    status = record["status"]
+    configuration = record.get("configuration", configuration)
+    problems: list[str] = []
+
+    if status not in DECIDING_STATUSES:
+        problems.append(f"the status {status} decides nothing; one of {', '.join(DECIDING_STATUSES)} is needed")
+    elif project in inputs.must_be_timed and status != records.STATUS_TIMED:
+        problems.append(f"{project} has to be timed; the record is {status}")
+
+    if status == records.STATUS_TIMED:
+        machine = record["machine"]
+        if not machine.get("checked"):
+            problems.append("the machine state was recorded without being checked")
+        elif machine.get("failures"):
+            problems.append("the machine check failed: " + "; ".join(machine["failures"]))
+        frozen = inputs.requests_frozen.get(f"{model['dir']}/requests.jsonl")
+        if frozen is None:
+            problems.append(f"FROZEN.sha256 names no request set for {name}")
+        elif record["request_set"]["sha256"] != frozen:
+            problems.append("the request set's SHA-256 is not the frozen one for the model")
+
+    text = status
+    # Closeness files that fail their check are findings of their own, beside
+    # the pair's.
+    findings: list[Finding] = []
+    if status in STATUSES_WITH_CLOSENESS:
+        close = _read_closeness(inputs.closeness, model, project, configuration, findings)
+        if close is None:
+            problems.append("no closeness record")
+        else:
+            problems.extend(_closeness_problems(model, project, record, close, inputs.checksets_frozen))
+            text += f"  closeness {close['status']}" + (f" {close['verdict']}" if close["verdict"] else "")
+
+    if problems:
+        findings.append(Finding(name, project, configuration, False, "; ".join(problems)))
+    else:
+        findings.append(Finding(name, project, configuration, True, text))
+    return findings
+
+
+def _closeness_problems(
+    model: Mapping[str, Any], project: str, record: dict, close: dict, frozen: Mapping[str, str]
+) -> list[str]:
+    problems = []
+    kind = model["kind"]
+    key = f"{configurations.CHECKSET_DIRECTORY[kind]}/{model['dir']}.jsonl"
+    expected = frozen.get(key)
+    if expected is None:
+        problems.append(f"FROZEN.sha256 names no check set {key}")
+    elif close["check_set"]["sha256"] != expected:
+        problems.append("the closeness record's check set is not the frozen one for the model")
+    if close["status"] == closeness.STATUS_MEASURED and close["measured_through"]["project"] == project:
+        if close["project_version"] != record["project_version"]:
+            problems.append(
+                f"the closeness record names the project version {close['project_version']}, "
+                f"the result record {record['project_version']}"
+            )
+        if _files(close["model_files"]) != _files(record["model_files"]):
+            problems.append("the closeness record names other model files than the result record")
+    if close["verdict"] == closeness.VERDICT_FAIL and not close["verdict_does_not_decide_participation"]:
+        problems.append("the closeness verdict is fail")
+    if close["status"] == closeness.STATUS_NOT_MEASURABLE and kind in ENCODER_KINDS:
+        problems.append(f"the closeness of an encoder kind could not be measured: {close['reason']}")
+    return problems
+
+
+def _files(model_files: Sequence[Mapping[str, str]]) -> list[tuple[str, str]]:
+    return sorted((file["path"], file["sha256"]) for file in model_files)
+
+
+# --- Command line ----------------------------------------------------------------
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m bench.harness.baseline_check",
+        description="Check that every pair of model and project has its deciding result record, "
+        "timed under the protocol or excused, in the selected configuration and with its closeness record.",
+    )
+    parser.add_argument("--manifest", default="bench/models.toml", help="the model manifest")
+    parser.add_argument("--results", default=RESULTS_ROOT, help="the directory of the result records")
+    parser.add_argument("--selection", default=protocol.SELECTION_ROOT, help="the directory of the selection records")
+    parser.add_argument("--closeness", default=configurations.CLOSENESS_ROOT, help="the directory of the closeness records")
+    parser.add_argument("--requests-frozen", default=REQUESTS_FROZEN, help="the frozen request sets")
+    parser.add_argument("--checksets-frozen", default=CHECKSETS_FROZEN, help="the frozen check sets")
+    parser.add_argument(
+        "--project",
+        action="append",
+        help=f"a project every model has to show a record for; may be given several times; "
+        f"default: {', '.join(protocol.COMPARISON_PROJECTS)}",
+    )
+    parser.add_argument(
+        "--must-be-timed",
+        action="append",
+        default=[],
+        metavar="PROJECT",
+        help="a project whose deciding record has to be timed; may be given several times; default: none",
+    )
+    chosen = parser.add_mutually_exclusive_group()
+    chosen.add_argument("--model", help="one model, by its name or its directory name")
+    chosen.add_argument("--part", choices=manifest.PARTS, help="every model of one part")
+    options = parser.parse_args(arguments)
+
+    projects = options.project or list(protocol.COMPARISON_PROJECTS)
+    unknown = [project for project in options.must_be_timed if project not in projects]
+    if unknown:
+        parser.error(f"--must-be-timed names a project that is not checked: {', '.join(unknown)}")
+    try:
+        models = manifest.load(options.manifest)
+        if options.model:
+            chosen_models = [models.model(options.model)]
+        else:
+            chosen_models = [model for model in models.models if options.part in (None, manifest.part_of(model))]
+        inputs = Inputs(
+            results=Path(options.results),
+            selection=Path(options.selection),
+            closeness=Path(options.closeness),
+            requests_frozen=closeness.frozen_hashes(options.requests_frozen),
+            checksets_frozen=closeness.frozen_hashes(options.checksets_frozen),
+            projects=projects,
+            must_be_timed=options.must_be_timed,
+        )
+    except OSError as error:
+        print(f"error: {error.filename}: {error.strerror}", file=sys.stderr)
+        return 1
+    except (manifest.ManifestError, closeness.ClosenessError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+    findings = check(chosen_models, inputs)
+    failed = 0
+    for finding in findings:
+        if finding.passed:
+            print(finding.line())
+        else:
+            failed += 1
+            print(finding.line(), file=sys.stderr)
+    passed = len(findings) - failed
+    print(f"{passed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
