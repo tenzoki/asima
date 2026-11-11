@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "model": "qwen3.5:9b",
+  "project": "mlx",
+  "kind": "generate",
+  "project_version": "0.32.4",
+  "date": "2026-11-11T07:34:31Z",
+  "session": {
+    "id": "20261111T073431Z"
+  },
+  "request_set": {
+    "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+    "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7"
+  },
+  "machine": null,
+  "candidates": [
+    {
+      "name": "q4_g64",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "q4_g64",
+        "quantisation": {
+          "bits": 4,
+          "group_size": 64,
+          "mode": "affine"
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "q4_g64",
+        "rung_type": "affine, 4 bits, group size 64"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-q4_g64/model.safetensors",
+          "sha256": "e1f2a78750abdc4eeb4d41a49675dcf63667bda29b3144a93ea80dcc1c0a4f27"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261111T073431Z-mlx-q4_g64.json",
+        "sha256": "b980b7ab4fea597b0b254028cbfdc7723f23f9aa90d8c1a99da5c9586d6a95c2",
+        "status": "measured",
+        "verdict": "none"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": null,
+      "selected": true
+    },
+    {
+      "name": "q8_g64",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "q8_g64",
+        "quantisation": {
+          "bits": 8,
+          "group_size": 64,
+          "mode": "affine"
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "q8_g64",
+        "rung_type": "affine, 8 bits, group size 64"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-q8_g64/model-00001-of-00002.safetensors",
+          "sha256": "0ac20bb45d09347af8b393cfe53c72e3e97e6624e6632254e0b949687b948d7f"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-q8_g64/model-00002-of-00002.safetensors",
+          "sha256": "754e5a119dc0719e2bf708047d57b29f568a9a33de1014c0b95f8a880c7425e3"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261111T073431Z-mlx-q8_g64.json",
+        "sha256": "124786dc247fb0f820e823afdac08ca5b838b93a9b369ae41a202f00a4c1937b",
+        "status": "measured",
+        "verdict": "none"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": null,
+      "selected": true
+    },
+    {
+      "name": "bf16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "bf16",
+        "quantisation": "none: the published precision, bfloat16",
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "bf16",
+        "rung_type": "none: the published bf16 precision"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00001-of-00004.safetensors",
+          "sha256": "d612804abd486c232ccf5e4f4e6585fac671eeec3b4e4fa35d5a1974ff340248"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00002-of-00004.safetensors",
+          "sha256": "ca63e9aa393cb83d7e9751c09caffcc27e8908fe0757901f7f0ed295719fe095"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00003-of-00004.safetensors",
+          "sha256": "5ace21eaabb08339ed3a9cd84b36474dfc857b27cdcf93a81b033d674e461380"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00004-of-00004.safetensors",
+          "sha256": "2da4d602a9e856abed386491e3eeba9abe41aec5fde0719e66e40d1ea61008d2"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261111T073431Z-mlx-bf16.json",
+        "sha256": "d6eb79c680f5d13c9bda5d15e70eec751f74d4c0b00546fde7a667b676622277",
+        "status": "measured",
+        "verdict": "none"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": null,
+      "selected": true
+    },
+    {
+      "name": "ollama-nvfp4",
+      "stands_in_for": "ollama",
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": null,
+        "quantisation": "Ollama's file as its store holds it: nvfp4 (group 16, e4m3 scales, one float32 scale per tensor applied to the layer's output) and mxfp8 (group 32, e8m0 scales) per tensor as hf_quant_config.json names them",
+        "sampling": null,
+        "token_rule": "the stand-in is measured, never timed",
+        "template": null,
+        "tokenizer": null,
+        "configuration": "ollama-nvfp4",
+        "rung_type": "Ollama's file as its store holds it"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/.ollama/models/blobs/sha256-d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+          "sha256": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261111T073431Z-ollama-default.json",
+        "sha256": "ade3ed008ada98ef916b1360d0b9385b084cf765dd4dd188210eb936c99771e0",
+        "status": "measured",
+        "verdict": "none"
+      },
+      "dropped": false,
+      "reason": "stands in for ollama and is never timed",
+      "screening": null,
+      "selected": false
+    }
+  ],
+  "selected": [
+    "q4_g64",
+    "q8_g64",
+    "bf16"
+  ],
+  "reason": null
+}

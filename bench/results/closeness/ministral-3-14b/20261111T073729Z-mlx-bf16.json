@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "ministral-3:14b",
+  "project": "mlx",
+  "configuration": "bf16",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "bf16"
+  },
+  "kind": "generate",
+  "date": "2026-11-11T07:37:29Z",
+  "session": {
+    "id": "20261111T073729Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/generation/ministral-3-14b.jsonl",
+    "sha256": "7db22d0f120883a8081ae9e01cc9e1cfdd02a87894235fe3607bdae3394b1a26"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "generate",
+    "device": "Device(gpu, 0)",
+    "context": 16384,
+    "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+    "prefill_step_size": 2048,
+    "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+    "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+    "scores": {
+      "chunk": 2048,
+      "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+      "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+    },
+    "rung": "bf16",
+    "quantisation": "none: the published precision, bfloat16",
+    "dtype": "bfloat16",
+    "sampling": {
+      "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+      "temperature": 0,
+      "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+      "end_tokens_excluded": [
+        {
+          "id": 2,
+          "piece": "</s>"
+        }
+      ]
+    },
+    "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+    "template": {
+      "add_generation_prompt": true,
+      "chat_template_kwargs": "the request's template_vars",
+      "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+      "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+    },
+    "tokenizer": "TokenizersBackend from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+    "configuration": "bf16",
+    "rung_type": "none: the published bf16 precision"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/ministral-3-14b-bf16/model-00001-of-00006.safetensors",
+      "sha256": "9e9865f2a6c4a3b7f858b9474496d5b34deee2e53e1bb9a0e9a82e15a5ab9ea1"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/ministral-3-14b-bf16/model-00002-of-00006.safetensors",
+      "sha256": "92936670170799207bb9d4c4b5c9da528cdcc53ab5d619c5764ced3689999720"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/ministral-3-14b-bf16/model-00003-of-00006.safetensors",
+      "sha256": "66f30b57b2de7625161ee1cfa8eeb7b4d444f45999b5ea1760f411417cffb2ce"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/ministral-3-14b-bf16/model-00004-of-00006.safetensors",
+      "sha256": "c7510446f9428b70506930780e185f4edf6adf0c08072006d24f9d2b4d59fc04"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/ministral-3-14b-bf16/model-00005-of-00006.safetensors",
+      "sha256": "765f417f8eae7f18f82e51a1eccf5e34a83c640a22ba21c9a45d15c741b2e4fc"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/ministral-3-14b-bf16/model-00006-of-00006.safetensors",
+      "sha256": "12b3dbb1cdfaa11f6cb816de90c6082806d6a8190aad5de6f14fb6037887978d"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/ministral-3-14b/generation.json",
+    "sha256": "9de704ed90b913ccf84afe564a6643ad0ff411da7f77aca2346e5514b225581b"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/ministral-3-14b/20261111T073729Z-mlx-bf16.json",
+    "sha256": "fad38bf55ad009d11522f5f4f7f38c79db4e2190eceb7fec8036c5afaee99ca2"
+  },
+  "figures": {
+    "positions": 4096,
+    "most_likely_equal_share": 0.9921875,
+    "most_likely_in_top_five_share": 1.0,
+    "prompts": [
+      {
+        "id": "g-001",
+        "positions": 256,
+        "first_differing_position": 14,
+        "tie_positions": 5,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-002",
+        "positions": 256,
+        "first_differing_position": 28,
+        "tie_positions": 5,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-003",
+        "positions": 256,
+        "first_differing_position": 120,
+        "tie_positions": 3,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-004",
+        "positions": 256,
+        "first_differing_position": 103,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-005",
+        "positions": 256,
+        "first_differing_position": 103,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-006",
+        "positions": 256,
+        "first_differing_position": 171,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-007",
+        "positions": 256,
+        "first_differing_position": 21,
+        "tie_positions": 5,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-008",
+        "positions": 256,
+        "first_differing_position": 228,
+        "tie_positions": 4,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-009",
+        "positions": 256,
+        "first_differing_position": 151,
+        "tie_positions": 1,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-010",
+        "positions": 256,
+        "first_differing_position": 25,
+        "tie_positions": 2,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-011",
+        "positions": 256,
+        "first_differing_position": 28,
+        "tie_positions": 4,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-012",
+        "positions": 256,
+        "first_differing_position": 15,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-013",
+        "positions": 256,
+        "first_differing_position": 35,
+        "tie_positions": 9,
+        "tie_positions_differing": 4
+      },
+      {
+        "id": "g-014",
+        "positions": 256,
+        "first_differing_position": 44,
+        "tie_positions": 6,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-015",
+        "positions": 256,
+        "first_differing_position": 94,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-016",
+        "positions": 256,
+        "first_differing_position": null,
+        "tie_positions": 1,
+        "tie_positions_differing": 0
+      }
+    ],
+    "tie_positions": 59,
+    "tie_positions_differing": 21,
+    "most_likely_equal_share_outside_ties": 0.997275204359673,
+    "tie_treatment": "a position where the reference's two highest scores round to the same bfloat16 value (bf16_tie_positions) counts like every other position: the configuration's token is compared with the token the reference resolved in float32; the counts of such positions and of those where the configuration differs stand beside the shares, with the equal share outside them"
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {},
+  "verdict": "none",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}

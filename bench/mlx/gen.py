@@ -1,0 +1,701 @@
+"""MLX runner for the generation part (plan step 17): one generative model
+through mlx-lm, in process on the GPU, for the measurement harness.
+
+    bench/.venv/bin/python -B -m bench.mlx.gen --rung-dir bench/vendor/mlx/<dir>-<rung> --rung <rung> --published-dir models/<dir> ...
+    bench/.venv/bin/python -B -m bench.mlx.gen --ollama-manifest ~/.ollama/models/manifests/registry.ollama.ai/library/<name>/<tag> ...
+    bench/.venv/bin/python -B -m bench.mlx.gen --prepare --rung <rung> --source-dir models/<dir> --rung-dir bench/vendor/mlx/<dir>-<rung> --staging-dir bench/vendor/mlx/staging/<dir>
+
+The harness adapter `bench/harness/adapters/mlx_gen.py` starts this program
+as its child, one process per model and configuration, with the model loaded
+once, and drives it over standard input and output with one JSON object per
+line, the wire shape of `bench/ort-go`, `bench/llamacpp` and `bench/mlx/enc.py`:
+
+    {"op": "load"}                           -> {"ok": true, "seconds": s}
+    {"op": "info"}                           -> {"ok": true, "version": "<mlx>", "settings": {...}, "details": {...}, "model_files": [path, ...]}
+    {"op": "run", "requests": [...]}         -> {"ok": true, "seconds": s, "outcomes": [{"id", "prompt_tokens", "generated_tokens", "stop_cause", "details"}, ...]}
+    {"op": "first_piece", "requests": [...]} -> {"ok": true, "seconds": [s, ...]}
+    {"op": "render", "requests": [...]}      -> {"ok": true, "prompts": [{"id", "tokens", "ids", "text"}, ...]}
+    {"op": "scores", "sequences": [[id, ...], ...]} -> {"ok": true, "tokens": [[id, ...], ...]}
+    {"op": "exit"}                           -> the process ends
+
+A request is {"id", "messages": [{"role", "content"}, ...], "template_vars":
+{...}, "max_tokens", "temperature"}. "run" takes every request in turn and
+times the loop in this process from the first request to the last token.
+A failure reports {"ok": false, "error": "..."} for the whole operation.
+
+The ladder (`--prepare`). A rung is a directory `mlx_lm.convert` writes from
+the published files under `--source-dir`, named `<dir>-<rung>` under
+`bench/vendor/mlx/` (git-ignored), the smallest weights first:
+
+    q4_g64   affine quantisation, 4 bits, group size 64, of every linear and
+             embedding layer (the package's default scheme; about 4.5 bits
+             per weight with the bf16 scale and bias of each group)
+    q8_g64   affine quantisation, 8 bits, group size 64 (about 8.5 bits per weight)
+    bf16     the published 16-bit precision, every weight as the publisher
+             stored it, in the package's own file layout
+
+so that the rungs stand beside llama.cpp's q4_k_m, q8_0 and bf16. Every
+other parameter (norms, the convolution of the 9B model's linear attention)
+stays in bf16. A rung is written to `<rung-dir>.partial` and renamed when
+complete, so an interrupted build leaves no half rung under the final name;
+a built rung is never rebuilt, and `conversion.json` beside the weights
+names the source files with size and SHA-256, the quantisation and the
+package versions. The build checks the free space first and stops below
+`MINIMUM_FREE_GIB`. A source directory that holds `tekken.json` beside
+`tokenizer.json` (the 14B model) is staged under `--staging-dir` with every
+file linked but `tekken.json`, for the reason `bench/tools/build_llamacpp.sh`
+states: with it present, transformers 5 answers `AutoTokenizer` with its
+mistral-common backend, whose ids differ from `tokenizer.json`'s on every
+prompt (step 11's finding); without it the package reads `tokenizer.json`,
+the manifest's and the reference's tokenizer file.
+
+The file Ollama runs for the 9B model (`--ollama-manifest`), established on
+2026-11-11 against mlx 0.32.4 and mlx-lm 0.32.2. Ollama stores the model as
+one safetensors blob per tensor under `~/.ollama/models/blobs/`, named in
+its manifest, in the layout its own MLX runner reads: the quantised tensors
+are MLX's packed arrays (`weight` as uint32, `weight.scale` as uint8;
+`mxfp8` with groups of 32 for `lm_head`, the embeddings and the attention
+projections of the eight full-attention layers, `nvfp4` with groups of 16
+and one float32 `weight.global_scale` per tensor for the other 168 linear
+layers, as `hf_quant_config.json` of NVIDIA's ModelOpt names them), and the
+rest is bf16 under the publisher's tensor names. `mlx_lm.load` refuses the
+set as it lies (its ModelOpt branch accepts the algorithm `NVFP4` alone,
+not `MIXED_PRECISION`, and the tensors lie in 788 files under names the
+loader does not glob), so this program loads it itself: every tensor blob
+is checked against its digest and read in place with `mx.load`, nothing is
+copied; `weight.scale` is renamed to `scales` and `weight.global_scale` to
+`global_scale`; the model is built from the package's own `qwen3_5` class
+and sanitised as the package sanitises the published checkpoint; each
+quantised layer becomes the package's quantised layer with the mode, bits
+and group size `mlx_lm.utils.infer_quant_config` reads off the arrays, and a
+layer with a global scale multiplies its output by it, because the package's
+quantised matmul carries no per-tensor scale (`ScaledQuantizedLinear`).
+Dequantising a tensor this way reproduces the published bf16 weight within
+the quantisation error (down_proj of layer 0: relative RMS error 0.081 at
+nvfp4; q_proj of layer 3 and the embeddings: 0.027 at mxfp8; read on
+2026-11-11), which fixes the convention of the global scale. The stand-in
+serves "scores" and refuses "run", "first_piece" and "render": it is
+measured, never timed.
+
+The prompt is rendered as the reference rendered it (`bench/tools/reference/
+generation.py`): the chat template the package's tokenizer holds, which is
+the publisher's `chat_template.jinja` (the record states whether it equals
+the published file), applied with `add_generation_prompt` and the request's
+`template_vars`, and the text tokenised without added special tokens,
+because the template places them. The decode loop is `mlx_lm.generate.
+generate_step` with `max_tokens`, which yields tokens without testing for an
+end token, a greedy sampler (the token with the highest score, the lowest id
+on an exact tie) and a logits processor that puts -infinity on every end
+token of the model (the tokenizer's end-of-sequence ids, those of
+`config.json` and of `generation_config.json`); the loop therefore yields
+exactly `max_tokens` tokens, the stop cause is always the limit, and the
+count is this program's own (the report's token rule, part (c)). A request
+whose prompt plus `max_tokens` exceeds `--ctx` is refused, never shortened.
+The prompt is fed in chunks of `--prefill` tokens, as the package's
+`prefill_step_size`, with a new cache per request. "run" times the loop
+over every request from the first rendering to the last token, the
+rendering inside the clock, because prompt construction is part of the
+work (the report, part (c)). "first_piece" repeats the loop per request
+only until the first token whose streamed piece is a non-empty string and
+reports the seconds from the start of the request, the rendering included.
+
+"scores" serves the agreement measurement: each sequence is the token ids of
+a reference prompt followed by the reference continuation; the model is run
+over it in chunks of `--score-batch` tokens with its own cache, the scores
+of every position of every chunk are read, and the most likely token after
+every position (argmax over the whole vocabulary in the model's output type,
+the lowest id on an exact tie, nothing excluded) is returned. The package's
+models return the scores of every position of the input they are given, so
+the figures of every rung are measured (plan step 17 asked whether they do).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import platform
+import shutil
+import sys
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+import mlx.core as mx
+import mlx.nn as nn
+from mlx.utils import tree_flatten
+
+PROGRAM = "bench/mlx/gen.py"
+
+KIND_GENERATE = "generate"
+STOP_LIMIT = "limit"
+
+# The rungs: the package's quantisation arguments, or none for the published
+# precision. The keys are the configuration names of the adapter.
+RUNGS: dict[str, dict[str, Any]] = {
+    "q4_g64": {"quantize": True, "bits": 4, "group_size": 64, "mode": "affine"},
+    "q8_g64": {"quantize": True, "bits": 8, "group_size": 64, "mode": "affine"},
+    "bf16": {"quantize": False},
+}
+RUNG_DTYPE = "bfloat16"
+CONVERSION_FILE = "conversion.json"
+PARTIAL_SUFFIX = ".partial"
+MINIMUM_FREE_GIB = 30
+GIB = 1 << 30
+WEIGHT_GLOB = "model*.safetensors"
+TEMPLATE_FILE = "chat_template.jinja"
+TEKKEN_FILE = "tekken.json"
+TOKENIZER_FILE = "tokenizer.json"
+
+# Ollama's store: the media types of the manifest layers this program reads.
+OLLAMA_TENSOR = "application/vnd.ollama.image.tensor"
+OLLAMA_JSON = "application/vnd.ollama.image.json"
+OLLAMA_CONFIG = "config.json"
+OLLAMA_QUANT_CONFIG = "hf_quant_config.json"
+SCALE_SUFFIX = ".weight.scale"
+GLOBAL_SCALE_SUFFIX = ".weight.global_scale"
+
+
+class RunnerError(RuntimeError):
+    """What the runner reports as {"ok": false, "error": ...}."""
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def log(message: str) -> None:
+    """Progress for a human, on stderr; stdout carries the protocol alone."""
+    print(f"{PROGRAM}: {message}", file=sys.stderr, flush=True)
+
+
+# --- The ladder ------------------------------------------------------------------
+
+
+def stage(source_dir: Path, staging_dir: Path) -> Path:
+    """The directory the package converts from: the original, or a linked
+    copy without tekken.json (module header)."""
+    if not ((source_dir / TEKKEN_FILE).is_file() and (source_dir / TOKENIZER_FILE).is_file()):
+        return source_dir
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True)
+    for entry in sorted(source_dir.iterdir()):
+        if entry.name == TEKKEN_FILE:
+            continue
+        os.symlink(entry.resolve(), staging_dir / entry.name)
+    log(f"{source_dir.name}: staged under {staging_dir} without {TEKKEN_FILE}, so that the package reads {TOKENIZER_FILE}")
+    return staging_dir
+
+
+def source_files(source_dir: Path) -> list[dict]:
+    """The published weight files with size and SHA-256."""
+    found = []
+    for path in sorted(source_dir.glob(WEIGHT_GLOB)):
+        log(f"hashing {path.name}")
+        found.append({"path": str(path), "size": path.stat().st_size, "sha256": sha256_of(path)})
+    if not found:
+        raise RunnerError(f"{source_dir} holds no {WEIGHT_GLOB}")
+    return found
+
+
+def require_free_space(directory: Path) -> int:
+    directory.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(directory).free
+    if free < MINIMUM_FREE_GIB * GIB:
+        raise RunnerError(f"{free / GIB:.1f} GiB free under {directory}, below the {MINIMUM_FREE_GIB} GiB the build keeps")
+    return free
+
+
+def prepare(rung: str, source_dir: Path, rung_dir: Path, staging_dir: Path) -> dict:
+    """Build the rung where it is missing and return its conversion record."""
+    record_path = rung_dir / CONVERSION_FILE
+    if record_path.is_file():
+        return json.loads(record_path.read_text(encoding="utf-8"))
+    if rung_dir.exists():
+        raise RunnerError(f"{rung_dir} exists without {CONVERSION_FILE}; remove it to build the rung again")
+    scheme = RUNGS[rung]
+    partial = rung_dir.with_name(rung_dir.name + PARTIAL_SUFFIX)
+    if partial.exists():
+        shutil.rmtree(partial)
+    free = require_free_space(rung_dir.parent)
+    sources = source_files(source_dir)
+    converted_from = stage(source_dir, staging_dir)
+    import mlx_lm
+    from mlx_lm.convert import convert
+
+    started = time.perf_counter()
+    log(f"building {rung_dir.name} ({free / GIB:.0f} GiB free)")
+    # The package prints its progress on stdout, which carries the protocol.
+    with contextlib.redirect_stdout(sys.stderr):
+        convert(
+            hf_path=str(converted_from),
+            mlx_path=str(partial),
+            quantize=bool(scheme["quantize"]),
+            q_group_size=scheme.get("group_size"),
+            q_bits=scheme.get("bits"),
+            q_mode=scheme.get("mode", "affine"),
+            dtype=RUNG_DTYPE,
+        )
+    seconds = time.perf_counter() - started
+    weights = sorted(partial.glob(WEIGHT_GLOB))
+    record = {
+        "schema": 1,
+        "rung": rung,
+        "quantisation": {k: v for k, v in scheme.items() if k != "quantize"} if scheme["quantize"] else None,
+        "dtype": RUNG_DTYPE,
+        "source": sources,
+        "converted_from": str(converted_from),
+        "staged_without": TEKKEN_FILE if converted_from != source_dir else None,
+        "weight_files": [path.name for path in weights],
+        "bytes": sum(path.stat().st_size for path in weights),
+        "mlx": mx.__version__,
+        "mlx_lm": mlx_lm.__version__,
+        "build_seconds": seconds,
+        "written": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    (partial / CONVERSION_FILE).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    os.rename(partial, rung_dir)
+    log(f"built {rung_dir.name}: {record['bytes'] / GIB:.1f} GiB in {seconds:.0f} s")
+    return record
+
+
+# --- Ollama's store --------------------------------------------------------------
+
+
+class ScaledQuantizedLinear(nn.QuantizedLinear):
+    """A quantised linear layer whose output is multiplied by the tensor's
+    float32 global scale, which the nvfp4 tensors of Ollama's file carry and
+    the package's quantised matmul does not take."""
+
+    def __init__(self, source: nn.QuantizedLinear, global_scale: mx.array) -> None:
+        nn.Module.__init__(self)
+        self.group_size, self.bits, self.mode = source.group_size, source.bits, source.mode
+        self.weight, self.scales = source.weight, source.scales
+        self.global_scale = global_scale
+        self.freeze()
+
+    def __call__(self, x: mx.array) -> mx.array:
+        return super().__call__(x) * self.global_scale
+
+
+def ollama_layers(manifest_path: Path) -> tuple[Path, dict[str, dict], dict[str, dict]]:
+    """The blob directory, the tensor layers by name and the JSON layers by name."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    blobs = manifest_path.parents[4] / "blobs"
+    tensors, jsons = {}, {}
+    for layer in manifest.get("layers", []):
+        if layer.get("mediaType") == OLLAMA_TENSOR:
+            tensors[layer["name"]] = layer
+        elif layer.get("mediaType") == OLLAMA_JSON:
+            jsons[layer["name"]] = layer
+    if not tensors or OLLAMA_CONFIG not in jsons:
+        raise RunnerError(f"{manifest_path} names {len(tensors)} tensor layers and no {OLLAMA_CONFIG}")
+    return blobs, tensors, jsons
+
+
+def blob_path(blobs: Path, layer: dict) -> Path:
+    digest = str(layer["digest"])
+    return blobs / f"sha256-{digest[len('sha256:'):] if digest.startswith('sha256:') else digest}"
+
+
+def checked_blob(blobs: Path, layer: dict) -> Path:
+    path = blob_path(blobs, layer)
+    if not path.is_file():
+        raise RunnerError(f"{path} is missing from Ollama's store")
+    if path.stat().st_size != layer["size"]:
+        raise RunnerError(f"{path} has {path.stat().st_size} bytes; the manifest records {layer['size']}")
+    if sha256_of(path) != path.name[len("sha256-"):]:
+        raise RunnerError(f"{path} does not hash to its digest")
+    return path
+
+
+def load_ollama_store(manifest_path: Path) -> tuple[nn.Module, dict, dict]:
+    """Build the model from Ollama's blobs, read in place (module header).
+    Returns the model, the config and what the record says about the load."""
+    from mlx_lm.utils import _get_classes, infer_quant_config
+
+    blobs, tensors, jsons = ollama_layers(manifest_path)
+    config = json.loads(checked_blob(blobs, jsons[OLLAMA_CONFIG]).read_text(encoding="utf-8"))
+    quant_config = None
+    if OLLAMA_QUANT_CONFIG in jsons:
+        quant_config = json.loads(checked_blob(blobs, jsons[OLLAMA_QUANT_CONFIG]).read_text(encoding="utf-8"))
+    weights: dict[str, mx.array] = {}
+    tensor_bytes = 0
+    log(f"checking and mapping {len(tensors)} tensor blobs")
+    for name in sorted(tensors):
+        layer = tensors[name]
+        path = checked_blob(blobs, layer)
+        tensor_bytes += layer["size"]
+        for key, value in mx.load(str(path), format="safetensors").items():
+            if key.endswith(SCALE_SUFFIX):
+                key = key[: -len(SCALE_SUFFIX)] + ".scales"
+            elif key.endswith(GLOBAL_SCALE_SUFFIX):
+                key = key[: -len(GLOBAL_SCALE_SUFFIX)] + ".global_scale"
+            weights[key] = value
+    model_class, args_class = _get_classes(config)
+    model = model_class(args_class.from_dict(config))
+    weights = model.sanitize(weights)
+    quantised: dict[str, dict] = {}
+
+    def predicate(path: str, module: nn.Module):
+        if not hasattr(module, "to_quantized") or f"{path}.scales" not in weights:
+            return False
+        params = infer_quant_config(path, module, weights)
+        quantised[path] = dict(params)
+        return params
+
+    nn.quantize(model, class_predicate=predicate)
+    scaled = 0
+    for path in quantised:
+        if f"{path}.global_scale" not in weights:
+            continue
+        parent = model
+        parts = path.split(".")
+        for part in parts[:-1]:
+            parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+        setattr(parent, parts[-1], ScaledQuantizedLinear(parent[parts[-1]], weights[f"{path}.global_scale"]))
+        quantised[path]["global_scale"] = True
+        scaled += 1
+    model.load_weights(list(weights.items()), strict=True)
+    modes: dict[str, int] = {}
+    for params in quantised.values():
+        label = f"{params['mode']} g{params['group_size']}" + (" with a global scale" if params.get("global_scale") else "")
+        modes[label] = modes.get(label, 0) + 1
+    details = {
+        "manifest": str(manifest_path),
+        "tensor_blobs": len(tensors),
+        "tensor_bytes": tensor_bytes,
+        "json_blobs": sorted(jsons),
+        "blobs_checked": "every tensor blob by size against the manifest and by SHA-256 against its digest, before it is read in place",
+        "quantised_layers": modes,
+        "layers_with_global_scale": scaled,
+        "quant_config": None if quant_config is None else {
+            "quant_algo": (quant_config.get("quantization") or quant_config).get("quant_algo"),
+            "producer": quant_config.get("producer"),
+        },
+        "loaded_through": "this program; mlx_lm.load refuses the set as it lies (module header)",
+    }
+    return model, config, details
+
+
+# --- The engine --------------------------------------------------------------------
+
+
+def end_token_ids(tokenizer: Any, config: dict, directory: Path | None) -> list[int]:
+    """Every end token of the model: the tokenizer's, config.json's and
+    generation_config.json's."""
+    ids = set(tokenizer.eos_token_ids)
+    sources: list[Any] = [config.get("eos_token_id"), config.get("text_config", {}).get("eos_token_id")]
+    if directory is not None and (directory / "generation_config.json").is_file():
+        sources.append(json.loads((directory / "generation_config.json").read_text(encoding="utf-8")).get("eos_token_id"))
+    for value in sources:
+        if isinstance(value, int):
+            ids.add(value)
+        elif isinstance(value, list):
+            ids.update(int(v) for v in value)
+    return sorted(ids)
+
+
+class Engine:
+    def __init__(self, options: argparse.Namespace) -> None:
+        self.o = options
+        self.stand_in = options.ollama_manifest is not None
+        self.tokenizer = None
+        self.conversion = None
+        started = time.perf_counter()
+        if self.stand_in:
+            self.model, self.config, self.store = load_ollama_store(Path(options.ollama_manifest))
+            self.directory = None
+            self.model_files = [str(Path(options.ollama_manifest))]
+        else:
+            from mlx_lm.utils import load
+
+            self.directory = Path(options.rung_dir)
+            self.conversion = json.loads((self.directory / CONVERSION_FILE).read_text(encoding="utf-8"))
+            self.model, self.tokenizer, self.config = load(str(self.directory), return_config=True)
+            self.store = None
+            self.model_files = [str(path) for path in sorted(self.directory.glob(WEIGHT_GLOB))]
+        mx.eval(self.model.parameters())
+        self.load_seconds = time.perf_counter() - started
+
+        self.end_ids: list[int] = []
+        self.bias: mx.array | None = None
+        if self.tokenizer is not None:
+            self.hf = self.tokenizer._tokenizer
+            self.end_ids = end_token_ids(self.tokenizer, self.config, self.directory)
+            if not self.end_ids:
+                raise RunnerError("the model names no end token to exclude")
+            self.template = self.hf.chat_template if isinstance(self.hf.chat_template, str) else None
+            if self.template is None:
+                raise RunnerError("the tokenizer holds no chat template")
+
+    # --- Prompts ----------------------------------------------------------------
+
+    def render(self, request: dict) -> tuple[str, list[int]]:
+        if self.tokenizer is None:
+            raise RunnerError("the stand-in for Ollama's file is measured, never timed: it renders no prompt")
+        text = self.tokenizer.apply_chat_template(
+            [dict(message) for message in request["messages"]],
+            add_generation_prompt=True,
+            tokenize=False,
+            **dict(request.get("template_vars", {})),
+        )
+        ids = list(self.hf.encode(text, add_special_tokens=False))
+        if len(ids) + int(request["max_tokens"]) > self.o.ctx:
+            raise RunnerError(
+                f"{request['id']}: {len(ids)} prompt tokens plus {request['max_tokens']} generated exceed the context of {self.o.ctx}; refused, not shortened"
+            )
+        return text, ids
+
+    def _processor(self, tokens: mx.array, logits: mx.array) -> mx.array:
+        if self.bias is None:
+            bias = mx.zeros((logits.shape[-1],), dtype=logits.dtype)
+            for token in self.end_ids:
+                bias[token] = -mx.inf
+            self.bias = bias
+        return logits + self.bias
+
+    def _generate(self, ids: list[int], max_tokens: int):
+        from mlx_lm.generate import generate_step
+
+        return generate_step(
+            mx.array(ids, dtype=mx.int32),
+            self.model,
+            max_tokens=max_tokens,
+            logits_processors=[self._processor],
+            prefill_step_size=self.o.prefill,
+        )
+
+    # --- The operations ----------------------------------------------------------
+
+    def run(self, requests: Sequence[dict]) -> dict:
+        # Prompt construction is part of the work (the report, part (c)), so
+        # the template is rendered inside the clock, as llama.cpp's runner does.
+        outcomes = []
+        started = time.perf_counter()
+        for request in requests:
+            text, ids = self.render(request)
+            generated = [token for token, _ in self._generate(ids, int(request["max_tokens"]))]
+            outcomes.append((request, text, ids, generated))
+        seconds = time.perf_counter() - started
+        entries = []
+        for request, text, ids, generated in outcomes:
+            if len(generated) != int(request["max_tokens"]):
+                raise RunnerError(f"{request['id']}: {len(generated)} tokens yielded for max_tokens {request['max_tokens']}")
+            entries.append({
+                "id": request["id"],
+                "prompt_tokens": len(ids),
+                "generated_tokens": len(generated),
+                "stop_cause": STOP_LIMIT,
+                "details": {
+                    "generated_bytes": len(self.hf.decode(generated).encode("utf-8")),
+                    "prompt_characters": len(text),
+                    "end_tokens_in_output": sum(1 for token in generated if token in self.end_ids),
+                },
+            })
+        return {"seconds": seconds, "outcomes": entries}
+
+    def first_piece(self, requests: Sequence[dict]) -> dict:
+        seconds = []
+        detokenizer = self.tokenizer.detokenizer
+        for request in requests:
+            detokenizer.reset()
+            started = time.perf_counter()
+            _, ids = self.render(request)
+            elapsed = None
+            for token, _ in self._generate(ids, int(request["max_tokens"])):
+                detokenizer.add_token(token)
+                if detokenizer.last_segment:
+                    elapsed = time.perf_counter() - started
+                    break
+            if elapsed is None:
+                raise RunnerError(f"{request['id']}: no token of the generation decoded to a non-empty piece")
+            seconds.append(elapsed)
+            mx.clear_cache()
+        return {"seconds": seconds}
+
+    def rendered(self, requests: Sequence[dict]) -> dict:
+        prompts = []
+        for request in requests:
+            text, ids = self.render(request)
+            prompts.append({"id": request["id"], "tokens": len(ids), "ids": ids, "text": text})
+        return {"prompts": prompts}
+
+    def scores(self, sequences: Sequence[Sequence[int]]) -> dict:
+        from mlx_lm.models.cache import make_prompt_cache
+
+        tokens = []
+        for sequence in sequences:
+            if len(sequence) > self.o.ctx:
+                raise RunnerError(f"a sequence of {len(sequence)} ids exceeds the context of {self.o.ctx}")
+            cache = make_prompt_cache(self.model)
+            ids = mx.array(list(sequence), dtype=mx.int32)
+            found: list[int] = []
+            for start in range(0, len(sequence), self.o.score_batch):
+                logits = self.model(ids[start : start + self.o.score_batch][None], cache=cache)
+                found.extend(int(token) for token in mx.argmax(logits[0], axis=-1).tolist())
+            tokens.append(found)
+            mx.clear_cache()
+        return {"tokens": tokens}
+
+    # --- What the record keeps -----------------------------------------------------
+
+    def info(self) -> dict:
+        import mlx_lm
+        import tokenizers
+        import transformers
+
+        o = self.o
+        settings: dict[str, Any] = {
+            "kind": KIND_GENERATE,
+            "device": str(mx.default_device()),
+            "context": o.ctx,
+            "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+            "prefill_step_size": o.prefill,
+            "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+            "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+            "scores": {
+                "chunk": o.score_batch,
+                "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+                "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded",
+            },
+        }
+        details: dict[str, Any] = {
+            "program": PROGRAM,
+            "mlx_lm": mlx_lm.__version__,
+            "transformers": transformers.__version__,
+            "tokenizers": tokenizers.__version__,
+            "python": platform.python_version(),
+            "device_info": {key: value for key, value in mx.device_info().items() if isinstance(value, (str, int, float))},
+            "parameters": sum(int(value.size) for _, value in tree_flatten(self.model.parameters())),
+            "model_class": f"{type(self.model).__module__}.{type(self.model).__name__}",
+        }
+        if self.stand_in:
+            settings.update({
+                "rung": None,
+                "quantisation": "Ollama's file as its store holds it: nvfp4 (group 16, e4m3 scales, one float32 scale per tensor applied to the layer's output) and mxfp8 (group 32, e8m0 scales) per tensor as hf_quant_config.json names them",
+                "sampling": None,
+                "token_rule": "the stand-in is measured, never timed",
+                "template": None,
+                "tokenizer": None,
+            })
+            details["ollama_store"] = self.store
+            details["chat_template"] = None
+        else:
+            conversion = self.conversion or {}
+            settings.update({
+                "rung": conversion.get("rung"),
+                "quantisation": conversion.get("quantisation") or f"none: the published precision, {conversion.get('dtype')}",
+                "dtype": conversion.get("dtype"),
+                "sampling": {
+                    "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+                    "temperature": 0,
+                    "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+                    "end_tokens_excluded": [{"id": token, "piece": self.hf.convert_ids_to_tokens(token)} for token in self.end_ids],
+                },
+                "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+                "template": {
+                    "add_generation_prompt": True,
+                    "chat_template_kwargs": "the request's template_vars",
+                    "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+                    "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them",
+                },
+                "tokenizer": f"{type(self.hf).__name__} from the rung's tokenizer.json; streaming pieces through {type(self.tokenizer.detokenizer).__name__}",
+            })
+            details["conversion"] = conversion
+            details["chat_template_source"] = self.template
+        return {"version": mx.__version__, "settings": settings, "details": details, "model_files": self.model_files}
+
+
+# --- The command line and the loop ----------------------------------------------------
+
+
+def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="bench/.venv/bin/python -B -m bench.mlx.gen", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prepare", action="store_true", help="build the rung and exit")
+    parser.add_argument("--rung", default=None, choices=tuple(RUNGS), help="the rung to build or serve")
+    parser.add_argument("--source-dir", default=None, help="the published model directory (--prepare)")
+    parser.add_argument("--staging-dir", default=None, help="where a linked copy without tekken.json is written (--prepare)")
+    parser.add_argument("--rung-dir", default=None, help="the rung directory to build or serve")
+    parser.add_argument("--ollama-manifest", default=None, help="serve Ollama's file: the manifest in its store")
+    parser.add_argument("--ctx", type=int, default=16384, help="prompt plus generated tokens a request may take")
+    parser.add_argument("--prefill", type=int, default=2048, help="prompt tokens per chunk")
+    parser.add_argument("--score-batch", type=int, default=2048, help="tokens per chunk of a scored sequence")
+    options = parser.parse_args(arguments)
+    if options.prepare:
+        if None in (options.rung, options.source_dir, options.rung_dir, options.staging_dir):
+            parser.error("--prepare needs --rung, --source-dir, --rung-dir and --staging-dir")
+    elif options.ollama_manifest is None and (options.rung_dir is None or options.rung is None):
+        parser.error("serving needs --rung-dir with --rung, or --ollama-manifest")
+    return options
+
+
+def serve(options: argparse.Namespace, stdin=sys.stdin, stdout=sys.stdout) -> int:
+    engine: Engine | None = None
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            command = json.loads(line)
+            op = command.get("op")
+            if op == "exit":
+                return 0
+            if op == "load":
+                if engine is not None:
+                    raise RunnerError("load called twice")
+                engine = Engine(options)
+                reply: dict[str, Any] = {"seconds": engine.load_seconds}
+            elif engine is None:
+                raise RunnerError(f"{op} called before load")
+            elif op == "info":
+                reply = engine.info()
+            elif op == "run":
+                reply = engine.run(command["requests"])
+            elif op == "first_piece":
+                reply = engine.first_piece(command["requests"])
+            elif op == "render":
+                reply = engine.rendered(command["requests"])
+            elif op == "scores":
+                reply = engine.scores(command["sequences"])
+            else:
+                raise RunnerError(f"unknown op {op!r}")
+            reply["ok"] = True
+        except Exception as error:  # the adapter reads the message; nothing else may reach stdout
+            reply = {"ok": False, "error": f"{type(error).__name__}: {' '.join(str(error).split())[:1000]}"}
+        stdout.write(json.dumps(reply, ensure_ascii=False, allow_nan=False) + "\n")
+        stdout.flush()
+    return 0
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    for key, value in (
+        ("HF_HUB_OFFLINE", "1"),
+        ("TRANSFORMERS_OFFLINE", "1"),
+        ("HF_HUB_DISABLE_TELEMETRY", "1"),
+        ("HF_HUB_DISABLE_PROGRESS_BARS", "1"),
+        ("TOKENIZERS_PARALLELISM", "false"),
+        ("TRANSFORMERS_VERBOSITY", "error"),
+    ):
+        os.environ.setdefault(key, value)
+    os.environ.setdefault("HF_HOME", str(Path("bench/vendor/hf-home").resolve()))
+    options = parse_arguments(arguments)
+    if options.prepare:
+        try:
+            prepare(options.rung, Path(options.source_dir), Path(options.rung_dir), Path(options.staging_dir))
+        except RunnerError as error:
+            log(str(error))
+            return 1
+        return 0
+    return serve(options)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
