@@ -14,6 +14,7 @@ from bench.harness import protocol, readers, records
 from bench.harness.adapters import ollama
 from bench.harness.adapters.base import (
     AdapterContext,
+    AdapterContractError,
     AdapterError,
     CannotRun,
     DoesNotTakePart,
@@ -78,6 +79,8 @@ class FakeHost:
         self.loaded = False
         self.context_length = context_length
         self.children = children
+        # Every load starts a new runner with a new process identifier.
+        self.loads = 0
         # One scripted chat answer per request, in order; `length` by default.
         self.chat_replies: list[dict] = []
 
@@ -123,6 +126,8 @@ class FakeHost:
             if body.get("keep_alive") == 0:
                 self.loaded = False
                 return {"model": TAG, "response": "", "done": True, "done_reason": "unload"}
+            if not self.loaded:
+                self.loads += 1
             self.loaded = True
             return {"model": TAG, "response": "", "done": True, "done_reason": "load"}
         if (method, path) == ("POST", ollama.CHAT_PATH):
@@ -155,8 +160,9 @@ class FakeHost:
 
     def processes(self) -> Sequence[ollama.ProcessRow]:
         rows = [ollama.ProcessRow(1, 0, "/sbin/launchd"), ollama.ProcessRow(700, 1, "ollama serve")]
+        first = 800 + 10 * max(self.loads - 1, 0)
         for index in range(self.children):
-            rows.append(ollama.ProcessRow(800 + index, 700, f"llama-server --model {BLOB_PATH} --port {5000 + index}"))
+            rows.append(ollama.ProcessRow(first + index, 700, f"llama-server --model {BLOB_PATH} --port {5000 + index}"))
         return rows
 
     def listener_pid(self) -> int | None:
@@ -313,6 +319,35 @@ class VariantSelectionTest(unittest.TestCase):
         with self.assertRaises(AdapterError):
             ollama.runner_process(FakeHost(children=0).processes(), 700)
 
+    def test_the_first_run_sets_the_bound_on_cached_tokens(self):
+        requests = generate_set().requests
+        first = [ollama.outcome_of(requests[0], chat_reply(100, 5, "length", cached=0)),
+                 ollama.outcome_of(requests[1], chat_reply(101, 7, "length", cached=30))]
+        self.assertEqual(ollama.checked_cached_tokens(first, 1, None), 30)
+        self.assertEqual(ollama.checked_cached_tokens(first, 2, 30), 30)
+        hit = [ollama.outcome_of(requests[0], chat_reply(100, 5, "length", cached=99)), first[1]]
+        with self.assertRaises(AdapterError) as raised:
+            ollama.checked_cached_tokens(hit, 5, 30)
+        self.assertIn("g-001", str(raised.exception))
+        self.assertIn("run 5", str(raised.exception))
+
+    def test_a_first_run_on_a_runner_that_held_a_cache_is_refused(self):
+        requests = generate_set().requests
+        stale = [ollama.outcome_of(requests[0], chat_reply(100, 5, "length", cached=99)),
+                 ollama.outcome_of(requests[1], chat_reply(101, 7, "length", cached=30))]
+        with self.assertRaises(AdapterError) as raised:
+            ollama.checked_cached_tokens(stale, 1, None)
+        self.assertIn("first run", str(raised.exception))
+
+    def test_an_answer_without_the_cached_figure_is_refused(self):
+        request = generate_set().requests[0]
+        reply = chat_reply(100, 5, "length")
+        del reply["usage"]["prompt_tokens_details"]
+        outcome = ollama.outcome_of(request, reply)
+        self.assertIsNone(outcome.details["cached_prompt_tokens"])
+        with self.assertRaises(AdapterError):
+            ollama.checked_cached_tokens([outcome], 1, None)
+
     def test_stored_parameters_are_parsed_by_line(self):
         self.assertEqual(
             ollama.parse_parameters("top_k                20\npresence_penalty     1.5\n"),
@@ -375,6 +410,92 @@ class AdapterOverFakeHostTest(unittest.TestCase):
         self.assertTrue(sent)
         for body in sent:
             self.assertEqual(set(body), set(ollama.REQUEST_FIELDS))
+
+    def generate_calls(self):
+        return [body["keep_alive"] for method, path, body in self.host.calls if path == "/api/generate"]
+
+    def test_a_fresh_start_replaces_the_runner(self):
+        self.adapter.load()
+        self.assertEqual(self.adapter.process_id(), 800)
+        self.adapter.fresh_start()
+        self.assertTrue(self.host.loaded)
+        self.assertEqual(self.adapter.process_id(), 810)
+        self.assertEqual(self.generate_calls(), [-1, 0, -1])
+        with self.assertRaises(AdapterContractError):
+            ollama.OllamaAdapter(table=TWO_VARIANTS, model_name=TAG, host=FakeHost()).fresh_start()
+
+    def test_a_runner_the_server_still_holds_is_unloaded_before_the_load(self):
+        self.host.loaded = True
+        self.host.loads = 1
+        self.adapter.load()
+        self.assertEqual(self.generate_calls(), [0, -1])
+        self.assertEqual(self.adapter.process_id(), 810)
+
+    def test_the_record_states_how_the_cache_is_dropped(self):
+        self.adapter.load()
+        cache = self.adapter.info().settings["server"]["prompt_cache"]
+        self.assertIn("unloaded", cache["between_runs"])
+        self.assertIn("261112-0706", cache["between_runs"])
+        self.assertIn("stops the session", cache["bound"])
+        self.assertIn("fresh start", self.adapter.info().details["runner_process"]["note"])
+
+    def test_a_later_run_above_the_first_runs_bound_stops_the_session(self):
+        self.adapter.load()
+        requests = generate_set().requests
+        self.host.chat_replies = [chat_reply(100, 5, "length", cached=0), chat_reply(101, 7, "length", cached=30)]
+        self.adapter.run(requests)
+        self.host.chat_replies = [chat_reply(100, 5, "length", cached=0), chat_reply(101, 7, "length", cached=30)]
+        self.adapter.run(requests)
+        self.host.chat_replies = [chat_reply(100, 5, "length", cached=99), chat_reply(101, 7, "length", cached=30)]
+        with self.assertRaises(AdapterError) as raised:
+            self.adapter.run(requests)
+        self.assertIn("g-001", str(raised.exception))
+        self.assertIn("run 3", str(raised.exception))
+        self.assertIn("99", str(raised.exception))
+
+    def test_a_timed_session_starts_every_run_on_a_new_runner(self):
+        session = protocol.Session(
+            model=TAG,
+            request_set=generate_set(),
+            adapters=[self.adapter],
+            started=datetime(2026, 11, 12, 20, 0, tzinfo=timezone.utc),
+            reference_prompt_tokens={"g-001": 98, "g-002": 101},
+            readers=StubReaders(),
+            machine_check=ready_machine,
+        )
+        record = session.run().records[0]
+        records.check(record)
+        self.assertEqual(record["status"], "timed")
+        # One load for the session, one reload before each of the ten timed
+        # runs and one before the streamed pass; the unloads match, the last
+        # one ending the session.
+        self.assertEqual(self.generate_calls().count(-1), 1 + records.TIMED_RUNS + 1)
+        self.assertEqual(self.generate_calls().count(0), records.TIMED_RUNS + 1 + 1)
+        self.assertEqual(self.generate_calls()[-1], 0)
+        self.assertFalse(self.host.loaded)
+        self.assertEqual(record["project_details"]["runner_process"]["pid"], 800)
+
+    def test_a_cache_hit_in_a_timed_run_leaves_no_record(self):
+        session = protocol.Session(
+            model=TAG,
+            request_set=generate_set(),
+            adapters=[self.adapter],
+            started=datetime(2026, 11, 12, 20, 0, tzinfo=timezone.utc),
+            reference_prompt_tokens={"g-001": 98, "g-002": 101},
+            readers=StubReaders(),
+            machine_check=ready_machine,
+        )
+        # The warm-up measures the shared prefix; the second run is served from the cache.
+        self.host.chat_replies = [
+            chat_reply(100, 5, "length", cached=0),
+            chat_reply(101, 7, "length", cached=3),
+            chat_reply(100, 5, "length", cached=99),
+            chat_reply(101, 7, "length", cached=100),
+        ]
+        with self.assertRaises(AdapterError) as raised:
+            session.run()
+        self.assertIn("run 2", str(raised.exception))
+        self.assertFalse(self.host.loaded)
 
     def test_a_server_without_the_class_context_is_refused(self):
         adapter = ollama.OllamaAdapter(table=TWO_VARIANTS, model_name=TAG, host=FakeHost(context_length=4096))

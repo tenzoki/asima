@@ -170,6 +170,17 @@ class Adapter(abc.ABC):
         child, or for a server the process that runs the model. Called while
         the model is loaded."""
 
+    def fresh_start(self) -> None:
+        """Called by the runner before every timed run and before the passes
+        that do not decide, outside every timed window, while the model is
+        loaded. A project that carries state from one run into the next which
+        would change the next run's work (Ollama's prompt cache, which held the
+        frozen prompts across the rounds until the user's ruling of 2026-11-12,
+        issue 261112-0706) drops it here; `process_id` may name another
+        process afterwards, and the runner closes its GPU reading on the old
+        process before the call and opens one on the new process after it.
+        The default keeps everything as it is."""
+
     @abc.abstractmethod
     def run(self, requests: Sequence[Request]) -> RunResult:
         """Issue the requests one after another, never concurrently, each with

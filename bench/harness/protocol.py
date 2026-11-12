@@ -24,11 +24,15 @@ A session
    The footprint is the memory the system cannot give back without swapping,
    and the larger of the two never understates it.
 4. Ten rounds. A round runs every project once, and the starting project
-   rotates from round to round. Requests are issued one after another.
+   rotates from round to round. Requests are issued one after another. Every
+   timed run begins with the adapter's `fresh_start`, outside the timed
+   window: a project that would carry state from one run into the next drops
+   it there (Ollama's prompt cache, by the user's ruling of 2026-11-12, issue
+   261112-0706); for every other project the call does nothing.
 5. After the ten rounds, the passes that do not decide: for the encoder kinds
    the first text of each request as a single call, for generation one streamed
-   pass with the time to the first non-empty piece. The loading time is that of
-   the project's first load.
+   pass with the time to the first non-empty piece, each after a `fresh_start`
+   as well. The loading time is that of the project's first load.
 
 A dry session ends after step 2 and writes one record per project, marked dry.
 
@@ -58,9 +62,12 @@ GPU time and memory
 
 A project's GPU time is read after its warm-up run and after its last timed
 run, both while its process lives; in `load_per_round` it is read around every
-round's timed run and summed. The record sets it against the wall time of the
-runs between the two readings. A run that missed the token rule lies between
-the readings too, so its time is part of that wall time. Memory is read after
+round's timed run and summed. The reading is closed before every `fresh_start`
+and opened again after it, because the adapter's process may be another one
+afterwards (Ollama's runner), and the sum over the closed intervals is the same
+reading when it is not. The record sets it against the wall time of the runs
+between the readings. A run that missed the token rule lies between the
+readings too, so its time is part of that wall time. Memory is read after
 every run of the rounds, never inside one.
 
 What the command reads
@@ -339,7 +346,6 @@ class Session:
                 if per_round:
                     self._load(project)
                     self._first_request_untimed(project)
-                    project.gpu_mark_ns = self._readers.gpu_time_ns(project.adapter.process_id())
                 self._timed_run(project, round_index + 1, position)
                 last = round_index == self._rounds_count - 1
                 if per_round or last or project.unable:
@@ -365,6 +371,13 @@ class Session:
 
     def _run_once(self, project: _Project, round_number: int, position: int, repeat: bool) -> bool:
         """Take one run of the whole set and record it. Returns whether it counts."""
+        # The GPU reading of the process the fresh start may replace is taken
+        # while that process lives; the one that opens the run's interval
+        # after it, so that the interval never spans two processes.
+        if project.gpu_mark_ns is not None:
+            self._close_gpu_interval(project)
+        self._fresh_start(project)
+        project.gpu_mark_ns = self._readers.gpu_time_ns(project.adapter.process_id())
         result = project.adapter.run(self._requests)
         met, outcomes = self._evaluate(project, result, self._requests)
         counted = met is not False
@@ -382,6 +395,15 @@ class Session:
         project.gpu_wall_seconds += result.seconds
         self._read_memory(project)
         return counted
+
+    def _fresh_start(self, project: _Project) -> None:
+        """`Adapter.fresh_start`, outside every timed window. The project is
+        marked unloaded while it runs: a start that fails half-way (Ollama's
+        runner unloaded and not loaded again) leaves nothing for `finally` to
+        unload a second time."""
+        project.loaded = False
+        project.adapter.fresh_start()
+        project.loaded = True
 
     def _close_gpu_interval(self, project: _Project) -> None:
         reading = self._readers.gpu_time_ns(project.adapter.process_id())
@@ -408,6 +430,7 @@ class Session:
             if per_round:
                 self._load(project)
                 self._first_request_untimed(project)
+            self._fresh_start(project)
             if self._generation:
                 times = project.adapter.first_piece_times(self._requests)
                 project.first_piece_seconds = self._per_request(project, times, "first piece")

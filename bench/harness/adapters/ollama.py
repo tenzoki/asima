@@ -16,6 +16,47 @@ The one pass that adds a field is the streamed pass for the time to the
 first piece (`first_piece_times`), which sets `stream` to true and nothing
 else; it does not decide.
 
+The prompt cache between runs. The cache lives in the runner process and
+holds the prompts of the previous requests, so the ten rounds of a session,
+which send the same prompts again, were served from it: the first baseline
+sessions reported 11 869 of 11 870 prompt tokens cached on every timed run
+(issue `261112-0706-ollamas-timed-figures-carry-a-prompt-cache-hit-on-every-run-which-the-request-design-was-meant-to-prevent.md`).
+By the user's ruling of 2026-11-12 the cache is defeated: `fresh_start`,
+which the protocol runner calls before every timed run and before the
+streamed pass, unloads the runner (`keep_alive` 0) and loads it again
+(`keep_alive` -1), so that every timed run begins on a runner that holds
+nothing. The prompt bytes and the request body stay exactly those of the
+frozen set and of ax-k2-1. The probe of 2026-11-12 confirmed the mechanism
+on both runners: after the reload the first request reported 0 cached
+tokens (1 170 of 1 175 before it on the MLX runner of qwen3.5:9b, 11 869 of
+11 870 on the llama.cpp runner of ministral-3:14b), and the second request
+of the 14B set 30, the shared system message under its template.
+
+How the reload is treated. It lies outside the timed window, and the record's
+`loading_seconds` stays the time of the session's first load, so loading is
+treated as it is for llama.cpp and MLX: no timed run contains a load. What
+differs is that the runner enters every timed run having served no request,
+where the processes of the other two projects enter theirs warm; whatever a
+runner spends on its first request beyond the prompt processing itself lies
+inside every timed run alike. The probe found no such cost: on a fresh MLX
+runner a 15-token prompt took 0.207 s and the third short prompt on the same
+runner 0.207 s; on a fresh llama.cpp runner 601 tokens took 1.681 s, within
+the rate of 215 tokens per second it processed the 11 870-token prompt at.
+Every load of the adapter starts a new runner: a runner the server still
+holds for the tag, left by a session that ended without its unload, is
+unloaded first, so that the session's first run is on a fresh runner too.
+
+The bound on cached tokens. The first run of the session is the measurement
+of what the requests share: on a fresh runner its first request reports 0
+cached tokens (the adapter refuses a session whose first run reports more,
+because the runner then was not fresh) and every later request at most the
+shared system message under its template (30 for the 14B set, 28 for the 9B
+set on 2026-11-11). The largest figure of that run is the bound: a request
+of any later run that reports more cached tokens stops the session with
+`AdapterError`, naming the run and the request, so that a cache hit never
+enters a record silently. The record states the mechanism under
+`settings.server.prompt_cache`.
+
 Server settings. ax-k2-1 keeps the class `local-32gb` on the reference
 machine, whose server runs with `OLLAMA_CONTEXT_LENGTH=32768` and no other
 variable; `make ollama-serve` restarts the server that way and
@@ -39,9 +80,11 @@ The process the readers read. The server runs each model in a runner process
 of its own, a child of `ollama serve` (`ollama runner --model <tag>` for the
 MLX runner, `llama-server --model <blob>` for the llama.cpp runner, seen on
 2026-11-10 with Ollama 0.40.0). `process_id` names that child, found as the
-single child of the process that listens on the endpoint's port. It is no
-child of the harness, so `unload` returns `None` and the record's peak
-resident size is the largest sample the readers took between the runs.
+single child of the process that listens on the endpoint's port, and names
+the new child after every `fresh_start`; the record's `runner_process` is
+the runner of the session's first load. It is no child of the harness, so
+`unload` returns `None` and the record's peak resident size is the largest
+sample the readers took between the runs.
 
 Times. The endpoint reports no duration, so `load`, `run` and
 `first_piece_times` return the wall time the adapter measured around its
@@ -350,6 +393,40 @@ def outcome_of(request: GenerateRequest, reply: Mapping[str, Any]) -> RequestOut
     )
 
 
+def checked_cached_tokens(outcomes: Sequence[RequestOutcome], run: int, bound: int | None) -> int:
+    """The cached prompt tokens of a run against the bound, and the bound the
+    run leaves. Run 1 sets it: on a fresh runner its first request shares
+    nothing and reports 0, and its largest figure is what the requests share,
+    the system message. Every later run is held to that bound; a request
+    above it was served from the cache, which the protocol forbids."""
+    figures = []
+    for outcome in outcomes:
+        cached = outcome.details.get("cached_prompt_tokens")
+        if type(cached) is not int or cached < 0:
+            raise AdapterError(
+                f"ollama: the answer to request {outcome.request_id} in run {run} reports no cached prompt tokens "
+                f"({cached!r}); without the figure a cache hit could enter the record unseen"
+            )
+        figures.append((outcome.request_id, cached))
+    if bound is None:
+        first_id, first = figures[0]
+        if first != 0:
+            raise AdapterError(
+                f"ollama: request {first_id}, the first of the session's first run, reports {first} cached prompt "
+                "tokens; the runner held a cache before the session, so the run does not measure what the "
+                "requests share"
+            )
+        return max(cached for _, cached in figures)
+    for request_id, cached in figures:
+        if cached > bound:
+            raise AdapterError(
+                f"ollama: request {request_id} in run {run} reports {cached} cached prompt tokens, more than the "
+                f"{bound} the shared system message takes (the largest figure of run 1); the runner served the "
+                "prompt from its cache, which the protocol forbids (issue 261112-0706)"
+            )
+    return bound
+
+
 def runner_process(rows: Sequence[ProcessRow], server_pid: int) -> ProcessRow:
     """The single child of the server: the runner that holds the loaded model."""
     children = [row for row in rows if row.ppid == server_pid]
@@ -384,12 +461,20 @@ class OllamaAdapter(Adapter):
         self._host = host
         self._loaded: Mapping[str, Any] | None = None
         self._runner: ProcessRow | None = None
+        # The runs taken so far, and the bound the first one sets: the most
+        # cached prompt tokens a request may report, the shared system message.
+        self._runs = 0
+        self._cached_bound: int | None = None
 
     # --- Loading ------------------------------------------------------------------
 
     def load(self) -> float:
         if self._loaded is not None:
             raise AdapterContractError("ollama: load called while the model is loaded")
+        # A runner the server still holds for the tag would serve the prompts
+        # it cached in an earlier session; every load starts a new one.
+        if self._listed():
+            self._unload_runner()
         started = time.perf_counter()
         reply = self._host.json(
             "POST", "/api/generate", {"model": self._tag, "keep_alive": LOAD_KEEP_ALIVE}, CALL_TIMEOUT_SECONDS
@@ -443,19 +528,35 @@ class OllamaAdapter(Adapter):
             raise AdapterContractError("ollama: unload called while no model is loaded")
         self._loaded = None
         self._runner = None
+        self._unload_runner()
+        return None
+
+    def fresh_start(self) -> None:
+        """A new runner for the next run: the old one goes with its prompt
+        cache. Outside the timed window; the runner's loading time is not
+        recorded."""
+        if self._loaded is None:
+            raise AdapterContractError("ollama: fresh start asked while no model is loaded")
+        self.unload()
+        self.load()
+
+    def _unload_runner(self) -> None:
+        """Send `keep_alive` 0 and wait until `/api/ps` no longer lists the tag."""
         reply = self._host.json(
             "POST", "/api/generate", {"model": self._tag, "keep_alive": 0}, CALL_TIMEOUT_SECONDS
         )
         if reply.get("done_reason") != "unload":
             raise AdapterError(f"ollama: unloading {self._tag} answered {reply}, not done_reason unload")
         deadline = time.monotonic() + UNLOAD_WAIT_SECONDS
-        while True:
-            listed = self._host.json("GET", "/api/ps", None, CALL_TIMEOUT_SECONDS).get("models", [])
-            if not any(entry.get("name") == self._tag for entry in listed):
-                return None
+        while self._listed():
             if time.monotonic() >= deadline:
                 raise AdapterError(f"ollama: {self._tag} is still loaded {UNLOAD_WAIT_SECONDS:.0f} s after the unload")
             time.sleep(0.2)
+
+    def _listed(self) -> bool:
+        """Whether `/api/ps` lists the tag as loaded."""
+        listed = self._host.json("GET", "/api/ps", None, CALL_TIMEOUT_SECONDS).get("models", [])
+        return any(entry.get("name") == self._tag for entry in listed)
 
     # --- What the server reports -----------------------------------------------------
 
@@ -507,7 +608,19 @@ class OllamaAdapter(Adapter):
                 "OLLAMA_CONTEXT_LENGTH": CONTEXT_LENGTH,
                 "context_length_applied": loaded.get("context_length"),
                 "class": "local-32gb",
-                "prompt_cache": "on, the server's default; the cached prompt tokens of every answer are recorded",
+                "prompt_cache": {
+                    "server": "on, the server's default; the cached prompt tokens of every answer are recorded",
+                    "between_runs": (
+                        "dropped: before every timed run and before the streamed pass the runner is unloaded "
+                        "(keep_alive 0) and loaded again (keep_alive -1), outside the timed window, so that "
+                        "every timed run processes its prompts as the other projects do; the user's ruling of "
+                        "2026-11-12, issue 261112-0706"
+                    ),
+                    "bound": (
+                        "a request that reports more cached prompt tokens than the largest figure of the "
+                        "session's first run, which is the shared system message, stops the session"
+                    ),
+                },
                 "keep_alive": {
                     "load": LOAD_KEEP_ALIVE,
                     "unload": 0,
@@ -536,7 +649,11 @@ class OllamaAdapter(Adapter):
             "size": loaded.get("size"),
             "size_vram": loaded.get("size_vram"),
             "context_length": loaded.get("context_length"),
-            "runner_process": {"pid": self._runner.pid, "command": self._runner.command},
+            "runner_process": {
+                "pid": self._runner.pid,
+                "command": self._runner.command,
+                "note": "the runner of the session's first load; every fresh start before a timed run replaces it",
+            },
             "next_token_scores": (
                 f"not readable through {CHAT_PATH}; the closeness of this file is measured through a candidate of "
                 "llama.cpp or MLX that stands in for Ollama (plan steps 15 and 17)"
@@ -555,6 +672,8 @@ class OllamaAdapter(Adapter):
             reply = self._host.json("POST", CHAT_PATH, chat_body(_generation(request), self._tag), REQUEST_TIMEOUT_SECONDS)
             outcomes.append(outcome_of(request, reply))
         seconds = time.perf_counter() - started
+        self._runs += 1
+        self._cached_bound = checked_cached_tokens(outcomes, self._runs, self._cached_bound)
         return RunResult(seconds=seconds, outcomes=tuple(outcomes))
 
     def first_piece_times(self, requests: Sequence[Request]) -> Sequence[float]:

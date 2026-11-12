@@ -13,6 +13,7 @@ from bench.harness.adapters.base import (
     STOP_END_TOKEN,
     STOP_LIMIT,
     Adapter,
+    AdapterError,
     ModelFile,
     ProjectInfo,
     RequestOutcome,
@@ -75,6 +76,12 @@ class FakeAdapter(Adapter):
     without it, `results` raises `NotImplementedError` as the base class does.
     `most_likely` scripts `most_likely_tokens`: a function from the sequences
     to the token lists; without it the base class's `NotImplementedError`.
+
+    `fresh_start` is logged on every call. With `replaces_process` it does
+    what Ollama's does: the process identifier changes and the GPU time of
+    the new process starts at zero, so a reading of the old process fails.
+    With `fresh_start_fails` it raises after leaving the project unloaded,
+    as an unload that succeeds and a load that fails would.
     """
 
     GPU_NS_PER_FULL_RUN = 1_000_000
@@ -96,6 +103,8 @@ class FakeAdapter(Adapter):
         configuration: str = DEFAULT_CONFIGURATION,
         results_by_position: Mapping[tuple[str, int], raw.Result] | None = None,
         most_likely: Callable[[Sequence[Sequence[int]]], Sequence[Sequence[int]]] | None = None,
+        replaces_process: bool = False,
+        fresh_start_fails: bool = False,
     ) -> None:
         self.project = project
         self.configuration = configuration
@@ -108,20 +117,36 @@ class FakeAdapter(Adapter):
         self.ends_on_end_token = set(ends_on_end_token)
         self.own_child = own_child
         self.broken_outcomes = broken_outcomes
+        self.replaces_process = replaces_process
+        self.fresh_start_fails = fresh_start_fails
         self.loaded = False
         self.loads = 0
+        self.fresh_starts = 0
         self.full_runs = 0
         self.gpu_ns = 0
-        # Distinct per project and per load, like real process identifiers.
+        # Distinct per project and per process, like real process identifiers.
         self._pid_base = 1000 * (1 + sum(ord(character) for character in project))
+        self._process = 0
 
     def load(self) -> float:
         assert not self.loaded, "loaded twice"
         self.loaded = True
         self.loads += 1
+        self._process += 1
         self.gpu_ns = 0
         self.log.append((self.project, "load", self.loads))
         return 0.5 + 0.01 * self.loads
+
+    def fresh_start(self) -> None:
+        assert self.loaded, "fresh start asked of an unloaded project"
+        self.fresh_starts += 1
+        self.log.append((self.project, "fresh-start", self.fresh_starts))
+        if self.fresh_start_fails:
+            self.loaded = False
+            raise AdapterError(f"{self.project}: the fresh start failed after the unload")
+        if self.replaces_process:
+            self._process += 1
+            self.gpu_ns = 0
 
     def info(self) -> ProjectInfo:
         assert self.loaded
@@ -134,7 +159,7 @@ class FakeAdapter(Adapter):
 
     def process_id(self) -> int:
         assert self.loaded, "process identifier asked of an unloaded project"
-        return self._pid_base + self.loads
+        return self._pid_base + self._process
 
     def run(self, requests: Sequence[Request]) -> RunResult:
         assert self.loaded, "run on an unloaded project"

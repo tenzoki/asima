@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timezone
 
 from bench.harness import protocol, records, stats
-from bench.harness.adapters.base import AdapterContractError
+from bench.harness.adapters.base import AdapterContractError, AdapterError
 from bench.harness.records import (
     MODE_ALL_LOADED,
     MODE_LOAD_PER_ROUND,
@@ -197,16 +197,18 @@ class LoadPerRoundSessionTest(unittest.TestCase):
         result = self.run_three([30 * GIB] * 3, protocol.MEMORY_LIMIT_BYTES)
         self.assertEqual(result.mode, MODE_LOAD_PER_ROUND)
         # Round 1 starts after the three warm-up runs; `a` runs first in it.
-        start = self.log.index(("a", "run", 1)) - 2
+        start = self.log.index(("a", "run", 1)) - 3
         self.assertEqual(
-            self.log[start : start + 8],
+            self.log[start : start + 10],
             [
                 ("a", "load", 2),
                 ("a", "first-request", "e-001"),
+                ("a", "fresh-start", 1),
                 ("a", "run", 1),
                 ("a", "unload", 2),
                 ("b", "load", 2),
                 ("b", "first-request", "e-001"),
+                ("b", "fresh-start", 1),
                 ("b", "run", 1),
                 ("b", "unload", 2),
             ],
@@ -238,6 +240,55 @@ class LoadPerRoundSessionTest(unittest.TestCase):
                 timed[3 * round_index : 3 * round_index + 3],
                 protocol.rotation(["a", "b", "c"], round_index),
             )
+
+
+class FreshStartTest(unittest.TestCase):
+    """Every timed run and every pass that does not decide begins with the
+    adapter's `fresh_start`, and the GPU reading survives a start that
+    replaces the process, as Ollama's does."""
+
+    def test_a_fresh_start_precedes_every_timed_run_and_the_pass(self):
+        log = []
+        adapters = [FakeAdapter("a", log), FakeAdapter("b", log)]
+        run_session(adapters, embed_set())
+        for adapter in adapters:
+            self.assertEqual(adapter.fresh_starts, TIMED_RUNS + 1)
+        for index, (project, event, detail) in enumerate(log):
+            if event == "run" and detail >= 1:
+                self.assertEqual(log[index - 1], (project, "fresh-start", detail))
+            if event == "single-texts":
+                self.assertEqual(log[index - 1][:2], (project, "fresh-start"))
+        # The warm-up run follows the load directly: no fresh start before it.
+        self.assertEqual(log[:2], [("a", "load", 1), ("a", "run", 0)])
+
+    def test_the_repeat_of_a_missed_run_starts_fresh_too(self):
+        log = []
+        adapters = [FakeAdapter("a", log, misses_on=[3]), FakeAdapter("b", log)]
+        run_session(adapters, generate_set(), reference_prompt_tokens={"g-001": 98, "g-002": 101})
+        self.assertEqual(adapters[0].fresh_starts, TIMED_RUNS + 2)
+        self.assertEqual(log[log.index(("a", "run", 4)) - 1], ("a", "fresh-start", 4))
+
+    def test_the_gpu_reading_spans_the_timed_runs_when_the_start_replaces_the_process(self):
+        for limit in (protocol.MEMORY_LIMIT_BYTES, GIB):
+            with self.subTest(mode="all_loaded" if limit > GIB else "load_per_round"):
+                log = []
+                adapters = [FakeAdapter("a", log, replaces_process=True), FakeAdapter("b", log)]
+                result = run_session(adapters, embed_set(), memory_limit_bytes=limit)
+                for record in result.records:
+                    self.assertEqual(record["status"], STATUS_TIMED)
+                    self.assertEqual(record["gpu"]["process_time_ns"], TIMED_RUNS * FakeAdapter.GPU_NS_PER_FULL_RUN)
+                    self.assertAlmostEqual(record["gpu"]["wall_seconds"], sum(record["run_seconds"]))
+                # The process changed before every timed run and before the pass.
+                self.assertEqual(adapters[0].fresh_starts, TIMED_RUNS + 1)
+                self.assertEqual(adapters[0]._process, adapters[0].loads + TIMED_RUNS + 1)
+
+    def test_a_fresh_start_that_fails_stops_the_session_without_a_second_unload(self):
+        log = []
+        adapters = [FakeAdapter("a", log, fresh_start_fails=True), FakeAdapter("b", log)]
+        with self.assertRaises(AdapterError):
+            run_session(adapters, embed_set())
+        self.assertEqual(events(log, "unload"), [("b", 1)])
+        self.assertFalse(any(adapter.loaded for adapter in adapters))
 
 
 class TokenRuleTest(unittest.TestCase):
