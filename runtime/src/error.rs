@@ -1,0 +1,152 @@
+//! The one error type of the runtime: a code, the file it concerns, and the
+//! reason in words.
+//!
+//! The code is what the C interface will hand to a caller as the integer of
+//! `asima_error_code` (plan step 31), the reason what `asima_error_message`
+//! returns. The numbers of [`Code`] are therefore fixed here, never reordered,
+//! and a code added later takes the next number: the C header repeats them and
+//! a Go caller compares against them. `0` is `ASIMA_OK` and never an error
+//! code.
+//!
+//! A module that finds an error builds it with the constructor of its code and
+//! the reason; whoever knows the file adds it with [`Error::in_file`]. The
+//! reason never repeats the file, so the text reads
+//! `<file>: <reason>` once and not twice.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// What kind of failure an [`Error`] reports, with the number the C interface
+/// returns for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum Code {
+    /// A file could not be read or opened; the reason carries the system's
+    /// message.
+    Io = 1,
+    /// A file's content is not what its format requires: malformed JSON, a
+    /// value of the wrong type, a header that contradicts itself.
+    Format = 2,
+    /// A file is well formed but lacks something the runtime needs: a field,
+    /// a key, a file of a set. The reason names it.
+    Missing = 3,
+    /// A file is well formed and names something the runtime does not
+    /// implement: an architecture, a tokenizer stage, an activation. The
+    /// reason names it.
+    Unsupported = 4,
+}
+
+impl Code {
+    /// The integer the C interface returns for this code.
+    #[must_use]
+    pub fn number(self) -> i32 {
+        self as i32
+    }
+}
+
+/// An error of the runtime: the code, the file it concerns when one is known,
+/// and the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    code: Code,
+    file: Option<PathBuf>,
+    reason: String,
+}
+
+impl Error {
+    /// An error of `code` with its reason and no file yet.
+    #[must_use]
+    pub fn new(code: Code, reason: impl Into<String>) -> Self {
+        Error { code, file: None, reason: reason.into() }
+    }
+
+    /// A [`Code::Io`] error.
+    #[must_use]
+    pub fn io(reason: impl Into<String>) -> Self {
+        Error::new(Code::Io, reason)
+    }
+
+    /// A [`Code::Format`] error.
+    #[must_use]
+    pub fn format(reason: impl Into<String>) -> Self {
+        Error::new(Code::Format, reason)
+    }
+
+    /// A [`Code::Missing`] error.
+    #[must_use]
+    pub fn missing(reason: impl Into<String>) -> Self {
+        Error::new(Code::Missing, reason)
+    }
+
+    /// A [`Code::Unsupported`] error.
+    #[must_use]
+    pub fn unsupported(reason: impl Into<String>) -> Self {
+        Error::new(Code::Unsupported, reason)
+    }
+
+    /// The same error, attributed to `file`. A file already set is kept: the
+    /// innermost reader knows the file best.
+    #[must_use]
+    pub fn in_file(mut self, file: &Path) -> Self {
+        if self.file.is_none() {
+            self.file = Some(file.to_path_buf());
+        }
+        self
+    }
+
+    /// The code.
+    #[must_use]
+    pub fn code(&self) -> Code {
+        self.code
+    }
+
+    /// The file the error concerns, when one is known.
+    #[must_use]
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// The reason, without the file.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.file {
+            Some(file) => write!(f, "{}: {}", file.display(), self.reason),
+            None => f.write_str(&self.reason),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_code_numbers_are_fixed() {
+        assert_eq!(Code::Io.number(), 1);
+        assert_eq!(Code::Format.number(), 2);
+        assert_eq!(Code::Missing.number(), 3);
+        assert_eq!(Code::Unsupported.number(), 4);
+    }
+
+    #[test]
+    fn the_text_names_the_file_once_and_the_first_file_is_kept() {
+        let error = Error::format("line 1, column 2: unexpected end of input");
+        assert_eq!(error.to_string(), "line 1, column 2: unexpected end of input");
+        assert_eq!(error.file(), None);
+
+        let error = error.in_file(Path::new("m/config.json"));
+        assert_eq!(error.to_string(), "m/config.json: line 1, column 2: unexpected end of input");
+        assert_eq!(error.code(), Code::Format);
+
+        let error = error.in_file(Path::new("elsewhere.json"));
+        assert_eq!(error.file(), Some(Path::new("m/config.json")));
+    }
+}
