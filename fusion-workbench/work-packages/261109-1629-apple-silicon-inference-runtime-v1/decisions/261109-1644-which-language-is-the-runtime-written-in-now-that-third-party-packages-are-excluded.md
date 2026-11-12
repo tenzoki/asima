@@ -47,3 +47,6 @@ What option 1 forecloses: a single-compiler build; a compiler-checked header; Ru
 
 ---
 Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, the line of 2026-11-12 ("a1 b1") — option 1: Rust with the standard library only for the runtime, one Objective-C module for the Metal host layer, Metal Shading Language for the GPU routines; ruled by user, Kai Stalmann <ks@qantr.com>
+
+---
+Implemented: commit 6111d87 — `Cargo.toml`, `rust-toolchain.toml` (1.97.1), `runtime/Cargo.toml` (no dependency), `runtime/build.rs` (the system clang compiles `runtime/gpu/host/metal_host.m`), `runtime/gpu/kernels/selftest.metal`; `.cargo/config.toml` sets the macOS 15 deployment target
