@@ -418,7 +418,8 @@ impl Random {
         Random(seed | 1)
     }
 
-    fn next_u64(&mut self) -> u64 {
+    /// The next 64 random bits.
+    pub fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
@@ -426,17 +427,32 @@ impl Random {
     }
 
     /// Uniform in [-scale, scale].
-    fn uniform(&mut self, scale: f32) -> f32 {
+    pub fn uniform(&mut self, scale: f32) -> f32 {
         let unit = (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
         (2.0 * unit - 1.0) * scale
     }
 
-    fn below(&mut self, bound: u32) -> u32 {
+    /// Uniform below `bound`.
+    pub fn below(&mut self, bound: u32) -> u32 {
         (self.next_u64() % u64::from(bound.max(1))) as u32
+    }
+
+    /// Fills `bytes` with random bytes, eight at a time.
+    pub fn fill_bytes(&mut self, bytes: &mut [u8]) {
+        let mut chunks = bytes.chunks_exact_mut(8);
+        for chunk in &mut chunks {
+            chunk.copy_from_slice(&self.next_u64().to_ne_bytes());
+        }
+        let rest = chunks.into_remainder();
+        if !rest.is_empty() {
+            let word = self.next_u64().to_ne_bytes();
+            rest.copy_from_slice(&word[..rest.len()]);
+        }
     }
 }
 
-fn bytes_of(device: &Device, bytes: &[u8]) -> Result<Buffer, Error> {
+/// A buffer holding `bytes`.
+pub(crate) fn bytes_of(device: &Device, bytes: &[u8]) -> Result<Buffer, Error> {
     let mut buffer = device.new_buffer(bytes.len().max(4))?;
     // SAFETY: no pass uses the fresh buffer.
     unsafe { buffer.bytes_mut()[..bytes.len()].copy_from_slice(bytes) };
@@ -445,7 +461,7 @@ fn bytes_of(device: &Device, bytes: &[u8]) -> Result<Buffer, Error> {
 
 /// A buffer of `count` values of `dtype`, uniform in [-scale, scale], written
 /// straight into the shared storage.
-fn random_table(
+pub(crate) fn random_table(
     device: &Device,
     random: &mut Random,
     dtype: WeightDtype,
@@ -475,7 +491,8 @@ fn random_table(
     Ok(buffer)
 }
 
-fn constant_floats(device: &Device, count: usize, value: f32) -> Result<Buffer, Error> {
+/// A buffer of `count` floats, all `value`.
+pub(crate) fn constant_floats(device: &Device, count: usize, value: f32) -> Result<Buffer, Error> {
     let bytes: Vec<u8> = (0..count).flat_map(|_| value.to_ne_bytes()).collect();
     bytes_of(device, &bytes)
 }
@@ -765,7 +782,7 @@ impl<'a> Encoder<'a> {
     }
 
     /// The pass the next dispatch of `stage` goes into.
-    fn pass(&mut self, stage: Stage) -> Result<&mut Pass, Error> {
+    pub(crate) fn pass(&mut self, stage: Stage) -> Result<&mut Pass, Error> {
         let split = match (&self.current, self.mode) {
             (Some((current, _)), Mode::Stage) => *current != stage,
             (Some(_), Mode::Batch) | (None, _) => false,
@@ -825,6 +842,8 @@ pub struct Libraries {
     pub embed: Library,
     /// `pool_normalise`.
     pub pool: Library,
+    /// `qlinear` (the generation part).
+    pub qlinear: Library,
 }
 
 impl Libraries {
@@ -836,6 +855,7 @@ impl Libraries {
             norm: device.compile(asima::gpu::NORM_SOURCE)?,
             embed: device.compile(asima::gpu::EMBED_SOURCE)?,
             pool: device.compile(asima::gpu::POOL_SOURCE)?,
+            qlinear: device.compile(asima::gpu::QLINEAR_SOURCE)?,
         })
     }
 }

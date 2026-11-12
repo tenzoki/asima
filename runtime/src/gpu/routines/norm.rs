@@ -10,9 +10,11 @@
 //! x + residual before the norm, for the pre-norm decoders whose residual
 //! stream carries the sum.
 //!
-//! The kernel keeps a row in the registers of one SIMD-group, sized by
-//! [`Norm::MAX_WIDTH`]; a wider row is refused and takes another
-//! instantiation when a model needs it.
+//! The kernel keeps a row in the registers of one SIMD-group, sized by the
+//! instantiation: [`Norm::new`] binds the one of [`Norm::MAX_WIDTH`] for the
+//! encoders, [`Norm::wide`] the one of [`Norm::WIDE_WIDTH`] for the
+//! decoders' widths (step 24); a row wider than the pipeline's width is
+//! refused.
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::{Operand, extent};
@@ -55,7 +57,8 @@ pub struct NormOptions {
 pub struct NormShape {
     /// The rows.
     pub rows: u32,
-    /// The columns of a row; at most [`Norm::MAX_WIDTH`].
+    /// The columns of a row; at most the pipeline's width ([`Norm::MAX_WIDTH`]
+    /// or [`Norm::WIDE_WIDTH`]).
     pub width: u32,
     /// Row stride of `x`.
     pub ldx: u32,
@@ -76,15 +79,14 @@ impl NormShape {
         NormShape { rows, width, ldx: width, ldr: width, ldy: width, lds: width, eps }
     }
 
-    fn check(&self) -> Result<(), Error> {
+    fn check(&self, max_width: u32) -> Result<(), Error> {
         if self.rows == 0 || self.width == 0 {
             return Err(Error::new(format!("an empty norm: rows {}, width {}", self.rows, self.width)));
         }
-        if self.width > Norm::MAX_WIDTH {
+        if self.width > max_width {
             return Err(Error::new(format!(
-                "a width of {} exceeds the {} the kernel holds in registers",
-                self.width,
-                Norm::MAX_WIDTH
+                "a width of {} exceeds the {max_width} the kernel holds in registers",
+                self.width
             )));
         }
         if self.ldx < self.width || self.ldr < self.width || self.ldy < self.width || self.lds < self.width {
@@ -138,24 +140,50 @@ pub struct NormOperands<'a> {
 pub struct Norm<'library> {
     pipeline: Pipeline<'library>,
     options: NormOptions,
+    max_width: u32,
 }
 
 impl<'library> Norm<'library> {
-    /// The widest row the instantiated kernel holds in registers.
+    /// The widest row the encoders' instantiation holds in the registers of
+    /// one SIMD-group.
     pub const MAX_WIDTH: u32 = 1024;
 
-    /// The threads of one threadgroup: eight SIMD-groups, one row each.
+    /// The widest row the decoders' instantiation holds in the registers of
+    /// one threadgroup.
+    pub const WIDE_WIDTH: u32 = 8192;
+
+    /// The threads of one threadgroup: eight SIMD-groups, one row each for
+    /// the encoders' instantiation, one row together for the wide one.
     pub const THREADS: u32 = 256;
 
-    /// The pipeline for `options`.
+    /// The pipeline for `options` on rows up to [`Norm::MAX_WIDTH`].
     pub fn new(library: &'library Library, options: NormOptions) -> Result<Self, Error> {
+        Self::with_width(library, options, Self::MAX_WIDTH, "norm_residual_w")
+    }
+
+    /// The pipeline for `options` on rows up to [`Norm::WIDE_WIDTH`].
+    pub fn wide(library: &'library Library, options: NormOptions) -> Result<Self, Error> {
+        Self::with_width(library, options, Self::WIDE_WIDTH, "norm_residual_wide_w")
+    }
+
+    fn with_width(
+        library: &'library Library,
+        options: NormOptions,
+        max_width: u32,
+        prefix: &str,
+    ) -> Result<Self, Error> {
         let constants = [
             Constant::U32(0, options.kind.constant()),
             Constant::Bool(1, options.residual),
             Constant::Bool(2, options.write_sum),
         ];
-        let pipeline = library.pipeline(&format!("norm_residual_w{}", Self::MAX_WIDTH), &constants)?;
-        Ok(Norm { pipeline, options })
+        let pipeline = library.pipeline(&format!("{prefix}{max_width}"), &constants)?;
+        Ok(Norm { pipeline, options, max_width })
+    }
+
+    /// Whether the pipeline is the wide instantiation, one threadgroup per row.
+    fn is_wide(&self) -> bool {
+        self.max_width == Self::WIDE_WIDTH
     }
 
     /// The options the pipeline was made for.
@@ -164,10 +192,16 @@ impl<'library> Norm<'library> {
         self.options
     }
 
+    /// The widest row the pipeline takes.
+    #[must_use]
+    pub fn max_width(&self) -> u32 {
+        self.max_width
+    }
+
     /// Encodes the norm of `shape` into `pass`; each operand is checked
     /// against the shape and the configuration before anything is encoded.
     pub fn encode(&self, pass: &mut Pass, shape: &NormShape, operands: &NormOperands<'_>) -> Result<(), Error> {
-        shape.check()?;
+        shape.check(self.max_width)?;
         let needs_beta = self.options.kind == NormKind::LayerNorm;
         given_exactly("residual", operands.residual.is_some(), self.options.residual)?;
         given_exactly("beta", operands.beta.is_some(), needs_beta)?;
@@ -208,6 +242,10 @@ impl<'library> Norm<'library> {
             pass.set_buffer(5, sum.buffer, sum.offset)?;
         }
         pass.set_bytes(6, &arguments)?;
+        if self.is_wide() {
+            // One threadgroup per row, whole, because the kernel synchronises.
+            return pass.dispatch_threads((shape.rows * Self::THREADS, 1, 1), (Self::THREADS, 1, 1));
+        }
         // One SIMD-group of 32 threads per row; the kernel has no barrier, so
         // a partial last threadgroup is fine.
         pass.dispatch_threads((shape.rows * 32, 1, 1), (Self::THREADS, 1, 1))
@@ -230,12 +268,14 @@ mod tests {
 
     #[test]
     fn a_shape_checks_its_width_and_strides() {
-        assert!(NormShape::packed(1, 1, 1e-5).check().is_ok());
-        assert!(NormShape::packed(4, 1024, 1e-5).check().is_ok());
-        assert!(NormShape::packed(4, 1025, 1e-5).check().is_err(), "over the register width");
-        assert!(NormShape::packed(0, 4, 1e-5).check().is_err());
-        assert!(NormShape { ldr: 3, ..NormShape::packed(4, 4, 1e-5) }.check().is_err());
-        assert!(NormShape::packed(4, 4, f32::NAN).check().is_err());
+        assert!(NormShape::packed(1, 1, 1e-5).check(Norm::MAX_WIDTH).is_ok());
+        assert!(NormShape::packed(4, 1024, 1e-5).check(Norm::MAX_WIDTH).is_ok());
+        assert!(NormShape::packed(4, 1025, 1e-5).check(Norm::MAX_WIDTH).is_err(), "over the register width");
+        assert!(NormShape::packed(4, 5120, 1e-5).check(Norm::WIDE_WIDTH).is_ok());
+        assert!(NormShape::packed(4, 8193, 1e-5).check(Norm::WIDE_WIDTH).is_err());
+        assert!(NormShape::packed(0, 4, 1e-5).check(Norm::MAX_WIDTH).is_err());
+        assert!(NormShape { ldr: 3, ..NormShape::packed(4, 4, 1e-5) }.check(Norm::MAX_WIDTH).is_err());
+        assert!(NormShape::packed(4, 4, f32::NAN).check(Norm::MAX_WIDTH).is_err());
         assert!(given_exactly("beta", true, true).is_ok());
         assert!(given_exactly("beta", false, true).is_err());
         assert!(given_exactly("beta", true, false).is_err());

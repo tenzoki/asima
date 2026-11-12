@@ -261,14 +261,19 @@ baseline-check:
 .PHONY: baseline-check
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 kernel-bench:
-	@test -n "$(PART)" || { echo "PART is required: encoders (generation is planned, step 24)" >&2; exit 2; }
-	cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES))
+	@test -n "$(PART)" || { echo "PART is required: encoders or generation" >&2; exit 2; }
+	cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES)) $(if $(PROMPT_PASSES),--prompt-passes $(PROMPT_PASSES))
 # Writes bench/results/kernel-bounds/<PART>.json, one bound per model of the
 # part beside the fastest baseline median (plan step 23; tools/kernel-bench).
 # The figure is a lower bound on asima's time per request set, not a
-# comparison: random weights, no tokenisation. MODEL=<name> restricts the run
-# to one model, PASSES=<n> sets the timed passes (five by default). The run
-# takes no machine check; it records the load average and the power source.
+# comparison: random weights, no tokenisation. PART=generation (step 24)
+# times the two generative models at bf16, 8 and 4 bits: the decoding step
+# as tokens per second (an upper bound) and the prompt pass over the set,
+# beside the fastest baseline at the same bits. MODEL=<name> restricts the
+# run to one model, PASSES=<n> sets the timed passes (five by default),
+# PROMPT_PASSES=<n> the timed prompt passes of the generation part (three by
+# default; one costs minutes on the 14B model). The run takes no machine
+# check; it records the load average and the power source.
 .PHONY: kernel-bench
 ## compare: Run asima and the comparison projects under the full protocol in one session (MODEL or PART)
 ## compare-check: Check the comparison records of one part (PART)

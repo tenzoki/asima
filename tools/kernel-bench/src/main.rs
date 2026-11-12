@@ -3,21 +3,25 @@
 //! the model's frozen request set, and writes one bound per model. The
 //! figure is a lower bound on asima's time per request set, because
 //! tokenisation and every other CPU stage are missing; it is not a
-//! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`); step 24 adds
-//! `PART=generation`.
+//! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`); step 24
+//! (`PART=generation`, `generation.rs`) times the decoding step and the
+//! prompt pass of the two generative models at three weight sizes and
+//! reports tokens per second as an upper bound.
 //!
 //! ```text
-//! kernel-bench --part encoders --out bench/results/kernel-bounds/encoders.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]...
+//! kernel-bench --part encoders|generation --out bench/results/kernel-bounds/<part>.json [--root <project root>] [--passes 5] [--warm-up 1] [--prompt-passes 3] [--model <name>]...
 //! ```
 //!
 //! Per model the tool reads `models/<dir>/config.json` and the manifest
 //! entry for the shape, the step-10 record `bench/reference/<dir>/request-lengths.json`
-//! for the per-sequence token counts of the frozen set, and the fastest
-//! timed record under `bench/results/baseline/<dir>/` for the headroom. It
-//! writes nothing but the result file. Exit 0 when every model of the part
-//! got its bound, 1 on a failure, 2 on a usage error.
+//! (encoders) or the request set's facts file and request file (generation)
+//! for the token counts of the frozen set, and the fastest timed records
+//! under `bench/results/baseline/<dir>/` for the headroom. It writes nothing
+//! but the result file. Exit 0 when every model of the part got its bound,
+//! 1 on a failure, 2 on a usage error.
 
 mod encoders;
+mod generation;
 mod json;
 mod manifest;
 mod sha256;
@@ -46,17 +50,25 @@ const LAYOUTS: [Layout; 2] = [Layout::Sorted(16), Layout::Whole];
 /// The timed dispatches per point of the attention sweep.
 const SWEEP_TIMED: usize = 5;
 
-struct Options {
+/// The command line.
+pub(crate) struct Options {
     part: String,
     out: PathBuf,
-    root: PathBuf,
-    passes: usize,
-    warm_up: usize,
-    models: Vec<String>,
+    /// The project root, which every path below is relative to.
+    pub(crate) root: PathBuf,
+    /// The timed passes over a set, and over the decoding tokens.
+    pub(crate) passes: usize,
+    /// The warm-up passes before them.
+    pub(crate) warm_up: usize,
+    /// The timed passes of the generation part's prompt pass, which costs
+    /// minutes per pass on the 14B model.
+    pub(crate) prompt_passes: usize,
+    /// The models to run; every model of the part when empty.
+    pub(crate) models: Vec<String>,
 }
 
 fn usage() -> String {
-    "usage: kernel-bench --part encoders --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--model <name>]..."
+    "usage: kernel-bench --part encoders|generation --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--prompt-passes <n>] [--model <name>]..."
         .to_string()
 }
 
@@ -67,6 +79,7 @@ fn parse_options() -> Result<Options, String> {
         root: PathBuf::from("."),
         passes: 5,
         warm_up: 1,
+        prompt_passes: 3,
         models: Vec::new(),
     };
     let mut arguments = std::env::args().skip(1);
@@ -78,6 +91,9 @@ fn parse_options() -> Result<Options, String> {
             "--root" => options.root = PathBuf::from(value()?),
             "--passes" => options.passes = value()?.parse().map_err(|_| "--passes takes a number".to_string())?,
             "--warm-up" => options.warm_up = value()?.parse().map_err(|_| "--warm-up takes a number".to_string())?,
+            "--prompt-passes" => {
+                options.prompt_passes = value()?.parse().map_err(|_| "--prompt-passes takes a number".to_string())?;
+            }
             "--model" => options.models.push(value()?),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
         }
@@ -85,8 +101,8 @@ fn parse_options() -> Result<Options, String> {
     if options.part.is_empty() || options.out.as_os_str().is_empty() {
         return Err(usage());
     }
-    if options.passes == 0 {
-        return Err("--passes must be at least 1".to_string());
+    if options.passes == 0 || options.prompt_passes == 0 {
+        return Err("--passes and --prompt-passes must be at least 1".to_string());
     }
     Ok(options)
 }
@@ -101,7 +117,7 @@ fn main() -> ExitCode {
     };
     let result = match options.part.as_str() {
         "encoders" => run_encoders(&options),
-        "generation" => Err(Box::<dyn std::error::Error>::from("PART=generation is step 24's and has no rule yet")),
+        "generation" => generation::run(&options),
         other => {
             eprintln!("kernel-bench: unknown part {other}; PART is encoders or generation");
             return ExitCode::from(2);
@@ -119,25 +135,25 @@ fn main() -> ExitCode {
 // --- Files -------------------------------------------------------------------------
 
 /// A file's text and the SHA-256 of its bytes.
-struct ReadFile {
-    text: String,
-    sha256: String,
+pub(crate) struct ReadFile {
+    pub(crate) text: String,
+    pub(crate) sha256: String,
 }
 
-fn read_file(path: &Path) -> Result<ReadFile, Failure> {
+pub(crate) fn read_file(path: &Path) -> Result<ReadFile, Failure> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let sha256 = sha256::hex(&bytes);
     let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", path.display()))?;
     Ok(ReadFile { text, sha256 })
 }
 
-fn read_json(path: &Path) -> Result<(Json, String), Failure> {
+pub(crate) fn read_json(path: &Path) -> Result<(Json, String), Failure> {
     let file = read_file(path)?;
     let value = Json::parse(&file.text).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok((value, file.sha256))
 }
 
-fn file_record(path: &str, sha256: &str) -> Json {
+pub(crate) fn file_record(path: &str, sha256: &str) -> Json {
     Json::object([("path", Json::from(path)), ("sha256", Json::from(sha256))])
 }
 
@@ -147,7 +163,7 @@ unsafe extern "C" {
     fn getloadavg(loadavg: *mut f64, nelem: i32) -> i32;
 }
 
-fn command_output(program: &str, arguments: &[&str]) -> Option<String> {
+pub(crate) fn command_output(program: &str, arguments: &[&str]) -> Option<String> {
     let output = Command::new(program).args(arguments).env("LC_ALL", "C").output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
@@ -155,7 +171,7 @@ fn command_output(program: &str, arguments: &[&str]) -> Option<String> {
 /// The readings the harness takes (`bench/harness/machine.py`), without
 /// its wait: the load average, the power source, chip, memory and OS, and
 /// the GPU the device reports. Nothing waits on them.
-fn machine_record(device: &Device) -> Json {
+pub(crate) fn machine_record(device: &Device) -> Json {
     let mut loads = [0.0f64; 3];
     // SAFETY: the array holds the three values the call may write.
     let read = unsafe { getloadavg(loads.as_mut_ptr(), 3) };
@@ -312,7 +328,7 @@ fn time_layout(
     Ok((result, profiled.gpu_seconds.to_vec()))
 }
 
-fn stage_record(stages: &[f64]) -> Json {
+pub(crate) fn stage_record(stages: &[f64]) -> Json {
     let total: f64 = stages.iter().sum();
     let mut members: Vec<(&str, Json)> =
         Stage::ALL.iter().zip(stages).map(|(stage, &seconds)| (stage.key(), Json::from(seconds))).collect();

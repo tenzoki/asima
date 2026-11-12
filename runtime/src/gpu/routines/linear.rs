@@ -113,7 +113,9 @@ impl Activation {
     pub const ALL: [Activation; 5] =
         [Activation::None, Activation::Gelu, Activation::GeluTanh, Activation::Relu, Activation::Silu];
 
-    fn constant(self) -> u32 {
+    /// The value of the kernels' activation function constant; the `qlinear`
+    /// routine shares it.
+    pub(crate) fn constant(self) -> u32 {
         match self {
             Activation::None => 0,
             Activation::Gelu => 1,
@@ -244,7 +246,15 @@ impl Tile {
     /// The kernel function's host name.
     #[must_use]
     pub fn function_name(&self) -> String {
-        format!("linear_{}x{}x{}_{}x{}", self.m, self.n, self.k, self.simdgroup_rows, self.simdgroup_cols)
+        format!("linear_{}", self.suffix())
+    }
+
+    /// The tile's part of a kernel function's host name,
+    /// `<TM>x<TN>x<TK>_<SGR>x<SGC>`; the `qlinear` routine names its tiles
+    /// with the same suffix.
+    #[must_use]
+    pub fn suffix(&self) -> String {
+        format!("{}x{}x{}_{}x{}", self.m, self.n, self.k, self.simdgroup_rows, self.simdgroup_cols)
     }
 }
 

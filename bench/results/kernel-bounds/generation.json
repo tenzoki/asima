@@ -1,0 +1,1170 @@
+{
+  "schema": 1,
+  "kind": "kernel_bound",
+  "part": "generation",
+  "date": "2026-11-12T09:39:03Z",
+  "reading": "asima cannot decode faster than this with these kernels: per model and weight size, decode.tokens_per_second_median is the median rate of a synthetic decoding step with random weights that reads every weight once per token, an upper bound on the decoding rate; prompt_pass.set_seconds is the time of a synthetic prompt pass over every request of the frozen set, a lower bound on the prompt time with the exceptions each size's leaves_out names; baseline_fastest_at_rung is the fastest comparison project at the same bits per weight with the generation-only figures the step-19 report derived from its record",
+  "runtime_commit": "3667b1b918fe8cebadbe65879f3e2a411d7289d9",
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.5615234375,
+    "gpu": "Apple M2 Max",
+    "gpu_family": 8,
+    "memory_bandwidth": {
+      "nominal_bytes_per_second": 400000000000,
+      "nominal_source": "Apple's technical specifications of the chip, by the GPU's name; not measured",
+      "streaming_read_probe": {
+        "table_bytes": 1073741824,
+        "shape": "131072 × 4096 bf16",
+        "dispatches": 10,
+        "gpu_seconds_median": 0.002904979162849486,
+        "gb_per_second": 369.6211792950589,
+        "how": "the vector form of qlinear on one bf16 table that exceeds the chip's cache, two warm-up dispatches, the median GPU time of the rest; what one streaming read achieves on this machine, against which the decoding bound's achieved rate is read"
+      }
+    }
+  },
+  "manifest": {
+    "path": "bench/models.toml",
+    "sha256": "eda25af7fb39da02a479f4a716f136b42ebd4304e62067f0a0ae9976ef548810"
+  },
+  "weight_layout": {
+    "group": 64,
+    "params": "one fp16 scale and one fp16 offset per group, w = scale · code + offset; the layout runtime/gpu/kernels/qlinear.metal states",
+    "bits_per_weight": {
+      "bf16": 16,
+      "q8": 8.5,
+      "q4": 4.5
+    }
+  },
+  "method": {
+    "warm_up_passes": 1,
+    "timed_passes": 5,
+    "prompt_passes": 3,
+    "decode_tokens_per_pass": 32,
+    "decode": "one command buffer per token, committed and waited for before the next token is encoded, as a decoding loop that reads the logits must; the rate is tokens over the wall time of a pass, the median over the timed passes; every product of the token runs the vector form of qlinear, dense bf16 and quantised alike",
+    "prompt_pass": "every request of the set at its reference prompt size as one sequence in one command buffer: the matrix form of qlinear (linear for bf16), attention_packed without a causal mask, the norms, the lm head for the last row; the median wall time per request over the timed passes, set_seconds their sum",
+    "statistic": "median of the timed passes, spread as slowest minus fastest, as bench/harness/stats.py defines them",
+    "stages": "GPU seconds of a separate pass with one command buffer per run of one stage; linear holds the products, attention the attention or its stand-in, norm the norms, pooling_head the lm head",
+    "gpu_seconds": "the sum over the command buffers of GPUEndTime minus GPUStartTime"
+  },
+  "models": [
+    {
+      "model": "qwen3.5:9b",
+      "dir": "qwen3.5-9b",
+      "config": {
+        "path": "models/qwen3.5-9b/config.json",
+        "sha256": "d0883072e01861ed0b2d47be3c16c36a8e81c224c7ffaa310c6558fb3f932b05"
+      },
+      "shape": {
+        "architecture": "qwen3_5",
+        "layers": 32,
+        "attention_layers": 8,
+        "linear_attention_layers": 24,
+        "hidden_size": 4096,
+        "heads": 16,
+        "kv_heads": 4,
+        "head_dim": 256,
+        "query_width": 8192,
+        "gated_queries": true,
+        "intermediate_size": 12288,
+        "vocab_size": 248320,
+        "eps": 0.000001,
+        "linear_attention": {
+          "key_heads": 16,
+          "key_dim": 128,
+          "value_heads": 32,
+          "value_dim": 128,
+          "conv_kernel": 4,
+          "qkv_width": 8192,
+          "state_bytes_per_layer": 2097152
+        },
+        "token_limit": 262144
+      },
+      "request_set": {
+        "facts": {
+          "path": "bench/requests/qwen3.5-9b/facts.json",
+          "sha256": "1a77b5349a0c2978074ff791fd03d696e02c5d01d2af8025ea6e611724a623e2"
+        },
+        "requests": {
+          "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+          "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7"
+        },
+        "prompts": [
+          {
+            "id": "g-001",
+            "prompt_tokens": 1175,
+            "max_tokens": 1586
+          },
+          {
+            "id": "g-002",
+            "prompt_tokens": 1184,
+            "max_tokens": 1586
+          },
+          {
+            "id": "g-003",
+            "prompt_tokens": 1163,
+            "max_tokens": 1586
+          },
+          {
+            "id": "g-004",
+            "prompt_tokens": 1186,
+            "max_tokens": 1586
+          }
+        ]
+      },
+      "sizes": [
+        {
+          "format": "bf16",
+          "bits_per_weight": 16,
+          "weights_bytes": 15872339968,
+          "kv_cache_bytes": 38862848,
+          "kv_cache_tokens": 1186,
+          "bytes_per_token": 15911202816,
+          "decode": {
+            "tokens_per_pass": 32,
+            "passes": 5,
+            "pass_seconds": [
+              1.679054792,
+              1.68808,
+              1.689289375,
+              1.678682,
+              1.755287708
+            ],
+            "gpu_seconds": [
+              1.660989833646454,
+              1.6582894584862515,
+              1.6545843330677599,
+              1.6615614166948944,
+              1.7066970830783248
+            ],
+            "tokens_per_second_passes": [
+              19.05834172444326,
+              18.956447561726932,
+              18.942876497994906,
+              19.062574090864143,
+              18.23062957380432
+            ],
+            "tokens_per_second_median": 18.956447561726932,
+            "tokens_per_second_spread": 0.8319445170598243,
+            "seconds_per_token_median": 0.0527525,
+            "gpu_seconds_per_token_median": 0.051905932301451685,
+            "dispatches_per_token": 371,
+            "achieved_bytes_per_second": 301619881825.5059,
+            "share_of_nominal_bandwidth": 0.7540497045637649,
+            "share_of_probe_bandwidth": 0.8160243479574277,
+            "memory_bound_tokens_per_second": 23.23024749099263,
+            "memory_bound_how": "the bytes per token over what the streaming-read probe achieved: the rate this machine's memory allows for these bytes, above the measured rate by the dispatch overhead and the ramp of the small products; a lead is ruled out at a weight size when even this rate is below the baseline's",
+            "stages_one_token": {
+              "embedding": 0,
+              "linear": 0.04516062524635345,
+              "attention": 0.00041091651655733585,
+              "norm": 0.002730167005211115,
+              "pooling_head": 0.005438083317130804,
+              "total": 0.0537397920852527,
+              "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+            },
+            "logits_finite": true
+          },
+          "prompt_pass": {
+            "passes": 3,
+            "requests": [
+              {
+                "id": "g-001",
+                "prompt_tokens": 1175,
+                "pass_seconds": [
+                  3.265804,
+                  3.285870167,
+                  3.31322875
+                ],
+                "seconds_median": 3.285870167,
+                "spread_seconds": 0.04742474999999979,
+                "gpu_seconds_median": 3.285249708336778,
+                "tokens_per_second": 357.5917307386418,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.1974839996546507,
+                  "attention": 0.07404475018847734,
+                  "norm": 0.02793504169676453,
+                  "pooling_head": 0.005493583274073899,
+                  "total": 3.3049573748139665,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-002",
+                "prompt_tokens": 1184,
+                "pass_seconds": [
+                  3.263413583,
+                  3.305433166,
+                  3.328493375
+                ],
+                "seconds_median": 3.305433166,
+                "spread_seconds": 0.06507979199999969,
+                "gpu_seconds_median": 3.3048387500457466,
+                "tokens_per_second": 358.1981363830728,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.1890402908902615,
+                  "attention": 0.07421345845796168,
+                  "norm": 0.028791541582904756,
+                  "pooling_head": 0.00554624991491437,
+                  "total": 3.2975915408460423,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-003",
+                "prompt_tokens": 1163,
+                "pass_seconds": [
+                  3.287463042,
+                  3.295078458,
+                  3.331735708
+                ],
+                "seconds_median": 3.295078458,
+                "spread_seconds": 0.044272665999999905,
+                "gpu_seconds_median": 3.294444791623391,
+                "tokens_per_second": 352.95062464336627,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.2117697081994265,
+                  "attention": 0.07458983338437974,
+                  "norm": 0.02812079107388854,
+                  "pooling_head": 0.005661291652359068,
+                  "total": 3.320141624310054,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-004",
+                "prompt_tokens": 1186,
+                "pass_seconds": [
+                  3.276673708,
+                  3.313091584,
+                  3.351004542
+                ],
+                "seconds_median": 3.313091584,
+                "spread_seconds": 0.07433083399999996,
+                "gpu_seconds_median": 3.31244970834814,
+                "tokens_per_second": 357.97380480744357,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.2011172503698617,
+                  "attention": 0.07369583332911134,
+                  "norm": 0.028909541782923043,
+                  "pooling_head": 0.005460499902255833,
+                  "total": 3.309183125384152,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              }
+            ],
+            "set_seconds": 13.199473375
+          },
+          "set_bound": {
+            "generated_tokens_per_run": 6344,
+            "seconds": 347.861333375,
+            "how": "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels"
+          },
+          "baseline_fastest_at_rung": {
+            "project": "mlx",
+            "configuration": "bf16",
+            "median_seconds": 333.8842570835259,
+            "spread_seconds": 33.035888500045985,
+            "runs": 10,
+            "record": "bench/results/baseline/qwen3.5-9b/20261111T130659Z-mlx.json",
+            "first_piece_seconds_per_request": [
+              2.5115882920799777,
+              2.3352439580485225,
+              2.3159520409535617,
+              2.43288295797538
+            ],
+            "prefill_bound_seconds": 9.595667249057442,
+            "generation_only_seconds": 324.28858983446844,
+            "generated_tokens_per_run": 6344,
+            "prompt_tokens_per_run": 4708,
+            "generation_tokens_per_second": 19.562822124695366,
+            "prefill_tokens_per_second_at_least": 490.63810549104386,
+            "prompt_cached": false,
+            "how": "the step-19 report's derivation: the sum of the per-request times to the first piece bounds the prefill from above (it holds one generated token per request), the median minus it is the generation-only time, and the generated tokens over that time are the generation-only tokens per second"
+          },
+          "against_baseline": {
+            "decode_over_baseline_generation_tokens_per_second": 0.9690037276266511,
+            "prompt_set_over_baseline_prefill_bound": 1.375565974976524,
+            "set_bound_over_baseline_median": 1.0418620404973977
+          },
+          "leaves_out": [
+            "every CPU stage: the choice of the next token from the logits, decoding it to text, the streaming, the chat template and the tokenisation of the prompt",
+            "the weights are random at each size, not the model's; the quantised codes are uniform random bytes with one scale and offset per group",
+            "the embedding lookup of the token (one row of the table) and the write of the new key and value into the cache",
+            "the attention over the cache is a stand-in (module header): the cache's bytes at bf16 for the longest prompt of the set, 1186 tokens, read once through two vector products; the softmax and the grouping of the heads are left out, and the cache grows by up to 1586 tokens over a request, which the stand-in does not follow",
+            "rotary positions (step 29) and the causal mask (step 35): the prompt pass attends every query to every key, twice the causal work; the stage split names the attention's share",
+            "the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone",
+            "the linear-attention layers' causal convolution and gated delta rule (step 51): their projections and norms run, the recurrence does not; it reads and writes a state of 2097152 bytes per layer and token, 100663296 bytes over the 24 layers, which at the nominal bandwidth is below a millisecond per token",
+            "the gated RMS norm of the linear-attention output runs as a plain RMS norm over the value heads",
+            "the attention of the prompt pass runs as 32 heads of 128 in place of 16 heads of 256: the same products and bytes, grouped differently (the kernel instantiates head dimensions up to 128)",
+            "the lm head runs at the weight size of the layers; a conversion may keep it at a higher precision, which adds its bytes back"
+          ]
+        },
+        {
+          "format": "q8",
+          "bits_per_weight": 8.5,
+          "weights_bytes": 8432693248,
+          "kv_cache_bytes": 38862848,
+          "kv_cache_tokens": 1186,
+          "bytes_per_token": 8471556096,
+          "decode": {
+            "tokens_per_pass": 32,
+            "passes": 5,
+            "pass_seconds": [
+              0.894995667,
+              0.898092917,
+              1.040567583,
+              1.000282333,
+              1.077875375
+            ],
+            "gpu_seconds": [
+              0.876251416397281,
+              0.8794905003160238,
+              1.0218971667345613,
+              0.9817233334761113,
+              1.0597144580679014
+            ],
+            "tokens_per_second_passes": [
+              35.75436304319002,
+              35.63105709250349,
+              30.752447532281042,
+              31.99096789406157,
+              29.688033275646546
+            ],
+            "tokens_per_second_median": 31.99096789406157,
+            "tokens_per_second_spread": 6.066329767543472,
+            "seconds_per_token_median": 0.03125882290625,
+            "gpu_seconds_per_token_median": 0.030678854171128478,
+            "dispatches_per_token": 371,
+            "achieved_bytes_per_second": 271013279079.87756,
+            "share_of_nominal_bandwidth": 0.6775331976996939,
+            "share_of_probe_bandwidth": 0.7332190206111938,
+            "memory_bound_tokens_per_second": 43.630848347871094,
+            "memory_bound_how": "the bytes per token over what the streaming-read probe achieved: the rate this machine's memory allows for these bytes, above the measured rate by the dispatch overhead and the ramp of the small products; a lead is ruled out at a weight size when even this rate is below the baseline's",
+            "stages_one_token": {
+              "embedding": 0,
+              "linear": 0.023959208861924708,
+              "attention": 0.0005810417933389544,
+              "norm": 0.0036853334167972207,
+              "pooling_head": 0.0028531249845400453,
+              "total": 0.03107870905660093,
+              "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+            },
+            "logits_finite": true
+          },
+          "prompt_pass": {
+            "passes": 3,
+            "requests": [
+              {
+                "id": "g-001",
+                "prompt_tokens": 1175,
+                "pass_seconds": [
+                  3.464556875,
+                  3.446120666,
+                  3.4198669170000002
+                ],
+                "seconds_median": 3.446120666,
+                "spread_seconds": 0.04468995799999975,
+                "gpu_seconds_median": 3.445449083345011,
+                "tokens_per_second": 340.9631042791814,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.2672322081634775,
+                  "attention": 0.07458375010173768,
+                  "norm": 0.02973170834593475,
+                  "pooling_head": 0.0029476250056177378,
+                  "total": 3.3744952916167676,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-002",
+                "prompt_tokens": 1184,
+                "pass_seconds": [
+                  3.462186542,
+                  3.444915041,
+                  3.429329916
+                ],
+                "seconds_median": 3.444915041,
+                "spread_seconds": 0.032856626000000055,
+                "gpu_seconds_median": 3.4441692082909867,
+                "tokens_per_second": 343.69497822399273,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.264975458616391,
+                  "attention": 0.07549800002016127,
+                  "norm": 0.030231500626541674,
+                  "pooling_head": 0.002972375019453466,
+                  "total": 3.3736773342825472,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-003",
+                "prompt_tokens": 1163,
+                "pass_seconds": [
+                  3.444309417,
+                  3.426864,
+                  3.429009625
+                ],
+                "seconds_median": 3.429009625,
+                "spread_seconds": 0.017445416999999797,
+                "gpu_seconds_median": 3.4283051249803975,
+                "tokens_per_second": 339.1649855750988,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.237478624563664,
+                  "attention": 0.07473124994430691,
+                  "norm": 0.028795166523195803,
+                  "pooling_head": 0.0029873750172555447,
+                  "total": 3.3439924160484225,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-004",
+                "prompt_tokens": 1186,
+                "pass_seconds": [
+                  3.444742417,
+                  3.439711833,
+                  3.3946254590000002
+                ],
+                "seconds_median": 3.439711833,
+                "spread_seconds": 0.05011695799999982,
+                "gpu_seconds_median": 3.4366811249637976,
+                "tokens_per_second": 344.79632526821615,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.2899060003692284,
+                  "attention": 0.07447258313186467,
+                  "norm": 0.02988795842975378,
+                  "pooling_head": 0.0029264583718031645,
+                  "total": 3.39719300030265,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              }
+            ],
+            "set_seconds": 13.759757165
+          },
+          "set_bound": {
+            "generated_tokens_per_run": 6344,
+            "seconds": 212.06572968224998,
+            "how": "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels"
+          },
+          "baseline_fastest_at_rung": {
+            "project": "mlx",
+            "configuration": "q8_g64",
+            "median_seconds": 222.424738750502,
+            "spread_seconds": 18.502287541050464,
+            "runs": 10,
+            "record": "bench/results/baseline/qwen3.5-9b/20261111T130649Z-mlx.json",
+            "first_piece_seconds_per_request": [
+              2.966861416003667,
+              2.8716796250082552,
+              2.909545124974102,
+              3.0486447910079733
+            ],
+            "prefill_bound_seconds": 11.796730956993997,
+            "generation_only_seconds": 210.628007793508,
+            "generated_tokens_per_run": 6344,
+            "prompt_tokens_per_run": 4708,
+            "generation_tokens_per_second": 30.11945119007832,
+            "prefill_tokens_per_second_at_least": 399.093614761871,
+            "prompt_cached": false,
+            "how": "the step-19 report's derivation: the sum of the per-request times to the first piece bounds the prefill from above (it holds one generated token per request), the median minus it is the generation-only time, and the generated tokens over that time are the generation-only tokens per second"
+          },
+          "against_baseline": {
+            "decode_over_baseline_generation_tokens_per_second": 1.0621364809130303,
+            "prompt_set_over_baseline_prefill_bound": 1.1664042534463475,
+            "set_bound_over_baseline_median": 0.9534269023920405
+          },
+          "leaves_out": [
+            "every CPU stage: the choice of the next token from the logits, decoding it to text, the streaming, the chat template and the tokenisation of the prompt",
+            "the weights are random at each size, not the model's; the quantised codes are uniform random bytes with one scale and offset per group",
+            "the embedding lookup of the token (one row of the table) and the write of the new key and value into the cache",
+            "the attention over the cache is a stand-in (module header): the cache's bytes at bf16 for the longest prompt of the set, 1186 tokens, read once through two vector products; the softmax and the grouping of the heads are left out, and the cache grows by up to 1586 tokens over a request, which the stand-in does not follow",
+            "rotary positions (step 29) and the causal mask (step 35): the prompt pass attends every query to every key, twice the causal work; the stage split names the attention's share",
+            "the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone",
+            "the linear-attention layers' causal convolution and gated delta rule (step 51): their projections and norms run, the recurrence does not; it reads and writes a state of 2097152 bytes per layer and token, 100663296 bytes over the 24 layers, which at the nominal bandwidth is below a millisecond per token",
+            "the gated RMS norm of the linear-attention output runs as a plain RMS norm over the value heads",
+            "the attention of the prompt pass runs as 32 heads of 128 in place of 16 heads of 256: the same products and bytes, grouped differently (the kernel instantiates head dimensions up to 128)",
+            "the lm head runs at the weight size of the layers; a conversion may keep it at a higher precision, which adds its bytes back"
+          ]
+        },
+        {
+          "format": "q4",
+          "bits_per_weight": 4.5,
+          "weights_bytes": 4464881664,
+          "kv_cache_bytes": 38862848,
+          "kv_cache_tokens": 1186,
+          "bytes_per_token": 4503744512,
+          "decode": {
+            "tokens_per_pass": 32,
+            "passes": 5,
+            "pass_seconds": [
+              0.718275125,
+              0.661196917,
+              0.670106958,
+              0.671354,
+              0.667446
+            ],
+            "gpu_seconds": [
+              0.6997279583010823,
+              0.6431349583435804,
+              0.6516990832751617,
+              0.6527559587266296,
+              0.6483510829275474
+            ],
+            "tokens_per_second_passes": [
+              44.55117389732799,
+              48.39707986720694,
+              47.7535707068423,
+              47.664868310906016,
+              47.94395351833707
+            ],
+            "tokens_per_second_median": 47.7535707068423,
+            "tokens_per_second_spread": 3.845905969878949,
+            "seconds_per_token_median": 0.0209408424375,
+            "gpu_seconds_per_token_median": 0.020365596352348803,
+            "dispatches_per_token": 371,
+            "achieved_bytes_per_second": 215069881999.34494,
+            "share_of_nominal_bandwidth": 0.5376747049983623,
+            "share_of_probe_bandwidth": 0.5818656885666724,
+            "memory_bound_tokens_per_second": 82.0697484749017,
+            "memory_bound_how": "the bytes per token over what the streaming-read probe achieved: the rate this machine's memory allows for these bytes, above the measured rate by the dispatch overhead and the ramp of the small products; a lead is ruled out at a weight size when even this rate is below the baseline's",
+            "stages_one_token": {
+              "embedding": 0,
+              "linear": 0.015536083257757127,
+              "attention": 0.00043770845513790846,
+              "norm": 0.002802249859087169,
+              "pooling_head": 0.0018047499470412731,
+              "total": 0.020580791519023478,
+              "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+            },
+            "logits_finite": true
+          },
+          "prompt_pass": {
+            "passes": 3,
+            "requests": [
+              {
+                "id": "g-001",
+                "prompt_tokens": 1175,
+                "pass_seconds": [
+                  3.280464625,
+                  3.268428625,
+                  3.299873958
+                ],
+                "seconds_median": 3.280464625,
+                "spread_seconds": 0.031445333000000186,
+                "gpu_seconds_median": 3.2797842499567196,
+                "tokens_per_second": 358.18096956311484,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.144678167416714,
+                  "attention": 0.07052149996161461,
+                  "norm": 0.02772424998693168,
+                  "pooling_head": 0.0015300416853278875,
+                  "total": 3.2444539590505883,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-002",
+                "prompt_tokens": 1184,
+                "pass_seconds": [
+                  3.2873448339999998,
+                  3.278747458,
+                  3.276349875
+                ],
+                "seconds_median": 3.278747458,
+                "spread_seconds": 0.010994958999999582,
+                "gpu_seconds_median": 3.278029333334416,
+                "tokens_per_second": 361.1135090966192,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.177201582933776,
+                  "attention": 0.07235333346761763,
+                  "norm": 0.027419832884334028,
+                  "pooling_head": 0.0015292916214093566,
+                  "total": 3.278504040907137,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-003",
+                "prompt_tokens": 1163,
+                "pass_seconds": [
+                  3.262509417,
+                  3.272713042,
+                  3.237993625
+                ],
+                "seconds_median": 3.262509417,
+                "spread_seconds": 0.03471941699999981,
+                "gpu_seconds_median": 3.2618695000419393,
+                "tokens_per_second": 356.4740668455824,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.13865616673138,
+                  "attention": 0.07184466673061252,
+                  "norm": 0.02768254140391946,
+                  "pooling_head": 0.001536124967969954,
+                  "total": 3.239719499833882,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-004",
+                "prompt_tokens": 1186,
+                "pass_seconds": [
+                  3.277469625,
+                  3.272118792,
+                  3.27226025
+                ],
+                "seconds_median": 3.27226025,
+                "spread_seconds": 0.005350833000000055,
+                "gpu_seconds_median": 3.271627499954775,
+                "tokens_per_second": 362.4406096672781,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 3.2263234588317573,
+                  "attention": 0.07299795851577073,
+                  "norm": 0.028389791026711464,
+                  "pooling_head": 0.0015296249184757471,
+                  "total": 3.3292408332927153,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              }
+            ],
+            "set_seconds": 13.093981750000001
+          },
+          "set_bound": {
+            "generated_tokens_per_run": 6344,
+            "seconds": 145.9426861735,
+            "how": "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels"
+          },
+          "baseline_fastest_at_rung": {
+            "project": "mlx",
+            "configuration": "q4_g64",
+            "median_seconds": 141.23526025004685,
+            "spread_seconds": 5.260509082931094,
+            "runs": 10,
+            "record": "bench/results/baseline/qwen3.5-9b/20261111T130644Z-mlx.json",
+            "first_piece_seconds_per_request": [
+              2.9667473749723285,
+              2.851390333031304,
+              2.8538059160346165,
+              2.9159109590109438
+            ],
+            "prefill_bound_seconds": 11.587854583049193,
+            "generation_only_seconds": 129.64740566699766,
+            "generated_tokens_per_run": 6344,
+            "prompt_tokens_per_run": 4708,
+            "generation_tokens_per_second": 48.93271845558337,
+            "prefill_tokens_per_second_at_least": 406.28745953430416,
+            "prompt_cached": false,
+            "how": "the step-19 report's derivation: the sum of the per-request times to the first piece bounds the prefill from above (it holds one generated token per request), the median minus it is the generation-only time, and the generated tokens over that time are the generation-only tokens per second"
+          },
+          "against_baseline": {
+            "decode_over_baseline_generation_tokens_per_second": 0.9759026723640667,
+            "prompt_set_over_baseline_prefill_bound": 1.1299746347485222,
+            "set_bound_over_baseline_median": 1.0333303872922313
+          },
+          "leaves_out": [
+            "every CPU stage: the choice of the next token from the logits, decoding it to text, the streaming, the chat template and the tokenisation of the prompt",
+            "the weights are random at each size, not the model's; the quantised codes are uniform random bytes with one scale and offset per group",
+            "the embedding lookup of the token (one row of the table) and the write of the new key and value into the cache",
+            "the attention over the cache is a stand-in (module header): the cache's bytes at bf16 for the longest prompt of the set, 1186 tokens, read once through two vector products; the softmax and the grouping of the heads are left out, and the cache grows by up to 1586 tokens over a request, which the stand-in does not follow",
+            "rotary positions (step 29) and the causal mask (step 35): the prompt pass attends every query to every key, twice the causal work; the stage split names the attention's share",
+            "the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone",
+            "the linear-attention layers' causal convolution and gated delta rule (step 51): their projections and norms run, the recurrence does not; it reads and writes a state of 2097152 bytes per layer and token, 100663296 bytes over the 24 layers, which at the nominal bandwidth is below a millisecond per token",
+            "the gated RMS norm of the linear-attention output runs as a plain RMS norm over the value heads",
+            "the attention of the prompt pass runs as 32 heads of 128 in place of 16 heads of 256: the same products and bytes, grouped differently (the kernel instantiates head dimensions up to 128)",
+            "the lm head runs at the weight size of the layers; a conversion may keep it at a higher precision, which adds its bytes back"
+          ]
+        }
+      ]
+    },
+    {
+      "model": "ministral-3:14b",
+      "dir": "ministral-3-14b",
+      "config": {
+        "path": "models/ministral-3-14b/config.json",
+        "sha256": "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6"
+      },
+      "shape": {
+        "architecture": "mistral3",
+        "layers": 40,
+        "attention_layers": 40,
+        "linear_attention_layers": 0,
+        "hidden_size": 5120,
+        "heads": 32,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "query_width": 4096,
+        "gated_queries": false,
+        "intermediate_size": 16384,
+        "vocab_size": 131072,
+        "eps": 0.00001,
+        "linear_attention": null,
+        "token_limit": 262144
+      },
+      "request_set": {
+        "facts": {
+          "path": "bench/requests/ministral-3-14b/facts.json",
+          "sha256": "ee653eb7b93ac92ccc7580173fd309f8d194589bad86bf85777c13350830089e"
+        },
+        "requests": {
+          "path": "bench/requests/ministral-3-14b/requests.jsonl",
+          "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb"
+        },
+        "prompts": [
+          {
+            "id": "g-001",
+            "prompt_tokens": 11456,
+            "max_tokens": 857
+          },
+          {
+            "id": "g-002",
+            "prompt_tokens": 11431,
+            "max_tokens": 857
+          }
+        ]
+      },
+      "sizes": [
+        {
+          "format": "bf16",
+          "bits_per_weight": 16,
+          "weights_bytes": 25670799360,
+          "kv_cache_bytes": 1876951040,
+          "kv_cache_tokens": 11456,
+          "bytes_per_token": 27547750400,
+          "decode": {
+            "tokens_per_pass": 32,
+            "passes": 5,
+            "pass_seconds": [
+              2.745613917,
+              2.860978208,
+              2.936974416,
+              2.993173292,
+              2.974398583
+            ],
+            "gpu_seconds": [
+              2.726272250059992,
+              2.84137862524949,
+              2.910482000093907,
+              2.9744370833504945,
+              2.955276250257157
+            ],
+            "tokens_per_second_passes": [
+              11.654952577951986,
+              11.184985579589567,
+              10.89556648014056,
+              10.690994766500141,
+              10.758477422257432
+            ],
+            "tokens_per_second_median": 10.89556648014056,
+            "tokens_per_second_spread": 0.963957811451845,
+            "seconds_per_token_median": 0.0917804505,
+            "gpu_seconds_per_token_median": 0.0909525625029346,
+            "dispatches_per_token": 443,
+            "achieved_bytes_per_second": 300148345861.51874,
+            "share_of_nominal_bandwidth": 0.7503708646537969,
+            "share_of_probe_bandwidth": 0.812043147619304,
+            "memory_bound_tokens_per_second": 13.417472349940375,
+            "memory_bound_how": "the bytes per token over what the streaming-read probe achieved: the rate this machine's memory allows for these bytes, above the measured rate by the dispatch overhead and the ramp of the small products; a lead is ruled out at a weight size when even this rate is below the baseline's",
+            "stages_one_token": {
+              "embedding": 0,
+              "linear": 0.0757204155670479,
+              "attention": 0.008984833839349449,
+              "norm": 0.0031079594045877457,
+              "pooling_head": 0.0036964582977816463,
+              "total": 0.09150966710876673,
+              "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+            },
+            "logits_finite": true
+          },
+          "prompt_pass": {
+            "passes": 3,
+            "requests": [
+              {
+                "id": "g-001",
+                "prompt_tokens": 11456,
+                "pass_seconds": [
+                  86.95573225,
+                  86.336956959,
+                  88.249215584
+                ],
+                "seconds_median": 86.95573225,
+                "spread_seconds": 1.9122586249999927,
+                "gpu_seconds_median": 86.94526262499858,
+                "tokens_per_second": 131.74519613110382,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 56.96507829229813,
+                  "attention": 32.75280966702849,
+                  "norm": 0.2643314173910767,
+                  "pooling_head": 0.0037663750117644668,
+                  "total": 89.98598575172946,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-002",
+                "prompt_tokens": 11431,
+                "pass_seconds": [
+                  94.038936083,
+                  88.06113,
+                  87.542301792
+                ],
+                "seconds_median": 88.06113,
+                "spread_seconds": 6.496634290999992,
+                "gpu_seconds_median": 88.05090625002049,
+                "tokens_per_second": 129.80755527438723,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 58.06079829263035,
+                  "attention": 32.757062166929245,
+                  "norm": 0.26283387502189726,
+                  "pooling_head": 0.003974624909460545,
+                  "total": 91.08466895949095,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              }
+            ],
+            "set_seconds": 175.01686225
+          },
+          "set_bound": {
+            "generated_tokens_per_run": 1714,
+            "seconds": 332.328554407,
+            "how": "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels"
+          },
+          "baseline_fastest_at_rung": {
+            "project": "mlx",
+            "configuration": "bf16",
+            "median_seconds": 241.94184612494428,
+            "spread_seconds": 50.256104917032644,
+            "runs": 10,
+            "record": "bench/results/baseline/ministral-3-14b/20261111T182021Z-mlx.json",
+            "first_piece_seconds_per_request": [
+              40.43845266697463,
+              40.36927508295048
+            ],
+            "prefill_bound_seconds": 80.8077277499251,
+            "generation_only_seconds": 161.13411837501917,
+            "generated_tokens_per_run": 1714,
+            "prompt_tokens_per_run": 22889,
+            "generation_tokens_per_second": 10.637101672104494,
+            "prefill_tokens_per_second_at_least": 283.2526125574817,
+            "prompt_cached": false,
+            "how": "the step-19 report's derivation: the sum of the per-request times to the first piece bounds the prefill from above (it holds one generated token per request), the median minus it is the generation-only time, and the generated tokens over that time are the generation-only tokens per second"
+          },
+          "against_baseline": {
+            "decode_over_baseline_generation_tokens_per_second": 1.024298424138775,
+            "prompt_set_over_baseline_prefill_bound": 2.1658431331174537,
+            "set_bound_over_baseline_median": 1.3735885698556585
+          },
+          "leaves_out": [
+            "every CPU stage: the choice of the next token from the logits, decoding it to text, the streaming, the chat template and the tokenisation of the prompt",
+            "the weights are random at each size, not the model's; the quantised codes are uniform random bytes with one scale and offset per group",
+            "the embedding lookup of the token (one row of the table) and the write of the new key and value into the cache",
+            "the attention over the cache is a stand-in (module header): the cache's bytes at bf16 for the longest prompt of the set, 11456 tokens, read once through two vector products; the softmax and the grouping of the heads are left out, and the cache grows by up to 857 tokens over a request, which the stand-in does not follow",
+            "rotary positions (step 29) and the causal mask (step 35): the prompt pass attends every query to every key, twice the causal work; the stage split names the attention's share",
+            "the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone",
+            "the lm head runs at the weight size of the layers; a conversion may keep it at a higher precision, which adds its bytes back"
+          ]
+        },
+        {
+          "format": "q8",
+          "bits_per_weight": 8.5,
+          "weights_bytes": 13638389760,
+          "kv_cache_bytes": 1876951040,
+          "kv_cache_tokens": 11456,
+          "bytes_per_token": 15515340800,
+          "decode": {
+            "tokens_per_pass": 32,
+            "passes": 5,
+            "pass_seconds": [
+              1.676224708,
+              1.852243084,
+              1.857373125,
+              1.8769749999999998,
+              1.870897041
+            ],
+            "gpu_seconds": [
+              1.607119583291933,
+              1.7750186250777915,
+              1.7826298753498122,
+              1.7958695413544774,
+              1.809710375033319
+            ],
+            "tokens_per_second_passes": [
+              19.09051921694976,
+              17.27635010567544,
+              17.228633045931467,
+              17.048708693509504,
+              17.10409461276175
+            ],
+            "tokens_per_second_median": 17.228633045931467,
+            "tokens_per_second_spread": 2.041810523440258,
+            "seconds_per_token_median": 0.05804291015625,
+            "gpu_seconds_per_token_median": 0.05570718360468163,
+            "dispatches_per_token": 443,
+            "achieved_bytes_per_second": 267308113225.76877,
+            "share_of_nominal_bandwidth": 0.6682702830644219,
+            "share_of_probe_bandwidth": 0.7231947956434166,
+            "memory_bound_tokens_per_second": 23.822949431768777,
+            "memory_bound_how": "the bytes per token over what the streaming-read probe achieved: the rate this machine's memory allows for these bytes, above the measured rate by the dispatch overhead and the ramp of the small products; a lead is ruled out at a weight size when even this rate is below the baseline's",
+            "stages_one_token": {
+              "embedding": 0,
+              "linear": 0.04072220774833113,
+              "attention": 0.010383208631537855,
+              "norm": 0.0036829585442319512,
+              "pooling_head": 0.002027875045314431,
+              "total": 0.05681624996941537,
+              "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+            },
+            "logits_finite": true
+          },
+          "prompt_pass": {
+            "passes": 3,
+            "requests": [
+              {
+                "id": "g-001",
+                "prompt_tokens": 11456,
+                "pass_seconds": [
+                  88.66882725,
+                  88.635991792,
+                  88.157224416
+                ],
+                "seconds_median": 88.635991792,
+                "spread_seconds": 0.5116028340000014,
+                "gpu_seconds_median": 88.62925225007348,
+                "tokens_per_second": 129.2477217029796,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 58.731929625268094,
+                  "attention": 32.6063112502452,
+                  "norm": 0.2612308760872111,
+                  "pooling_head": 0.0019691248890012503,
+                  "total": 91.6014408764895,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-002",
+                "prompt_tokens": 11431,
+                "pass_seconds": [
+                  88.363942625,
+                  88.706727333,
+                  88.393791625
+                ],
+                "seconds_median": 88.393791625,
+                "spread_seconds": 0.3427847079999964,
+                "gpu_seconds_median": 88.38845087506343,
+                "tokens_per_second": 129.31903688999606,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 58.31089941668324,
+                  "attention": 32.55732212460134,
+                  "norm": 0.2639585833530873,
+                  "pooling_head": 0.001978375017642975,
+                  "total": 91.13415849965531,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              }
+            ],
+            "set_seconds": 177.029783417
+          },
+          "set_bound": {
+            "generated_tokens_per_run": 1714,
+            "seconds": 276.51533142481253,
+            "how": "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels"
+          },
+          "baseline_fastest_at_rung": {
+            "project": "llamacpp",
+            "configuration": "q8_0",
+            "median_seconds": 202.8684350835,
+            "spread_seconds": 1.1881699580000031,
+            "runs": 10,
+            "record": "bench/results/baseline/ministral-3-14b/20261111T182007Z-llamacpp.json",
+            "first_piece_seconds_per_request": [
+              44.857624042,
+              44.990315916
+            ],
+            "prefill_bound_seconds": 89.847939958,
+            "generation_only_seconds": 113.0204951255,
+            "generated_tokens_per_run": 1714,
+            "prompt_tokens_per_run": 22889,
+            "generation_tokens_per_second": 15.16539100361172,
+            "prefill_tokens_per_second_at_least": 254.75264108113788,
+            "prompt_cached": false,
+            "how": "the step-19 report's derivation: the sum of the per-request times to the first piece bounds the prefill from above (it holds one generated token per request), the median minus it is the generation-only time, and the generated tokens over that time are the generation-only tokens per second"
+          },
+          "against_baseline": {
+            "decode_over_baseline_generation_tokens_per_second": 1.1360493799222435,
+            "prompt_set_over_baseline_prefill_bound": 1.9703265706454007,
+            "set_bound_over_baseline_median": 1.3630278722808686
+          },
+          "leaves_out": [
+            "every CPU stage: the choice of the next token from the logits, decoding it to text, the streaming, the chat template and the tokenisation of the prompt",
+            "the weights are random at each size, not the model's; the quantised codes are uniform random bytes with one scale and offset per group",
+            "the embedding lookup of the token (one row of the table) and the write of the new key and value into the cache",
+            "the attention over the cache is a stand-in (module header): the cache's bytes at bf16 for the longest prompt of the set, 11456 tokens, read once through two vector products; the softmax and the grouping of the heads are left out, and the cache grows by up to 857 tokens over a request, which the stand-in does not follow",
+            "rotary positions (step 29) and the causal mask (step 35): the prompt pass attends every query to every key, twice the causal work; the stage split names the attention's share",
+            "the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone",
+            "the lm head runs at the weight size of the layers; a conversion may keep it at a higher precision, which adds its bytes back"
+          ]
+        },
+        {
+          "format": "q4",
+          "bits_per_weight": 4.5,
+          "weights_bytes": 7221104640,
+          "kv_cache_bytes": 1876951040,
+          "kv_cache_tokens": 11456,
+          "bytes_per_token": 9098055680,
+          "decode": {
+            "tokens_per_pass": 32,
+            "passes": 5,
+            "pass_seconds": [
+              1.087751458,
+              1.106060042,
+              1.564693208,
+              1.424331292,
+              1.457277959
+            ],
+            "gpu_seconds": [
+              1.0454392079263926,
+              1.0528234170051292,
+              1.5119555417913944,
+              1.3847373333992437,
+              1.43893654178828
+            ],
+            "tokens_per_second_passes": [
+              29.41848504513795,
+              28.931521603598444,
+              20.451293478101427,
+              22.466683263741707,
+              21.95874836531443
+            ],
+            "tokens_per_second_median": 22.466683263741707,
+            "tokens_per_second_spread": 8.967191567036522,
+            "seconds_per_token_median": 0.044510352875,
+            "gpu_seconds_per_token_median": 0.043273041668726364,
+            "dispatches_per_token": 443,
+            "achieved_bytes_per_second": 204403135278.44617,
+            "share_of_nominal_bandwidth": 0.5110078381961154,
+            "share_of_probe_bandwidth": 0.5530070968018759,
+            "memory_bound_tokens_per_second": 40.62639230792869,
+            "memory_bound_how": "the bytes per token over what the streaming-read probe achieved: the rate this machine's memory allows for these bytes, above the measured rate by the dispatch overhead and the ramp of the small products; a lead is ruled out at a weight size when even this rate is below the baseline's",
+            "stages_one_token": {
+              "embedding": 0,
+              "linear": 0.030790124787017703,
+              "attention": 0.009584791492670774,
+              "norm": 0.003214041586034,
+              "pooling_head": 0.0014055833453312516,
+              "total": 0.04499454121105373,
+              "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+            },
+            "logits_finite": true
+          },
+          "prompt_pass": {
+            "passes": 3,
+            "requests": [
+              {
+                "id": "g-001",
+                "prompt_tokens": 11456,
+                "pass_seconds": [
+                  89.013085625,
+                  88.967784333,
+                  92.651215959
+                ],
+                "seconds_median": 89.013085625,
+                "spread_seconds": 3.683431626000001,
+                "gpu_seconds_median": 89.0000462916214,
+                "tokens_per_second": 128.70017840143825,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 59.25331687508151,
+                  "attention": 32.50555362505838,
+                  "norm": 0.26303254172671586,
+                  "pooling_head": 0.0010878749890252948,
+                  "total": 92.02299091685563,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              },
+              {
+                "id": "g-002",
+                "prompt_tokens": 11431,
+                "pass_seconds": [
+                  89.03510525,
+                  88.8901395,
+                  89.874889459
+                ],
+                "seconds_median": 89.03510525,
+                "spread_seconds": 0.9847499589999984,
+                "gpu_seconds_median": 89.02944891666993,
+                "tokens_per_second": 128.38756092782853,
+                "stages": {
+                  "embedding": 0,
+                  "linear": 55.85386704094708,
+                  "attention": 31.971042333287187,
+                  "norm": 0.26321550039574504,
+                  "pooling_head": 0.0010911666322499514,
+                  "total": 88.08921604126226,
+                  "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+                }
+              }
+            ],
+            "set_seconds": 178.048190875
+          },
+          "set_bound": {
+            "generated_tokens_per_run": 1714,
+            "seconds": 254.33893570275,
+            "how": "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels"
+          },
+          "baseline_fastest_at_rung": {
+            "project": "ollama",
+            "configuration": "default",
+            "median_seconds": 142.76236887497362,
+            "spread_seconds": 39.951596416998655,
+            "runs": 10,
+            "record": "bench/results/baseline/ministral-3-14b/20261111T181959Z-ollama.json",
+            "first_piece_seconds_per_request": [
+              5.6094545830274,
+              0.8356055000331253
+            ],
+            "prefill_bound_seconds": 6.445060083060525,
+            "generation_only_seconds": 136.3173087919131,
+            "generated_tokens_per_run": 1714,
+            "prompt_tokens_per_run": 23776,
+            "generation_tokens_per_second": 12.573605033652788,
+            "prefill_tokens_per_second_at_least": 3689.026897125471,
+            "prompt_cached": true,
+            "how": "the step-19 report's derivation: the sum of the per-request times to the first piece bounds the prefill, the median minus it is the generation-only time; Ollama's timed runs were served from the server's prompt cache (finding 4 of the report), so its first-piece times are cache hits and its generation-only time is nearly the whole median"
+          },
+          "against_baseline": {
+            "decode_over_baseline_generation_tokens_per_second": 1.7868131855271787,
+            "prompt_set_over_baseline_prefill_bound": 27.625528479239772,
+            "set_bound_over_baseline_median": 1.7815544649969441
+          },
+          "leaves_out": [
+            "every CPU stage: the choice of the next token from the logits, decoding it to text, the streaming, the chat template and the tokenisation of the prompt",
+            "the weights are random at each size, not the model's; the quantised codes are uniform random bytes with one scale and offset per group",
+            "the embedding lookup of the token (one row of the table) and the write of the new key and value into the cache",
+            "the attention over the cache is a stand-in (module header): the cache's bytes at bf16 for the longest prompt of the set, 11456 tokens, read once through two vector products; the softmax and the grouping of the heads are left out, and the cache grows by up to 857 tokens over a request, which the stand-in does not follow",
+            "rotary positions (step 29) and the causal mask (step 35): the prompt pass attends every query to every key, twice the causal work; the stage split names the attention's share",
+            "the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone",
+            "the lm head runs at the weight size of the layers; a conversion may keep it at a higher precision, which adds its bytes back"
+          ]
+        }
+      ]
+    }
+  ]
+}

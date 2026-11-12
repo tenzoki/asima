@@ -17,8 +17,9 @@
 // float product and the CPU reference that widens the same bits sees only the
 // summation order differ.
 //
-// Function constants, set when a pipeline is made:
-//   0  weight_dtype   0 fp32, 1 fp16, 2 bf16
+// Function constants, set when a pipeline is made (declared in
+// linear_common.metal, which the host side puts in front of this file):
+//   0  weight_format  0 fp32, 1 fp16, 2 bf16
 //   1  has_bias       whether buffer 2 is bound and added
 //   2  activation     0 none, 1 GELU (erf form), 2 GELU (tanh form), 3 ReLU, 4 SiLU
 //
@@ -33,7 +34,10 @@
 // expression", probed on 2026-11-12 with the compiler of macOS 27.2) and the
 // staging and the fragment arrays are sized by the tile. The instantiated
 // shapes stand at the end of this file; the host side measured them and
-// records the figures (runtime/src/gpu/routines/linear.rs).
+// records the figures (runtime/src/gpu/routines/linear.rs). Since step 24 the
+// tile body is `tile_product` of linear_common.metal, shared with the
+// dequantising matrix form of qlinear.metal; this kernel supplies the dense
+// stager `DenseWeights` and nothing else.
 //
 // Availability of the SIMD-group matrix functions on the M1's GPU family.
 // The runtime admits the Apple7 family and later (metal_host.m). The
@@ -58,18 +62,10 @@
 // The reference machine is an M2 Max (Apple8); an M1 was not available for
 // this step, so the Apple7 floor rests on the headers and the specification.
 
-// The host side puts common.metal in front of this file: the DTYPE constants,
-// the scalar `load_element` and the includes come from there.
-
-constant uint weight_dtype [[function_constant(0)]];
-constant bool has_bias [[function_constant(1)]];
-constant uint activation [[function_constant(2)]];
-
-constant uint ACT_NONE = 0;
-constant uint ACT_GELU = 1;
-constant uint ACT_GELU_TANH = 2;
-constant uint ACT_RELU = 3;
-constant uint ACT_SILU = 4;
+// The host side puts common.metal and linear_common.metal in front of this
+// file: the DTYPE constants and `load_element` come from the first, the
+// function constants, the activation, the stagers and the tile body from the
+// second.
 
 // The shape and the strides of one product. `vector_loads` is 1 when the host
 // side has checked that x and W may be read four elements at a time: their
@@ -84,116 +80,7 @@ struct LinearShape {
     uint vector_loads;
 };
 
-// erf by Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7, which is
-// at the resolution of a float; the standard library of the shading language
-// has no erf. The CPU reference uses the C library's erf instead, so the two
-// do not share a formula.
-static inline float erf_approx(float v) {
-    float a = fabs(v);
-    float t = 1.0f / (1.0f + 0.3275911f * a);
-    float poly = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
-    float r = 1.0f - poly * exp(-a * a);
-    return v < 0.0f ? -r : r;
-}
-
-static inline float apply_activation(float v) {
-    if (activation == ACT_GELU) {
-        return 0.5f * v * (1.0f + erf_approx(v * 0.70710678118654752f));
-    }
-    if (activation == ACT_GELU_TANH) {
-        return 0.5f * v * (1.0f + tanh(0.79788456080286536f * (v + 0.044715f * v * v * v)));
-    }
-    if (activation == ACT_RELU) {
-        return max(v, 0.0f);
-    }
-    if (activation == ACT_SILU) {
-        return v / (1.0f + exp(-v));
-    }
-    return v;
-}
-
-// Four consecutive weights from element `index` on, widened to float. The
-// pointer arithmetic is in bytes because the element size depends on the
-// function constant.
-static inline float4 load_weights4(device const uchar *w, uint index) {
-    if (weight_dtype == DTYPE_F32) {
-        return *(device const float4 *)(w + index * 4);
-    }
-    if (weight_dtype == DTYPE_F16) {
-        return float4(*(device const half4 *)(w + index * 2));
-    }
-    ushort4 bits = *(device const ushort4 *)(w + index * 2);
-    return as_type<float4>(uint4(bits) << 16);
-}
-
-static inline float load_weight(device const uchar *w, uint index) {
-    return load_element(w, index, weight_dtype);
-}
-
-// Stages ROWS × TK floats of x, rows `row0` on and columns `k0` on, into
-// `dst` with a row stride of TK; zero where the source ends.
-template <uint ROWS, uint TK, uint THREADS>
-static inline void stage_x(threadgroup float *dst, device const float *x, uint row0, uint k0, uint rows, uint k,
-                           uint ld, bool vector_loads, uint tid) {
-    constexpr uint chunks_per_row = TK / 4;
-    for (uint c = tid; c < ROWS * chunks_per_row; c += THREADS) {
-        uint r = c / chunks_per_row;
-        uint col = (c % chunks_per_row) * 4;
-        uint gr = row0 + r;
-        uint gk = k0 + col;
-        float4 v = float4(0.0f);
-        if (gr < rows) {
-            if (vector_loads && gk + 4 <= k) {
-                v = *(device const float4 *)(x + gr * ld + gk);
-            } else {
-                for (uint i = 0; i < 4; i++) {
-                    if (gk + i < k) {
-                        v[i] = x[gr * ld + gk + i];
-                    }
-                }
-            }
-        }
-        threadgroup float *out = dst + r * TK + col;
-        out[0] = v.x;
-        out[1] = v.y;
-        out[2] = v.z;
-        out[3] = v.w;
-    }
-}
-
-// The same for ROWS × TK weights, widened to float.
-template <uint ROWS, uint TK, uint THREADS>
-static inline void stage_w(threadgroup float *dst, device const uchar *w, uint row0, uint k0, uint rows, uint k,
-                           uint ld, bool vector_loads, uint tid) {
-    constexpr uint chunks_per_row = TK / 4;
-    for (uint c = tid; c < ROWS * chunks_per_row; c += THREADS) {
-        uint r = c / chunks_per_row;
-        uint col = (c % chunks_per_row) * 4;
-        uint gr = row0 + r;
-        uint gk = k0 + col;
-        float4 v = float4(0.0f);
-        if (gr < rows) {
-            if (vector_loads && gk + 4 <= k) {
-                v = load_weights4(w, gr * ld + gk);
-            } else {
-                for (uint i = 0; i < 4; i++) {
-                    if (gk + i < k) {
-                        v[i] = load_weight(w, gr * ld + gk + i);
-                    }
-                }
-            }
-        }
-        threadgroup float *out = dst + r * TK + col;
-        out[0] = v.x;
-        out[1] = v.y;
-        out[2] = v.z;
-        out[3] = v.w;
-    }
-}
-
-// One threadgroup per TM × TN tile of y. The grid is tiles along N times the
-// threadgroup size in x and tiles along M in y, so every threadgroup is full
-// and the barriers hold.
+// One threadgroup per TM × TN tile of y (`tile_product`).
 template <uint TM, uint TN, uint TK, uint SGR, uint SGC>
 [[kernel]] void linear_kernel(device const float *x [[buffer(0)]],
                               device const uchar *w [[buffer(1)]],
@@ -203,94 +90,11 @@ template <uint TM, uint TN, uint TK, uint SGR, uint SGC>
                               uint2 group [[threadgroup_position_in_grid]],
                               uint tid [[thread_index_in_threadgroup]],
                               uint sg [[simdgroup_index_in_threadgroup]]) {
-    constexpr uint THREADS = 32 * SGR * SGC;
-    constexpr uint FM = TM / SGR;
-    constexpr uint FN = TN / SGC;
-    constexpr uint FM8 = FM / 8;
-    constexpr uint FN8 = FN / 8;
-    constexpr uint STAGING = (TM + TN) * TK;
-    constexpr uint SMEM = STAGING > TM * TN ? STAGING : TM * TN;
-    static_assert(FM % 8 == 0 && FN % 8 == 0, "a SIMD-group's part of the tile is made of 8 x 8 fragments");
-    static_assert(TK % 8 == 0, "the K step is a whole number of fragments");
-
-    // The staging slices of x and W during the K loop; the finished tile of y
-    // afterwards, when the slices are no longer read.
-    threadgroup float smem[SMEM];
-    threadgroup float *xs = smem;
-    threadgroup float *ws = smem + TM * TK;
-
-    const uint m0 = group.y * TM;
-    const uint n0 = group.x * TN;
-    const uint sg_row = (sg / SGC) * FM;
-    const uint sg_col = (sg % SGC) * FN;
+    threadgroup float smem[tile_smem_floats<TM, TN, TK>()];
     const bool vector_loads = shape.vector_loads != 0;
-
-    // Every loop over the fragments is unrolled in full, so that the fragment
-    // arrays are indexed by constants and stay in registers; without the
-    // pragma the 4 x 4 accumulators of a 32 x 32 part spilled and the tile ran
-    // at a fifth of the speed.
-    simdgroup_float8x8 acc[FM8][FN8];
-#pragma clang loop unroll(full)
-    for (uint i = 0; i < FM8; i++) {
-#pragma clang loop unroll(full)
-        for (uint j = 0; j < FN8; j++) {
-            acc[i][j] = simdgroup_float8x8(0.0f);
-        }
-    }
-
-    for (uint k0 = 0; k0 < shape.k; k0 += TK) {
-        // The previous step's fragments are loaded before the slices change.
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        stage_x<TM, TK, THREADS>(xs, x, m0, k0, shape.m, shape.k, shape.ldx, vector_loads, tid);
-        stage_w<TN, TK, THREADS>(ws, w, n0, k0, shape.n, shape.k, shape.ldw, vector_loads, tid);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-#pragma clang loop unroll(full)
-        for (uint kk = 0; kk < TK; kk += 8) {
-            simdgroup_float8x8 a[FM8];
-            simdgroup_float8x8 b[FN8];
-#pragma clang loop unroll(full)
-            for (uint i = 0; i < FM8; i++) {
-                simdgroup_load(a[i], xs, TK, ulong2(kk, sg_row + i * 8), false);
-            }
-            // W is staged as N rows of K; the transposed load yields the K × N fragment of Wᵀ.
-#pragma clang loop unroll(full)
-            for (uint j = 0; j < FN8; j++) {
-                simdgroup_load(b[j], ws, TK, ulong2(kk, sg_col + j * 8), true);
-            }
-#pragma clang loop unroll(full)
-            for (uint i = 0; i < FM8; i++) {
-#pragma clang loop unroll(full)
-                for (uint j = 0; j < FN8; j++) {
-                    simdgroup_multiply_accumulate(acc[i][j], a[i], b[j], acc[i][j]);
-                }
-            }
-        }
-    }
-
-    // The tile of y goes through threadgroup memory, because the layout of a
-    // fragment over the threads of a SIMD-group is not specified.
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-#pragma clang loop unroll(full)
-    for (uint i = 0; i < FM8; i++) {
-#pragma clang loop unroll(full)
-        for (uint j = 0; j < FN8; j++) {
-            simdgroup_store(acc[i][j], smem, TN, ulong2(sg_col + j * 8, sg_row + i * 8), false);
-        }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint e = tid; e < TM * TN; e += THREADS) {
-        uint r = e / TN;
-        uint c = e % TN;
-        uint gm = m0 + r;
-        uint gn = n0 + c;
-        if (gm < shape.m && gn < shape.n) {
-            float v = smem[r * TN + c];
-            if (has_bias) {
-                v += bias[gn];
-            }
-            y[gm * shape.ldy + gn] = apply_activation(v);
-        }
-    }
+    const DenseWeights weights = {w, shape.ldw, vector_loads};
+    tile_product<TM, TN, TK, SGR, SGC>(x, weights, bias, y, shape.m, shape.n, shape.k, shape.ldx, shape.ldy,
+                                       vector_loads, smem, group, tid, sg);
 }
 
 // The instantiated tiles. The host side names them by this pattern and

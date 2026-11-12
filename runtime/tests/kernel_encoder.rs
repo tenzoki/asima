@@ -498,8 +498,16 @@ fn attention_refuses_a_wrong_scratch_a_short_operand_and_an_unknown_head_dimensi
 // --- Norms ---------------------------------------------------------------------
 
 /// Runs one norm configuration on one shape, with `y` aliasing `x` when
-/// `in_place`, and returns the largest difference.
-fn check_norm(device: &Device, library: &Library, options: NormOptions, shape: &NormShape, in_place: bool) -> f32 {
+/// `in_place`, through the wide instantiation when `wide`, and returns the
+/// largest difference.
+fn check_norm(
+    device: &Device,
+    library: &Library,
+    options: NormOptions,
+    shape: &NormShape,
+    in_place: bool,
+    wide: bool,
+) -> f32 {
     let (rows, width) = (shape.rows as usize, shape.width as usize);
     let mut random = Random(0x0b5e_55ed ^ u64::from(shape.rows) << 20 ^ u64::from(shape.width));
     let x = random.uniforms(rows * shape.ldx as usize, 1.0);
@@ -518,7 +526,8 @@ fn check_norm(device: &Device, library: &Library, options: NormOptions, shape: &
     let sum_buffer = options.write_sum.then(|| float_buffer(device, &sum_init));
     let shape = if in_place { NormShape { ldy: shape.ldx, ..*shape } } else { *shape };
 
-    let norm = Norm::new(library, options).expect("a norm pipeline");
+    let norm = if wide { Norm::wide(library, options) } else { Norm::new(library, options) }.expect("a norm pipeline");
+    assert_eq!(norm.max_width(), if wide { Norm::WIDE_WIDTH } else { Norm::MAX_WIDTH });
     let mut pass = device.begin_pass().expect("a pass");
     norm.encode(
         &mut pass,
@@ -547,7 +556,7 @@ fn check_norm(device: &Device, library: &Library, options: NormOptions, shape: &
         &mut expected,
         options.write_sum.then_some(expected_sum.as_mut_slice()),
     );
-    let label = format!("{options:?} {shape:?} in_place {in_place}");
+    let label = format!("{options:?} {shape:?} in_place {in_place} wide {wide}");
     let got = read_floats(if in_place { &x_buffer } else { &y_buffer });
     let worst = compare(&label, &got, &expected);
     if let Some(sum_buffer) = &sum_buffer {
@@ -581,7 +590,7 @@ fn every_norm_kind_with_and_without_residual_and_sum_on_the_encoder_widths() {
                     (9, 1024, 1e-5),
                 ] {
                     let shape = NormShape::packed(rows, width, eps);
-                    let worst = check_norm(&device, &library, options, &shape, false);
+                    let worst = check_norm(&device, &library, options, &shape, false, false);
                     println!("{options:?} rows {rows} width {width}: largest difference {worst:e}");
                 }
             }
@@ -590,18 +599,51 @@ fn every_norm_kind_with_and_without_residual_and_sum_on_the_encoder_widths() {
 }
 
 #[test]
+fn the_wide_norm_takes_the_decoder_widths() {
+    let device = device();
+    let library = compile(&device, NORM_SOURCE);
+    for kind in NormKind::ALL {
+        for (residual, write_sum) in [(false, false), (true, true)] {
+            let options = NormOptions { kind, residual, write_sum };
+            for (rows, width, eps) in [(1, 1, 1e-6), (5, 1000, 1e-6), (3, 4096, 1e-6), (2, 5120, 1e-5), (1, 8192, 1e-5)]
+            {
+                let shape = NormShape::packed(rows, width, eps);
+                let worst = check_norm(&device, &library, options, &shape, false, true);
+                println!("wide {options:?} rows {rows} width {width}: largest difference {worst:e}");
+            }
+        }
+    }
+    let error = Norm::wide(&library, NormOptions { kind: NormKind::RmsNorm, residual: false, write_sum: false })
+        .expect("a pipeline")
+        .encode(
+            &mut device.begin_pass().expect("a pass"),
+            &NormShape::packed(1, 8193, 1e-5),
+            &NormOperands {
+                x: Operand::whole(&device.new_buffer(8193 * 4).expect("a buffer")),
+                residual: None,
+                gamma: Operand::whole(&device.new_buffer(8193 * 4).expect("a buffer")),
+                beta: None,
+                y: Operand::whole(&device.new_buffer(8193 * 4).expect("a buffer")),
+                sum: None,
+            },
+        )
+        .expect_err("too wide for the wide instantiation");
+    assert!(error.to_string().contains("8192"), "{error}");
+}
+
+#[test]
 fn norms_honour_strides_and_run_in_place() {
     let device = device();
     let library = compile(&device, NORM_SOURCE);
     let options = NormOptions { kind: NormKind::LayerNorm, residual: true, write_sum: true };
     let shape = NormShape { rows: 20, width: 384, ldx: 390, ldr: 400, ldy: 385, lds: 386, eps: 1e-12 };
-    let worst = check_norm(&device, &library, options, &shape, false);
+    let worst = check_norm(&device, &library, options, &shape, false, false);
     println!("strided LayerNorm: largest difference {worst:e}");
     let shape = NormShape { rows: 50, width: 768, ldx: 800, ldr: 768, ldy: 768, lds: 768, eps: 1e-5 };
-    let worst = check_norm(&device, &library, options, &shape, true);
+    let worst = check_norm(&device, &library, options, &shape, true, false);
     println!("in-place LayerNorm: largest difference {worst:e}");
     let options = NormOptions { kind: NormKind::RmsNorm, residual: false, write_sum: false };
-    let worst = check_norm(&device, &library, options, &NormShape::packed(4, 1024, 1e-6), true);
+    let worst = check_norm(&device, &library, options, &NormShape::packed(4, 1024, 1e-6), true, false);
     println!("in-place RMS norm: largest difference {worst:e}");
 }
 
