@@ -260,6 +260,16 @@ baseline-check:
 # comparison directory and --must-be-timed asima.
 .PHONY: baseline-check
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
+kernel-bench:
+	@test -n "$(PART)" || { echo "PART is required: encoders (generation is planned, step 24)" >&2; exit 2; }
+	cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES))
+# Writes bench/results/kernel-bounds/<PART>.json, one bound per model of the
+# part beside the fastest baseline median (plan step 23; tools/kernel-bench).
+# The figure is a lower bound on asima's time per request set, not a
+# comparison: random weights, no tokenisation. MODEL=<name> restricts the run
+# to one model, PASSES=<n> sets the timed passes (five by default). The run
+# takes no machine check; it records the load average and the power source.
+.PHONY: kernel-bench
 ## compare: Run asima and the comparison projects under the full protocol in one session (MODEL or PART)
 ## compare-check: Check the comparison records of one part (PART)
 ## mem: Measure peak memory per model against the memory budget (PART)

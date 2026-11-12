@@ -38,6 +38,20 @@
 //! and a real request packs several sequences, so the figures are a bound
 //! on one shape and not the comparison.
 //!
+//! # The rule of step 23
+//!
+//! `make kernel-bench PART=encoders` (`tools/kernel-bench`, result
+//! `bench/results/kernel-bounds/encoders.json`) timed both forms on packed
+//! batches of 16 sequences of one length (8 or fewer above 512 tokens) at
+//! every encoder's head layout, lengths 32 to 8 192, on 2026-11-12 on the
+//! same machine. **The streaming form was faster at every length and every
+//! head layout**: by 1.2 to 1.3 × at 32 to 256 tokens and by 1.7 to 2.2 ×
+//! from 512 on; the tiled form's lead of the table above held for one
+//! sequence alone and does not survive a packed batch, where its scratch
+//! traffic grows with the sequences. The rule from step 26 on is therefore
+//! [`Form::MEASURED`], the streaming form for every length; the tiled form
+//! stays instantiated so the sweep can be repeated on another machine.
+//!
 //! # Options of later steps
 //!
 //! The plan's routine table names rotary positions (step 29), the causal
@@ -66,6 +80,11 @@ pub enum Form {
 impl Form {
     /// Both forms, for the tests and the benchmark.
     pub const ALL: [Form; 2] = [Form::Streaming, Form::Tiled];
+
+    /// The form the benchmark of step 23 picked for every sequence length of
+    /// the encoders (module header, `# The rule of step 23`): what a model
+    /// path dispatches from step 26 on.
+    pub const MEASURED: Form = Form::Streaming;
 }
 
 /// What a pipeline is made for beside its head dimension. Later options
