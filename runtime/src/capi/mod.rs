@@ -1,0 +1,381 @@
+//! The C interface: the `extern "C"` functions behind
+//! `runtime/include/asima.h`, over the pipelines of [`crate::pipeline`].
+//!
+//! The header is the contract and this module keeps to it; the test
+//! `runtime/tests/capi_layout.rs` reads both and refuses a function, a
+//! struct field or an error constant that one side has and the other has
+//! not. The declarations here use the header's names (`asima_model`,
+//! `asima_error`, `asima_load_options`), so that the two read alike.
+//!
+//! # Three rules at the boundary
+//!
+//! 1. **No Rust type crosses.** A handle is a pointer to a box this module
+//!    owns; an option struct is `#[repr(C)]` over fixed-width fields; a
+//!    string is a NUL-terminated `c_char` pointer in both directions.
+//! 2. **No panic crosses.** Every function runs its body under
+//!    [`guarded`], which turns a panic into an [`Error`] of
+//!    [`Code::Internal`] carrying the panic's message; a panic that reached
+//!    an `extern "C"` function would abort the process.
+//! 3. **Every failure is a code and an object.** A fallible function
+//!    returns the error's code and, when the caller passed an `error`
+//!    pointer, hands it the [`asima_error`] it owns.
+//!
+//! The ownership rules are the header's: `out` arguments hand ownership
+//! to the caller, plain pointers stay with the object they were read from,
+//! and every release function accepts NULL.
+
+#![allow(non_camel_case_types)]
+
+pub mod embed;
+
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+use std::ptr;
+
+use crate::error::{Code, Error};
+use crate::gpu::Device;
+use crate::model::{LoadOptions, Model};
+
+/// The status of a call that succeeded: `ASIMA_OK` of the header.
+pub const ASIMA_OK: i32 = 0;
+
+/// The library's version, as `asima_version` returns it: the crate
+/// version, `+`, and the build id `build.rs` computed (the commit's first
+/// twelve characters, `.dirty` when the inputs differed from it).
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIMA_BUILD_ID"));
+
+/// The build in words, as `asima_build` returns it (`build.rs`).
+pub const BUILD: &str = env!("ASIMA_BUILD_DESCRIPTION");
+
+/// The full commit the library was built from, `unknown` where git could
+/// not say (`build.rs`).
+pub const BUILD_COMMIT: &str = env!("ASIMA_BUILD_COMMIT");
+
+const VERSION_C: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIMA_BUILD_ID"), "\0");
+const BUILD_C: &str = concat!(env!("ASIMA_BUILD_DESCRIPTION"), "\0");
+const EMPTY_C: &str = "\0";
+
+/// A loaded model behind `asima_model *`.
+pub struct asima_model {
+    model: Model,
+}
+
+/// What went wrong behind `asima_error *`: the code and the reason, the
+/// file in front where one is known, as a C string.
+pub struct asima_error {
+    code: Code,
+    message: CString,
+}
+
+impl asima_error {
+    fn new(error: &Error) -> asima_error {
+        // A reason never holds a NUL; should one arrive, the text is kept
+        // readable rather than cut at the first NUL.
+        let text = error.to_string().replace('\0', "\u{FFFD}");
+        let message = CString::new(text).expect("no NUL remains");
+        asima_error { code: error.code(), message }
+    }
+
+    /// The code.
+    #[must_use]
+    pub fn code(&self) -> Code {
+        self.code
+    }
+
+    /// The reason, the file in front where one is known.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        // The text was a Rust string when the object was made.
+        self.message.to_str().unwrap_or_default()
+    }
+}
+
+/// `asima_load_options` of the header.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct asima_load_options {
+    /// The memory limit in bytes; 0 for the machine's own figure.
+    pub memory_limit: u64,
+}
+
+impl asima_load_options {
+    fn to_options(self) -> LoadOptions {
+        LoadOptions { memory_limit: (self.memory_limit > 0).then_some(self.memory_limit) }
+    }
+}
+
+/// Runs `body` with every panic caught: the body's result, or an
+/// [`Error`] of [`Code::Internal`] carrying the panic's message.
+pub(crate) fn guarded<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    match panic::catch_unwind(AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("a panic without a message");
+            Err(Error::internal(format!("a panic inside the runtime: {message}")))
+        }
+    }
+}
+
+/// Hands the caller the error through `error` when it asked for it, and
+/// returns the error's code.
+///
+/// # Safety
+///
+/// `error` is NULL or a valid pointer to write.
+pub(crate) unsafe fn fail(error: *mut *mut asima_error, failure: &Error) -> i32 {
+    if !error.is_null() {
+        // SAFETY: the caller's contract above.
+        unsafe { *error = Box::into_raw(Box::new(asima_error::new(failure))) };
+    }
+    failure.code().number()
+}
+
+/// Writes `value` to `out` and NULL to `error`, the success of a call that
+/// hands out an object.
+///
+/// # Safety
+///
+/// `out` is a valid pointer to write; `error` is NULL or one.
+pub(crate) unsafe fn succeed<T>(out: *mut *mut T, error: *mut *mut asima_error, value: T) -> i32 {
+    // SAFETY: the caller's contract above.
+    unsafe {
+        *out = Box::into_raw(Box::new(value));
+        if !error.is_null() {
+            *error = ptr::null_mut();
+        }
+    }
+    ASIMA_OK
+}
+
+/// The text behind a C string the caller passed, as an argument error
+/// when it is not UTF-8.
+///
+/// # Safety
+///
+/// `text` is a NUL-terminated string that outlives the call.
+pub(crate) unsafe fn text_argument<'a>(text: *const c_char, what: &str) -> Result<&'a str, Error> {
+    if text.is_null() {
+        return Err(Error::argument(format!("{what} is NULL")));
+    }
+    // SAFETY: the caller's contract above.
+    unsafe { CStr::from_ptr(text) }.to_str().map_err(|error| Error::argument(format!("{what} is not UTF-8: {error}")))
+}
+
+/// The library's version (header: `asima_version`).
+#[unsafe(no_mangle)]
+pub extern "C" fn asima_version() -> *const c_char {
+    VERSION_C.as_ptr().cast::<c_char>()
+}
+
+/// The build in words (header: `asima_build`).
+#[unsafe(no_mangle)]
+pub extern "C" fn asima_build() -> *const c_char {
+    BUILD_C.as_ptr().cast::<c_char>()
+}
+
+/// Loads the model of directory `dir` on the default GPU (header:
+/// `asima_model_load`).
+///
+/// # Safety
+///
+/// `dir` is a NUL-terminated string; `options` is NULL or points to a
+/// `asima_load_options`; `out` is a valid pointer to write; `error` is NULL
+/// or one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_model_load(
+    dir: *const c_char,
+    options: *const asima_load_options,
+    out: *mut *mut asima_model,
+    error: *mut *mut asima_error,
+) -> i32 {
+    let loaded = guarded(|| {
+        if out.is_null() {
+            return Err(Error::argument("out is NULL"));
+        }
+        // SAFETY: the caller's contract above.
+        let dir = unsafe { text_argument(dir, "dir") }?;
+        // SAFETY: the caller's contract above.
+        let options = if options.is_null() { asima_load_options::default() } else { unsafe { *options } };
+        let device = Device::open()?;
+        let model = Model::load(Path::new(dir), device, &options.to_options())?;
+        Ok(asima_model { model })
+    });
+    match loaded {
+        // SAFETY: `out` was checked above; `error` by the caller's contract.
+        Ok(model) => unsafe { succeed(out, error, model) },
+        // SAFETY: the caller's contract above.
+        Err(failure) => unsafe { fail(error, &failure) },
+    }
+}
+
+/// Releases a model (header: `asima_model_release`).
+///
+/// # Safety
+///
+/// `model` is NULL or a pointer `asima_model_load` handed out, released
+/// once and used by no other call afterwards or at the same time.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_model_release(model: *mut asima_model) {
+    if model.is_null() {
+        return;
+    }
+    // SAFETY: the caller's contract above. A panic in a destructor is a
+    // defect this function cannot report; it is swallowed rather than
+    // aborting the caller's process.
+    let _ = guarded(|| {
+        drop(unsafe { Box::from_raw(model) });
+        Ok(())
+    });
+}
+
+/// The model behind a handle, or an argument error for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+pub(crate) unsafe fn model_ref<'a>(model: *const asima_model) -> Result<&'a Model, Error> {
+    if model.is_null() {
+        return Err(Error::argument("model is NULL"));
+    }
+    // SAFETY: the caller's contract above.
+    Ok(unsafe { &(*model).model })
+}
+
+/// The width of an uncut embedding (header: `asima_model_dimension`); 0 for
+/// NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_model_dimension(model: *const asima_model) -> usize {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(Model::width)).unwrap_or(0)
+}
+
+/// The token limit a text is shortened to unless the caller sets one
+/// (header: `asima_model_token_limit`); 0 for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_model_token_limit(model: *const asima_model) -> usize {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(Model::token_limit)).unwrap_or(0)
+}
+
+/// The seconds the load took (header: `asima_model_load_seconds`); 0 for
+/// NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_model_load_seconds(model: *const asima_model) -> f64 {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(Model::load_seconds)).unwrap_or(0.0)
+}
+
+/// The code of an error (header: `asima_error_code`); 0 for NULL.
+///
+/// # Safety
+///
+/// `error` is NULL or a pointer a failing call handed out.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_error_code(error: *const asima_error) -> i32 {
+    if error.is_null() {
+        return ASIMA_OK;
+    }
+    // SAFETY: the caller's contract above.
+    unsafe { (*error).code }.number()
+}
+
+/// The reason of an error (header: `asima_error_message`); "" for NULL.
+///
+/// # Safety
+///
+/// `error` is NULL or a pointer a failing call handed out.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_error_message(error: *const asima_error) -> *const c_char {
+    if error.is_null() {
+        return EMPTY_C.as_ptr().cast::<c_char>();
+    }
+    // SAFETY: the caller's contract above.
+    unsafe { (*error).message.as_ptr() }
+}
+
+/// Frees an error (header: `asima_error_free`).
+///
+/// # Safety
+///
+/// `error` is NULL or a pointer a failing call handed out, freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_error_free(error: *mut asima_error) {
+    if !error.is_null() {
+        // SAFETY: the caller's contract above.
+        drop(unsafe { Box::from_raw(error) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_becomes_an_internal_error_with_its_message() {
+        let error = guarded(|| -> Result<(), Error> { panic!("a defect at line {}", 7) }).unwrap_err();
+        assert_eq!(error.code(), Code::Internal);
+        assert_eq!(error.to_string(), "a panic inside the runtime: a defect at line 7");
+        let error = guarded(|| -> Result<(), Error> { panic!("literal") }).unwrap_err();
+        assert_eq!(error.to_string(), "a panic inside the runtime: literal");
+        assert_eq!(guarded(|| Ok(3)).unwrap(), 3);
+    }
+
+    #[test]
+    fn the_version_names_the_crate_and_the_build() {
+        assert!(VERSION.starts_with(concat!(env!("CARGO_PKG_VERSION"), "+")), "{VERSION}");
+        assert_eq!(VERSION_C.trim_end_matches('\0'), VERSION);
+        assert!(BUILD.starts_with("commit "), "{BUILD}");
+        assert!(BUILD_COMMIT == "unknown" || BUILD_COMMIT.len() == 40, "{BUILD_COMMIT}");
+        // SAFETY: a static C string.
+        let text = unsafe { CStr::from_ptr(asima_version()) }.to_str().expect("UTF-8");
+        assert_eq!(text, VERSION);
+    }
+
+    #[test]
+    fn a_missing_directory_gives_an_io_error_through_the_boundary() {
+        let dir = CString::new("/nowhere/asima-capi-test").expect("a C string");
+        let mut model: *mut asima_model = ptr::null_mut();
+        let mut error: *mut asima_error = ptr::null_mut();
+        // SAFETY: valid pointers for every argument.
+        let status = unsafe { asima_model_load(dir.as_ptr(), ptr::null(), &raw mut model, &raw mut error) };
+        assert_eq!(status, Code::Io.number());
+        assert!(model.is_null());
+        assert!(!error.is_null());
+        // SAFETY: the error the call handed out.
+        unsafe {
+            assert_eq!(asima_error_code(error), Code::Io.number());
+            let message = CStr::from_ptr(asima_error_message(error)).to_str().expect("UTF-8");
+            assert!(message.contains("config.json"), "{message}");
+            asima_error_free(error);
+        }
+        // A NUL argument and a NULL error pointer: the code alone.
+        // SAFETY: valid pointers, `error` NULL by design.
+        let status = unsafe { asima_model_load(ptr::null(), ptr::null(), &raw mut model, ptr::null_mut()) };
+        assert_eq!(status, Code::Argument.number());
+        // SAFETY: NULL is accepted everywhere.
+        unsafe {
+            assert_eq!(asima_error_code(ptr::null()), ASIMA_OK);
+            assert_eq!(CStr::from_ptr(asima_error_message(ptr::null())).to_bytes(), b"");
+            asima_error_free(ptr::null_mut());
+            asima_model_release(ptr::null_mut());
+            assert_eq!(asima_model_dimension(ptr::null()), 0);
+        }
+    }
+}

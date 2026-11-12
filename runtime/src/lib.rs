@@ -27,7 +27,13 @@
 //! parallel, sorted, packed, one command buffer per packed batch, pooled
 //! and normalised on the GPU, returned in the caller's order with the
 //! shortened flag).
+//!
+//! `capi` is the C interface over it, declared in `runtime/include/asima.h`
+//! and linked as the static library `libasima.a`: handles, option structs
+//! and the error object, every panic caught at the boundary. The Go package
+//! `go/asima` wraps that interface and nothing else.
 
+pub mod capi;
 pub mod config;
 pub mod error;
 pub mod gpu;

@@ -1,12 +1,13 @@
 //! The one error type of the runtime: a code, the file it concerns, and the
 //! reason in words.
 //!
-//! The code is what the C interface will hand to a caller as the integer of
-//! `asima_error_code` (plan step 31), the reason what `asima_error_message`
-//! returns. The numbers of [`Code`] are therefore fixed here, never reordered,
-//! and a code added later takes the next number: the C header repeats them and
-//! a Go caller compares against them. `0` is `ASIMA_OK` and never an error
-//! code.
+//! The code is what the C interface hands to a caller as the integer of
+//! `asima_error_code` (`crate::capi`, plan step 31), the reason what
+//! `asima_error_message` returns. The numbers of [`Code`] are therefore fixed
+//! here, never reordered, and a code added later takes the next number: the C
+//! header `runtime/include/asima.h` repeats them as `ASIMA_ERROR_*`, the test
+//! `runtime/tests/capi_layout.rs` holds the two lists together, and a Go
+//! caller compares against them. `0` is `ASIMA_OK` and never an error code.
 //!
 //! A module that finds an error builds it with the constructor of its code and
 //! the reason; whoever knows the file adds it with [`Error::in_file`]. The
@@ -45,6 +46,10 @@ pub enum Code {
     /// model's width, a token limit of zero or beyond the position table.
     /// The reason names the argument and the bound.
     Argument = 7,
+    /// A defect of the runtime itself: a panic caught at the C boundary
+    /// (`crate::capi`), where no Rust unwinding may cross. The reason
+    /// carries the panic's message.
+    Internal = 8,
 }
 
 impl Code {
@@ -113,6 +118,12 @@ impl Error {
         Error::new(Code::Argument, reason)
     }
 
+    /// A [`Code::Internal`] error.
+    #[must_use]
+    pub fn internal(reason: impl Into<String>) -> Self {
+        Error::new(Code::Internal, reason)
+    }
+
     /// The same error, attributed to `file`. A file already set is kept: the
     /// innermost reader knows the file best.
     #[must_use]
@@ -174,6 +185,7 @@ mod tests {
         assert_eq!(Code::Memory.number(), 5);
         assert_eq!(Code::Gpu.number(), 6);
         assert_eq!(Code::Argument.number(), 7);
+        assert_eq!(Code::Internal.number(), 8);
     }
 
     #[test]

@@ -1,0 +1,317 @@
+// Package asima is the Go interface of the asima inference runtime for
+// Apple Silicon Macs: a loaded model takes texts and returns embeddings.
+//
+// The package wraps the C interface of runtime/include/asima.h through cgo
+// and nothing else; docs/interface.md describes both. It requires no other
+// Go module. The link line names the static library target/release/libasima.a
+// (`make build`) and the two system frameworks the library calls into, so
+// the package builds from this repository as it lies; a consumer elsewhere
+// sets CGO_CFLAGS and CGO_LDFLAGS to its copies of the header and the
+// archive.
+//
+// Every failure is an *Error carrying the Code of the C interface and the
+// reason in words. A panic inside the runtime arrives as CodeInternal and
+// never as a crash. A Model may be used from several goroutines at once:
+// tokenisation runs outside any lock, and the GPU passes of one model run
+// one after another behind the model's own lock. Close releases the GPU
+// resources; the garbage collector does not, so every Load is paired with a
+// Close.
+package asima
+
+/*
+#cgo CFLAGS: -I${SRCDIR}/../../runtime/include -mmacosx-version-min=15.0
+#cgo LDFLAGS: -L${SRCDIR}/../../target/release -lasima -lobjc -framework Foundation -framework Metal
+#include <stdlib.h>
+#include "asima.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"unsafe"
+)
+
+// Code is the kind of failure, the integer of the C interface's
+// ASIMA_ERROR_* constants (runtime/src/error.rs fixes the numbers).
+type Code int32
+
+// The codes of the C interface, by number.
+const (
+	// CodeIO: a file could not be read or opened.
+	CodeIO Code = 1
+	// CodeFormat: a file's content is not what its format requires.
+	CodeFormat Code = 2
+	// CodeMissing: a file lacks something the runtime needs.
+	CodeMissing Code = 3
+	// CodeUnsupported: a file names something the runtime does not implement.
+	CodeUnsupported Code = 4
+	// CodeMemory: the model needs more memory than the machine, or the
+	// caller's limit, provides.
+	CodeMemory Code = 5
+	// CodeGPU: the GPU refused a call or failed a pass.
+	CodeGPU Code = 6
+	// CodeArgument: an argument the runtime cannot act on.
+	CodeArgument Code = 7
+	// CodeInternal: a defect of the runtime, a panic caught at the boundary.
+	CodeInternal Code = 8
+)
+
+var codeNames = map[Code]string{
+	CodeIO:          "io",
+	CodeFormat:      "format",
+	CodeMissing:     "missing",
+	CodeUnsupported: "unsupported",
+	CodeMemory:      "memory",
+	CodeGPU:         "gpu",
+	CodeArgument:    "argument",
+	CodeInternal:    "internal",
+}
+
+// String names the code as runtime/src/error.rs spells its variant, in
+// lower case; an unknown number is printed as such.
+func (c Code) String() string {
+	if name, ok := codeNames[c]; ok {
+		return name
+	}
+	return fmt.Sprintf("code %d", int32(c))
+}
+
+// Error is what a failing call returns: the code and the reason, with the
+// file it concerns in front where one is known.
+type Error struct {
+	Code    Code
+	Message string
+}
+
+// Error returns the reason.
+func (e *Error) Error() string {
+	return e.Message
+}
+
+// Is makes errors.Is(err, &Error{Code: c}) true for every error of code c.
+func (e *Error) Is(target error) bool {
+	var other *Error
+	if !errors.As(target, &other) {
+		return false
+	}
+	return other.Message == "" && other.Code == e.Code
+}
+
+// Version returns the library's version: the crate version, `+` and the
+// build id (the first twelve characters of the git commit the library was
+// built from, `.dirty` appended when its inputs differed from that commit,
+// `unknown` where git could not say).
+func Version() string {
+	return C.GoString(C.asima_version())
+}
+
+// Build returns the build in words: the full commit, whether the inputs
+// matched it, the cargo profile and the deployment target.
+func Build() string {
+	return C.GoString(C.asima_build())
+}
+
+// takeError turns the error object of a failed call into an *Error and
+// frees it.
+func takeError(status C.int32_t, raw *C.asima_error) error {
+	if raw == nil {
+		return &Error{Code: Code(status), Message: "the runtime reported no reason"}
+	}
+	err := &Error{Code: Code(C.asima_error_code(raw)), Message: C.GoString(C.asima_error_message(raw))}
+	C.asima_error_free(raw)
+	return err
+}
+
+// LoadOptions is what a caller may set when loading. The zero value sets
+// nothing.
+type LoadOptions struct {
+	// MemoryLimit lowers the memory the model may take below what the
+	// machine provides, in bytes; the memory check before any GPU buffer
+	// exists is held to it. 0: the machine's own figure.
+	MemoryLimit uint64
+}
+
+// Model is a loaded model on the default GPU.
+type Model struct {
+	mu     sync.RWMutex
+	handle *C.asima_model
+}
+
+// Load loads the model of the directory dir (config.json, tokenizer.json,
+// the sentence-transformers files and the safetensors files, as the
+// publisher ships them) on the default GPU. options may be nil.
+func Load(dir string, options *LoadOptions) (*Model, error) {
+	if strings.ContainsRune(dir, 0) {
+		return nil, &Error{Code: CodeArgument, Message: "dir holds a NUL character"}
+	}
+	cDir := C.CString(dir)
+	defer C.free(unsafe.Pointer(cDir))
+	var cOptions C.asima_load_options
+	if options != nil {
+		cOptions.memory_limit = C.uint64_t(options.MemoryLimit)
+	}
+	var handle *C.asima_model
+	var raw *C.asima_error
+	status := C.asima_model_load(cDir, &cOptions, &handle, &raw)
+	if status != C.ASIMA_OK {
+		return nil, takeError(status, raw)
+	}
+	return &Model{handle: handle}, nil
+}
+
+// Close releases the model and every GPU resource it holds. It waits for
+// calls in flight, and a second Close does nothing. Calls after Close
+// return an error of CodeArgument.
+func (m *Model) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.handle != nil {
+		C.asima_model_release(m.handle)
+		m.handle = nil
+	}
+	return nil
+}
+
+// errClosed is the error of a call on a closed model.
+var errClosed = &Error{Code: CodeArgument, Message: "the model is closed"}
+
+// Dimension returns the width of an uncut embedding, 0 after Close.
+func (m *Model) Dimension() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0
+	}
+	return int(C.asima_model_dimension(m.handle))
+}
+
+// TokenLimit returns the token limit a text is shortened to unless the
+// caller sets one, 0 after Close.
+func (m *Model) TokenLimit() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0
+	}
+	return int(C.asima_model_token_limit(m.handle))
+}
+
+// LoadSeconds returns the seconds the load took, files to bound path, 0
+// after Close.
+func (m *Model) LoadSeconds() float64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0
+	}
+	return float64(C.asima_model_load_seconds(m.handle))
+}
+
+// EmbedOptions is what a caller may set for an embedding call. The zero
+// value sets nothing.
+type EmbedOptions struct {
+	// Prefix is put in front of every text before tokenisation: the query
+	// instruction of a model that has one. The caller applies the prefix
+	// its role prescribes; the runtime adds none of its own.
+	Prefix string
+	// Dimensions keeps the first n values of every vector, scaled to unit
+	// length again. 0: the whole vector.
+	Dimensions int
+	// TokenLimit shortens every text to this many tokens, special tokens
+	// included. 0: the model's own limit.
+	TokenLimit int
+}
+
+// Embedding is one text's embedding.
+type Embedding struct {
+	// Vector has Dimension values, unit length where the model normalises.
+	Vector []float32
+	// Shortened says whether the text was shortened to the token limit.
+	Shortened bool
+	// Tokens counts the tokens the text was embedded from, special tokens
+	// included.
+	Tokens int
+}
+
+// EmbedResult is what Embed returns: one embedding per text, in the
+// caller's order.
+type EmbedResult struct {
+	// Dimension is the length of every vector.
+	Dimension int
+	// Embeddings holds one entry per text.
+	Embeddings []Embedding
+}
+
+// Embed embeds texts, one vector each, in the caller's order. options may be
+// nil. The result is copied out of the runtime before the call returns, so
+// it needs no release.
+func (m *Model) Embed(texts []string, options *EmbedOptions) (*EmbedResult, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return nil, errClosed
+	}
+	for index, text := range texts {
+		if strings.ContainsRune(text, 0) {
+			return nil, &Error{Code: CodeArgument, Message: fmt.Sprintf("texts[%d] holds a NUL character", index)}
+		}
+	}
+	if options != nil && strings.ContainsRune(options.Prefix, 0) {
+		return nil, &Error{Code: CodeArgument, Message: "options.Prefix holds a NUL character"}
+	}
+	if options != nil && (options.Dimensions < 0 || options.TokenLimit < 0) {
+		return nil, &Error{Code: CodeArgument, Message: "options.Dimensions and options.TokenLimit are not negative"}
+	}
+
+	cTexts := make([]*C.char, len(texts))
+	for index, text := range texts {
+		cTexts[index] = C.CString(text)
+	}
+	defer func() {
+		for _, cText := range cTexts {
+			C.free(unsafe.Pointer(cText))
+		}
+	}()
+	var textsPointer **C.char
+	if len(cTexts) > 0 {
+		textsPointer = &cTexts[0]
+	}
+
+	var cOptions C.asima_embed_options
+	if options != nil {
+		if options.Prefix != "" {
+			cOptions.prefix = C.CString(options.Prefix)
+			defer C.free(unsafe.Pointer(cOptions.prefix))
+		}
+		cOptions.dimensions = C.size_t(options.Dimensions)
+		cOptions.token_limit = C.size_t(options.TokenLimit)
+	}
+
+	var raw *C.asima_result
+	var rawError *C.asima_error
+	status := C.asima_embed(m.handle, textsPointer, C.size_t(len(texts)), &cOptions, &raw, &rawError)
+	if status != C.ASIMA_OK {
+		return nil, takeError(status, rawError)
+	}
+	defer C.asima_result_release(raw)
+
+	count := int(C.asima_result_count(raw))
+	dimension := int(C.asima_result_dimension(raw))
+	result := &EmbedResult{Dimension: dimension, Embeddings: make([]Embedding, count)}
+	for index := 0; index < count; index++ {
+		vector := make([]float32, dimension)
+		if dimension > 0 {
+			row := C.asima_result_vector(raw, C.size_t(index))
+			copy(vector, unsafe.Slice((*float32)(unsafe.Pointer(row)), dimension))
+		}
+		result.Embeddings[index] = Embedding{
+			Vector:    vector,
+			Shortened: C.asima_result_shortened(raw, C.size_t(index)) != 0,
+			Tokens:    int(C.asima_result_tokens(raw, C.size_t(index))),
+		}
+	}
+	return result, nil
+}

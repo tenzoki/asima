@@ -49,7 +49,7 @@ help:
 	@echo 'Variables'
 	@echo '  MODEL=<name>                      one model of the model set, for example all-MiniLM-L6-v2'
 	@echo '  PART=encoders|generation          one part of the model set'
-	@echo '  PROJECT=ort|ollama|llamacpp|mlx   one comparison project'
+	@echo '  PROJECT=asima|ort|ollama|llamacpp|mlx   one project of the harness'
 	@echo '  DRY=1                             dry run'
 
 ## check: Run build, tests, lint, examples, Go tests and the own-code audit
@@ -82,7 +82,31 @@ audit-own-code:
 # frameworks and libraries beside the build's own objects, nothing else.
 .PHONY: audit-own-code
 ## examples: Build the C and Go example programs against the published interface
+examples: build
+	mkdir -p build/examples
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/embed.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/embed-c
+	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build -o $(CURDIR)/build/examples/embed-go .
+# The C example (examples/c/embed.c) is compiled with the system clang
+# against runtime/include/asima.h and linked with the system linker against
+# the static library and the frameworks of its native-static-libs line, which
+# `make audit-own-code` reads. The Go example (examples/go/embed) uses the Go
+# package go/asima, whose cgo directives name the same archive and
+# frameworks. Both load a model from a path argument:
+#     build/examples/embed-c models/all-MiniLM-L6-v2 "A sentence."
+# A Go binary is removed before its build, because the Go build cache does
+# not read the archive's content: with the output in place a rebuilt
+# libasima.a would not be linked again.
+ASIMA_LINK_LIBS = -lobjc -framework Foundation -framework Metal
+.PHONY: examples
 ## test-go: Run the tests of the Go package with the module proxy switched off
+test-go: build
+	cd go/asima && $(GO_ENV) go vet ./... && ASIMA_MODELS=$(CURDIR)/models $(GO_ENV) go test ./...
+# go/asima/asima_test.go loads all-MiniLM-L6-v2 under ASIMA_MODELS when it
+# is fetched and skips that test otherwise; the error-path test runs without
+# a model. GO_ENV keeps the module proxy off (the package requires nothing),
+# the build cache inside the tree and the toolchain local.
+GO_ENV = GOCACHE=$(CURDIR)/build/go-cache GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOENV=off
+.PHONY: test-go
 ## unicode-tables: Regenerate the Unicode lookup tables from the Unicode Character Database files
 unicode-tables:
 	cargo run --release --offline -p unicode-gen -- category --ucd data/ucd/8.0.0 --out runtime/src/unicode/tables_category.rs
@@ -228,19 +252,34 @@ llamacpp:
 # directories it stages before converting. Needs the harness environment of
 # `make venv` for the converter.
 .PHONY: llamacpp
+## asima-go: Build the timing runner bench/asima-go into build/asima-go/ against the Go package and the runtime library
+asima-go: build
+	mkdir -p build/asima-go && rm -f build/asima-go/asima-runner && cd bench/asima-go && $(GO_ENV) go build -o $(CURDIR)/build/asima-go/asima-runner .
+# The runner uses the Go package go/asima alone (plan step 31, "asima as a
+# project of the harness"); the adapter bench/harness/adapters/asima.py
+# starts it as its child. It depends on `build` so that the archive it links
+# is the current one, and the binary is removed first for the reason the
+# `examples` rule states.
+.PHONY: asima-go
 # The ONNX Runtime and llama.cpp runners are built first when PROJECT names
-# their project or every project. Make expands a prerequisite list when it
-# reads the rule, so the variables stand above the two rules that use them.
+# their project or every project; asima's runner when PROJECT names asima
+# (`configurations` requires PROJECT, and `baseline` times the comparison
+# projects alone: the `compare` target of step 32 times asima). Make expands
+# a prerequisite list when it reads the rule, so the variables stand above
+# the rules that use them.
 ORT_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter ort,$(PROJECT)),ort),ort-go)
 LLAMACPP_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter llamacpp,$(PROJECT)),llamacpp),llamacpp)
+ASIMA_RUNNER_NEEDED = $(if $(filter asima,$(PROJECT)),asima-go)
 ## configurations: Measure the closeness of a project's candidates, screen them and select what the protocol times (PROJECT; MODEL or PART; CANDIDATE; LOAD_MAX)
-configurations: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED)
+configurations: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) $(ASIMA_RUNNER_NEEDED)
 	@test -n "$(PROJECT)" || { echo "PROJECT is required" >&2; exit 2; }
 	$(LOAD_MAX_ENV) python3 -B -m bench.harness.configurations --project $(PROJECT) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(foreach name,$(CANDIDATE),--candidate $(name))
 # Writes one closeness record per candidate to bench/results/closeness/ and,
 # for a project with candidates, the selection record to
 # bench/results/selection/; the raw results go to build/closeness-raw/.
 # LOAD_MAX=<bar> sets the load bar of the machine check for this run.
+# PROJECT=asima measures the runtime through bench/asima-go, built first
+# against the current library, in its single configuration `default`.
 .PHONY: configurations
 ## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY, LOAD_MAX)
 baseline: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED)
