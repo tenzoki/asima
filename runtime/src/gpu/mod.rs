@@ -10,8 +10,13 @@
 //! the Metal device alive behind each of them. A [`Pipeline`] borrows its
 //! [`Library`]. A pass is encoded, then [`Pass::commit`]ted, then
 //! [`SubmittedPass::wait`]ed for; the types make the order the only one.
+//!
+//! The GPU routines live in [`routines`], one module per routine over this
+//! interface; [`reference`] holds the CPU forms the tests check them against.
 
 mod host;
+pub mod reference;
+pub mod routines;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
@@ -21,14 +26,23 @@ use std::ptr::{self, NonNull};
 /// The kernels of the GPU self-test and of the mapped-buffer probe.
 pub const SELFTEST_SOURCE: &str = include_str!("../../gpu/kernels/selftest.metal");
 
+/// The kernels of the `linear` routine ([`routines::linear`]).
+pub const LINEAR_SOURCE: &str = include_str!("../../gpu/kernels/linear.metal");
+
 /// The largest number of bytes [`Pass::set_bytes`] binds; Metal's limit.
 pub const MAX_INLINE_BYTES: usize = 4096;
 
-/// An error the host module reported, as its text.
+/// An error the host module reported, or one the Rust side found before a
+/// call reached the module, as its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(String);
 
 impl Error {
+    /// An error found on the Rust side, with its text.
+    pub(crate) fn new(text: impl Into<String>) -> Self {
+        Error(text.into())
+    }
+
     /// Takes the string the host module wrote into `error` and frees it.
     ///
     /// # Safety
