@@ -264,9 +264,9 @@ asima-go: build
 # The ONNX Runtime and llama.cpp runners are built first when PROJECT names
 # their project or every project; asima's runner when PROJECT names asima
 # (`configurations` requires PROJECT, and `baseline` times the comparison
-# projects alone: the `compare` target of step 32 times asima). Make expands
-# a prerequisite list when it reads the rule, so the variables stand above
-# the rules that use them.
+# projects alone; `compare` names asima-go outright, because it times asima
+# in every run). Make expands a prerequisite list when it reads the rule, so
+# the variables stand above the rules that use them.
 ORT_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter ort,$(PROJECT)),ort),ort-go)
 LLAMACPP_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter llamacpp,$(PROJECT)),llamacpp),llamacpp)
 ASIMA_RUNNER_NEEDED = $(if $(filter asima,$(PROJECT)),asima-go)
@@ -354,6 +354,29 @@ kernel-bench:
 # default; one costs minutes on the 14B model). The run takes no machine
 # check; it records the load average and the power source.
 .PHONY: kernel-bench
-## compare: Run asima and the comparison projects under the full protocol in one session (MODEL or PART)
-## compare-check: Check the comparison records of one part (PART)
+## compare: Run asima and the comparison projects under the full protocol, one session per model, after asima's closeness and selection run (MODEL or PART; DRY, LOAD_MAX)
+compare: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) asima-go
+	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders|generation is required" >&2; exit 2; }
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.compare $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(if $(DRY),--dry)
+# Plan step 32. Per model the command first runs `make configurations
+# PROJECT=asima MODEL=<m>` (bench/harness/configurations.py), so that asima's
+# closeness record and selection record belong to the build that is timed,
+# then one session through the protocol runner over asima and the four
+# comparison projects, each in the configuration its newest selection record
+# names. MODEL=<m> writes to bench/results/interim/, PART=<part> to
+# bench/results/compare-<part>/, DRY=1 skips asima's closeness run and writes
+# a dry session to bench/results/dry/ as `baseline` does; the module header
+# of bench/harness/compare.py states the three. Every runner is built first:
+# PROJECT is not read here, since every project takes part, and asima's
+# runner is linked against the current library.
+.PHONY: compare
+## compare-check: Check the comparison records of one part: every model shows asima timed in its selected configuration with a closeness record of the same build that passes, and the four comparison projects as baseline-check holds them (PART)
+compare-check:
+	@test -n "$(PART)" || { echo "PART is required: encoders or generation" >&2; exit 2; }
+	python3 -B -m bench.harness.compare --check --part $(PART)
+# Calls bench/harness/baseline_check.py over bench/results/compare-<PART>/
+# with the projects asima, ort, ollama, llamacpp and mlx and asima as the
+# project whose deciding record has to be timed; the directory and the
+# project list are bench/harness/compare.py's, so that they are spelled once.
+.PHONY: compare-check
 ## mem: Measure peak memory per model against the memory budget (PART)

@@ -31,6 +31,8 @@ GENERATIVE = "tiny:1b"
 GENERATIVE_DIR = "tiny-1b"
 PROJECTS = ("ort", "ollama", "llamacpp", "mlx")
 FOUR_PROJECTS = ("ort", "ollama", "llamacpp", "mlx")
+ASIMA = "asima"
+COMPARISON_PROJECTS = (ASIMA, *FOUR_PROJECTS)
 NOTE = "no route"
 
 EMBED_FIGURES_PASS = {
@@ -257,13 +259,16 @@ class BaselineCheckTest(unittest.TestCase):
         broken.write_text("{}", encoding="utf-8")
         self.assert_one_failure(str(broken), "not a result record")
 
-    def test_a_dry_record_decides_nothing(self):
-        record = self.session_record(EMBEDDER, "ort")
-        record = copy.deepcopy(record)
+    def dry_record(self, model: str, project: str, configuration: str = "default") -> dict:
+        """A dry record of one project, as a dry session writes one."""
+        record = copy.deepcopy(self.session_record(model, project, configuration))
         record.update(status=records.STATUS_DRY, dry=True, runs=[], run_seconds=[], median_seconds=None, spread_seconds=None)
         record["gpu"].update(process_time_ns=None, wall_seconds=None, ratio=None)
         record["single_text_seconds"] = None
-        self.write_result(record)
+        return record
+
+    def test_a_dry_record_decides_nothing(self):
+        self.write_result(self.dry_record(EMBEDDER, "ort"))
         self.assert_one_failure(f"{EMBEDDER}  ort  default", "the status dry decides nothing")
 
     # --- Which record decides ------------------------------------------------------
@@ -295,10 +300,11 @@ class BaselineCheckTest(unittest.TestCase):
         )
 
     def test_a_project_that_has_to_be_timed_fails_on_an_excuse(self):
-        self.projects = ("ort", "mlx")
+        self.projects = ("llamacpp", "mlx")
         self.must_be_timed = ("mlx",)
         self.assert_one_failure(f"{EMBEDDER}  mlx  -", "mlx has to be timed", "cannot_run", models=[self.models.model(EMBEDDER)])
-        self.must_be_timed = ("ort",)
+        # llama.cpp is timed, through itself, passing and without the flag.
+        self.must_be_timed = ("llamacpp",)
         self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
 
     # --- The two halves of a timed record -------------------------------------------
@@ -381,6 +387,103 @@ class BaselineCheckTest(unittest.TestCase):
         (self.closeness / EMBEDDER / "20261111T095959Z-llamacpp-f16-whole.json").write_text("[]", encoding="utf-8")
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "not a closeness record")
 
+    # --- A project that has to be timed: asima in a comparison (plan step 32) -------
+
+    def write_asima(self, configuration: str = "default", **closeness_arguments) -> None:
+        """asima's records for the embedder as a comparison run writes them:
+        the selection record naming its configuration, the timed result
+        record and the closeness record measured through asima itself."""
+        self.write_selection(EMBEDDER, ASIMA, [configuration])
+        self.write_result(self.session_record(EMBEDDER, ASIMA, configuration))
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, configuration, **closeness_arguments))
+
+    def comparison_failures(self) -> list[str]:
+        self.projects = COMPARISON_PROJECTS
+        self.must_be_timed = (ASIMA,)
+        return self.failures(models=[self.models.model(EMBEDDER)])
+
+    def assert_one_comparison_failure(self, *fragments: str):
+        failures = self.comparison_failures()
+        self.assertEqual(len(failures), 1, failures)
+        for fragment in fragments:
+            self.assertIn(fragment, failures[0])
+        self.assertIn(f"{EMBEDDER}  {ASIMA}  ", failures[0])
+
+    def test_a_comparison_with_asima_timed_and_passing_passes(self):
+        self.write_asima()
+        self.assertEqual(self.comparison_failures(), [])
+        self.assertIn(
+            f"ok      {EMBEDDER}  {ASIMA}  default  timed  closeness measured pass",
+            [finding.line() for finding in self.findings(models=[self.models.model(EMBEDDER)])],
+        )
+
+    def test_asima_without_any_record_is_named(self):
+        self.assert_one_comparison_failure("no result record")
+
+    def test_asimas_result_record_has_to_be_timed(self):
+        # A selection that selects nothing with the cannot_run record it asks
+        # for passes the baseline and fails the comparison.
+        self.write_selection(EMBEDDER, ASIMA, [], reason="no candidate remains")
+        self.write_result(self.not_run_record(EMBEDDER, ASIMA))
+        self.assert_one_comparison_failure(f"{ASIMA} has to be timed", "cannot_run")
+        self.must_be_timed = ()
+        self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
+
+    def test_asimas_dry_record_decides_nothing(self):
+        self.write_asima()
+        self.write_result(self.dry_record(EMBEDDER, ASIMA))
+        self.assert_one_comparison_failure("the status dry decides nothing")
+
+    def test_asimas_result_record_has_to_be_of_the_build_of_its_closeness_record(self):
+        self.write_asima(version="0.1.0+other")
+        self.assert_one_comparison_failure("project version 0.1.0+other", "result record 1.2.3")
+        self.write_closeness(
+            self.closeness_record(EMBEDDER, ASIMA, model_files=[{"path": "models/other.safetensors", "sha256": "ab" * 32}])
+        )
+        self.assert_one_comparison_failure("other model files")
+
+    def test_asimas_closeness_verdict_has_to_be_pass(self):
+        self.write_asima(verdict="fail")
+        self.assert_one_comparison_failure(f"{ASIMA} has to pass the closeness test", "verdict fail")
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, reason="the adapter returns no results"))
+        failures = self.comparison_failures()
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(f"{ASIMA} has to pass the closeness test; the record is not_measurable", failures[0])
+        self.assertIn("could not be measured: the adapter returns no results", failures[0])
+
+    def test_asimas_closeness_record_has_to_exist(self):
+        self.write_asima()
+        for path in (self.closeness / EMBEDDER).glob(f"*-{ASIMA}-default.json"):
+            path.unlink()
+        self.assert_one_comparison_failure("no closeness record")
+
+    def test_asimas_closeness_record_has_to_be_measured_through_asima_itself(self):
+        self.write_asima(through="llamacpp")
+        self.assert_one_comparison_failure(f"measured through llamacpp, not through {ASIMA} itself")
+
+    def test_asimas_closeness_record_must_not_carry_the_flag(self):
+        self.write_asima(flag=True)
+        self.assert_one_comparison_failure("carries the flag that the verdict does not decide participation")
+        # The same record under ONNX Runtime passes: the flag is that project's.
+        self.write_closeness(self.closeness_record(EMBEDDER, "ort", verdict="fail", flag=True))
+        self.must_be_timed = ()
+        self.projects = FOUR_PROJECTS
+        self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
+
+    def test_a_stale_selection_of_asima_is_named(self):
+        # The newest selection record names a configuration no session has
+        # timed yet: the older timed record decides nothing for it.
+        self.write_asima()
+        self.write_selection(EMBEDDER, ASIMA, ["fp16"])
+        self.assert_one_comparison_failure("fp16", "has no result record")
+
+    def test_the_four_comparison_projects_are_held_to_the_baseline_clauses_in_a_comparison(self):
+        self.write_asima()
+        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", verdict="fail"))
+        failures = self.comparison_failures()
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(f"{EMBEDDER}  llamacpp  f16-whole: the closeness verdict is fail", failures[0])
+
     # --- The command line --------------------------------------------------------------
 
     def run_cli(self, *arguments) -> tuple[int, str, str]:
@@ -429,6 +532,17 @@ class BaselineCheckTest(unittest.TestCase):
     def test_the_command_line_refuses_a_must_be_timed_project_it_does_not_check(self):
         with self.assertRaises(SystemExit):
             self.run_cli("--project", "ort", "--must-be-timed", "asima")
+
+    def test_the_command_line_checks_a_comparison_with_asima_timed(self):
+        projects = [argument for project in COMPARISON_PROJECTS for argument in ("--project", project)]
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIMA)
+        self.assertEqual(code, 1)
+        self.assertIn(f"FAILED  {EMBEDDER}  {ASIMA}  -: no result record", errors)
+        self.assertIn("4 passed, 1 failed", output)
+        self.write_asima()
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIMA)
+        self.assertEqual((code, errors), (0, ""), output)
+        self.assertIn("5 passed, 0 failed", output)
 
 
 if __name__ == "__main__":

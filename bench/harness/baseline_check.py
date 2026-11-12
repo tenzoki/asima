@@ -5,13 +5,14 @@ the frozen request set and a closeness record that passes.
 
     python3 -m bench.harness.baseline_check
     python3 -m bench.harness.baseline_check --part encoders
-    python3 -m bench.harness.baseline_check --results bench/results/compare --must-be-timed asima
+    python3 -m bench.harness.baseline_check --results bench/results/compare-encoders --part encoders --project asima --project ort --project ollama --project llamacpp --project mlx --must-be-timed asima
 
 The design is plan step 18, "The check behind `baseline-check`". The
 directories, the project names and the projects that have to be timed are
 arguments with defaults, so that the check of a comparison (plan step 32,
-`compare-check`) calls the same module with another results directory and
-`asima` among the projects that have to be timed.
+`compare-check`, `python3 -m bench.harness.compare --check --part <part>`)
+calls the same module with the comparison directory and `asima` among the
+projects that have to be timed.
 
 What is read
 ------------
@@ -38,9 +39,16 @@ Per model and project:
 
 The status of a deciding record has to be `timed`, which the record check
 holds to ten counted runs with median and spread, `cannot_meet_token_rule`,
-`cannot_run` or `does_not_take_part`; a `dry` record decides nothing. A
-project named by `--must-be-timed` has to show `timed`. A pair without a
-record fails and is named.
+`cannot_run` or `does_not_take_part`; a `dry` record decides nothing. A pair
+without a record fails and is named.
+
+A project named by `--must-be-timed` (plan step 32: asima in a comparison)
+has to show `timed`, and its closeness record is held to more than the
+others': it has to be measured through the project itself, never through a
+stand-in, so that the build check below applies; its verdict has to be
+`pass`, so a record whose closeness could not be measured fails whatever the
+kind; and it must not carry the flag that the verdict does not decide
+participation. Every other clause is the one below.
 
 The two halves of a timed record
 --------------------------------
@@ -269,7 +277,11 @@ def _check_record(
         if close is None:
             problems.append("no closeness record")
         else:
-            problems.extend(_closeness_problems(model, project, record, close, inputs.checksets_frozen))
+            problems.extend(
+                _closeness_problems(
+                    model, project, record, close, inputs.checksets_frozen, timed=project in inputs.must_be_timed
+                )
+            )
             text += f"  closeness {close['status']}" + (f" {close['verdict']}" if close["verdict"] else "")
 
     if problems:
@@ -280,8 +292,10 @@ def _check_record(
 
 
 def _closeness_problems(
-    model: Mapping[str, Any], project: str, record: dict, close: dict, frozen: Mapping[str, str]
+    model: Mapping[str, Any], project: str, record: dict, close: dict, frozen: Mapping[str, str], *, timed: bool
 ) -> list[str]:
+    """`timed` marks a project whose deciding record has to be timed, whose
+    closeness record is held to the stricter clauses of the module header."""
     problems = []
     kind = model["kind"]
     key = f"{configurations.CHECKSET_DIRECTORY[kind]}/{model['dir']}.jsonl"
@@ -290,7 +304,10 @@ def _closeness_problems(
         problems.append(f"FROZEN.sha256 names no check set {key}")
     elif close["check_set"]["sha256"] != expected:
         problems.append("the closeness record's check set is not the frozen one for the model")
-    if close["status"] == closeness.STATUS_MEASURED and close["measured_through"]["project"] == project:
+    through = close["measured_through"]["project"]
+    if timed and through != project:
+        problems.append(f"the closeness record was measured through {through}, not through {project} itself")
+    if close["status"] == closeness.STATUS_MEASURED and through == project:
         if close["project_version"] != record["project_version"]:
             problems.append(
                 f"the closeness record names the project version {close['project_version']}, "
@@ -298,7 +315,15 @@ def _closeness_problems(
             )
         if _files(close["model_files"]) != _files(record["model_files"]):
             problems.append("the closeness record names other model files than the result record")
-    if close["verdict"] == closeness.VERDICT_FAIL and not close["verdict_does_not_decide_participation"]:
+    if timed:
+        if close["verdict"] != closeness.VERDICT_PASS:
+            problems.append(
+                f"{project} has to pass the closeness test; the record is {close['status']}"
+                + (f" with the verdict {close['verdict']}" if close["verdict"] else "")
+            )
+        if close["verdict_does_not_decide_participation"]:
+            problems.append(f"the closeness record of {project} carries the flag that the verdict does not decide participation")
+    elif close["verdict"] == closeness.VERDICT_FAIL and not close["verdict_does_not_decide_participation"]:
         problems.append("the closeness verdict is fail")
     if close["status"] == closeness.STATUS_NOT_MEASURABLE and kind in ENCODER_KINDS:
         problems.append(f"the closeness of an encoder kind could not be measured: {close['reason']}")

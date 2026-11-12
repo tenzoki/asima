@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "status": "dry",
+  "dry": true,
+  "model": "all-MiniLM-L6-v2",
+  "project": "llamacpp",
+  "configuration": "f16-sorted-s4",
+  "date": "2026-11-12T23:19:11Z",
+  "session": {
+    "id": "20261112T231911Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asima",
+      "ort",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 171671552,
+    "warmup_memory_sum_bytes": 9789311592
+  },
+  "request_set": {
+    "path": "bench/requests/all-MiniLM-L6-v2/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.201171875,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.2315094579244033,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.30615234375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.201171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.201171875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "dimension": 384,
+    "flash_attention": "auto, as the library decides per model",
+    "kind": "embed",
+    "kv_unified": true,
+    "layout": "sorted",
+    "limit": 256,
+    "model_file_type": "F16",
+    "n_batch": 8192,
+    "n_ctx": 8192,
+    "n_seq_max": 4,
+    "n_ubatch": 8192,
+    "normalise": "L2, in this runner",
+    "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+    "passage_prefix": "",
+    "pooling": "mean",
+    "query_prefix": "",
+    "sequences_per_batch": "4",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 8192,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f16-sorted-s4"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/all-MiniLM-L6-v2-f16.gguf",
+      "sha256": "45013d2d36e25fb4f81be9fd7216f41e4c5afb936397c07a0e593b8b5fcac181"
+    }
+  ],
+  "project_details": {
+    "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+    "model_bytes": 45586944,
+    "model_description": "bert 22M F16",
+    "model_file": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/all-MiniLM-L6-v2-f16.gguf",
+    "model_parameters": 22565376,
+    "n_ctx_train": 512,
+    "program": "bench/llamacpp",
+    "system_info": "MTL : EMBED_LIBRARY = 1 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | MATMUL_INT8 = 1 | DOTPROD = 1 | ACCELERATE = 1 | REPACK = 1 | ",
+    "tag": "v0.9.0"
+  },
+  "loading_seconds": 0.024486125,
+  "warmup": {
+    "seconds": 2.262582416,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [],
+  "run_seconds": [],
+  "median_seconds": null,
+  "spread_seconds": null,
+  "single_text_seconds": null,
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": null,
+    "wall_seconds": null,
+    "ratio": null,
+    "system_utilisation_mean_percent": 70.0,
+    "system_utilisation_max_percent": 72.0,
+    "system_samples": 2
+  },
+  "memory": {
+    "peak_footprint_bytes": 83084176,
+    "peak_resident_bytes": 171704320,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}
