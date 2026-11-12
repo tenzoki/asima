@@ -34,6 +34,9 @@ pub enum Code {
     /// implement: an architecture, a tokenizer stage, an activation. The
     /// reason names it.
     Unsupported = 4,
+    /// A model needs more memory than the machine, or the caller's budget,
+    /// provides. The reason states need and available amount.
+    Memory = 5,
 }
 
 impl Code {
@@ -82,6 +85,12 @@ impl Error {
     #[must_use]
     pub fn unsupported(reason: impl Into<String>) -> Self {
         Error::new(Code::Unsupported, reason)
+    }
+
+    /// A [`Code::Memory`] error.
+    #[must_use]
+    pub fn memory(reason: impl Into<String>) -> Self {
+        Error::new(Code::Memory, reason)
     }
 
     /// The same error, attributed to `file`. A file already set is kept: the
@@ -134,6 +143,7 @@ mod tests {
         assert_eq!(Code::Format.number(), 2);
         assert_eq!(Code::Missing.number(), 3);
         assert_eq!(Code::Unsupported.number(), 4);
+        assert_eq!(Code::Memory.number(), 5);
     }
 
     #[test]
