@@ -58,17 +58,12 @@
 // The reference machine is an M2 Max (Apple8); an M1 was not available for
 // this step, so the Apple7 floor rests on the headers and the specification.
 
-#include <metal_stdlib>
-#include <metal_simdgroup_matrix>
-using namespace metal;
+// The host side puts common.metal in front of this file: the DTYPE constants,
+// the scalar `load_element` and the includes come from there.
 
 constant uint weight_dtype [[function_constant(0)]];
 constant bool has_bias [[function_constant(1)]];
 constant uint activation [[function_constant(2)]];
-
-constant uint DTYPE_F32 = 0;
-constant uint DTYPE_F16 = 1;
-constant uint DTYPE_BF16 = 2;
 
 constant uint ACT_NONE = 0;
 constant uint ACT_GELU = 1;
@@ -132,13 +127,7 @@ static inline float4 load_weights4(device const uchar *w, uint index) {
 }
 
 static inline float load_weight(device const uchar *w, uint index) {
-    if (weight_dtype == DTYPE_F32) {
-        return ((device const float *)w)[index];
-    }
-    if (weight_dtype == DTYPE_F16) {
-        return float(((device const half *)w)[index]);
-    }
-    return as_type<float>(uint(((device const ushort *)w)[index]) << 16);
+    return load_element(w, index, weight_dtype);
 }
 
 // Stages ROWS × TK floats of x, rows `row0` on and columns `k0` on, into

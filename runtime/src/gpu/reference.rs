@@ -3,8 +3,20 @@
 //! conversions between f32 and the 16-bit weight formats. The runtime's own
 //! paths never call the routine references; the conversions are exact and
 //! may be used anywhere.
+//!
+//! The attention reference takes an optional list of rows, because a full
+//! reference at 8 192 or 32 768 tokens would cost minutes in scalar f64 while
+//! every row of the kernel runs the same code: the test checks every row of
+//! a short batch and a sample of the rows of a long one.
 
+#![allow(clippy::too_many_arguments, reason = "a reference mirrors its routine's operands one to one")]
+
+use super::routines::Extent;
+use super::routines::attention::AttentionShape;
+use super::routines::embed::EmbedShape;
 use super::routines::linear::{Activation, LinearShape};
+use super::routines::norm::{NormKind, NormShape};
+use super::routines::pool::{PoolShape, Pooling};
 
 unsafe extern "C" {
     // The C library's erf (libm, part of libSystem, which every program links).
@@ -61,6 +73,252 @@ pub fn linear(shape: &LinearShape, x: &[f32], w: &[f32], bias: Option<&[f32]>, a
                 sum += f64::from(bias[col]);
             }
             y[row * ldy + col] = activate(activation, sum as f32);
+        }
+    }
+}
+
+// --- The encoder routines ------------------------------------------------------
+
+/// Self-attention over a packed batch, every sum and every exponential in
+/// f64: for each sequence of `extents`, each head and each query row of
+/// `rows` (every row of the batch when `None`), `o = softmax(q · kᵀ / √d) · v`
+/// over the keys of the same sequence, head `h` of `k` and `v` being head
+/// `h / (heads / kv_heads)`. Rows not in `rows` are left as they are.
+///
+/// # Panics
+/// When a slice is shorter than the shape needs, or a row of `rows` lies in
+/// no sequence.
+pub fn attention(
+    shape: &AttentionShape,
+    extents: &[Extent],
+    queries: &[f32],
+    keys: &[f32],
+    values: &[f32],
+    rows: Option<&[usize]>,
+    out: &mut [f32],
+) {
+    let (heads, kv_heads, d) = (shape.heads as usize, shape.kv_heads as usize, shape.head_dim as usize);
+    let (ldq, ldk, ldv, ldo) = (shape.ldq as usize, shape.ldk as usize, shape.ldv as usize, shape.ldo as usize);
+    let tokens = shape.tokens as usize;
+    assert!(queries.len() >= (tokens - 1) * ldq + heads * d, "q is too short for the shape");
+    assert!(keys.len() >= (tokens - 1) * ldk + kv_heads * d, "k is too short for the shape");
+    assert!(values.len() >= (tokens - 1) * ldv + kv_heads * d, "v is too short for the shape");
+    assert!(out.len() >= (tokens - 1) * ldo + heads * d, "o is too short for the shape");
+    let scale = 1.0 / (d as f64).sqrt();
+    let group = heads / kv_heads;
+    let mut scores = Vec::new();
+    let mut acc = vec![0.0f64; d];
+    for extent in extents {
+        let (start, length) = (extent.start as usize, extent.length as usize);
+        for row in start..start + length {
+            if let Some(rows) = rows
+                && !rows.contains(&row)
+            {
+                continue;
+            }
+            for head in 0..heads {
+                let kv_head = head / group;
+                let q_row = &queries[row * ldq + head * d..row * ldq + head * d + d];
+                scores.clear();
+                let mut max = f64::NEG_INFINITY;
+                for key in start..start + length {
+                    let k_row = &keys[key * ldk + kv_head * d..key * ldk + kv_head * d + d];
+                    let mut dot = 0.0f64;
+                    for (left, right) in q_row.iter().zip(k_row) {
+                        dot += f64::from(*left) * f64::from(*right);
+                    }
+                    let score = dot * scale;
+                    max = max.max(score);
+                    scores.push(score);
+                }
+                let mut sum = 0.0f64;
+                acc.fill(0.0);
+                for (key, score) in (start..start + length).zip(&scores) {
+                    let p = (score - max).exp();
+                    sum += p;
+                    let v_row = &values[key * ldv + kv_head * d..key * ldv + kv_head * d + d];
+                    for (value, weight) in acc.iter_mut().zip(v_row) {
+                        *value += p * f64::from(*weight);
+                    }
+                }
+                let out_row = &mut out[row * ldo + head * d..row * ldo + head * d + d];
+                for (slot, value) in out_row.iter_mut().zip(&acc) {
+                    *slot = (value / sum) as f32;
+                }
+            }
+        }
+    }
+    if let Some(rows) = rows {
+        for row in rows {
+            assert!(
+                extents
+                    .iter()
+                    .any(|extent| (extent.start as usize..(extent.start + extent.length) as usize).contains(row)),
+                "row {row} lies in no sequence"
+            );
+        }
+    }
+}
+
+/// y = Norm(x + residual) over `shape.rows` rows, in f64: `LayerNorm` as
+/// `(x − mean) / √(var + eps) · gamma + beta` with the variance the mean of
+/// the squared deviations, RMS norm as `x / √(mean(x²) + eps) · gamma`
+/// (`beta` is ignored). `sum` receives x + residual before the norm.
+///
+/// # Panics
+/// When a slice is shorter than the shape needs.
+pub fn norm_residual(
+    kind: NormKind,
+    shape: &NormShape,
+    x: &[f32],
+    residual: Option<&[f32]>,
+    gamma: &[f32],
+    beta: Option<&[f32]>,
+    y: &mut [f32],
+    sum: Option<&mut [f32]>,
+) {
+    let (rows, width) = (shape.rows as usize, shape.width as usize);
+    let (ldx, ldr, ldy, lds) = (shape.ldx as usize, shape.ldr as usize, shape.ldy as usize, shape.lds as usize);
+    assert!(x.len() >= (rows - 1) * ldx + width, "x is too short for the shape");
+    assert!(y.len() >= (rows - 1) * ldy + width, "y is too short for the shape");
+    assert!(gamma.len() >= width, "gamma is too short for the shape");
+    let mut sum = sum;
+    let mut row_values = vec![0.0f64; width];
+    for row in 0..rows {
+        for (col, value) in row_values.iter_mut().enumerate() {
+            let mut t = f64::from(x[row * ldx + col]);
+            if let Some(residual) = residual {
+                t += f64::from(residual[row * ldr + col]);
+            }
+            // The kernel adds in f32 and writes that sum; the reference does
+            // the same so that `sum` agrees exactly.
+            *value = f64::from(t as f32);
+            if let Some(sum) = sum.as_deref_mut() {
+                sum[row * lds + col] = t as f32;
+            }
+        }
+        let eps = f64::from(shape.eps);
+        match kind {
+            NormKind::LayerNorm => {
+                let beta = beta.expect("LayerNorm takes a beta");
+                let mean = row_values.iter().sum::<f64>() / width as f64;
+                let var = row_values.iter().map(|value| (value - mean) * (value - mean)).sum::<f64>() / width as f64;
+                let inv = 1.0 / (var + eps).sqrt();
+                for (col, value) in row_values.iter().enumerate() {
+                    y[row * ldy + col] = ((value - mean) * inv * f64::from(gamma[col]) + f64::from(beta[col])) as f32;
+                }
+            }
+            NormKind::RmsNorm => {
+                let mean_square = row_values.iter().map(|value| value * value).sum::<f64>() / width as f64;
+                let inv = 1.0 / (mean_square + eps).sqrt();
+                for (col, value) in row_values.iter().enumerate() {
+                    y[row * ldy + col] = (value * inv * f64::from(gamma[col])) as f32;
+                }
+            }
+        }
+    }
+}
+
+/// The tables of [`embed_sum_norm`], each as f32 rows of the shape's width.
+#[derive(Debug, Clone, Copy)]
+pub struct EmbedTables<'a> {
+    /// The word table, `vocab` rows.
+    pub word: &'a [f32],
+    /// The position table, `positions` rows.
+    pub position: &'a [f32],
+    /// The type table, `types` rows, when the model has one.
+    pub types: Option<&'a [f32]>,
+    /// The type id per token; every token is type 0 without them.
+    pub type_ids: Option<&'a [u32]>,
+    /// The `LayerNorm` scale.
+    pub gamma: &'a [f32],
+    /// The `LayerNorm` shift.
+    pub beta: &'a [f32],
+}
+
+/// The input embedding over a packed batch, in f64:
+/// `y = LayerNorm(word[id] + position[index + offset] + type[t])` for every
+/// token, the sum formed in f32 as the kernel forms it. An id beyond its
+/// table marks the row NaN, as the kernel does.
+///
+/// # Panics
+/// When a slice is shorter than the shape needs.
+pub fn embed_sum_norm(shape: &EmbedShape, extents: &[Extent], ids: &[u32], tables: &EmbedTables<'_>, y: &mut [f32]) {
+    let (width, ldy) = (shape.width as usize, shape.ldy as usize);
+    assert!(ids.len() >= shape.tokens as usize, "ids are too short for the shape");
+    assert!(y.len() >= (shape.tokens as usize - 1) * ldy + width, "y is too short for the shape");
+    let norm_shape =
+        NormShape { rows: 1, width: shape.width, ldx: width as u32, ldr: 0, ldy: width as u32, lds: 0, eps: shape.eps };
+    let mut row = vec![0.0f32; width];
+    for extent in extents {
+        for index in 0..extent.length as usize {
+            let token = extent.start as usize + index;
+            let id = ids[token] as usize;
+            let pos = index + shape.position_offset as usize;
+            let type_id = tables.type_ids.map_or(0, |type_ids| type_ids[token] as usize);
+            let out = &mut y[token * ldy..token * ldy + width];
+            let in_range = id < shape.vocab as usize
+                && pos < shape.positions as usize
+                && tables.types.is_none_or(|_| type_id < shape.types as usize);
+            if !in_range {
+                out.fill(f32::NAN);
+                continue;
+            }
+            for (col, value) in row.iter_mut().enumerate() {
+                let mut t = tables.word[id * width + col] + tables.position[pos * width + col];
+                if let Some(types) = tables.types {
+                    t += types[type_id * width + col];
+                }
+                *value = t;
+            }
+            norm_residual(NormKind::LayerNorm, &norm_shape, &row, None, tables.gamma, Some(tables.beta), out, None);
+        }
+    }
+}
+
+/// One vector per sequence of a packed batch, in f64: the mean over the
+/// rows, the first row or the last row, cut to `out_width` columns and, with
+/// `normalise`, divided by `max(‖y‖, 1e-12)`.
+///
+/// # Panics
+/// When a slice is shorter than the shape needs.
+pub fn pool_normalise(
+    pooling: Pooling,
+    normalise: bool,
+    shape: &PoolShape,
+    extents: &[Extent],
+    x: &[f32],
+    y: &mut [f32],
+) {
+    let (out_width, ldx, ldy) = (shape.out_width as usize, shape.ldx as usize, shape.ldy as usize);
+    assert!(x.len() >= (shape.tokens as usize - 1) * ldx + shape.width as usize, "x is too short for the shape");
+    assert!(y.len() >= (shape.sequences as usize - 1) * ldy + out_width, "y is too short for the shape");
+    let mut acc = vec![0.0f64; out_width];
+    for (sequence, extent) in extents.iter().enumerate() {
+        let (start, length) = (extent.start as usize, extent.length as usize);
+        match pooling {
+            Pooling::Mean => {
+                acc.fill(0.0);
+                for row in start..start + length {
+                    for (value, element) in acc.iter_mut().zip(&x[row * ldx..row * ldx + out_width]) {
+                        *value += f64::from(*element);
+                    }
+                }
+                for value in &mut acc {
+                    *value /= length as f64;
+                }
+            }
+            Pooling::First | Pooling::Last => {
+                let row = if pooling == Pooling::First { start } else { start + length - 1 };
+                for (value, element) in acc.iter_mut().zip(&x[row * ldx..row * ldx + out_width]) {
+                    *value = f64::from(*element);
+                }
+            }
+        }
+        let scale =
+            if normalise { 1.0 / acc.iter().map(|value| value * value).sum::<f64>().sqrt().max(1e-12) } else { 1.0 };
+        for (col, value) in acc.iter().enumerate() {
+            y[sequence * ldy + col] = (value * scale) as f32;
         }
     }
 }

@@ -1,0 +1,363 @@
+//! The `attention_packed` routine: multi-head self-attention over a packed
+//! batch, every query attending to the keys of its own sequence
+//! (`runtime/gpu/kernels/attention.metal`, whose header states the operand
+//! layout, the grid and the two forms).
+//!
+//! An [`Attention`] is one head dimension and one [`Form`], bound to its
+//! pipeline. [`Attention::encode`] checks the shape against the operands and
+//! encodes one dispatch. The two forms produce the same result within the
+//! tolerance of `runtime/tests/kernel_encoder.rs`; they differ in memory and
+//! in speed, and the benchmark of step 23 decides which serves which length:
+//!
+//! - [`Form::Streaming`] never stores the score matrix. Its memory is the
+//!   kernel's threadgroup memory, so a sequence of 8 192 tokens (bge-m3) or
+//!   32 768 (Qwen3-Embedding) costs no more than the operands themselves.
+//! - [`Form::Tiled`] writes the scores of every (head, query block) into a
+//!   scratch buffer of [`Attention::scratch_bytes`], about
+//!   heads × tokens × `max_length` × 4 bytes, and takes the softmax over the
+//!   stored rows in one pass; it is meant for short sequences.
+//!
+//! # A first timing
+//!
+//! `cargo test --offline --release --test kernel_encoder -- --ignored --nocapture measure_attention`
+//! times one dispatch of each form, one sequence, heads of 64, two warm-up
+//! passes, the fastest of five timed passes by the GPU time the command
+//! buffer reports. Taken on 2026-11-12 on the reference machine (Apple M2
+//! Max, 38 GPU cores, macOS 27.2); step 23 measures properly, over the
+//! request sets' lengths, and decides.
+//!
+//! | Tokens | Heads | Streaming | Tiled | Tiled scratch |
+//! |---|---|---|---|---|
+//! | 512 | 12 | 1.35 ms (595 GFLOP/s) | 1.17 ms (687 GFLOP/s) | 12 MiB |
+//! | 8 192 | 16 | 151 ms (1 823 GFLOP/s) | not run: 4 GiB of scratch | 4 096 MiB |
+//! | 8 192 | 2 | 17.9 ms (1 923 GFLOP/s) | 45.3 ms (758 GFLOP/s) | 512 MiB |
+//!
+//! At 512 tokens the tiled form leads by 13 %; at 8 192 the streaming form
+//! is 2.5 times faster and needs no scratch. The single long sequence of the
+//! 8 192 case keeps only 256 query blocks × 16 heads of threadgroups busy,
+//! and a real request packs several sequences, so the figures are a bound
+//! on one shape and not the comparison.
+//!
+//! # Options of later steps
+//!
+//! The plan's routine table names rotary positions (step 29), the causal
+//! mask and grouped keys (step 35). Grouped keys are part of the operand
+//! layout and are in from the start: [`AttentionShape::kv_heads`] names the
+//! key and value heads, and head `h` reads head `h / (heads / kv_heads)`.
+//! The other two arrive as fields of [`AttentionOptions`] with a default of
+//! "off" (function constants 1 and 2 of the kernel, reserved); a caller that
+//! writes `AttentionOptions { form, ..AttentionOptions::default() }` is
+//! unaffected by their arrival, and so is the shape.
+
+use super::super::{Constant, Error, Library, Pass, Pipeline};
+use super::{Extent, Operand, extent};
+
+/// Which of the two forms of the kernel a pipeline runs (module header).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Form {
+    /// Online softmax over key blocks; never stores the score matrix.
+    #[default]
+    Streaming,
+    /// Materialises the scores in a scratch buffer; needs
+    /// [`Attention::scratch_bytes`].
+    Tiled,
+}
+
+impl Form {
+    /// Both forms, for the tests and the benchmark.
+    pub const ALL: [Form; 2] = [Form::Streaming, Form::Tiled];
+}
+
+/// What a pipeline is made for beside its head dimension. Later options
+/// (module header) are added here with a default of "off"; construct the
+/// value with `..AttentionOptions::default()` so their arrival changes
+/// nothing for you.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AttentionOptions {
+    /// The form of the kernel.
+    pub form: Form,
+}
+
+/// The shape of one dispatch: the packed batch, the heads and the row
+/// strides, in elements. Head `h` of `q` and `o` lies in columns
+/// `h · head_dim ..`, head `h` of `k` and `v` reads head
+/// `h / (heads / kv_heads)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttentionShape {
+    /// The rows of the packed batch.
+    pub tokens: u32,
+    /// The sequences of the batch, the entries of the extent table.
+    pub sequences: u32,
+    /// The length of the longest sequence; sets the grid and the scratch.
+    pub max_length: u32,
+    /// The query and output heads.
+    pub heads: u32,
+    /// The key and value heads; divides `heads`.
+    pub kv_heads: u32,
+    /// The dimension of one head.
+    pub head_dim: u32,
+    /// Row stride of `q`.
+    pub ldq: u32,
+    /// Row stride of `k`.
+    pub ldk: u32,
+    /// Row stride of `v`.
+    pub ldv: u32,
+    /// Row stride of `o`.
+    pub ldo: u32,
+}
+
+impl AttentionShape {
+    /// The query block of the kernel: the rows one threadgroup computes.
+    pub const QUERY_BLOCK: u32 = 32;
+
+    /// The shape of operands that hold their heads back to back and their
+    /// rows back to back, with as many key heads as query heads.
+    #[must_use]
+    pub fn packed(tokens: u32, sequences: u32, max_length: u32, heads: u32, head_dim: u32) -> Self {
+        let width = heads * head_dim;
+        AttentionShape {
+            tokens,
+            sequences,
+            max_length,
+            heads,
+            kv_heads: heads,
+            head_dim,
+            ldq: width,
+            ldk: width,
+            ldv: width,
+            ldo: width,
+        }
+    }
+
+    /// The key block of the kernel for this head dimension (attention.metal).
+    #[must_use]
+    pub fn key_block(&self) -> u32 {
+        if self.head_dim >= 128 { 16 } else { 32 }
+    }
+
+    /// The query blocks of the longest sequence, the grid's x extent.
+    #[must_use]
+    pub fn query_blocks(&self) -> u32 {
+        self.max_length.div_ceil(Self::QUERY_BLOCK)
+    }
+
+    /// The row stride of a score block in the tiled form's scratch.
+    #[must_use]
+    pub fn scratch_stride(&self) -> u32 {
+        self.max_length.div_ceil(self.key_block()) * self.key_block()
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.tokens == 0 || self.sequences == 0 || self.max_length == 0 || self.heads == 0 || self.kv_heads == 0 {
+            return Err(Error::new(format!(
+                "an empty batch: tokens {}, sequences {}, max_length {}, heads {}, kv_heads {}",
+                self.tokens, self.sequences, self.max_length, self.heads, self.kv_heads
+            )));
+        }
+        if self.max_length > self.tokens {
+            return Err(Error::new(format!("max_length {} exceeds the {} tokens", self.max_length, self.tokens)));
+        }
+        if !self.heads.is_multiple_of(self.kv_heads) {
+            return Err(Error::new(format!("{} heads are not a multiple of {} key heads", self.heads, self.kv_heads)));
+        }
+        let q_width = self.heads * self.head_dim;
+        let kv_width = self.kv_heads * self.head_dim;
+        if self.ldq < q_width || self.ldo < q_width || self.ldk < kv_width || self.ldv < kv_width {
+            return Err(Error::new(format!(
+                "a stride below its row length: ldq {} and ldo {} for {q_width}, ldk {} and ldv {} for {kv_width}",
+                self.ldq, self.ldo, self.ldk, self.ldv
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The shape as the kernel reads it (`AttentionShape` of `attention.metal`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ShapeArguments {
+    tokens: u32,
+    sequences: u32,
+    heads: u32,
+    kv_heads: u32,
+    ldq: u32,
+    ldk: u32,
+    ldv: u32,
+    ldo: u32,
+    q_blocks: u32,
+    scratch_stride: u32,
+    scale: f32,
+}
+
+/// The operands of one dispatch. `scratch` is given exactly for the tiled
+/// form, with at least [`Attention::scratch_bytes`].
+#[derive(Debug, Clone, Copy)]
+pub struct AttentionOperands<'a> {
+    /// The queries, `tokens` rows.
+    pub q: Operand<'a>,
+    /// The keys, `tokens` rows.
+    pub k: Operand<'a>,
+    /// The values, `tokens` rows.
+    pub v: Operand<'a>,
+    /// The output, `tokens` rows.
+    pub o: Operand<'a>,
+    /// The extent table, `sequences` entries.
+    pub extents: Operand<'a>,
+    /// The scratch of the tiled form.
+    pub scratch: Option<Operand<'a>>,
+}
+
+/// One configuration of the routine with its pipeline.
+#[derive(Debug, Clone, Copy)]
+pub struct Attention<'library> {
+    pipeline: Pipeline<'library>,
+    head_dim: u32,
+    options: AttentionOptions,
+}
+
+impl<'library> Attention<'library> {
+    /// The head dimensions the kernel source instantiates.
+    pub const HEAD_DIMS: [u32; 3] = [32, 64, 128];
+
+    /// The threads of one threadgroup: four SIMD-groups of eight query rows.
+    pub const THREADS: u32 = 128;
+
+    /// The pipeline for `head_dim` and `options`. Fails on a head dimension
+    /// the source does not instantiate, with the library's message naming
+    /// the function.
+    pub fn new(library: &'library Library, head_dim: u32, options: AttentionOptions) -> Result<Self, Error> {
+        let constants = [Constant::Bool(0, options.form == Form::Tiled)];
+        let pipeline = library.pipeline(&format!("attention_packed_d{head_dim}"), &constants)?;
+        if pipeline.max_threads_per_threadgroup() < Self::THREADS {
+            return Err(Error::new(format!(
+                "the attention kernel needs {} threads per threadgroup, the pipeline allows {}",
+                Self::THREADS,
+                pipeline.max_threads_per_threadgroup()
+            )));
+        }
+        Ok(Attention { pipeline, head_dim, options })
+    }
+
+    /// The head dimension the pipeline was made for.
+    #[must_use]
+    pub fn head_dim(&self) -> u32 {
+        self.head_dim
+    }
+
+    /// The options the pipeline was made for.
+    #[must_use]
+    pub fn options(&self) -> AttentionOptions {
+        self.options
+    }
+
+    /// The bytes of scratch a dispatch of `shape` needs: zero for the
+    /// streaming form, one score block per (head, sequence, query block) for
+    /// the tiled form.
+    #[must_use]
+    pub fn scratch_bytes(&self, shape: &AttentionShape) -> usize {
+        match self.options.form {
+            Form::Streaming => 0,
+            Form::Tiled => {
+                let blocks = shape.heads as usize * shape.sequences as usize * shape.query_blocks() as usize;
+                blocks * AttentionShape::QUERY_BLOCK as usize * shape.scratch_stride() as usize * 4
+            }
+        }
+    }
+
+    /// Encodes the attention of `shape` into `pass`. Each operand is checked
+    /// against the shape and its buffer before anything is encoded; the
+    /// extent table itself is read by the GPU and is the caller's to keep
+    /// true ([`Extent::check_table`] checks one on the CPU).
+    pub fn encode(
+        &self,
+        pass: &mut Pass,
+        shape: &AttentionShape,
+        operands: &AttentionOperands<'_>,
+    ) -> Result<(), Error> {
+        shape.check()?;
+        if shape.head_dim != self.head_dim {
+            return Err(Error::new(format!(
+                "the shape has a head dimension of {}, the pipeline was made for {}",
+                shape.head_dim, self.head_dim
+            )));
+        }
+        let q_width = shape.heads * shape.head_dim;
+        let kv_width = shape.kv_heads * shape.head_dim;
+        operands.q.check_aligned("q", extent(shape.tokens, q_width, shape.ldq), 4)?;
+        operands.k.check_aligned("k", extent(shape.tokens, kv_width, shape.ldk), 4)?;
+        operands.v.check_aligned("v", extent(shape.tokens, kv_width, shape.ldv), 4)?;
+        operands.o.check_aligned("o", extent(shape.tokens, q_width, shape.ldo), 4)?;
+        operands.extents.check_aligned("extents", shape.sequences as usize, Extent::SIZE)?;
+        let scratch_bytes = self.scratch_bytes(shape);
+        match (self.options.form, operands.scratch) {
+            (Form::Streaming, None) => {}
+            (Form::Streaming, Some(_)) => {
+                return Err(Error::new("a scratch was given to the streaming form, which takes none"));
+            }
+            (Form::Tiled, None) => {
+                return Err(Error::new(format!(
+                    "the tiled form needs a scratch of {scratch_bytes} bytes and none was given"
+                )));
+            }
+            (Form::Tiled, Some(scratch)) => {
+                scratch.check_aligned("scratch", scratch_bytes / 4, 4)?;
+                if !scratch.offset.is_multiple_of(16) {
+                    return Err(Error::new("the scratch offset is not a multiple of 16 bytes"));
+                }
+            }
+        }
+        let arguments = ShapeArguments {
+            tokens: shape.tokens,
+            sequences: shape.sequences,
+            heads: shape.heads,
+            kv_heads: shape.kv_heads,
+            ldq: shape.ldq,
+            ldk: shape.ldk,
+            ldv: shape.ldv,
+            ldo: shape.ldo,
+            q_blocks: shape.query_blocks(),
+            scratch_stride: shape.scratch_stride(),
+            scale: 1.0 / (shape.head_dim as f32).sqrt(),
+        };
+
+        pass.set_pipeline(self.pipeline)?;
+        pass.set_buffer(0, operands.q.buffer, operands.q.offset)?;
+        pass.set_buffer(1, operands.k.buffer, operands.k.offset)?;
+        pass.set_buffer(2, operands.v.buffer, operands.v.offset)?;
+        pass.set_buffer(3, operands.o.buffer, operands.o.offset)?;
+        pass.set_buffer(4, operands.extents.buffer, operands.extents.offset)?;
+        pass.set_bytes(5, &arguments)?;
+        if let Some(scratch) = operands.scratch {
+            pass.set_buffer(6, scratch.buffer, scratch.offset)?;
+        }
+        // Every threadgroup is whole, because the kernel synchronises.
+        pass.dispatch_threads(
+            (shape.query_blocks() * Self::THREADS, shape.sequences, shape.heads),
+            (Self::THREADS, 1, 1),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shape_derives_its_blocks_and_checks_itself() {
+        let shape = AttentionShape::packed(100, 3, 70, 12, 64);
+        assert_eq!(shape.query_blocks(), 3);
+        assert_eq!(shape.key_block(), 32);
+        assert_eq!(shape.scratch_stride(), 96);
+        assert!(shape.check().is_ok());
+        let qwen = AttentionShape { kv_heads: 8, ..AttentionShape::packed(10, 1, 10, 16, 128) };
+        assert_eq!(qwen.key_block(), 16);
+        assert_eq!(qwen.scratch_stride(), 16);
+        assert!(qwen.check().is_ok(), "a key stride wider than the key row is allowed");
+        assert!(AttentionShape { ldk: 1024, ldv: 1024, ..qwen }.check().is_ok());
+        assert!(AttentionShape { ldk: 1000, ..qwen }.check().is_err(), "a key stride below the key row");
+        assert!(AttentionShape { kv_heads: 5, ..shape }.check().is_err(), "heads not a multiple of kv_heads");
+        assert!(AttentionShape { max_length: 101, ..shape }.check().is_err(), "a sequence longer than the batch");
+        assert!(AttentionShape { ldo: 700, ..shape }.check().is_err(), "a short stride");
+        assert!(AttentionShape::packed(0, 1, 1, 1, 64).check().is_err());
+    }
+}

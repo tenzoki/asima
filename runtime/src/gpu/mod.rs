@@ -26,8 +26,33 @@ use std::ptr::{self, NonNull};
 /// The kernels of the GPU self-test and of the mapped-buffer probe.
 pub const SELFTEST_SOURCE: &str = include_str!("../../gpu/kernels/selftest.metal");
 
+// Every routine source is compiled behind `common.metal`, the helpers the
+// sources share: a library compiled from a string has no file to include, so
+// the two are joined here.
+
 /// The kernels of the `linear` routine ([`routines::linear`]).
-pub const LINEAR_SOURCE: &str = include_str!("../../gpu/kernels/linear.metal");
+pub const LINEAR_SOURCE: &str =
+    concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/linear.metal"));
+
+/// The kernels of the `attention_packed` routine ([`routines::attention`]).
+pub const ATTENTION_SOURCE: &str =
+    concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/attention.metal"));
+
+/// The kernels of the `norm_residual` routine ([`routines::norm`]).
+pub const NORM_SOURCE: &str =
+    concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/norm.metal"));
+
+/// The kernels of the `embed_sum_norm` routine ([`routines::embed`]).
+pub const EMBED_SOURCE: &str =
+    concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/embed.metal"));
+
+/// The kernels of the `pool_normalise` routine ([`routines::pool`]).
+pub const POOL_SOURCE: &str =
+    concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/pool.metal"));
+
+/// Every routine source, for a caller that compiles them all; each entry is
+/// a complete library source.
+pub const ROUTINE_SOURCES: [&str; 5] = [LINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE];
 
 /// The largest number of bytes [`Pass::set_bytes`] binds; Metal's limit.
 pub const MAX_INLINE_BYTES: usize = 4096;

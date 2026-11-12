@@ -82,7 +82,9 @@ impl WeightDtype {
         }
     }
 
-    fn constant(self) -> u32 {
+    /// The value of the kernels' dtype function constant (`DTYPE_*` of
+    /// `common.metal`); the embedding routine shares it.
+    pub(crate) fn constant(self) -> u32 {
         match self {
             WeightDtype::F32 => 0,
             WeightDtype::F16 => 1,
