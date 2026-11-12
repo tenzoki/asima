@@ -13,15 +13,18 @@
 //! report is an [`Error`]: a [`Code`], the file and the reason, the type the
 //! C interface maps to its error codes.
 //!
-//! Text handling starts with `unicode`: the character properties the
+//! Text handling is `unicode` and `tokenizer`: the character properties the
 //! tokenizers need, read from tables generated out of the Unicode Character
 //! Database at the versions the reference tokenizer's components use, so
-//! that no operating-system text service enters the token ids.
+//! that no operating-system text service enters the token ids; and the
+//! tokenizers themselves, a `tokenizer.json` read into typed stages and the
+//! text put through them as the reference library does it.
 
 pub mod config;
 pub mod error;
 pub mod gpu;
 pub mod json;
+pub mod tokenizer;
 pub mod unicode;
 pub mod weights;
 

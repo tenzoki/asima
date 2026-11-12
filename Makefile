@@ -99,6 +99,16 @@ unicode-tables:
 
 ##@ Checks against the reference records (need the downloaded models)
 ## tok-check: Compare token ids with the reference tokenizer's for every text of the check set (MODEL)
+tok-check:
+	@test -n "$(MODEL)" || { echo "MODEL is required: a model directory under models/, for example all-MiniLM-L6-v2" >&2; exit 2; }
+	ASIMA_MODELS=models ASIMA_TOK_MODEL=$(MODEL) cargo test --offline --test tok_exact -- --ignored --nocapture
+# Reads models/<MODEL>/tokenizer.json with the runtime's tokenizer and
+# compares, for every text of bench/reference/<MODEL>/tokenizer.json (plan
+# step 10), the ids and the normalised form with the record's. The test
+# prints the count of texts compared and differing, and names the first
+# differing text with both id sequences. The rule knows no model: steps 34,
+# 40 and 46 run it for theirs as it stands.
+.PHONY: tok-check
 ## template-check: Compare rendered chat prompts with the reference's, character for character (MODEL)
 ## next-token-check: Compare the most likely next token with the uncompressed original's (MODEL)
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)

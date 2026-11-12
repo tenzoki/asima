@@ -1,0 +1,792 @@
+//! The reader of `tokenizer.json` into typed stages: the normaliser, the
+//! pre-tokeniser, the model, the post-processor and the decoder as the
+//! enums of [`super`], beside the added tokens and the truncation and
+//! padding settings. The file is read through the event stream of
+//! [`crate::json`]: the vocabulary, the one large member, goes straight
+//! into the model's map and never becomes a tree; every other member is
+//! small and is read as one.
+//!
+//! **What is refused, and with which code.** A stage of a type the runtime
+//! does not implement, and an option inside a known stage that the runtime
+//! does not read, are [`Code::Unsupported`](crate::error::Code::Unsupported)
+//! naming the stage and the option; the caller adds the file. That is the
+//! plan's rule (`### Text handling without third-party code`) that a stage
+//! the code does not know is a load error, so that a file is never
+//! half-read. The reference library, by contrast, ignores an option it does
+//! not know, so a file it loads may still be refused here, and the refusal
+//! names what to add. A member of the wrong shape is
+//! [`Code::Format`](crate::error::Code::Format), a member a stage needs and
+//! the file lacks is [`Code::Missing`](crate::error::Code::Missing). The
+//! `version` must be `1.0`, the one version the reference reads.
+//!
+//! **The model without a `type`.** The `tokenizer.json` of
+//! `FacebookAI/xlm-roberta-base`, which sat-3l-sm uses (plan step 34), was
+//! written by an older version of the reference library and its `model`
+//! object carries no `type`. The reader therefore collects the model's
+//! members first and names the model afterwards: a `type` member decides
+//! when present, and without one the keys decide: `unk_id` and `vocab`
+//! alone are a Unigram model, and every other key set is a format error
+//! naming the keys. The vocabulary is read by its shape, an object of ids
+//! or an array of scores, before the model is named.
+//!
+//! **Where a later step adds a stage.** Each stage kind has one reader
+//! function with a `match` over the type's name; a new type is a new arm
+//! that reads its options through [`Members`] and a new variant of the
+//! stage's enum in [`super`]. A `Sequence` of normalisers or
+//! pre-tokenisers (step 33) is an arm that calls its reader on each
+//! element. Nothing else moves.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use super::bert_normalizer::BertNormalizer;
+use super::postprocess::{Piece, SequenceId, SpecialToken, TemplateProcessing};
+use super::wordpiece::WordPiece;
+use super::{
+    AddedToken, Decoder, Direction, Model, Normalizer, Padding, PaddingStrategy, PostProcessor, PreTokenizer,
+    Truncation, TruncationStrategy,
+};
+use crate::error::Error;
+use crate::json::{Event, Parser, Value};
+
+/// The one serialisation version the reference reads.
+const VERSION: &str = "1.0";
+
+/// A `tokenizer.json`, read.
+#[derive(Debug, Clone)]
+pub struct TokenizerFile {
+    /// The file's `version`.
+    pub version: String,
+    /// The file's `truncation`, when not `null`.
+    pub truncation: Option<Truncation>,
+    /// The file's `padding`, when not `null`.
+    pub padding: Option<Padding>,
+    /// The file's `added_tokens`, in file order.
+    pub added_tokens: Vec<AddedToken>,
+    /// The normaliser, when not `null`.
+    pub normalizer: Option<Normalizer>,
+    /// The pre-tokeniser, when not `null`.
+    pub pre_tokenizer: Option<PreTokenizer>,
+    /// The model.
+    pub model: Model,
+    /// The post-processor, when not `null`.
+    pub post_processor: Option<PostProcessor>,
+    /// The decoder, when not `null`.
+    pub decoder: Option<Decoder>,
+}
+
+impl TokenizerFile {
+    /// Reads the file at `path`; the error names the file.
+    pub fn read(path: &Path) -> Result<TokenizerFile, Error> {
+        let bytes = fs::read(path).map_err(|error| Error::io(error.to_string()).in_file(path))?;
+        TokenizerFile::parse(&bytes).map_err(|error| error.in_file(path))
+    }
+
+    /// Reads a file held in memory.
+    pub fn parse(bytes: &[u8]) -> Result<TokenizerFile, Error> {
+        let mut parser = Parser::new(bytes);
+        parser.begin_object()?;
+        let mut version = None;
+        let mut truncation = None;
+        let mut padding = None;
+        let mut added_tokens = None;
+        let mut normalizer = None;
+        let mut pre_tokenizer = None;
+        let mut post_processor = None;
+        let mut decoder = None;
+        let mut model = None;
+        while let Some(key) = parser.next_key()? {
+            match &*key {
+                "version" => set(&mut version, &key, parser.read_string()?.into_owned())?,
+                "truncation" => set(&mut truncation, &key, read_truncation(&parser.read_value()?)?)?,
+                "padding" => set(&mut padding, &key, read_padding(&parser.read_value()?)?)?,
+                "added_tokens" => set(&mut added_tokens, &key, read_added_tokens(&mut parser)?)?,
+                "normalizer" => set(&mut normalizer, &key, read_normalizer(&parser.read_value()?)?)?,
+                "pre_tokenizer" => set(&mut pre_tokenizer, &key, read_pre_tokenizer(&parser.read_value()?)?)?,
+                "post_processor" => set(&mut post_processor, &key, read_post_processor(&parser.read_value()?)?)?,
+                "decoder" => set(&mut decoder, &key, read_decoder(&parser.read_value()?)?)?,
+                "model" => set(&mut model, &key, read_model(&mut parser)?)?,
+                other => return Err(Error::format(format!("unknown member `{other}` of the tokenizer file"))),
+            }
+        }
+        parser.finish()?;
+        let version = version.ok_or_else(|| Error::missing("the tokenizer file lacks `version`"))?;
+        if version != VERSION {
+            return Err(Error::unsupported(format!("tokenizer file version `{version}` is not supported")));
+        }
+        Ok(TokenizerFile {
+            version,
+            truncation: truncation.flatten(),
+            padding: padding.flatten(),
+            added_tokens: added_tokens.unwrap_or_default(),
+            normalizer: normalizer.flatten(),
+            pre_tokenizer: pre_tokenizer.flatten(),
+            model: model.ok_or_else(|| Error::missing("the tokenizer file lacks `model`"))?,
+            post_processor: post_processor.flatten(),
+            decoder: decoder.flatten(),
+        })
+    }
+}
+
+/// Stores a member once; the same key again is a format error.
+fn set<T>(slot: &mut Option<T>, key: &str, value: T) -> Result<(), Error> {
+    if slot.is_some() {
+        return Err(Error::format(format!("duplicate member `{key}`")));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+// ----- the members of a stage ----------------------------------------------
+
+/// The members of one stage's object, each taken once by name; what is
+/// left at the end is an option the runtime does not read.
+struct Members<'a> {
+    stage: String,
+    entries: &'a [(String, Value)],
+    used: Vec<bool>,
+}
+
+impl<'a> Members<'a> {
+    /// The members of `value`, which must be an object.
+    fn new(stage: String, value: &'a Value) -> Result<Members<'a>, Error> {
+        let Some(members) = value.as_object() else {
+            return Err(Error::format(format!("{stage} must be an object, found {}", value.kind())));
+        };
+        Ok(Members { stage, entries: members, used: vec![false; members.len()] })
+    }
+
+    /// The member `key`, if present, taken.
+    fn take(&mut self, key: &str) -> Option<&'a Value> {
+        let index = self.entries.iter().position(|(name, _)| name == key)?;
+        self.used[index] = true;
+        Some(&self.entries[index].1)
+    }
+
+    /// The member `key`, which must be present.
+    fn required(&mut self, key: &str) -> Result<&'a Value, Error> {
+        self.take(key).ok_or_else(|| Error::missing(format!("{} lacks `{key}`", self.stage)))
+    }
+
+    fn wrong_kind(&self, key: &str, wanted: &str, value: &Value) -> Error {
+        Error::format(format!("{}: `{key}` must be {wanted}, found {}", self.stage, value.kind()))
+    }
+
+    fn string(&mut self, key: &str) -> Result<String, Error> {
+        let value = self.required(key)?;
+        value.as_str().map(str::to_owned).ok_or_else(|| self.wrong_kind(key, "a string", value))
+    }
+
+    fn bool(&mut self, key: &str) -> Result<bool, Error> {
+        let value = self.required(key)?;
+        value.as_bool().ok_or_else(|| self.wrong_kind(key, "a boolean", value))
+    }
+
+    /// A boolean that may be `null` or absent.
+    fn optional_bool(&mut self, key: &str) -> Result<Option<bool>, Error> {
+        match self.take(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value.as_bool().map(Some).ok_or_else(|| self.wrong_kind(key, "a boolean or null", value)),
+        }
+    }
+
+    fn usize(&mut self, key: &str) -> Result<usize, Error> {
+        let value = self.required(key)?;
+        value
+            .as_u64()
+            .and_then(|number| usize::try_from(number).ok())
+            .ok_or_else(|| self.wrong_kind(key, "a non-negative integer", value))
+    }
+
+    /// A non-negative integer that may be `null` or absent.
+    fn optional_usize(&mut self, key: &str) -> Result<Option<usize>, Error> {
+        match self.take(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_u64()
+                .and_then(|number| usize::try_from(number).ok())
+                .map(Some)
+                .ok_or_else(|| self.wrong_kind(key, "a non-negative integer or null", value)),
+        }
+    }
+
+    fn u32(&mut self, key: &str) -> Result<u32, Error> {
+        let value = self.required(key)?;
+        value
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| self.wrong_kind(key, "a 32-bit unsigned integer", value))
+    }
+
+    /// A string that may be absent, with its default.
+    fn string_or(&mut self, key: &str, default: &str) -> Result<String, Error> {
+        match self.take(key) {
+            None => Ok(default.to_owned()),
+            Some(value) => value.as_str().map(str::to_owned).ok_or_else(|| self.wrong_kind(key, "a string", value)),
+        }
+    }
+
+    /// Every member taken, or the first one not taken as an unsupported
+    /// option.
+    fn finish(self) -> Result<(), Error> {
+        match self.entries.iter().zip(&self.used).find(|(_, used)| !**used) {
+            None => Ok(()),
+            Some(((name, _), _)) => {
+                Err(Error::unsupported(format!("{}: the option `{name}` is not supported", self.stage)))
+            }
+        }
+    }
+}
+
+/// A stage object's `type` and its other members, named by the stage and
+/// the type in messages, as in "normalizer `BertNormalizer`".
+fn stage<'a>(name: &str, value: &'a Value) -> Result<(String, Members<'a>), Error> {
+    let mut members = Members::new(format!("the {name}"), value)?;
+    let kind = members.string("type")?;
+    members.stage = format!("{name} `{kind}`");
+    Ok((kind, members))
+}
+
+fn unsupported_stage(name: &str, kind: &str) -> Error {
+    Error::unsupported(format!("{name} type `{kind}` is not supported"))
+}
+
+fn direction(members: &mut Members<'_>, key: &str) -> Result<Direction, Error> {
+    match members.string_or(key, "Right")?.as_str() {
+        "Right" => Ok(Direction::Right),
+        "Left" => Ok(Direction::Left),
+        other => Err(Error::format(format!("{}: `{key}` must be `Right` or `Left`, found `{other}`", members.stage))),
+    }
+}
+
+// ----- the stages ------------------------------------------------------------
+
+fn read_truncation(value: &Value) -> Result<Option<Truncation>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let mut members = Members::new("the truncation".to_owned(), value)?;
+    let strategy = match members.string("strategy")?.as_str() {
+        "LongestFirst" => TruncationStrategy::LongestFirst,
+        "OnlyFirst" => TruncationStrategy::OnlyFirst,
+        "OnlySecond" => TruncationStrategy::OnlySecond,
+        other => return Err(Error::format(format!("the truncation: unknown strategy `{other}`"))),
+    };
+    let truncation = Truncation {
+        direction: direction(&mut members, "direction")?,
+        max_length: members.usize("max_length")?,
+        strategy,
+        stride: members.usize("stride")?,
+    };
+    members.finish()?;
+    Ok(Some(truncation))
+}
+
+fn read_padding(value: &Value) -> Result<Option<Padding>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let mut members = Members::new("the padding".to_owned(), value)?;
+    let strategy = match members.required("strategy")? {
+        Value::String(name) if name == "BatchLongest" => PaddingStrategy::BatchLongest,
+        Value::Object(fixed) if fixed.len() == 1 && fixed[0].0 == "Fixed" => match fixed[0].1.as_u64() {
+            Some(length) => PaddingStrategy::Fixed(usize::try_from(length).map_err(|_| {
+                Error::format(format!("the padding: the fixed length {length} does not fit the machine"))
+            })?),
+            None => return Err(Error::format("the padding: `Fixed` must carry a non-negative integer")),
+        },
+        other => {
+            return Err(Error::format(format!(
+                "the padding: `strategy` must be `BatchLongest` or an object `Fixed`, found {}",
+                other.kind()
+            )));
+        }
+    };
+    let padding = Padding {
+        strategy,
+        direction: direction(&mut members, "direction")?,
+        pad_to_multiple_of: members.optional_usize("pad_to_multiple_of")?,
+        pad_id: members.u32("pad_id")?,
+        pad_type_id: members.u32("pad_type_id")?,
+        pad_token: members.string("pad_token")?,
+    };
+    members.finish()?;
+    Ok(Some(padding))
+}
+
+fn read_added_tokens(parser: &mut Parser<'_>) -> Result<Vec<AddedToken>, Error> {
+    parser.begin_array()?;
+    let mut tokens = Vec::new();
+    while parser.array_continues()? {
+        let value = parser.read_value()?;
+        let mut members = Members::new(format!("added token {}", tokens.len()), &value)?;
+        let token = AddedToken {
+            id: members.u32("id")?,
+            content: members.string("content")?,
+            single_word: members.bool("single_word")?,
+            lstrip: members.bool("lstrip")?,
+            rstrip: members.bool("rstrip")?,
+            normalized: members.bool("normalized")?,
+            special: members.bool("special")?,
+        };
+        members.finish()?;
+        tokens.push(token);
+    }
+    Ok(tokens)
+}
+
+fn read_normalizer(value: &Value) -> Result<Option<Normalizer>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let (kind, mut members) = stage("normalizer", value)?;
+    match kind.as_str() {
+        "BertNormalizer" => {
+            let normalizer = BertNormalizer {
+                clean_text: members.bool("clean_text")?,
+                handle_chinese_chars: members.bool("handle_chinese_chars")?,
+                strip_accents: members.optional_bool("strip_accents")?,
+                lowercase: members.bool("lowercase")?,
+            };
+            members.finish()?;
+            Ok(Some(Normalizer::Bert(normalizer)))
+        }
+        other => Err(unsupported_stage("normalizer", other)),
+    }
+}
+
+fn read_pre_tokenizer(value: &Value) -> Result<Option<PreTokenizer>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let (kind, members) = stage("pre-tokenizer", value)?;
+    match kind.as_str() {
+        "BertPreTokenizer" => {
+            members.finish()?;
+            Ok(Some(PreTokenizer::Bert))
+        }
+        other => Err(unsupported_stage("pre-tokenizer", other)),
+    }
+}
+
+fn read_post_processor(value: &Value) -> Result<Option<PostProcessor>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let (kind, mut members) = stage("post-processor", value)?;
+    match kind.as_str() {
+        "TemplateProcessing" => {
+            // The reference's defaults: `$A` for a text, `$A $B:1` for a pair.
+            let single = match members.take("single") {
+                None | Some(Value::Null) => vec![Piece::Sequence { id: SequenceId::A, type_id: 0 }],
+                Some(pieces) => read_pieces("single", pieces)?,
+            };
+            let pair = match members.take("pair") {
+                None | Some(Value::Null) => vec![
+                    Piece::Sequence { id: SequenceId::A, type_id: 0 },
+                    Piece::Sequence { id: SequenceId::B, type_id: 1 },
+                ],
+                Some(pieces) => read_pieces("pair", pieces)?,
+            };
+            let special_tokens = match members.take("special_tokens") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(tokens) => read_special_tokens(tokens)?,
+            };
+            members.finish()?;
+            let template = TemplateProcessing::new(&single, &pair, &special_tokens).map_err(|error| {
+                Error::new(error.code(), format!("post-processor `TemplateProcessing`: {}", error.reason()))
+            })?;
+            Ok(Some(PostProcessor::Template(template)))
+        }
+        other => Err(unsupported_stage("post-processor", other)),
+    }
+}
+
+/// The pieces of one template: each `{"Sequence": {"id": "A", "type_id": 0}}`
+/// or `{"SpecialToken": {"id": "[CLS]", "type_id": 0}}`.
+fn read_pieces(template: &str, value: &Value) -> Result<Vec<Piece>, Error> {
+    let stage = format!("post-processor `TemplateProcessing`, template `{template}`");
+    let Some(items) = value.as_array() else {
+        return Err(Error::format(format!("{stage}: must be an array, found {}", value.kind())));
+    };
+    items
+        .iter()
+        .map(|item| {
+            let Some([(kind, inner)]) = item.as_object() else {
+                return Err(Error::format(format!(
+                    "{stage}: a piece is an object with one member, found {}",
+                    item.kind()
+                )));
+            };
+            let mut members = Members::new(format!("{stage}, piece `{kind}`"), inner)?;
+            let piece = match kind.as_str() {
+                "Sequence" => {
+                    let id = match members.string("id")?.as_str() {
+                        "A" => SequenceId::A,
+                        "B" => SequenceId::B,
+                        other => {
+                            return Err(Error::format(format!("{stage}: a sequence is `A` or `B`, found `{other}`")));
+                        }
+                    };
+                    Piece::Sequence { id, type_id: members.u32("type_id")? }
+                }
+                "SpecialToken" => Piece::SpecialToken { id: members.string("id")?, type_id: members.u32("type_id")? },
+                other => return Err(Error::format(format!("{stage}: unknown piece `{other}`"))),
+            };
+            members.finish()?;
+            Ok(piece)
+        })
+        .collect()
+}
+
+/// The file's `special_tokens` map: name to `{id, ids, tokens}`.
+fn read_special_tokens(value: &Value) -> Result<Vec<SpecialToken>, Error> {
+    let stage = "post-processor `TemplateProcessing`, `special_tokens`";
+    let Some(entries) = value.as_object() else {
+        return Err(Error::format(format!("{stage}: must be an object, found {}", value.kind())));
+    };
+    entries
+        .iter()
+        .map(|(name, entry)| {
+            let mut members = Members::new(format!("{stage}, entry `{name}`"), entry)?;
+            members.string("id")?;
+            let ids = members.required("ids")?;
+            let ids: Vec<u32> = ids
+                .as_array()
+                .and_then(|ids| ids.iter().map(|id| id.as_u64().and_then(|id| u32::try_from(id).ok())).collect())
+                .ok_or_else(|| Error::format(format!("{stage}, entry `{name}`: `ids` must be an array of ids")))?;
+            let tokens = members.required("tokens")?;
+            let tokens: Vec<String> = tokens
+                .as_array()
+                .and_then(|tokens| tokens.iter().map(|token| token.as_str().map(str::to_owned)).collect())
+                .ok_or_else(|| {
+                    Error::format(format!("{stage}, entry `{name}`: `tokens` must be an array of strings"))
+                })?;
+            members.finish()?;
+            Ok(SpecialToken { id: name.clone(), ids, tokens })
+        })
+        .collect()
+}
+
+fn read_decoder(value: &Value) -> Result<Option<Decoder>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let (kind, mut members) = stage("decoder", value)?;
+    match kind.as_str() {
+        "WordPiece" => {
+            let decoder = Decoder::WordPiece { prefix: members.string("prefix")?, cleanup: members.bool("cleanup")? };
+            members.finish()?;
+            Ok(Some(decoder))
+        }
+        other => Err(unsupported_stage("decoder", other)),
+    }
+}
+
+// ----- the model -------------------------------------------------------------
+
+/// The vocabulary by the shape the file gives it.
+enum Vocab {
+    /// An object of token and id: `WordPiece` and BPE.
+    Ids(HashMap<String, u32>),
+    /// An array of `[token, score]` pairs: Unigram.
+    Scores(Vec<(String, f64)>),
+}
+
+impl Vocab {
+    fn shape(&self) -> String {
+        match self {
+            Vocab::Ids(ids) => format!("an object of {} token-id members", ids.len()),
+            Vocab::Scores(scores) => format!("an array of {} token-score pairs", scores.len()),
+        }
+    }
+}
+
+/// Reads the vocabulary that stands next, by its shape, without a tree.
+fn read_vocab(parser: &mut Parser<'_>) -> Result<Vocab, Error> {
+    match parser.next_event()? {
+        Some(Event::BeginObject) => {
+            let mut vocab = HashMap::new();
+            while let Some(token) = parser.next_key()? {
+                let number = parser.read_number()?;
+                let Some(id) = number.as_u64().and_then(|id| u32::try_from(id).ok()) else {
+                    return Err(Error::format(format!(
+                        "vocab entry `{token}` has the id {number}, not a 32-bit unsigned integer"
+                    )));
+                };
+                if vocab.insert(token.to_string(), id).is_some() {
+                    return Err(Error::format(format!("vocab entry `{token}` appears twice")));
+                }
+            }
+            Ok(Vocab::Ids(vocab))
+        }
+        Some(Event::BeginArray) => {
+            let mut vocab = Vec::new();
+            while parser.array_continues()? {
+                parser.begin_array()?;
+                let token = parser.read_string()?.to_string();
+                let not_a_pair = || Error::format(format!("vocab entry `{token}` is not a pair of token and score"));
+                if !parser.array_continues()? {
+                    return Err(not_a_pair());
+                }
+                let score = parser.read_number()?.as_f64();
+                if parser.array_continues()? {
+                    return Err(not_a_pair());
+                }
+                vocab.push((token, score));
+            }
+            Ok(Vocab::Scores(vocab))
+        }
+        Some(Event::Null) => Err(Error::format("the model's `vocab` is null")),
+        Some(Event::Bool(_) | Event::Number(_) | Event::String(_)) => {
+            Err(Error::format("the model's `vocab` must be an object or an array, found a scalar"))
+        }
+        Some(Event::Key(_) | Event::EndObject | Event::EndArray) | None => {
+            Err(Error::format("the model's `vocab` is missing its value"))
+        }
+    }
+}
+
+/// The type of a model object without a `type`, named by its keys: `unk_id`
+/// and `vocab` alone are a Unigram model (the module header says why).
+fn model_without_type(options: &[(String, Value)], has_vocab: bool) -> Result<String, Error> {
+    let mut keys: Vec<&str> = options.iter().map(|(key, _)| key.as_str()).collect();
+    if has_vocab {
+        keys.push("vocab");
+    }
+    keys.sort_unstable();
+    if keys == ["unk_id", "vocab"] {
+        Ok("Unigram".to_owned())
+    } else {
+        Err(Error::format(format!("the model has no `type`, and its keys ({}) name no model", keys.join(", "))))
+    }
+}
+
+/// Reads the `model` object that stands next. The vocabulary is streamed,
+/// the other members are collected, and the model is named afterwards (the
+/// module header says why).
+fn read_model(parser: &mut Parser<'_>) -> Result<Model, Error> {
+    parser.begin_object()?;
+    let mut kind: Option<String> = None;
+    let mut vocab: Option<Vocab> = None;
+    let mut options: Vec<(String, Value)> = Vec::new();
+    while let Some(key) = parser.next_key()? {
+        match &*key {
+            "type" => set(&mut kind, "model.type", parser.read_string()?.into_owned())?,
+            "vocab" => set(&mut vocab, "model.vocab", read_vocab(parser)?)?,
+            // The merges of a BPE model are as large as its vocabulary; they are
+            // passed over here and named by the model's resolution below.
+            "merges" => {
+                parser.skip_value()?;
+                options.push((key.into_owned(), Value::Null));
+            }
+            _ => options.push((key.into_owned(), parser.read_value()?)),
+        }
+    }
+    let kind = if let Some(kind) = kind { kind } else { model_without_type(&options, vocab.is_some())? };
+    let options = Value::Object(options);
+    match kind.as_str() {
+        "WordPiece" => {
+            let mut members = Members::new("model `WordPiece`".to_owned(), &options)?;
+            let unk_token = members.string("unk_token")?;
+            let prefix = members.string("continuing_subword_prefix")?;
+            let max_input_chars_per_word = members.usize("max_input_chars_per_word")?;
+            members.finish()?;
+            let vocab = match vocab {
+                Some(Vocab::Ids(vocab)) => vocab,
+                Some(other) => {
+                    return Err(Error::format(format!(
+                        "model `WordPiece`: `vocab` must be an object of token and id, found {}",
+                        other.shape()
+                    )));
+                }
+                None => return Err(Error::missing("model `WordPiece` lacks `vocab`")),
+            };
+            let model = WordPiece::new(vocab, unk_token, prefix, max_input_chars_per_word)
+                .map_err(|error| Error::new(error.code(), format!("model `WordPiece`: {}", error.reason())))?;
+            Ok(Model::WordPiece(model))
+        }
+        other => Err(unsupported_stage("model", other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Code;
+
+    const VOCAB: &str = r###"{"[UNK]": 0, "a": 1, "##b": 2}"###;
+    const WORDPIECE: &str =
+        r###""unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100"###;
+
+    fn file(model: &str, stages: &str) -> String {
+        format!(r#"{{"version": "1.0", {stages} "model": {model}}}"#)
+    }
+
+    fn refuse(text: &str) -> Error {
+        match TokenizerFile::parse(text.as_bytes()) {
+            Ok(_) => panic!("accepted: {text}"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn a_minimal_file_reads() {
+        let text = file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#), "");
+        let file = TokenizerFile::parse(text.as_bytes()).expect("parsed");
+        assert_eq!(file.version, "1.0");
+        assert!(file.truncation.is_none());
+        assert!(file.padding.is_none());
+        assert!(file.added_tokens.is_empty());
+        assert!(file.normalizer.is_none());
+        assert!(file.pre_tokenizer.is_none());
+        assert!(file.post_processor.is_none());
+        assert!(file.decoder.is_none());
+        let Model::WordPiece(model) = &file.model;
+        assert_eq!(model.vocab_size(), 3);
+        assert_eq!(model.token_to_id("##b"), Some(2));
+    }
+
+    #[test]
+    fn the_vocabulary_may_come_before_the_type() {
+        let text = file(&format!(r#"{{"vocab": {VOCAB}, {WORDPIECE}, "type": "WordPiece"}}"#), "");
+        let file = TokenizerFile::parse(text.as_bytes()).expect("parsed");
+        let Model::WordPiece(model) = &file.model;
+        assert_eq!(model.vocab_size(), 3);
+    }
+
+    #[test]
+    fn a_model_without_a_type_is_named_by_its_keys() {
+        let error = refuse(&file(r#"{"unk_id": 3, "vocab": [["<unk>", 0.0], ["a", -1.5]]}"#, ""));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("Unigram"), "{error}");
+        let error = refuse(&file(r#"{"unk_id": 3, "vocab": [["<unk>", 0.0]], "byte_fallback": false}"#, ""));
+        assert_eq!(error.code(), Code::Format);
+        assert!(error.reason().contains("byte_fallback, unk_id, vocab"), "{error}");
+        let error = refuse(&file(r#"{"vocab": [["<unk>", 0.0], ["a"]]}"#, ""));
+        assert!(error.reason().contains("pair of token and score"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_model_type_and_a_wrong_vocabulary_shape_are_refused() {
+        let error = refuse(&file(r#"{"type": "BPE", "vocab": {}, "merges": [["a", "b"]], "dropout": null}"#, ""));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("model type `BPE`"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": [["a", 0.0]]}}"#), ""));
+        assert!(error.reason().contains("array of 1 token-score pairs"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}}}"#), ""));
+        assert_eq!(error.code(), Code::Missing);
+        let error =
+            refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}, "merges": []}}"#), ""));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("option `merges`"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {{"a": 0, "a": 1}}}}"#), ""));
+        assert!(error.reason().contains("appears twice"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {{"a": -1}}}}"#), ""));
+        assert!(error.reason().contains("not a 32-bit unsigned integer"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {{"a": 0}}}}"#), ""));
+        assert_eq!(error.code(), Code::Missing);
+        assert!(error.reason().contains("[UNK]"), "{error}");
+    }
+
+    #[test]
+    fn unknown_stages_options_and_members_are_refused_by_name() {
+        let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Precompiled", "precompiled_charsmap": ""},"#));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "normalizer type `Precompiled` is not supported");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace"},"#));
+        assert_eq!(error.reason(), "pre-tokenizer type `Metaspace` is not supported");
+        let error = refuse(&file(&model, r#""post_processor": {"type": "RobertaProcessing"},"#));
+        assert_eq!(error.reason(), "post-processor type `RobertaProcessing` is not supported");
+        let error = refuse(&file(&model, r#""decoder": {"type": "Metaspace"},"#));
+        assert_eq!(error.reason(), "decoder type `Metaspace` is not supported");
+        let error = refuse(&file(
+            &model,
+            r#""normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true, "extra": 1},"#,
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "normalizer `BertNormalizer`: the option `extra` is not supported");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "BertNormalizer", "clean_text": true},"#));
+        assert_eq!(error.code(), Code::Missing);
+        assert_eq!(error.reason(), "normalizer `BertNormalizer` lacks `handle_chinese_chars`");
+        let error = refuse(&file(&model, r#""normalizer": {"clean_text": true},"#));
+        assert_eq!(error.reason(), "the normalizer lacks `type`");
+        let error = refuse(&file(&model, r#""normalizer": [],"#));
+        assert_eq!(error.reason(), "the normalizer must be an object, found an array");
+        let error = refuse(&file(&model, r#""something": 1,"#));
+        assert_eq!(error.code(), Code::Format);
+        assert_eq!(error.reason(), "unknown member `something` of the tokenizer file");
+        let error = refuse(&file(&model, r#""decoder": null, "decoder": null,"#));
+        assert_eq!(error.reason(), "duplicate member `decoder`");
+        let error = refuse(&format!(r#"{{"version": "2.0", "model": {model}}}"#));
+        assert_eq!(error.code(), Code::Unsupported);
+        let error = refuse(&format!(r#"{{"model": {model}}}"#));
+        assert_eq!(error.reason(), "the tokenizer file lacks `version`");
+        let error = refuse(r#"{"version": "1.0"}"#);
+        assert_eq!(error.reason(), "the tokenizer file lacks `model`");
+    }
+
+    #[test]
+    fn the_template_is_read_and_checked() {
+        let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
+        let template = r#""post_processor": {"type": "TemplateProcessing", "single": [{"SpecialToken": {"id": "[CLS]", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}], "pair": [{"Sequence": {"id": "A", "type_id": 0}}, {"Sequence": {"id": "B", "type_id": 1}}], "special_tokens": {"[CLS]": {"id": "[CLS]", "ids": [2], "tokens": ["[CLS]"]}}},"#;
+        let read = TokenizerFile::parse(file(&model, template).as_bytes()).expect("parsed");
+        let Some(PostProcessor::Template(template)) = read.post_processor else { panic!("a template") };
+        assert_eq!(template.added_tokens(false), 1);
+        assert_eq!(template.added_tokens(true), 0);
+        // The defaults stand in for absent templates.
+        let defaults = r#""post_processor": {"type": "TemplateProcessing"},"#;
+        let read = TokenizerFile::parse(file(&model, defaults).as_bytes()).expect("parsed");
+        assert!(matches!(read.post_processor, Some(PostProcessor::Template(_))));
+        let missing = r#""post_processor": {"type": "TemplateProcessing", "single": [{"SpecialToken": {"id": "[CLS]", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}]},"#;
+        let error = refuse(&file(&model, missing));
+        assert_eq!(error.code(), Code::Format);
+        assert!(error.reason().contains("`[CLS]`, which the map lacks"), "{error}");
+        let bad_piece =
+            r#""post_processor": {"type": "TemplateProcessing", "single": [{"Sequence": {"id": "C", "type_id": 0}}]},"#;
+        assert!(refuse(&file(&model, bad_piece)).reason().contains("`A` or `B`"));
+        let bad_piece = r#""post_processor": {"type": "TemplateProcessing", "single": ["[CLS]:0"]},"#;
+        assert!(refuse(&file(&model, bad_piece)).reason().contains("object with one member"));
+    }
+
+    #[test]
+    fn truncation_padding_and_added_tokens_are_read() {
+        let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
+        let stages = r#""truncation": {"direction": "Left", "max_length": 512, "strategy": "OnlySecond", "stride": 2}, "padding": {"strategy": "BatchLongest", "direction": "Left", "pad_to_multiple_of": 8, "pad_id": 1, "pad_type_id": 0, "pad_token": "<pad>"}, "added_tokens": [{"id": 0, "content": "[UNK]", "single_word": false, "lstrip": true, "rstrip": false, "normalized": false, "special": true}],"#;
+        let read = TokenizerFile::parse(file(&model, stages).as_bytes()).expect("parsed");
+        assert_eq!(
+            read.truncation,
+            Some(Truncation {
+                direction: Direction::Left,
+                max_length: 512,
+                strategy: TruncationStrategy::OnlySecond,
+                stride: 2
+            })
+        );
+        assert_eq!(
+            read.padding,
+            Some(Padding {
+                strategy: PaddingStrategy::BatchLongest,
+                direction: Direction::Left,
+                pad_to_multiple_of: Some(8),
+                pad_id: 1,
+                pad_type_id: 0,
+                pad_token: "<pad>".to_owned()
+            })
+        );
+        assert_eq!(read.added_tokens.len(), 1);
+        assert!(read.added_tokens[0].lstrip);
+        assert!(read.added_tokens[0].special);
+        let error = refuse(&file(&model, r#""truncation": {"max_length": 1, "strategy": "Sideways", "stride": 0},"#));
+        assert!(error.reason().contains("Sideways"));
+        let error = refuse(&file(
+            &model,
+            r#""padding": {"strategy": {"Fixed": -1}, "pad_id": 0, "pad_type_id": 0, "pad_token": "p"},"#,
+        ));
+        assert!(error.reason().contains("`Fixed`"));
+        let error = refuse(&file(&model, r#""added_tokens": [{"id": 0, "content": "x"}],"#));
+        assert_eq!(error.reason(), "added token 0 lacks `single_word`");
+    }
+}
