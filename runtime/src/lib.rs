@@ -12,11 +12,17 @@
 //! the memory check that runs before a model computes). Every failure these
 //! report is an [`Error`]: a [`Code`], the file and the reason, the type the
 //! C interface maps to its error codes.
+//!
+//! Text handling starts with `unicode`: the character properties the
+//! tokenizers need, read from tables generated out of the Unicode Character
+//! Database at the versions the reference tokenizer's components use, so
+//! that no operating-system text service enters the token ids.
 
 pub mod config;
 pub mod error;
 pub mod gpu;
 pub mod json;
+pub mod unicode;
 pub mod weights;
 
 pub use error::{Code, Error};

@@ -84,6 +84,18 @@ audit-own-code:
 ## examples: Build the C and Go example programs against the published interface
 ## test-go: Run the tests of the Go package with the module proxy switched off
 ## unicode-tables: Regenerate the Unicode lookup tables from the Unicode Character Database files
+unicode-tables:
+	cargo run --release --offline -p unicode-gen -- category --ucd data/ucd/8.0.0 --out runtime/src/unicode/tables_category.rs
+	cargo run --release --offline -p unicode-gen -- white-space --ucd data/ucd/17.0.0 --out runtime/src/unicode/tables_white_space.rs
+	cargo run --release --offline -p unicode-gen -- decomposition --ucd data/ucd/9.0.0 --out runtime/src/unicode/tables_decomposition.rs
+# One table per Unicode version its reference component uses (plan step 28;
+# the header of runtime/src/unicode/mod.rs says how each version was
+# established): the general category from 8.0.0, the White_Space property
+# from 17.0.0, the canonical decompositions and combining classes from 9.0.0.
+# The inputs lie under data/ucd/<version>/ with a README each; the generated
+# files are committed, and `git diff --exit-code runtime/src/unicode` after
+# this target proves they match the inputs.
+.PHONY: unicode-tables
 
 ##@ Checks against the reference records (need the downloaded models)
 ## tok-check: Compare token ids with the reference tokenizer's for every text of the check set (MODEL)

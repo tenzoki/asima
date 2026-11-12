@@ -1,0 +1,28 @@
+[package]
+name = "unicode-gen"
+description = "Generates the runtime's Unicode lookup tables as Rust sources from the Unicode Character Database files under data/ucd/<version>/"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "unicode-gen"
+path = "src/main.rs"
+
+[dependencies]
+# None, by the rule of CLAUDE.md; `make audit-own-code` checks it. The tool
+# is standard library only and is never linked into the runtime: its output
+# is source text the runtime compiles.
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+missing_errors_doc = "allow"
+cast_possible_truncation = "allow"
+module_name_repetitions = "allow"

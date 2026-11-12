@@ -2,7 +2,7 @@
 # Apple's system libraries, and `make audit-own-code` holds it to that.
 [workspace]
 resolver = "3"
-members = ["runtime", "tools/kernel-bench"]
+members = ["runtime", "tools/kernel-bench", "tools/unicode-gen"]
 
 [workspace.package]
 version = "0.1.0"
