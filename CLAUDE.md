@@ -17,7 +17,14 @@ The two language lines above bind every session: replies in the chat are German;
 
 ## Validating a change
 
-`make help` is the entry point: it lists every target of the plan, and a target marked `planned` has no rule yet. The build, test and lint targets of the runtime are still planned. What runs today:
+`make help` is the entry point: it lists every target of the plan, and a target marked `planned` has no rule yet. A change to the runtime is validated with these four, and `make lint` runs after every Rust edit:
+
+- `make build`: builds the runtime library; `rust-toolchain.toml` pins the compiler and `runtime/build.rs` compiles the Objective-C Metal host module with the system clang.
+- `make test`: runs the runtime tests that need no model, the GPU self-test on the device among them.
+- `make lint`: rustfmt, then clippy with warnings as errors.
+- `make audit-own-code`: confirms that the workspace holds no external package and that the link line names only system libraries and frameworks.
+
+A change to the harness is validated with:
 
 - `make bench-selftest`: the harness's own tests against a fake adapter.
 - `make venv`: the harness's Python environment in `bench/.venv`, built from the lock file.

@@ -47,11 +47,32 @@ sum counts ordinary memory twice. The readers return both figures and the
 record carries both. One place combines them: the session-mode rule of
 `protocol` takes the larger.
 
-Not probed: a GPU buffer created without a copy over a mapped file. How the
-two figures count it is open.
+The case step 4 left out, a GPU buffer created without a copy over a mapped
+file, which is how asima holds its weights, was probed in step 20 on the same
+machine on 2026-11-12 (`bench.harness.probes.mapped_buffer_probe`, result file
+`bench/results/probes/mapped_buffer.json`). Metal wraps a read-only private
+mapping of a file of 1 GiB without a copy, and a shader reads every word of
+it (its checksum equals the CPU's). After that read neither figure counts the
+mapping: the footprint grew by 5 636 120 bytes and the resident size by
+5 226 496 bytes. A Metal buffer of 1 GiB filled on the GPU raised the
+footprint by 1 073 856 512 bytes and the resident size by 131 072 bytes, as in
+step 4. In asima's layout, both buffers touched by the GPU alone, the
+footprint therefore counts the Metal buffers and not the mapped weights, the
+resident size counts neither, and the larger of the two and their sum both
+undercount by the weights. Once the CPU has read every word of both buffers,
+each figure counts both in full (footprint 2 154 284 568 bytes above the
+start, resident size 2 152 841 216) and their sum counts them twice.
+`footprint` and `vmmap --summary` both work without `sudo` and read the
+file-backed pages apart: while only the GPU has read the mapping, `vmmap`
+lists "mapped file" as 1.1 GiB virtual and 528 KiB resident, and `footprint`
+lists the Metal buffer as 1029 MB dirty under "IOAccelerator (graphics)" and
+the mapped file as 528 KB clean. So no reading of the process counts weights
+the GPU alone reads: a figure for asima's layout takes them from the size of
+the mapped files, or from the virtual size of the "mapped file" regions
+`vmmap` reports, beside the footprint.
 
 A probe result is a fact about one machine and one macOS version. After a
-system update the probe is cheap to run again.
+system update the probes are cheap to run again.
 """
 
 from __future__ import annotations

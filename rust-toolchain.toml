@@ -1,0 +1,6 @@
+# The toolchain installed on the reference machine. The machine's default is
+# 1.80.0, which does not build this workspace; rustup reads this file and runs
+# every `cargo` call in the tree under the pinned version.
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]

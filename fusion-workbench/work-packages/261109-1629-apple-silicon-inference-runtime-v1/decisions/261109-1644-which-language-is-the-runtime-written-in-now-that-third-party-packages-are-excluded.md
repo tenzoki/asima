@@ -44,3 +44,6 @@ Zig was named in the sketch and is not offered: it is not installed on the refer
 Option 1. Rust stays, on different grounds than the sketch gave. The sketch chose it for its ecosystem; that ground is gone. What remains is that most of version 1's own code is exactly the kind Rust is safest and most productive for, while the one part where C is more natural, the Metal host layer, is small and is Objective-C under every option. C would be better suited only if the build simplicity of a single compiler weighed more than the safety of the string-handling code; we judge it does not, given that the spec's correctness bar is exact token identity. C++ is the strongest alternative and the one to take if the user prefers to stay close to the code of the two fastest comparison projects.
 
 What option 1 forecloses: a single-compiler build; a compiler-checked header; Rust intrinsics for `i8mm` and BF16; a native Swift interface later (a Swift interface would wrap the C header instead).
+
+---
+Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, the line of 2026-11-12 ("a1 b1") — option 1: Rust with the standard library only for the runtime, one Objective-C module for the Metal host layer, Metal Shading Language for the GPU routines; ruled by user, Kai Stalmann <ks@qantr.com>

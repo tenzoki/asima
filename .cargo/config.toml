@@ -1,0 +1,14 @@
+# Build settings that bind every cargo call in the tree.
+#
+# offline: the workspace has no dependency, so cargo has no reason to reach a
+# registry. A call that tries is a wrong workspace and fails here instead of
+# downloading.
+[net]
+offline = true
+
+# The build target is macOS 15 (the user's ruling of 2026-11-12; only 27.2 is
+# tested). rustc reads the variable when it links, build.rs passes the same
+# version to clang, so the Rust objects and the Objective-C object agree and
+# the linker has no version to warn about.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "15.0"

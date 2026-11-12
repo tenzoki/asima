@@ -56,9 +56,31 @@ help:
 
 ##@ Runtime and interfaces
 ## build: Build the runtime library
+build:
+	cargo build --workspace --release --offline
+# rust-toolchain.toml pins the compiler, .cargo/config.toml sets the
+# deployment target and keeps cargo offline; runtime/build.rs compiles the
+# Objective-C Metal host module with the system clang.
+.PHONY: build
 ## test: Run the runtime tests that need no model: units and GPU routines
+test:
+	cargo test --workspace --offline
+# runtime/tests/gpu_selftest.rs runs every function of the Metal host module
+# on the device, so the target needs a GPU of the Apple7 family or later.
+.PHONY: test
 ## lint: Check formatting and run the linter with warnings as errors
+lint:
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets --offline -- -D warnings
+.PHONY: lint
 ## audit-own-code: Confirm that the runtime uses no third-party package and links only system libraries
+audit-own-code:
+	python3 -B runtime/audit_own_code.py
+# The script's header says what it checks: the dependency tree and Cargo.lock
+# hold the workspace's packages only, and the linker command of the probe
+# program and the static library's native-static-libs line name system
+# frameworks and libraries beside the build's own objects, nothing else.
+.PHONY: audit-own-code
 ## examples: Build the C and Go example programs against the published interface
 ## test-go: Run the tests of the Go package with the module proxy switched off
 ## unicode-tables: Regenerate the Unicode lookup tables from the Unicode Character Database files

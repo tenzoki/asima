@@ -1,0 +1,15 @@
+# The asima workspace. It holds no dependency: the runtime is own code over
+# Apple's system libraries, and `make audit-own-code` holds it to that.
+[workspace]
+resolver = "3"
+members = ["runtime"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "UNLICENSED"
+publish = false
+
+[profile.release]
+debug = 1
