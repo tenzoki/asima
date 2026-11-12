@@ -1,0 +1,391 @@
+//! A loaded model: the files of a model directory read, checked against the
+//! memory budget, mapped and bound to the typed path of its architecture,
+//! ready for the pipelines of `crate::pipeline`.
+//!
+//! [`Model::load`] reads, in this order: `config.json` ([`crate::config`]),
+//! `tokenizer.json` ([`crate::tokenizer`]), the sentence-transformers
+//! modules ([`SentenceModules`]) and the weight files ([`crate::weights`],
+//! headers only). Then the budget check of step 27 runs on the file sizes
+//! and the configuration, **before any GPU buffer is created**, so that a
+//! model the machine cannot hold is refused without a byte of it mapped
+//! into the GPU. Only then are the files wrapped as buffers, the routine
+//! sources compiled, and the tensors bound to the path.
+//!
+//! The paths are the enum [`ModelPath`], one variant per code path of the
+//! plan; this step builds [`ModelPath::EncoderBert`] for `model_type`
+//! `bert`. Every other architecture of the model set loads its
+//! configuration and is then refused as unsupported, naming the plan step
+//! that brings it up.
+
+pub mod encoder_bert;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use crate::config::{Architecture, Head, ModelConfig};
+use crate::error::Error;
+use crate::gpu::routines::pool::{PoolOptions, Pooling};
+use crate::gpu::{Device, Library};
+use crate::json::Value;
+use crate::pipeline::{EmbedOptions, EmbedResult};
+use crate::tokenizer::Tokenizer;
+use crate::weights::Weights;
+use crate::weights::budget::{Budget, Need};
+use encoder_bert::{EncoderBert, Workspace};
+
+/// What a caller may set when loading.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadOptions {
+    /// Lowers the memory the model may take below what the machine
+    /// provides, in bytes; the budget check of step 27 is held to it.
+    pub memory_limit: Option<u64>,
+}
+
+/// What the sentence-transformers files of an embedder prescribe:
+/// `modules.json` names the modules, `1_Pooling/config.json` the pooling,
+/// `sentence_bert_config.json` the token limit. Every embedder of the model
+/// set ships the three (read on 2026-11-12 under `models/`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentenceModules {
+    /// The pooling of the `Pooling` module.
+    pub pooling: Pooling,
+    /// Whether a `Normalize` module follows the pooling.
+    pub normalise: bool,
+    /// `max_seq_length` of `sentence_bert_config.json`, when the file is there.
+    pub max_seq_length: Option<usize>,
+}
+
+impl SentenceModules {
+    /// Reads the three files of the model directory `dir`.
+    pub fn read(dir: &Path) -> Result<SentenceModules, Error> {
+        let modules_path = dir.join("modules.json");
+        let modules = Value::read_file(&modules_path)?;
+        let entries = modules
+            .as_array()
+            .ok_or_else(|| Error::format(format!("the document must be an array, found {}", modules.kind())))
+            .map_err(|error| error.in_file(&modules_path))?;
+        let mut pooling_path = None;
+        let mut normalise = false;
+        for entry in entries {
+            let kind = entry.get("type").and_then(Value::as_str).unwrap_or("");
+            let path = entry.get("path").and_then(Value::as_str).unwrap_or("");
+            match kind {
+                "sentence_transformers.models.Pooling" => pooling_path = Some(path.to_string()),
+                "sentence_transformers.models.Normalize" => normalise = true,
+                _ => {}
+            }
+        }
+        let Some(pooling_path) = pooling_path else {
+            return Err(Error::missing("no module of type sentence_transformers.models.Pooling").in_file(&modules_path));
+        };
+        let pooling_file = dir.join(pooling_path).join("config.json");
+        let pooling_config = Value::read_file(&pooling_file)?;
+        let flag = |key: &str| pooling_config.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let pooling = match (
+            flag("pooling_mode_cls_token"),
+            flag("pooling_mode_mean_tokens"),
+            flag("pooling_mode_lasttoken"),
+        ) {
+            (true, false, false) => Pooling::First,
+            (false, true, false) => Pooling::Mean,
+            (false, false, true) => Pooling::Last,
+            _ => {
+                return Err(Error::unsupported(
+                    "a pooling other than exactly one of cls, mean and last token (pooling_mode_cls_token, pooling_mode_mean_tokens, pooling_mode_lasttoken)",
+                )
+                .in_file(&pooling_file));
+            }
+        };
+        let sentence_bert = dir.join("sentence_bert_config.json");
+        let max_seq_length = if sentence_bert.is_file() {
+            let config = Value::read_file(&sentence_bert)?;
+            Some(
+                config
+                    .get("max_seq_length")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| Error::missing("max_seq_length").in_file(&sentence_bert))?,
+            )
+        } else {
+            None
+        };
+        Ok(SentenceModules { pooling, normalise, max_seq_length })
+    }
+}
+
+/// The compiled routine sources, one library each.
+#[derive(Debug)]
+pub struct Libraries {
+    /// `linear`.
+    pub linear: Library,
+    /// `attention_packed`.
+    pub attention: Library,
+    /// `norm_residual`.
+    pub norm: Library,
+    /// `embed_sum_norm`.
+    pub embed: Library,
+    /// `pool_normalise`.
+    pub pool: Library,
+}
+
+impl Libraries {
+    /// Compiles the encoder sources on `device`.
+    pub fn compile(device: &Device) -> Result<Libraries, Error> {
+        Ok(Libraries {
+            linear: device.compile(crate::gpu::LINEAR_SOURCE)?,
+            attention: device.compile(crate::gpu::ATTENTION_SOURCE)?,
+            norm: device.compile(crate::gpu::NORM_SOURCE)?,
+            embed: device.compile(crate::gpu::EMBED_SOURCE)?,
+            pool: device.compile(crate::gpu::POOL_SOURCE)?,
+        })
+    }
+}
+
+/// The typed path of a model.
+#[derive(Debug)]
+pub enum ModelPath {
+    /// BERT and, from step 35, XLM-RoBERTa.
+    EncoderBert(EncoderBert),
+}
+
+/// A model loaded on a device.
+#[derive(Debug)]
+pub struct Model {
+    dir: PathBuf,
+    config: ModelConfig,
+    tokenizer: Tokenizer,
+    modules: SentenceModules,
+    weights: Weights,
+    device: Device,
+    libraries: Libraries,
+    path: ModelPath,
+    token_limit: usize,
+    load_seconds: f64,
+    /// The activation buffers, made on the first call and grown when a
+    /// batch needs more; one per model, so calls on one model run one at a
+    /// time.
+    workspace: Mutex<Option<Workspace>>,
+}
+
+impl Model {
+    /// Loads the model of directory `dir` on `device` (module header).
+    pub fn load(dir: &Path, device: Device, options: &LoadOptions) -> Result<Model, Error> {
+        let started = std::time::Instant::now();
+        let config = ModelConfig::read(dir)?;
+        let tokenizer = Tokenizer::load(&dir.join("tokenizer.json"))?;
+        let weights = Weights::open(dir)?;
+
+        let (encoder, position_offset) = match &config.architecture {
+            Architecture::Bert(encoder) => (encoder, 0),
+            Architecture::XlmRoberta(_) => return Err(not_yet(&config, "step 35")),
+            Architecture::Gte(_) => return Err(not_yet(&config, "step 39")),
+            Architecture::Qwen3(_) => return Err(not_yet(&config, "step 41")),
+            Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
+            Architecture::Qwen3_5(_) => return Err(not_yet(&config, "step 52")),
+        };
+        if config.head != Head::None {
+            return Err(not_yet(&config, "steps 37 and 42"));
+        }
+        let modules = SentenceModules::read(dir)?;
+        let positions = encoder.max_position_embeddings;
+        let token_limit = modules.max_seq_length.unwrap_or(positions).min(positions);
+
+        // The budget check, before any GPU buffer exists.
+        let need = Need::estimate(&config, weights.file_bytes(), positions);
+        let mut budget = Budget::of_machine()?;
+        if let Some(limit) = options.memory_limit {
+            budget = budget.cap(limit);
+        }
+        budget.admit(&need)?;
+
+        let mut weights = weights;
+        weights.wrap(&device)?;
+        let libraries = Libraries::compile(&device)?;
+        let path = EncoderBert::new(encoder, position_offset, &weights).map_err(|error| error.in_file(dir))?;
+        // Every pipeline is made once here, so that a routine the GPU cannot
+        // run fails the load and not the first call.
+        path.pipelines(&libraries, Some(PoolOptions { pooling: modules.pooling, normalise: modules.normalise }))?;
+
+        Ok(Model {
+            dir: dir.to_path_buf(),
+            config,
+            tokenizer,
+            modules,
+            weights,
+            device,
+            libraries,
+            path: ModelPath::EncoderBert(path),
+            token_limit,
+            load_seconds: started.elapsed().as_secs_f64(),
+            workspace: Mutex::new(None),
+        })
+    }
+
+    /// The model directory.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The architecture and head as `config.json` describes them.
+    #[must_use]
+    pub fn config(&self) -> &ModelConfig {
+        &self.config
+    }
+
+    /// The tokenizer.
+    #[must_use]
+    pub fn tokenizer(&self) -> &Tokenizer {
+        &self.tokenizer
+    }
+
+    /// What the sentence-transformers files prescribe.
+    #[must_use]
+    pub fn modules(&self) -> &SentenceModules {
+        &self.modules
+    }
+
+    /// The typed path.
+    #[must_use]
+    pub fn path(&self) -> &ModelPath {
+        &self.path
+    }
+
+    /// The device the model is loaded on.
+    #[must_use]
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    /// The width of a hidden state, the dimension of an uncut embedding.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        match &self.path {
+            ModelPath::EncoderBert(path) => path.shape().width as usize,
+        }
+    }
+
+    /// The rows of the position table: the longest sequence the path takes.
+    #[must_use]
+    pub fn positions(&self) -> usize {
+        match &self.path {
+            ModelPath::EncoderBert(path) => path.shape().positions as usize,
+        }
+    }
+
+    /// The token limit a text is shortened to unless the caller sets one:
+    /// the publisher's `max_seq_length`, at most the position table.
+    #[must_use]
+    pub fn token_limit(&self) -> usize {
+        self.token_limit
+    }
+
+    /// The seconds the load took, files to bound path.
+    #[must_use]
+    pub fn load_seconds(&self) -> f64 {
+        self.load_seconds
+    }
+
+    /// The weights, wrapped.
+    pub(crate) fn weights(&self) -> &Weights {
+        &self.weights
+    }
+
+    /// The compiled routines.
+    pub(crate) fn libraries(&self) -> &Libraries {
+        &self.libraries
+    }
+
+    /// The workspace, locked for one call.
+    pub(crate) fn workspace(&self) -> &Mutex<Option<Workspace>> {
+        &self.workspace
+    }
+
+    /// Embeds `texts`: the pipeline of [`crate::pipeline::embed`].
+    pub fn embed(&self, texts: &[&str], options: &EmbedOptions) -> Result<EmbedResult, Error> {
+        crate::pipeline::embed::embed(self, texts, options)
+    }
+
+    /// The hidden state of one sequence of token ids after the embedding
+    /// (entry 0) and after each layer (entry `n`), each `ids.len() × width`
+    /// row-major: the bring-up through the levels.
+    pub fn hidden_states(&self, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error> {
+        crate::pipeline::embed::hidden_states(self, ids)
+    }
+}
+
+fn not_yet(config: &ModelConfig, step: &str) -> Error {
+    Error::unsupported(format!(
+        "the model path for {} (class {}) is not built yet; the plan brings it up in {step}",
+        config.model_type, config.class
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &Path, name: &str, text: &str) {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("the directory is made");
+        std::fs::write(path, text).expect("the file is written");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("asima-model-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch directory is made");
+        dir
+    }
+
+    #[test]
+    fn the_sentence_modules_are_read_from_the_three_files() {
+        let dir = scratch("modules");
+        write(
+            &dir,
+            "modules.json",
+            r#"[{"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"}, {"idx": 1, "name": "1", "path": "1_Pooling", "type": "sentence_transformers.models.Pooling"}, {"idx": 2, "name": "2", "path": "2_Normalize", "type": "sentence_transformers.models.Normalize"}]"#,
+        );
+        write(
+            &dir,
+            "1_Pooling/config.json",
+            r#"{"word_embedding_dimension": 384, "pooling_mode_cls_token": false, "pooling_mode_mean_tokens": true, "pooling_mode_max_tokens": false, "pooling_mode_mean_sqrt_len_tokens": false}"#,
+        );
+        write(&dir, "sentence_bert_config.json", r#"{"max_seq_length": 256, "do_lower_case": false}"#);
+        let modules = SentenceModules::read(&dir).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(modules, SentenceModules { pooling: Pooling::Mean, normalise: true, max_seq_length: Some(256) });
+
+        write(
+            &dir,
+            "1_Pooling/config.json",
+            r#"{"pooling_mode_cls_token": true, "pooling_mode_mean_tokens": false, "pooling_mode_max_tokens": false}"#,
+        );
+        std::fs::remove_file(dir.join("sentence_bert_config.json")).expect("removed");
+        let modules = SentenceModules::read(&dir).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(modules, SentenceModules { pooling: Pooling::First, normalise: true, max_seq_length: None });
+
+        write(&dir, "1_Pooling/config.json", r#"{"pooling_mode_max_tokens": true}"#);
+        let error = SentenceModules::read(&dir).unwrap_err();
+        assert_eq!(error.code(), crate::error::Code::Unsupported);
+        assert!(error.to_string().contains("1_Pooling"), "{error}");
+
+        write(
+            &dir,
+            "modules.json",
+            r#"[{"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"}]"#,
+        );
+        let error = SentenceModules::read(&dir).unwrap_err();
+        assert_eq!(error.code(), crate::error::Code::Missing);
+        std::fs::remove_dir_all(&dir).expect("the scratch directory is removed");
+    }
+
+    #[test]
+    fn a_directory_without_a_config_fails_to_load_naming_the_file() {
+        let dir = scratch("empty");
+        let device = Device::open().expect("a Metal device");
+        let error = Model::load(&dir, device, &LoadOptions::default()).unwrap_err();
+        assert_eq!(error.code(), crate::error::Code::Io);
+        assert!(error.to_string().contains("config.json"), "{error}");
+        std::fs::remove_dir_all(&dir).expect("the scratch directory is removed");
+    }
+}

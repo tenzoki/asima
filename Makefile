@@ -112,6 +112,24 @@ tok-check:
 ## template-check: Compare rendered chat prompts with the reference's, character for character (MODEL)
 ## next-token-check: Compare the most likely next token with the uncompressed original's (MODEL)
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
+closeness:
+	@test -n "$(CLOSENESS_MODELS)" || { echo "MODEL=<name> or PART=encoders is required: a model directory under models/, for example all-MiniLM-L6-v2, or the encoder models brought up so far" >&2; exit 2; }
+	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release --test layers_exact -- --ignored --nocapture || exit 1; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release --test closeness -- --ignored --nocapture every_text || exit 1; done
+# The runtime's bring-up test (plan step 30), which records nothing; the
+# harness's `configurations` target writes the closeness record later. Per
+# model, two ignored tests in release (the GPU work is the same in debug,
+# the tokenisation is not): runtime/tests/layers_exact.rs compares the
+# hidden state after the embedding and after each layer with the step-10
+# record for three texts and names the first deviating layer;
+# runtime/tests/closeness.rs embeds the full check set and holds every
+# cosine against the reference vector to the 0.999 of the spec's C7. The
+# filter `every_text` keeps the wall-time measurement of the same file out
+# of the target; its header says how to run it. PART=encoders takes every
+# encoder model brought up so far, the list below, which the steps that
+# bring up a model extend.
+CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5
+CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
+.PHONY: closeness
 
 ##@ Measurement harness (bench/)
 ## bench-selftest: Run the harness's own tests against a fake adapter

@@ -19,11 +19,21 @@
 //! that no operating-system text service enters the token ids; and the
 //! tokenizers themselves, a `tokenizer.json` read into typed stages and the
 //! text put through them as the reference library does it.
+//!
+//! A model is loaded by `model` (`Model::load`: the files read, the memory
+//! budget checked before any GPU buffer exists, the weights wrapped and
+//! bound to the typed path of the architecture, `model::encoder_bert` for
+//! BERT), and run by `pipeline` (`pipeline::embed`: texts tokenised in
+//! parallel, sorted, packed, one command buffer per packed batch, pooled
+//! and normalised on the GPU, returned in the caller's order with the
+//! shortened flag).
 
 pub mod config;
 pub mod error;
 pub mod gpu;
 pub mod json;
+pub mod model;
+pub mod pipeline;
 pub mod tokenizer;
 pub mod unicode;
 pub mod weights;

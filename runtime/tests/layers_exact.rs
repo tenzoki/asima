@@ -1,0 +1,241 @@
+//! The bring-up through the levels (plan step 30): for the three texts of
+//! the hidden-states record of step 10, `bench/reference/<model>/hidden-states.json`
+//! with its `.bin`, the model path runs over the recorded token ids and the
+//! hidden state after the embedding (level 0) and after each layer (level
+//! n) is compared with the recorded one. The test prints the largest
+//! deviation per level and names the first level that deviates beyond the
+//! tolerance with the position and the magnitude. Ignored unless
+//! `ASIMA_MODELS` names the models directory:
+//!
+//!     ASIMA_MODELS=models ASIMA_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test layers_exact -- --ignored --nocapture
+//!
+//! `ASIMA_MODEL` names one model directory under `ASIMA_MODELS` and under
+//! `bench/reference`; without it the test takes every reference record
+//! whose model the runtime can load and says which it skipped and why.
+//!
+//! # Tolerance
+//!
+//! |Δ| ≤ 1e-4 + 1e-4 · |reference| per element, the tolerance of the
+//! routine tests (`kernel_encoder.rs`). The reference ran the publisher's
+//! `BertModel` in float32 on the CPU with the `sdpa` attention
+//! (`encoders-record.json`, `producer`), asima runs float32 on the GPU, so
+//! the two differ in the order of the summations, in the GELU (asima's erf
+//! is Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7,
+//! `linear_common.metal`) and in the shading language's `exp` and `rsqrt`
+//! under the Metal compiler's default fast math. A product over k = 384 or
+//! 1 536 terms rounds to about √k · 2^-24 ≈ 1e-6 relative, a `LayerNorm`
+//! over 384 values to about 1e-6, the softmax to a few ulps per weight; a
+//! post-norm layer renormalises its output, so the deviations add over the
+//! layers and do not multiply. Measured on 2026-11-12 on the reference
+//! machine: the largest deviation over the three texts is 6.1e-6 after
+//! layer 5 of all-MiniLM-L6-v2 and 1.2e-5 after layer 8 of
+//! bge-small-en-v1.5, on hidden states of magnitude up to about ten. 1e-4
+//! is ten times the measured maximum and two orders below what a wrong
+//! weight, offset or stage order produces, which is what the test is for.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use asima::error::Code;
+use asima::gpu::Device;
+use asima::json::Value;
+use asima::model::{LoadOptions, Model};
+
+const ABSOLUTE_TOLERANCE: f32 = 1e-4;
+const RELATIVE_TOLERANCE: f32 = 1e-4;
+
+/// The workspace root, where `make` runs and the relative paths start.
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").to_path_buf()
+}
+
+/// The models directory `ASIMA_MODELS` names, read from the workspace root.
+fn models_root() -> PathBuf {
+    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    workspace_root().join(root)
+}
+
+/// The model directories to check: `ASIMA_MODEL`, or every directory under
+/// `bench/reference` with a hidden-states record.
+fn model_dirs(reference: &Path) -> (Vec<String>, bool) {
+    if let Some(model) = std::env::var_os("ASIMA_MODEL") {
+        return (vec![model.to_string_lossy().into_owned()], true);
+    }
+    let mut dirs: Vec<String> = std::fs::read_dir(reference)
+        .unwrap_or_else(|error| panic!("{}: {error}", reference.display()))
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|dir| dir.join("hidden-states.json").is_file())
+        .map(|dir| dir.file_name().expect("a name").to_string_lossy().into_owned())
+        .collect();
+    dirs.sort();
+    (dirs, false)
+}
+
+/// One text of the record.
+struct Entry {
+    request: String,
+    index: u64,
+    ids: Vec<u32>,
+    /// The byte offset of the text's states in the data file.
+    offset: usize,
+    /// `[levels, tokens, width]`.
+    shape: [usize; 3],
+}
+
+/// The record and its data file.
+struct Record {
+    texts: Vec<Entry>,
+    data: Vec<u8>,
+}
+
+fn read_record(dir: &Path) -> Record {
+    let path = dir.join("hidden-states.json");
+    let record = Value::read_file(&path).unwrap_or_else(|error| panic!("{error}"));
+    let field = |value: &Value, key: &str| -> Value {
+        value.get(key).cloned().unwrap_or_else(|| panic!("{}: a text lacks `{key}`", path.display()))
+    };
+    let number = |value: &Value, key: &str| -> usize {
+        field(value, key).as_u64().and_then(|value| usize::try_from(value).ok()).expect("a count")
+    };
+    let texts = record
+        .get("texts")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{}: no `texts`", path.display()))
+        .iter()
+        .map(|text| {
+            let ids = field(text, "ids")
+                .as_array()
+                .expect("an array of ids")
+                .iter()
+                .map(|id| id.as_u64().and_then(|id| u32::try_from(id).ok()).expect("an id"))
+                .collect();
+            let shape: Vec<usize> = field(text, "shape")
+                .as_array()
+                .expect("a shape")
+                .iter()
+                .map(|value| value.as_u64().and_then(|value| usize::try_from(value).ok()).expect("a dimension"))
+                .collect();
+            assert_eq!(shape.len(), 3, "{}: a shape of three dimensions", path.display());
+            Entry {
+                request: field(text, "request").as_str().expect("a request id").to_owned(),
+                index: field(text, "index").as_u64().expect("an index"),
+                ids,
+                offset: number(text, "offset"),
+                shape: [shape[0], shape[1], shape[2]],
+            }
+        })
+        .collect();
+    let data_file = record.get("data_file").and_then(Value::as_str).unwrap_or("hidden-states.bin");
+    let data =
+        std::fs::read(dir.join(data_file)).unwrap_or_else(|error| panic!("{}: {error}", dir.join(data_file).display()));
+    Record { texts, data }
+}
+
+/// The reference's floats of `text` at `level`, little-endian f32.
+fn reference_level(record: &Record, text: &Entry, level: usize) -> Vec<f32> {
+    let [_, tokens, width] = text.shape;
+    let count = tokens * width;
+    let start = text.offset + level * count * 4;
+    record.data[start..start + count * 4]
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect()
+}
+
+/// One deviation: its magnitude and its position.
+#[derive(Clone, Copy)]
+struct Deviation {
+    magnitude: f32,
+    token: usize,
+    dimension: usize,
+}
+
+/// The largest deviation of `got` from `want`, and the first one outside
+/// the tolerance when there is one.
+fn compare(got: &[f32], want: &[f32], width: usize) -> (Deviation, Option<Deviation>) {
+    assert_eq!(got.len(), want.len(), "the level has the record's size");
+    let mut largest = Deviation { magnitude: 0.0, token: 0, dimension: 0 };
+    let mut first_outside = None;
+    for (index, (got, want)) in got.iter().zip(want).enumerate() {
+        let deviation = Deviation { magnitude: (got - want).abs(), token: index / width, dimension: index % width };
+        if deviation.magnitude > largest.magnitude {
+            largest = deviation;
+        }
+        if first_outside.is_none() && deviation.magnitude > ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * want.abs() {
+            first_outside = Some(deviation);
+        }
+    }
+    (largest, first_outside)
+}
+
+#[test]
+#[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --release --test layers_exact -- --ignored"]
+fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
+    let models = models_root();
+    let reference = workspace_root().join("bench").join("reference");
+    let (dirs, selected) = model_dirs(&reference);
+    assert!(!dirs.is_empty(), "no hidden-states record under {}", reference.display());
+    let mut failures = Vec::new();
+    let mut compared_models = 0usize;
+    for dir in &dirs {
+        let device = Device::open().expect("a Metal device");
+        let model = match Model::load(&models.join(dir), device, &LoadOptions::default()) {
+            Ok(model) => model,
+            Err(error) if !selected && error.code() == Code::Unsupported => {
+                println!("layers {dir}: skipped, {error}");
+                continue;
+            }
+            Err(error) => panic!("{error}"),
+        };
+        let record = read_record(&reference.join(dir));
+        println!("layers {dir}: loaded in {:.3} s, {} texts", model.load_seconds(), record.texts.len());
+        let mut first_failure: Option<String> = None;
+        let mut per_level_max = vec![0.0f32; 0];
+        for text in &record.texts {
+            let [levels, tokens, width] = text.shape;
+            assert_eq!(
+                tokens,
+                text.ids.len(),
+                "{dir}: the shape of {} {} agrees with its ids",
+                text.request,
+                text.index
+            );
+            assert_eq!(width, model.width(), "{dir}: the record's width is the model's");
+            let states = model.hidden_states(&text.ids).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(states.len(), levels, "{dir}: the path has as many levels as the record");
+            per_level_max.resize(levels, 0.0);
+            let mut line =
+                format!("layers {dir}: {} index {} ({tokens} tokens), max |Δ| per level:", text.request, text.index);
+            for (level, got) in states.iter().enumerate() {
+                let want = reference_level(&record, text, level);
+                let (largest, outside) = compare(got, &want, width);
+                per_level_max[level] = per_level_max[level].max(largest.magnitude);
+                write!(line, " {level}:{:.2e}", largest.magnitude).expect("a string takes the write");
+                if let (Some(deviation), None) = (outside, &first_failure) {
+                    let name = if level == 0 { "the embedding".to_string() } else { format!("layer {level}") };
+                    let at = deviation.token * width + deviation.dimension;
+                    first_failure = Some(format!(
+                        "{dir}: {} index {}: the first deviating level is {name}, at token {} dimension {}: asima {} against the reference {} (|Δ| = {:.3e}, tolerance {ABSOLUTE_TOLERANCE:e} + {RELATIVE_TOLERANCE:e} · |reference|)",
+                        text.request,
+                        text.index,
+                        deviation.token,
+                        deviation.dimension,
+                        got[at],
+                        want[at],
+                        deviation.magnitude
+                    ));
+                }
+            }
+            println!("{line}");
+        }
+        let summary: Vec<String> =
+            per_level_max.iter().enumerate().map(|(level, max)| format!("{level}:{max:.2e}")).collect();
+        println!("layers {dir}: max |Δ| over the three texts per level: {}", summary.join(" "));
+        compared_models += 1;
+        if let Some(failure) = first_failure {
+            failures.push(failure);
+        }
+    }
+    assert!(compared_models > 0, "no model could be loaded");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

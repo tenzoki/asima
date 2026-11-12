@@ -37,6 +37,14 @@ pub enum Code {
     /// A model needs more memory than the machine, or the caller's budget,
     /// provides. The reason states need and available amount.
     Memory = 5,
+    /// The GPU refused a call or failed a pass: a shader that did not
+    /// compile, a buffer that could not be made, a command buffer that
+    /// reported an error. The reason carries the host module's message.
+    Gpu = 6,
+    /// A caller's argument the runtime cannot act on: a cut beyond the
+    /// model's width, a token limit of zero or beyond the position table.
+    /// The reason names the argument and the bound.
+    Argument = 7,
 }
 
 impl Code {
@@ -93,6 +101,18 @@ impl Error {
         Error::new(Code::Memory, reason)
     }
 
+    /// A [`Code::Gpu`] error.
+    #[must_use]
+    pub fn gpu(reason: impl Into<String>) -> Self {
+        Error::new(Code::Gpu, reason)
+    }
+
+    /// A [`Code::Argument`] error.
+    #[must_use]
+    pub fn argument(reason: impl Into<String>) -> Self {
+        Error::new(Code::Argument, reason)
+    }
+
     /// The same error, attributed to `file`. A file already set is kept: the
     /// innermost reader knows the file best.
     #[must_use]
@@ -133,6 +153,14 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The GPU layer's error, which carries the host module's text and no file,
+/// as a [`Code::Gpu`] error.
+impl From<crate::gpu::Error> for Error {
+    fn from(error: crate::gpu::Error) -> Self {
+        Error::gpu(error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +172,8 @@ mod tests {
         assert_eq!(Code::Missing.number(), 3);
         assert_eq!(Code::Unsupported.number(), 4);
         assert_eq!(Code::Memory.number(), 5);
+        assert_eq!(Code::Gpu.number(), 6);
+        assert_eq!(Code::Argument.number(), 7);
     }
 
     #[test]
