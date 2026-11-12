@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "eb8f9eee-e554-438a-b3dd-f598f2cfdbe3",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261112-0706-ollamas-timed-figures-carry-a-prompt-cache-hit-on-every-run-which-the-request-design-was-meant-to-prevent.md"
+  },
+  "filed_by": {
+    "actor": "analyst",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}
