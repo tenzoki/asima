@@ -14,9 +14,7 @@
 //!
 //! | Dispatch | Routine | Reads | Writes |
 //! |---|---|---|---|
-//! | query | `linear`, bias | `x` | columns `0..w` of `qkv` (row stride `3w`) |
-//! | key | `linear`, bias | `x` | columns `w..2w` of `qkv` |
-//! | value | `linear`, bias | `x` | columns `2w..3w` of `qkv` |
+//! | query, key, value | `linear`, bias; one dispatch when fused, three otherwise | `x` | the column ranges `0..w`, `w..2w`, `2w..3w` of `qkv` (row stride `3w`) |
 //! | self-attention | `attention_packed`, streaming form | `qkv` as three column ranges, the extent table | `attention` |
 //! | output | `linear`, bias | `attention` | `o` |
 //! | attention norm | `norm_residual` | `o` + `x` | `x1` |
@@ -24,18 +22,38 @@
 //! | down | `linear`, bias | `ffn` | `down` |
 //! | output norm | `norm_residual` | `down` + `x1` | `x` |
 //!
-//! The three projections are three dispatches and not the one fused product
-//! the kernel bound of step 23 ran, because the file holds `query`, `key`
-//! and `value` as three tensors and the weights are used where they lie:
-//! fusing them would mean a copy at load. Each writes its column range of
-//! one buffer, so the attention reads q, k and v at offsets of one buffer
-//! with a row stride of `3w`, as the bound did. The product's tile follows
-//! [`Tile::for_shape`]; a weight whose offset in the file is not a multiple
-//! of 16 bytes (all-MiniLM-L6-v2, whose data section starts 8 bytes off) is
-//! read element-wise by the kernel, which the routine decides per dispatch.
+//! The product's tile follows [`Tile::for_shape`]; a weight whose offset in
+//! the file is not a multiple of 16 bytes is read element-wise by the kernel,
+//! which the routine decides per dispatch (all-MiniLM-L6-v2's data section
+//! starts 8 bytes off, so every one of its weights is such a weight unless
+//! copied, below).
 //!
 //! After the last layer the hidden state lies in `x`, and the caller's
 //! pooling, when it asked for one, is one `pool_normalise` dispatch over it.
+//!
+//! # The options of step 32
+//!
+//! Step 30 ran every model in fp32 with every weight where it lies and the
+//! three projections as three dispatches. Step 32 measured three departures
+//! ([`PathOptions`]), each kept per model only where the wall time over the
+//! frozen request set improved and the closeness test still passed; the
+//! measured choice per model is [`PathOptions::measured`], and the figures
+//! stand in the step's commit message.
+//!
+//! - **fp16 activations** ([`PathOptions::activations`]): every activation
+//!   buffer of the [`Workspace`] in binary16, every kernel in its `_f16`
+//!   instantiation; the arithmetic inside the kernels stays fp32.
+//! - **A copy of the product weights at load** ([`PathOptions::weights`]):
+//!   either an aligned copy of the weights whose file offset is not a
+//!   multiple of 16 bytes, so that `linear` takes its vector-load path, or a
+//!   copy of every product weight converted to fp16, which halves what the
+//!   products read. The copy breaks "weights where they lie" for those
+//!   tensors only; the tables, biases and norm parameters are never copied.
+//!   [`EncoderBert::own_weight_bytes`] is what the copy costs.
+//! - **The fused projection** ([`PathOptions::fuse_qkv`]): the query, key
+//!   and value weights of a layer concatenated into one `3w × w` weight with
+//!   one `3w` bias in the copy, so a layer dispatches one product instead of
+//!   three. The file holds three tensors, so fusing means copying them.
 //!
 //! # Binding
 //!
@@ -48,28 +66,32 @@
 //! shape [`Code::Format`](crate::error::Code::Format) naming it with both
 //! shapes. The tables and the product weights share one dtype, the file's;
 //! biases and norm parameters are fp32, because the routines add them in
-//! fp32. A bound tensor is kept as the index of its file and its byte
-//! offset ([`Bound`]), which is all a dispatch needs beside the file's
-//! buffer.
+//! fp32. A bound tensor is kept as the index of its buffer and its byte
+//! offset ([`Bound`]): the index of its file among the model's weight files,
+//! or one past them for the path's own copy buffer.
 //!
-//! # Levels
+//! # Levels and stages
 //!
 //! [`EncoderBert::encode`] reports the end of each level, the embedding and
-//! every layer, to its [`Sink`]: the pipeline's sink ignores it and keeps
-//! one pass, the layer test's sink commits the pass there and reads `x`
-//! back, which is how the bring-up through the levels names the first
-//! deviating layer (`runtime/tests/layers_exact.rs`).
+//! every layer, to its [`Sink`], and names the [`GpuStage`] of every
+//! dispatch it asks a pass for: the pipeline's sink ignores both and keeps
+//! one pass, the layer test's sink commits the pass at each level and reads
+//! `x` back, which is how the bring-up through the levels names the first
+//! deviating layer (`runtime/tests/layers_exact.rs`), and the timers' sink
+//! commits one command buffer per dispatch and attributes its GPU time to
+//! the stage (`crate::pipeline::timers`).
 
 use crate::config::{Activation as ConfigActivation, EncoderConfig};
 use crate::error::Error;
-use crate::gpu::routines::Operand;
 use crate::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
 use crate::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
 use crate::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
 use crate::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use crate::gpu::routines::pool::{Pool, PoolOptions, PoolShape};
-use crate::gpu::{Buffer, Device, Pass};
-use crate::weights::Weights;
+use crate::gpu::routines::{Operand, Precision};
+use crate::gpu::{Buffer, Device, Pass, SubmittedPass};
+use crate::pipeline::timers::{GpuStage, Timers};
+use crate::weights::{Tensor, Weights};
 
 use super::Libraries;
 
@@ -98,7 +120,7 @@ pub struct BertShape {
     pub eps: f32,
     /// The activation of the feed-forward block.
     pub activation: Activation,
-    /// The dtype of the tables and the product weights.
+    /// The dtype of the tables and the product weights in the file.
     pub dtype: WeightDtype,
 }
 
@@ -154,19 +176,146 @@ impl BertShape {
     }
 }
 
-/// A tensor bound at load: the index of its file among the model's weight
-/// files and the byte offset of its first element inside that file, which
-/// is its offset inside the file's GPU buffer.
+/// Whether and how the product weights are copied at load (module header,
+/// `# The options of step 32`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WeightCopy {
+    /// Every weight where it lies in the mapped file.
+    #[default]
+    None,
+    /// The product weights whose file offset is not a multiple of 16 bytes
+    /// are copied once into an aligned buffer, in the file's dtype.
+    Aligned,
+    /// Every product weight is copied once, converted to fp16.
+    F16,
+}
+
+/// The choices of step 32 for one model (module header).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PathOptions {
+    /// The type of every activation buffer.
+    pub activations: Precision,
+    /// The copy of the product weights at load.
+    pub weights: WeightCopy,
+    /// One product over the concatenated query, key and value weights per
+    /// layer instead of three; the three tensors are copied for it.
+    pub fuse_qkv: bool,
+}
+
+impl PathOptions {
+    /// Step 30's path: fp32, every weight where it lies, three projections.
+    pub const STEP_30: PathOptions =
+        PathOptions { activations: Precision::F32, weights: WeightCopy::None, fuse_qkv: false };
+
+    /// The choice step 32 measured for the model of `shape`, kept only where
+    /// the wall time over the frozen request set improved and the closeness
+    /// test still passed. Both BERT embedders brought up so far,
+    /// all-MiniLM-L6-v2 and bge-small-en-v1.5, run with fp16 activations,
+    /// the product weights copied to fp16 and the fused projection; the
+    /// closeness run of 2026-11-13 passed on both with a minimum cosine of
+    /// 0.999999140 and 0.999999280 against the bar of 0.999, and the layer
+    /// test with a largest deviation of 8.6e-3 and 7.3e-3
+    /// (`runtime/tests/layers_exact.rs`, `# The fp16 tolerance`). A
+    /// model a later step brings up starts here as well and falls back to
+    /// [`PathOptions::STEP_30`] in this function when its own closeness run
+    /// fails, which is why the rule reads the shape and not a model name.
+    ///
+    /// Measured on 2026-11-13 on the reference machine, median wall time
+    /// over the frozen request set (`runtime/tests/closeness.rs`,
+    /// `wall_time`), all-MiniLM-L6-v2 / bge-small-en-v1.5, one change at a
+    /// time over step 30's 1.121 s / 1.974 s:
+    ///
+    /// - the aligned copy alone: 1.063 s / 2.061 s (bge-small copies
+    ///   nothing, its file is aligned; the difference there is the
+    ///   session's drift);
+    /// - the fused projection alone, fp32: 1.168 s / 2.031 s, slower;
+    /// - fp16 activations alone, staged in float: 1.192 s / 1.987 s, slower
+    ///   or equal — fp16 in device memory alone pays nothing;
+    /// - fp16 activations and the fp16 weight copy, staged in float: 1.013 s
+    ///   / 1.969 s;
+    /// - the same with the fused projection: 0.989 s / 1.959 s;
+    /// - the same with the slices staged in half inside `linear`
+    ///   (`staging` of `common.metal`): 0.889 s / 1.739 s — the lever;
+    /// - half accumulation on `simdgroup_half8x8` besides: 0.897 s / 1.750 s,
+    ///   no faster, so rejected on the wall time alone (its closeness was
+    ///   not measured separately);
+    /// - the attention staged in half as well: 0.855 s / 1.667 s;
+    /// - without the fused projection at that point: 0.885 s / 1.730 s, so
+    ///   the fusion stays;
+    /// - [`Tile::for_shape`]'s threshold re-checked under the half kernels:
+    ///   every product on the 64 × 64 tile 0.871 s / 1.711 s, every product
+    ///   on the 32 × 32 tile 0.960 s / 2.036 s, the measured threshold
+    ///   0.855 s / 1.667 s stands.
+    #[must_use]
+    pub fn measured(shape: &BertShape) -> PathOptions {
+        let _ = shape;
+        PathOptions { activations: Precision::F16, weights: WeightCopy::F16, fuse_qkv: true }
+    }
+
+    /// Options from a specification of comma-separated words, the form the
+    /// tests take from `ASIMA_PATH`: `step30` (the whole of
+    /// [`PathOptions::STEP_30`]), `f32` or `f16` (the activations), `aligned`
+    /// or `copy-f16` (the weight copy), `fuse` (the fused projection).
+    /// Words apply left to right over [`PathOptions::STEP_30`]; an unknown
+    /// word is an error naming it.
+    pub fn parse(spec: &str) -> Result<PathOptions, Error> {
+        let mut options = PathOptions::STEP_30;
+        for word in spec.split(',').map(str::trim).filter(|word| !word.is_empty()) {
+            match word {
+                "step30" => options = PathOptions::STEP_30,
+                "f32" => options.activations = Precision::F32,
+                "f16" => options.activations = Precision::F16,
+                "aligned" => options.weights = WeightCopy::Aligned,
+                "copy-f16" => options.weights = WeightCopy::F16,
+                "fuse" => options.fuse_qkv = true,
+                other => {
+                    return Err(Error::argument(format!(
+                        "the path option \"{other}\" is not one of step30, f32, f16, aligned, copy-f16, fuse"
+                    )));
+                }
+            }
+        }
+        Ok(options)
+    }
+
+    /// The dtype the product weights have on the GPU under these options.
+    fn product_dtype(self, file_dtype: WeightDtype) -> WeightDtype {
+        match self.weights {
+            WeightCopy::F16 => WeightDtype::F16,
+            WeightCopy::None | WeightCopy::Aligned => file_dtype,
+        }
+    }
+
+    /// The options in words, for a record or a report.
+    #[must_use]
+    pub fn describe(self) -> String {
+        format!(
+            "{} activations, product weights {}, {} projections",
+            self.activations.name(),
+            match self.weights {
+                WeightCopy::None => "where they lie",
+                WeightCopy::Aligned => "copied where the file offset is unaligned",
+                WeightCopy::F16 => "copied to fp16",
+            },
+            if self.fuse_qkv { "fused" } else { "three" }
+        )
+    }
+}
+
+/// A tensor bound at load: the index of its buffer among the weight files'
+/// buffers followed by the path's own copy buffer, and the byte offset of
+/// its first element inside that buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bound {
-    file: usize,
+    buffer: usize,
     offset: usize,
 }
 
 impl Bound {
-    /// The operand on the GPU, given the weight files' buffers in file order.
+    /// The operand on the GPU, given the buffers in the order
+    /// [`EncoderBert::buffers`] makes.
     fn operand<'b>(self, buffers: &[&'b Buffer]) -> Operand<'b> {
-        Operand { buffer: buffers[self.file], offset: self.offset }
+        Operand { buffer: buffers[self.buffer], offset: self.offset }
     }
 }
 
@@ -184,12 +333,18 @@ struct NormWeights {
     beta: Bound,
 }
 
+/// The query, key and value maps of a layer: three, or one over the
+/// concatenated weights.
+#[derive(Debug, Clone, Copy)]
+enum Projection {
+    Separate([Map; 3]),
+    Fused(Map),
+}
+
 /// The tensors of one layer, in the file's names.
 #[derive(Debug, Clone, Copy)]
 struct Layer {
-    query: Map,
-    key: Map,
-    value: Map,
+    projection: Projection,
     output: Map,
     attention_norm: NormWeights,
     intermediate: Map,
@@ -197,18 +352,59 @@ struct Layer {
     output_norm: NormWeights,
 }
 
+/// The bytes of the path's own copy buffer while it is being filled: every
+/// tensor starts at a multiple of 16 bytes, so that `linear` takes its
+/// vector-load path, and is converted on the way where the caller asks.
+struct Copy {
+    bytes: Vec<u8>,
+}
+
+impl Copy {
+    const ALIGNMENT: usize = 16;
+
+    /// Appends `bytes`, elements of `from`, converted to `to`, and returns
+    /// the offset of the first. The one conversion the options ask for is to
+    /// fp16; a bf16 or fp32 element is widened to f32 exactly and rounded to
+    /// the nearest half. A bias stays fp32 (`to` is `from`).
+    fn push(&mut self, bytes: &[u8], from: WeightDtype, to: WeightDtype) -> usize {
+        let pad = (Self::ALIGNMENT - self.bytes.len() % Self::ALIGNMENT) % Self::ALIGNMENT;
+        self.bytes.extend(std::iter::repeat_n(0u8, pad));
+        let offset = self.bytes.len();
+        if from == to {
+            self.bytes.extend_from_slice(bytes);
+            return offset;
+        }
+        assert_eq!(to, WeightDtype::F16, "the copy converts to fp16 and to nothing else");
+        let to_f32 = |chunk: &[u8]| match from {
+            WeightDtype::F32 => f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
+            WeightDtype::Bf16 => crate::gpu::reference::bf16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])),
+            WeightDtype::F16 => unreachable!("an f16 source is copied as it is"),
+        };
+        self.bytes.reserve(bytes.len() / from.size() * 2);
+        for chunk in bytes.chunks_exact(from.size()) {
+            self.bytes.extend_from_slice(&crate::gpu::reference::f32_to_f16(to_f32(chunk)).to_ne_bytes());
+        }
+        offset
+    }
+}
+
 /// Looks tensors up and checks them against what the path expects.
 struct Binder<'w> {
     weights: &'w Weights,
     files: Vec<&'w std::path::Path>,
     dtype: WeightDtype,
+    options: PathOptions,
+    /// The copy buffer being filled, when the options ask for one; its
+    /// index among the buffers is `files.len()`.
+    copy: Option<Copy>,
+    /// The dtype the product weights take in the copy.
+    copy_dtype: WeightDtype,
 }
 
-impl Binder<'_> {
-    /// Binds `name` with `shape`, as a table or product weight of the
-    /// model's dtype when `parameter` is false, as a bias or norm parameter
-    /// in fp32 when it is true.
-    fn bind(&self, name: &str, shape: &[usize], parameter: bool) -> Result<Bound, Error> {
+impl<'w> Binder<'w> {
+    /// The tensor `name` checked against `shape` and the dtype the path
+    /// expects; it borrows the weights, not the binder.
+    fn tensor(&self, name: &str, shape: &[usize], parameter: bool) -> Result<Tensor<'w>, Error> {
         let tensor = self.weights.tensor(name)?;
         if tensor.shape() != shape {
             return Err(Error::format(format!(
@@ -230,19 +426,67 @@ impl Binder<'_> {
             ))
             .in_file(tensor.file()));
         }
-        let file = self
-            .files
-            .iter()
-            .position(|file| *file == tensor.file())
-            .ok_or_else(|| Error::format(format!("tensor \"{name}\" lies in a file the weights do not list")))?;
-        Ok(Bound { file, offset: tensor.offset() })
+        Ok(tensor)
     }
 
-    fn map(&self, prefix: &str, n: usize, k: usize) -> Result<Map, Error> {
+    /// The tensor where it lies in its file.
+    fn in_place(&self, tensor: &Tensor<'_>) -> Result<Bound, Error> {
+        let file = self.files.iter().position(|file| *file == tensor.file()).ok_or_else(|| {
+            Error::format(format!("tensor \"{}\" lies in a file the weights do not list", tensor.name()))
+        })?;
+        Ok(Bound { buffer: file, offset: tensor.offset() })
+    }
+
+    /// Binds `name` with `shape`, as a table or product weight of the
+    /// model's dtype when `parameter` is false, as a bias or norm parameter
+    /// in fp32 when it is true; where it lies.
+    fn bind(&self, name: &str, shape: &[usize], parameter: bool) -> Result<Bound, Error> {
+        let tensor = self.tensor(name, shape, parameter)?;
+        self.in_place(&tensor)
+    }
+
+    /// Binds a product weight under the options: in the copy when the
+    /// options copy it, where it lies otherwise.
+    fn product_weight(&mut self, name: &str, n: usize, k: usize) -> Result<Bound, Error> {
+        let tensor = self.tensor(name, &[n, k], false)?;
+        let copied = match self.options.weights {
+            WeightCopy::None => false,
+            WeightCopy::Aligned => !tensor.offset().is_multiple_of(Copy::ALIGNMENT),
+            WeightCopy::F16 => true,
+        };
+        if !copied {
+            return self.in_place(&tensor);
+        }
+        let from = tensor.weight_dtype();
+        let to = self.copy_dtype;
+        Ok(self.copied(tensor.bytes(), from, to))
+    }
+
+    fn copied(&mut self, bytes: &[u8], from: WeightDtype, to: WeightDtype) -> Bound {
+        let copy = self.copy.as_mut().expect("the options that copy a tensor open the copy buffer");
+        Bound { buffer: self.files.len(), offset: copy.push(bytes, from, to) }
+    }
+
+    fn map(&mut self, prefix: &str, n: usize, k: usize) -> Result<Map, Error> {
         Ok(Map {
-            weight: self.bind(&format!("{prefix}.weight"), &[n, k], false)?,
+            weight: self.product_weight(&format!("{prefix}.weight"), n, k)?,
             bias: self.bind(&format!("{prefix}.bias"), &[n], true)?,
         })
+    }
+
+    /// The three projections of a layer concatenated in the copy: the
+    /// weights as one `3w × w` tensor, the biases as one `3w` vector in
+    /// fp32 (biases are never converted).
+    fn fused(&mut self, prefixes: [&str; 3], width: usize) -> Result<Map, Error> {
+        let mut weight_bytes = Vec::with_capacity(3 * width * width * self.dtype.size());
+        let mut bias_bytes = Vec::with_capacity(3 * width * 4);
+        for prefix in prefixes {
+            weight_bytes.extend_from_slice(self.tensor(&format!("{prefix}.weight"), &[width, width], false)?.bytes());
+            bias_bytes.extend_from_slice(self.tensor(&format!("{prefix}.bias"), &[width], true)?.bytes());
+        }
+        let weight = self.copied(&weight_bytes, self.dtype, self.copy_dtype);
+        let bias = self.copied(&bias_bytes, WeightDtype::F32, WeightDtype::F32);
+        Ok(Map { weight, bias })
     }
 
     fn norm(&self, prefix: &str, width: usize) -> Result<NormWeights, Error> {
@@ -253,33 +497,63 @@ impl Binder<'_> {
     }
 }
 
-/// The path of one model: its shape and its bound tensors.
-#[derive(Debug, Clone)]
+/// The path of one model: its shape, its options and its bound tensors.
+#[derive(Debug)]
 pub struct EncoderBert {
     shape: BertShape,
+    options: PathOptions,
     word: Bound,
     position: Bound,
     types: Bound,
     embed_norm: NormWeights,
     layers: Vec<Layer>,
+    /// The copy of the product weights the options asked for.
+    own: Option<Buffer>,
 }
 
 impl EncoderBert {
-    /// Binds the path of `config` to `weights`, which are opened and may be
-    /// wrapped later; `position_offset` is the family's (module header).
-    pub fn new(config: &EncoderConfig, position_offset: u32, weights: &Weights) -> Result<EncoderBert, Error> {
+    /// Binds the path of `config` to `weights`, which are wrapped on
+    /// `device`; `position_offset` is the family's (module header), and
+    /// `options` the choices of step 32, [`PathOptions::measured`] when none
+    /// is given.
+    pub fn new(
+        config: &EncoderConfig,
+        position_offset: u32,
+        weights: &Weights,
+        device: &Device,
+        options: Option<PathOptions>,
+    ) -> Result<EncoderBert, Error> {
         let word_name = "embeddings.word_embeddings.weight";
         let dtype = weights.tensor(word_name)?.weight_dtype();
         let shape = BertShape::of(config, position_offset, dtype)?;
-        let binder = Binder { weights, files: weights.files().collect(), dtype };
+        let options = options.unwrap_or_else(|| PathOptions::measured(&shape));
+        let copies = options.weights != WeightCopy::None || options.fuse_qkv;
+        let mut binder = Binder {
+            weights,
+            files: weights.files().collect(),
+            dtype,
+            options,
+            copy: copies.then(|| Copy { bytes: Vec::new() }),
+            copy_dtype: options.product_dtype(dtype),
+        };
         let (width, intermediate) = (shape.width as usize, shape.intermediate as usize);
         let mut layers = Vec::with_capacity(shape.layers as usize);
         for index in 0..shape.layers {
             let at = |suffix: &str| format!("encoder.layer.{index}.{suffix}");
+            let projection = if options.fuse_qkv {
+                Projection::Fused(binder.fused(
+                    [&at("attention.self.query"), &at("attention.self.key"), &at("attention.self.value")],
+                    width,
+                )?)
+            } else {
+                Projection::Separate([
+                    binder.map(&at("attention.self.query"), width, width)?,
+                    binder.map(&at("attention.self.key"), width, width)?,
+                    binder.map(&at("attention.self.value"), width, width)?,
+                ])
+            };
             layers.push(Layer {
-                query: binder.map(&at("attention.self.query"), width, width)?,
-                key: binder.map(&at("attention.self.key"), width, width)?,
-                value: binder.map(&at("attention.self.value"), width, width)?,
+                projection,
                 output: binder.map(&at("attention.output.dense"), width, width)?,
                 attention_norm: binder.norm(&at("attention.output.LayerNorm"), width)?,
                 intermediate: binder.map(&at("intermediate.dense"), intermediate, width)?,
@@ -287,24 +561,49 @@ impl EncoderBert {
                 output_norm: binder.norm(&at("output.LayerNorm"), width)?,
             });
         }
-        Ok(EncoderBert {
-            shape,
-            word: binder.bind(word_name, &[shape.vocab as usize, width], false)?,
-            position: binder.bind(
-                "embeddings.position_embeddings.weight",
-                &[shape.positions as usize, width],
-                false,
-            )?,
-            types: binder.bind("embeddings.token_type_embeddings.weight", &[shape.types as usize, width], false)?,
-            embed_norm: binder.norm("embeddings.LayerNorm", width)?,
-            layers,
-        })
+        let word = binder.bind(word_name, &[shape.vocab as usize, width], false)?;
+        let position =
+            binder.bind("embeddings.position_embeddings.weight", &[shape.positions as usize, width], false)?;
+        let types = binder.bind("embeddings.token_type_embeddings.weight", &[shape.types as usize, width], false)?;
+        let embed_norm = binder.norm("embeddings.LayerNorm", width)?;
+        let own = match binder.copy.take() {
+            Some(copy) if !copy.bytes.is_empty() => {
+                let mut buffer = device.new_buffer(copy.bytes.len())?;
+                // SAFETY: a fresh buffer; no pass uses it yet.
+                unsafe { buffer.bytes_mut() }.copy_from_slice(&copy.bytes);
+                Some(buffer)
+            }
+            _ => None,
+        };
+        Ok(EncoderBert { shape, options, word, position, types, embed_norm, layers, own })
     }
 
     /// The dimensions of the path.
     #[must_use]
     pub fn shape(&self) -> &BertShape {
         &self.shape
+    }
+
+    /// The options the path runs with.
+    #[must_use]
+    pub fn options(&self) -> &PathOptions {
+        &self.options
+    }
+
+    /// The bytes of the copy of the product weights, 0 without one: what
+    /// the options cost in memory beyond the mapped files.
+    #[must_use]
+    pub fn own_weight_bytes(&self) -> usize {
+        self.own.as_ref().map_or(0, Buffer::len)
+    }
+
+    /// The buffers a run binds its tensors against: the weight files'
+    /// buffers in file order, then the copy buffer when there is one.
+    #[must_use]
+    pub fn buffers<'a>(&'a self, files: Vec<&'a Buffer>) -> Vec<&'a Buffer> {
+        let mut buffers = files;
+        buffers.extend(self.own.as_ref());
+        buffers
     }
 
     /// The pipelines the path dispatches, bound to the compiled libraries;
@@ -315,22 +614,33 @@ impl EncoderBert {
         pooling: Option<PoolOptions>,
     ) -> Result<Pipelines<'l>, Error> {
         let shape = &self.shape;
-        let linear = |activation, tile| Linear::new(&libraries.linear, shape.dtype, true, activation, tile);
+        let precision = self.options.activations;
+        let product_dtype = self.options.product_dtype(shape.dtype);
+        let linear = |activation, tile| {
+            Linear::with_precision(&libraries.linear, product_dtype, true, activation, tile, precision)
+        };
         Ok(Pipelines {
             linear: [
                 [linear(Activation::None, Tile::T32X32)?, linear(shape.activation, Tile::T32X32)?],
                 [linear(Activation::None, Tile::DEFAULT)?, linear(shape.activation, Tile::DEFAULT)?],
             ],
-            attention: Attention::new(&libraries.attention, shape.head_dim, AttentionOptions { form: Form::MEASURED })?,
-            embed: Embed::new(
+            attention: Attention::with_precision(
+                &libraries.attention,
+                shape.head_dim,
+                AttentionOptions { form: Form::MEASURED },
+                precision,
+            )?,
+            embed: Embed::with_precision(
                 &libraries.embed,
                 EmbedOptions { dtype: shape.dtype, type_table: true, type_ids: false },
+                precision,
             )?,
-            norm: Norm::new(
+            norm: Norm::with_precision(
                 &libraries.norm,
                 NormOptions { kind: NormKind::LayerNorm, residual: true, write_sum: false },
+                precision,
             )?,
-            pool: pooling.map(|options| Pool::new(&libraries.pool, options)).transpose()?,
+            pool: pooling.map(|options| Pool::with_precision(&libraries.pool, options, precision)).transpose()?,
         })
     }
 
@@ -360,7 +670,7 @@ impl EncoderBert {
                 ldy: output.width,
                 ..PoolShape::packed(batch.tokens, batch.sequences, self.shape.width)
             };
-            pool.encode(sink.pass()?, &shape, Operand::whole(&ws.x), batch.extents, output.rows)?;
+            pool.encode(sink.pass(GpuStage::Pool)?, &shape, Operand::whole(&ws.x), batch.extents, output.rows)?;
         }
         Ok(())
     }
@@ -381,7 +691,7 @@ impl EncoderBert {
         };
         let buffers = run.buffers;
         run.pipelines.embed.encode(
-            sink.pass()?,
+            sink.pass(GpuStage::Embedding)?,
             &embed_shape,
             &EmbedOperands {
                 ids: batch.ids,
@@ -408,12 +718,23 @@ impl EncoderBert {
         let shape = &self.shape;
         let ws = run.workspace;
         let (t, w) = (batch.tokens, shape.width);
-        let column = |index: u32| Operand { buffer: &ws.qkv, offset: (index * w) as usize * 4 };
+        let element = self.options.activations.size();
+        let column = |index: u32| Operand { buffer: &ws.qkv, offset: (index * w) as usize * element };
 
-        // The three projections into the column ranges of `qkv`.
-        let projection = LinearShape { ldy: 3 * w, ..LinearShape::packed(t, w, w) };
-        for (index, map) in [layer.query, layer.key, layer.value].iter().enumerate() {
-            run.product(sink, &projection, Operand::whole(&ws.x), map, column(index as u32), false)?;
+        // The projections into the column ranges of `qkv`: one product over
+        // the fused weight, or three.
+        match &layer.projection {
+            Projection::Fused(map) => {
+                let fused = LinearShape::packed(t, 3 * w, w);
+                run.product(sink, GpuStage::Projection, &fused, Operand::whole(&ws.x), map, column(0), false)?;
+            }
+            Projection::Separate(maps) => {
+                let projection = LinearShape { ldy: 3 * w, ..LinearShape::packed(t, w, w) };
+                for (index, map) in maps.iter().enumerate() {
+                    let y = column(index as u32);
+                    run.product(sink, GpuStage::Projection, &projection, Operand::whole(&ws.x), map, y, false)?;
+                }
+            }
         }
 
         let attention = AttentionShape {
@@ -423,7 +744,7 @@ impl EncoderBert {
             ..AttentionShape::packed(t, batch.sequences, batch.max_length, shape.heads, shape.head_dim)
         };
         run.pipelines.attention.encode(
-            sink.pass()?,
+            sink.pass(GpuStage::Attention)?,
             &attention,
             &AttentionOperands {
                 q: column(0),
@@ -436,14 +757,17 @@ impl EncoderBert {
         )?;
 
         let square = LinearShape::packed(t, w, w);
-        run.product(sink, &square, Operand::whole(&ws.attention), &layer.output, Operand::whole(&ws.o), false)?;
+        let (x, y) = (Operand::whole(&ws.attention), Operand::whole(&ws.o));
+        run.product(sink, GpuStage::Output, &square, x, &layer.output, y, false)?;
         let norm_shape = NormShape::packed(t, w, shape.eps);
         run.norm(sink, &norm_shape, &ws.o, &ws.x, &layer.attention_norm, &ws.x1)?;
 
         let up = LinearShape::packed(t, shape.intermediate, w);
-        run.product(sink, &up, Operand::whole(&ws.x1), &layer.intermediate, Operand::whole(&ws.ffn), true)?;
+        let (x, y) = (Operand::whole(&ws.x1), Operand::whole(&ws.ffn));
+        run.product(sink, GpuStage::Intermediate, &up, x, &layer.intermediate, y, true)?;
         let down = LinearShape::packed(t, w, shape.intermediate);
-        run.product(sink, &down, Operand::whole(&ws.ffn), &layer.down, Operand::whole(&ws.down), false)?;
+        let (x, y) = (Operand::whole(&ws.ffn), Operand::whole(&ws.down));
+        run.product(sink, GpuStage::Down, &down, x, &layer.down, y, false)?;
         run.norm(sink, &norm_shape, &ws.down, &ws.x1, &layer.output_norm, &ws.x)
     }
 }
@@ -460,7 +784,8 @@ pub struct Pipelines<'l> {
 }
 
 /// The activation buffers of one batch, sized for the largest batch they
-/// take; the GPU writes them and nothing is read back but `x` by a sink.
+/// take, in the path's activation type; the GPU writes them and nothing is
+/// read back but `x` by a sink.
 #[derive(Debug)]
 pub struct Workspace {
     tokens: u32,
@@ -476,9 +801,11 @@ pub struct Workspace {
 
 impl Workspace {
     /// Buffers for at most `tokens` rows and `sequences` sequences of
-    /// `shape`.
-    pub fn new(device: &Device, shape: &BertShape, tokens: u32, sequences: u32) -> Result<Workspace, Error> {
-        let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * 4).max(4));
+    /// `path`.
+    pub fn new(device: &Device, path: &EncoderBert, tokens: u32, sequences: u32) -> Result<Workspace, Error> {
+        let shape = &path.shape;
+        let element = path.options.activations.size();
+        let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * element).max(4));
         Ok(Workspace {
             tokens,
             sequences,
@@ -506,23 +833,25 @@ impl Workspace {
 }
 
 /// What one run of the path works with: the pipelines, the workspace and
-/// the weight files' buffers in file order.
+/// the buffers the tensors are bound against.
 #[derive(Debug, Clone, Copy)]
 pub struct Run<'a> {
     /// The pipelines of the model.
     pub pipelines: &'a Pipelines<'a>,
     /// The activation buffers.
     pub workspace: &'a Workspace,
-    /// The weight files' buffers, in the order [`Weights::files`] names them.
+    /// The buffers in the order [`EncoderBert::buffers`] makes them.
     pub buffers: &'a [&'a Buffer],
 }
 
 impl Run<'_> {
     /// One product `y = x · Wᵀ + b`, the activation fused when asked, on the
     /// tile the measurement picks for the shape.
+    #[allow(clippy::too_many_arguments)]
     fn product(
         &self,
         sink: &mut dyn Sink,
+        stage: GpuStage,
         shape: &LinearShape,
         x: Operand<'_>,
         map: &Map,
@@ -532,7 +861,7 @@ impl Run<'_> {
         let filling = usize::from(Tile::for_shape(shape.m, shape.n) == Tile::DEFAULT);
         let pipeline = &self.pipelines.linear[filling][usize::from(activated)];
         pipeline.encode(
-            sink.pass()?,
+            sink.pass(stage)?,
             shape,
             x,
             map.weight.operand(self.buffers),
@@ -553,7 +882,7 @@ impl Run<'_> {
         y: &Buffer,
     ) -> Result<(), Error> {
         self.pipelines.norm.encode(
-            sink.pass()?,
+            sink.pass(GpuStage::Norm)?,
             shape,
             &NormOperands {
                 x: Operand::whole(x),
@@ -568,7 +897,8 @@ impl Run<'_> {
     }
 }
 
-/// The pooled output of a batch: `sequences` rows of `width` at the operand.
+/// The pooled output of a batch: `sequences` rows of `width` at the operand,
+/// in fp32 whatever the path's activation type.
 #[derive(Debug, Clone, Copy)]
 pub struct PoolOutput<'a> {
     /// The rows, back to back.
@@ -595,10 +925,10 @@ pub struct BatchInputs<'a> {
 }
 
 /// Where the dispatches of a batch go, and what happens at the end of a
-/// level (module header, `# Levels`).
+/// level (module header, `# Levels and stages`).
 pub trait Sink {
-    /// The pass the next dispatch goes into.
-    fn pass(&mut self) -> Result<&mut Pass, Error>;
+    /// The pass the next dispatch, one of `stage`, goes into.
+    fn pass(&mut self, stage: GpuStage) -> Result<&mut Pass, Error>;
 
     /// The dispatches of `level` are encoded: 0 is the embedding, `n` the
     /// layer `n`; the hidden state is in `x`, `tokens` rows, once the pass
@@ -627,7 +957,7 @@ impl OnePass {
 }
 
 impl Sink for OnePass {
-    fn pass(&mut self) -> Result<&mut Pass, Error> {
+    fn pass(&mut self, _stage: GpuStage) -> Result<&mut Pass, Error> {
         self.pass.as_mut().ok_or_else(|| Error::gpu("the pass was taken before the batch was encoded"))
     }
 
@@ -636,22 +966,71 @@ impl Sink for OnePass {
     }
 }
 
+/// The sink of the timers: one command buffer per dispatch, each committed
+/// as the next is begun and attributed to its stage when the batch is
+/// waited for ([`Timed::finish`]).
+#[derive(Debug)]
+pub struct Timed<'d> {
+    device: &'d Device,
+    current: Option<(GpuStage, Pass)>,
+    submitted: Vec<(GpuStage, SubmittedPass)>,
+}
+
+impl<'d> Timed<'d> {
+    /// A sink on `device`.
+    #[must_use]
+    pub fn new(device: &'d Device) -> Self {
+        Timed { device, current: None, submitted: Vec::new() }
+    }
+
+    fn commit_current(&mut self) -> Result<(), Error> {
+        if let Some((stage, pass)) = self.current.take() {
+            self.submitted.push((stage, pass.commit()?));
+        }
+        Ok(())
+    }
+
+    /// Commits what is still open, waits for every command buffer in order
+    /// and adds each one's GPU time to its stage.
+    pub fn finish(mut self, timers: &mut Timers) -> Result<(), Error> {
+        self.commit_current()?;
+        for (stage, pass) in self.submitted.drain(..) {
+            timers.add_dispatch(stage, pass.wait()?);
+        }
+        Ok(())
+    }
+}
+
+impl Sink for Timed<'_> {
+    fn pass(&mut self, stage: GpuStage) -> Result<&mut Pass, Error> {
+        self.commit_current()?;
+        self.current = Some((stage, self.device.begin_pass()?));
+        Ok(&mut self.current.as_mut().expect("a pass was begun").1)
+    }
+
+    fn level_done(&mut self, _level: usize, _x: &Buffer, _tokens: u32) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
 /// The sink of the layer test: a pass per level, committed and waited for
-/// at the level's end, and the hidden state read back.
+/// at the level's end, and the hidden state read back as fp32 whatever the
+/// path's activation type.
 #[derive(Debug)]
 pub struct Trace<'d> {
     device: &'d Device,
     width: usize,
+    precision: Precision,
     pass: Option<Pass>,
     /// The hidden state after each level, `tokens × width` row-major.
     pub states: Vec<Vec<f32>>,
 }
 
 impl<'d> Trace<'d> {
-    /// A trace on `device` for rows of `width`.
+    /// A trace on `device` for rows of `width` in `precision`.
     #[must_use]
-    pub fn new(device: &'d Device, width: u32) -> Self {
-        Trace { device, width: width as usize, pass: None, states: Vec::new() }
+    pub fn new(device: &'d Device, width: u32, precision: Precision) -> Self {
+        Trace { device, width: width as usize, precision, pass: None, states: Vec::new() }
     }
 
     /// Commits and waits for the pass being encoded, if any.
@@ -664,7 +1043,7 @@ impl<'d> Trace<'d> {
 }
 
 impl Sink for Trace<'_> {
-    fn pass(&mut self) -> Result<&mut Pass, Error> {
+    fn pass(&mut self, _stage: GpuStage) -> Result<&mut Pass, Error> {
         if self.pass.is_none() {
             self.pass = Some(self.device.begin_pass()?);
         }
@@ -676,12 +1055,71 @@ impl Sink for Trace<'_> {
         let count = tokens as usize * self.width;
         // SAFETY: the pass that wrote `x` has completed, and no other is in flight.
         let bytes = unsafe { x.bytes() };
-        self.states.push(
-            bytes[..count * 4]
+        self.states.push(match self.precision {
+            Precision::F32 => bytes[..count * 4]
                 .chunks_exact(4)
                 .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
                 .collect(),
-        );
+            Precision::F16 => bytes[..count * 2]
+                .chunks_exact(2)
+                .map(|chunk| crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])))
+                .collect(),
+        });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_copy_aligns_every_tensor_and_converts_to_half() {
+        let mut copy = Copy { bytes: Vec::new() };
+        let floats = [1.0f32, -2.5, 0.1].iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>();
+        let first = copy.push(&floats, WeightDtype::F32, WeightDtype::F16);
+        assert_eq!(first, 0);
+        assert_eq!(copy.bytes.len(), 6, "three halves");
+        let halves: Vec<f32> = copy.bytes[..6]
+            .chunks_exact(2)
+            .map(|chunk| crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])))
+            .collect();
+        assert_eq!(halves[0].to_bits(), 1.0f32.to_bits());
+        assert_eq!(halves[1].to_bits(), (-2.5f32).to_bits());
+        assert!((halves[2] - 0.1).abs() < 1e-4);
+        let second = copy.push(&[0u8; 4], WeightDtype::F16, WeightDtype::F16);
+        assert_eq!(second, 16, "the next tensor starts on the next 16-byte boundary");
+        assert_eq!(copy.bytes.len(), 20);
+        let bf16 = crate::gpu::reference::f32_to_bf16(3.0).to_ne_bytes();
+        let third = copy.push(&bf16, WeightDtype::Bf16, WeightDtype::F16);
+        assert_eq!(third, 32);
+        let widened = crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([copy.bytes[32], copy.bytes[33]]));
+        assert_eq!(widened.to_bits(), 3.0f32.to_bits());
+        // A bias stays fp32 in a copy that converts the weights to fp16.
+        let bias = copy.push(&floats, WeightDtype::F32, WeightDtype::F32);
+        assert_eq!(bias, 48);
+        assert_eq!(&copy.bytes[48..60], &floats[..]);
+
+        let mut same = Copy { bytes: vec![0; 3] };
+        assert_eq!(same.push(&[7u8; 8], WeightDtype::F32, WeightDtype::F32), 16);
+        assert_eq!(&same.bytes[16..], &[7u8; 8]);
+    }
+
+    #[test]
+    fn the_options_describe_themselves() {
+        assert_eq!(
+            PathOptions::STEP_30.describe(),
+            "fp32 activations, product weights where they lie, three projections"
+        );
+        assert_eq!(PathOptions::default(), PathOptions::STEP_30);
+        let measured = PathOptions { activations: Precision::F16, weights: WeightCopy::F16, fuse_qkv: true };
+        assert_eq!(measured.describe(), "fp16 activations, product weights copied to fp16, fused projections");
+        assert_eq!(PathOptions::STEP_30.product_dtype(WeightDtype::Bf16), WeightDtype::Bf16);
+        assert_eq!(measured.product_dtype(WeightDtype::F32), WeightDtype::F16);
+        assert_eq!(PathOptions::parse("f16, copy-f16,fuse").unwrap(), measured);
+        assert_eq!(PathOptions::parse("").unwrap(), PathOptions::STEP_30);
+        assert_eq!(PathOptions::parse("f16,step30").unwrap(), PathOptions::STEP_30);
+        assert_eq!(PathOptions::parse("aligned").unwrap().weights, WeightCopy::Aligned);
+        assert!(PathOptions::parse("bf16").unwrap_err().to_string().contains("bf16"));
     }
 }

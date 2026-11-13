@@ -19,6 +19,7 @@
 //! back to the caller's order is kept with the plan.
 
 pub mod embed;
+pub mod timers;
 
 use crate::gpu::routines::Extent;
 

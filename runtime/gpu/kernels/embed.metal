@@ -12,11 +12,13 @@
 //   type_ids  T              uint                 buffer 5  (bound when has_type_ids; else every token is type 0)
 //   gamma     width          fp32                 buffer 6
 //   beta      width          fp32                 buffer 7
-//   y         T × width      fp32                 buffer 8
+//   y         T × width      AT                   buffer 8
 //   shape                                         buffer 9  (EmbedShape, set inline)
 // The three tables share one element type, the type of the model's weight
 // file; they are read where they lie, as the linear routine reads its
-// weights. The position of a token is its index inside its sequence plus
+// weights. The output's activation type AT is float or half (common.metal;
+// the half instantiation carries the host-name suffix `_f16`); the sum and
+// the norm run in fp32. The position of a token is its index inside its sequence plus
 // `position_offset`: 0 for BERT, and pad_token_id + 1 = 2 for XLM-RoBERTa,
 // whose reference implementation numbers the positions of the non-padding
 // tokens from padding_idx + 1 on (transformers,
@@ -56,7 +58,7 @@ struct EmbedShape {
     float eps;
 };
 
-template <uint MAXW>
+template <uint MAXW, typename AT>
 [[kernel]] void embed_sum_norm_kernel(device const uint *ids [[buffer(0)]],
                                       device const Extent *extents [[buffer(1)]],
                                       device const uchar *word [[buffer(2)]],
@@ -65,7 +67,7 @@ template <uint MAXW>
                                       device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],
                                       device const float *gamma [[buffer(6)]],
                                       device const float *beta [[buffer(7)]],
-                                      device float *y [[buffer(8)]],
+                                      device AT *y [[buffer(8)]],
                                       constant EmbedShape &shape [[buffer(9)]],
                                       uint2 group [[threadgroup_position_in_grid]],
                                       uint sg [[simdgroup_index_in_threadgroup]],
@@ -79,7 +81,7 @@ template <uint MAXW>
     }
     const uint token = extent.start + index;
     const uint width = shape.width;
-    device float *out = y + token * shape.ldy;
+    device AT *out = y + token * shape.ldy;
 
     const uint id = ids[token];
     const uint pos = index + shape.position_offset;
@@ -93,7 +95,7 @@ template <uint MAXW>
     }
     if (!in_range) {
         for (uint c = lane; c < width; c += 32) {
-            out[c] = NAN;
+            out[c] = AT(NAN);
         }
         return;
     }
@@ -114,11 +116,17 @@ template <uint MAXW>
     simdgroup_layer_norm<PER_LANE>(v, width, lane, gamma, beta, shape.eps, out);
 }
 
-template [[host_name("embed_sum_norm_w1024")]] [[kernel]] void embed_sum_norm_kernel<1024>(
-    device const uint *ids [[buffer(0)]], device const Extent *extents [[buffer(1)]],
-    device const uchar *word [[buffer(2)]], device const uchar *position [[buffer(3)]],
-    device const uchar *type_table [[buffer(4), function_constant(has_type_table)]],
-    device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],
-    device const float *gamma [[buffer(6)]], device const float *beta [[buffer(7)]], device float *y [[buffer(8)]],
-    constant EmbedShape &shape [[buffer(9)]], uint2 group [[threadgroup_position_in_grid]],
-    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+// One instantiation per activation type; `Precision::suffix` of
+// runtime/src/gpu/routines/mod.rs names the same suffixes.
+#define EMBED_W1024_AT(AT, SUFFIX)                                                                                   \
+    template [[host_name("embed_sum_norm_w1024" SUFFIX)]] [[kernel]] void embed_sum_norm_kernel<1024, AT>(           \
+        device const uint *ids [[buffer(0)]], device const Extent *extents [[buffer(1)]],                            \
+        device const uchar *word [[buffer(2)]], device const uchar *position [[buffer(3)]],                          \
+        device const uchar *type_table [[buffer(4), function_constant(has_type_table)]],                             \
+        device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],                                  \
+        device const float *gamma [[buffer(6)]], device const float *beta [[buffer(7)]], device AT *y [[buffer(8)]],  \
+        constant EmbedShape &shape [[buffer(9)]], uint2 group [[threadgroup_position_in_grid]],                      \
+        uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+
+EMBED_W1024_AT(float, "")
+EMBED_W1024_AT(half, "_f16")

@@ -73,11 +73,12 @@ static inline float load_weight(device const uchar *w, uint index) {
     return load_element(w, index, weight_format);
 }
 
-// Stages ROWS × TK floats of x, rows `row0` on and columns `k0` on, into
-// `dst` with a row stride of TK; zero where the source ends.
-template <uint ROWS, uint TK, uint THREADS>
-static inline void stage_x(threadgroup float *dst, device const float *x, uint row0, uint k0, uint rows, uint k,
-                           uint ld, bool vector_loads, uint tid) {
+// Stages ROWS × TK values of x (float or half), rows `row0` on and columns
+// `k0` on, into `dst` of the staging type ST with a row stride of TK; zero
+// where the source ends.
+template <uint ROWS, uint TK, uint THREADS, typename ST, typename AT>
+static inline void stage_x(threadgroup ST *dst, device const AT *x, uint row0, uint k0, uint rows, uint k, uint ld,
+                           bool vector_loads, uint tid) {
     constexpr uint chunks_per_row = TK / 4;
     for (uint c = tid; c < ROWS * chunks_per_row; c += THREADS) {
         uint r = c / chunks_per_row;
@@ -87,20 +88,20 @@ static inline void stage_x(threadgroup float *dst, device const float *x, uint r
         float4 v = float4(0.0f);
         if (gr < rows) {
             if (vector_loads && gk + 4 <= k) {
-                v = *(device const float4 *)(x + gr * ld + gk);
+                v = float4(*(device const vec<AT, 4> *)(x + gr * ld + gk));
             } else {
                 for (uint i = 0; i < 4; i++) {
                     if (gk + i < k) {
-                        v[i] = x[gr * ld + gk + i];
+                        v[i] = float(x[gr * ld + gk + i]);
                     }
                 }
             }
         }
-        threadgroup float *out = dst + r * TK + col;
-        out[0] = v.x;
-        out[1] = v.y;
-        out[2] = v.z;
-        out[3] = v.w;
+        threadgroup ST *out = dst + r * TK + col;
+        out[0] = ST(v.x);
+        out[1] = ST(v.y);
+        out[2] = ST(v.z);
+        out[3] = ST(v.w);
     }
 }
 
@@ -111,10 +112,11 @@ struct DenseWeights {
     uint ld;
     bool vector_loads;
 
-    // Stages ROWS × TK weights, rows `row0` on and columns `k0` on, widened
-    // to float, zero where the source ends.
-    template <uint ROWS, uint TK, uint THREADS>
-    void stage(threadgroup float *dst, uint row0, uint k0, uint rows, uint k, uint tid) const thread {
+    // Stages ROWS × TK weights, rows `row0` on and columns `k0` on, in the
+    // staging type ST (a fp16 weight staged as half is exact), zero where
+    // the source ends.
+    template <uint ROWS, uint TK, uint THREADS, typename ST>
+    void stage(threadgroup ST *dst, uint row0, uint k0, uint rows, uint k, uint tid) const thread {
         constexpr uint chunks_per_row = TK / 4;
         for (uint c = tid; c < ROWS * chunks_per_row; c += THREADS) {
             uint r = c / chunks_per_row;
@@ -133,31 +135,37 @@ struct DenseWeights {
                     }
                 }
             }
-            threadgroup float *out = dst + r * TK + col;
-            out[0] = v.x;
-            out[1] = v.y;
-            out[2] = v.z;
-            out[3] = v.w;
+            threadgroup ST *out = dst + r * TK + col;
+            out[0] = ST(v.x);
+            out[1] = ST(v.y);
+            out[2] = ST(v.z);
+            out[3] = ST(v.w);
         }
     }
 };
 
 // The floats of threadgroup memory one tile needs: the staging slices of x
-// and W during the K loop, the finished tile of y afterwards, when the
+// and W during the K loop (in the staging type ST, so half as many floats
+// when ST is half), the finished tile of y afterwards in float, when the
 // slices are no longer read. The kernel declares the array (the shading
 // language allows a threadgroup variable in a kernel alone) and hands it in.
-template <uint TM, uint TN, uint TK>
+template <uint TM, uint TN, uint TK, typename ST>
 constexpr uint tile_smem_floats() {
-    return (TM + TN) * TK > TM * TN ? (TM + TN) * TK : TM * TN;
+    constexpr uint staging = (TM + TN) * TK * sizeof(ST) / sizeof(float);
+    return staging > TM * TN ? staging : TM * TN;
 }
 
 // One TM × TN tile of y = x · Wᵀ + b for the threadgroup `group`, with the
 // weights staged by `weights` into `smem` of `tile_smem_floats` floats. The
 // grid is tiles along N times the threadgroup size in x and tiles along M
-// in y, so every threadgroup is full and the barriers hold.
-template <uint TM, uint TN, uint TK, uint SGR, uint SGC, typename W>
-static inline void tile_product(device const float *x, const thread W &weights, device const float *bias,
-                                device float *y, uint m, uint n, uint k, uint ldx, uint ldy, bool x_vector_loads,
+// in y, so every threadgroup is full and the barriers hold. x and y share
+// the activation type AT (float or half, common.metal); the slices are
+// staged in ST (`staging<AT>::type`; float unless the caller says
+// otherwise, which the dequantising form does not) and the products
+// accumulate in float either way.
+template <uint TM, uint TN, uint TK, uint SGR, uint SGC, typename ST = float, typename W, typename AT>
+static inline void tile_product(device const AT *x, const thread W &weights, device const float *bias, device AT *y,
+                                uint m, uint n, uint k, uint ldx, uint ldy, bool x_vector_loads,
                                 threadgroup float *smem, uint2 group, uint tid, uint sg) {
     constexpr uint THREADS = 32 * SGR * SGC;
     constexpr uint FM = TM / SGR;
@@ -167,8 +175,10 @@ static inline void tile_product(device const float *x, const thread W &weights, 
     static_assert(FM % 8 == 0 && FN % 8 == 0, "a SIMD-group's part of the tile is made of 8 x 8 fragments");
     static_assert(TK % 8 == 0, "the K step is a whole number of fragments");
 
-    threadgroup float *xs = smem;
-    threadgroup float *ws = smem + TM * TK;
+    // The staging slices alias the front of the float array; the y tile
+    // takes the whole of it after the K loop.
+    threadgroup ST *xs = (threadgroup ST *)smem;
+    threadgroup ST *ws = xs + TM * TK;
 
     const uint m0 = group.y * TM;
     const uint n0 = group.x * TN;
@@ -200,12 +210,16 @@ static inline void tile_product(device const float *x, const thread W &weights, 
             simdgroup_float8x8 b[FN8];
 #pragma clang loop unroll(full)
             for (uint i = 0; i < FM8; i++) {
-                simdgroup_load(a[i], xs, TK, ulong2(kk, sg_row + i * 8), false);
+                simdgroup_matrix<ST, 8, 8> staged;
+                simdgroup_load(staged, xs, TK, ulong2(kk, sg_row + i * 8), false);
+                a[i] = widen(staged);
             }
             // W is staged as N rows of K; the transposed load yields the K × N fragment of Wᵀ.
 #pragma clang loop unroll(full)
             for (uint j = 0; j < FN8; j++) {
-                simdgroup_load(b[j], ws, TK, ulong2(kk, sg_col + j * 8), true);
+                simdgroup_matrix<ST, 8, 8> staged;
+                simdgroup_load(staged, ws, TK, ulong2(kk, sg_col + j * 8), true);
+                b[j] = widen(staged);
             }
 #pragma clang loop unroll(full)
             for (uint i = 0; i < FM8; i++) {
@@ -238,7 +252,7 @@ static inline void tile_product(device const float *x, const thread W &weights, 
             if (has_bias) {
                 v += bias[gn];
             }
-            y[gm * ldy + gn] = apply_activation(v);
+            y[gm * ldy + gn] = AT(apply_activation(v));
         }
     }
 }

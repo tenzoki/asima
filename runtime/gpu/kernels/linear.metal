@@ -3,19 +3,24 @@
 // the device at run time (runtime/src/gpu/routines/linear.rs is the host side).
 //
 // Operands, all row-major with a row stride in elements:
-//   x  M × K  fp32                 buffer 0
+//   x  M × K  fp32 or fp16          buffer 0  (the activation type AT)
 //   W  N × K  fp32, fp16 or bf16   buffer 1  (PyTorch's Linear layout: one row per output)
 //   b  N      fp32                 buffer 2  (bound when has_bias)
-//   y  M × N  fp32                 buffer 3
+//   y  M × N  fp32 or fp16          buffer 3  (the activation type AT)
 //   shape                          buffer 4  (LinearShape below, set inline)
-// Activations are fp32 in this step: the plan starts every model in fp32 and
-// switches fp16 on per model only where the closeness test still passes
-// (step 32), so x and y are float and the products accumulate in float. A
-// fp16 weight is widened to float on the way into threadgroup memory, which
-// is exact; a bf16 weight is widened by placing its bits in the upper half of
-// a float, which is exact as well. So every weight type computes the same
-// float product and the CPU reference that widens the same bits sees only the
-// summation order differ.
+// The activation type is a template parameter (common.metal, AT): the plan
+// starts every model in fp32 and switches fp16 on per model where the
+// closeness test still passes (step 32), so the kernel is instantiated for
+// both, `linear_<tile>` with float activations and `linear_<tile>_f16` with
+// half. In both the products accumulate in float. The float kernel stages
+// its slices of x and W in float: a fp16 weight is widened on the way, which
+// is exact, and a bf16 weight is widened by placing its bits in the upper
+// half of a float, which is exact as well. The half kernel stages them in
+// half (`staging` of linear_common.metal): a half activation and a fp16
+// weight are staged as they are, a fp32 or bf16 weight is rounded to half
+// once on the way in; the fragments are widened to float before they
+// multiply. So the CPU reference that reads the same half values sees only
+// the summation order and the final rounding of y differ.
 //
 // Function constants, set when a pipeline is made (declared in
 // linear_common.metal, which the host side puts in front of this file):
@@ -81,32 +86,38 @@ struct LinearShape {
 };
 
 // One threadgroup per TM × TN tile of y (`tile_product`).
-template <uint TM, uint TN, uint TK, uint SGR, uint SGC>
-[[kernel]] void linear_kernel(device const float *x [[buffer(0)]],
+template <uint TM, uint TN, uint TK, uint SGR, uint SGC, typename AT>
+[[kernel]] void linear_kernel(device const AT *x [[buffer(0)]],
                               device const uchar *w [[buffer(1)]],
                               device const float *bias [[buffer(2), function_constant(has_bias)]],
-                              device float *y [[buffer(3)]],
+                              device AT *y [[buffer(3)]],
                               constant LinearShape &shape [[buffer(4)]],
                               uint2 group [[threadgroup_position_in_grid]],
                               uint tid [[thread_index_in_threadgroup]],
                               uint sg [[simdgroup_index_in_threadgroup]]) {
-    threadgroup float smem[tile_smem_floats<TM, TN, TK>()];
+    typedef typename staging<AT>::type ST;
+    threadgroup float smem[tile_smem_floats<TM, TN, TK, ST>()];
     const bool vector_loads = shape.vector_loads != 0;
     const DenseWeights weights = {w, shape.ldw, vector_loads};
-    tile_product<TM, TN, TK, SGR, SGC>(x, weights, bias, y, shape.m, shape.n, shape.k, shape.ldx, shape.ldy,
-                                       vector_loads, smem, group, tid, sg);
+    tile_product<TM, TN, TK, SGR, SGC, ST>(x, weights, bias, y, shape.m, shape.n, shape.k, shape.ldx, shape.ldy,
+                                           vector_loads, smem, group, tid, sg);
 }
 
-// The instantiated tiles. The host side names them by this pattern and
-// `Tile::ALL` of runtime/src/gpu/routines/linear.rs lists the same shapes.
+// The instantiated tiles, each for float and for half activations. The host
+// side names them by this pattern: `Tile::ALL` of
+// runtime/src/gpu/routines/linear.rs lists the same shapes and
+// `Precision::suffix` the same suffixes.
+#define LINEAR_TILE_AT(TM, TN, TK, SGR, SGC, AT, SUFFIX)                                                             \
+    template [[host_name("linear_" #TM "x" #TN "x" #TK "_" #SGR "x" #SGC SUFFIX)]] [[kernel]] void                    \
+    linear_kernel<TM, TN, TK, SGR, SGC, AT>(device const AT *x [[buffer(0)]], device const uchar *w [[buffer(1)]],    \
+                                            device const float *bias [[buffer(2), function_constant(has_bias)]],     \
+                                            device AT *y [[buffer(3)]], constant LinearShape &shape [[buffer(4)]],    \
+                                            uint2 group [[threadgroup_position_in_grid]],                             \
+                                            uint tid [[thread_index_in_threadgroup]],                                 \
+                                            uint sg [[simdgroup_index_in_threadgroup]]);
 #define LINEAR_TILE(TM, TN, TK, SGR, SGC)                                                                            \
-    template [[host_name("linear_" #TM "x" #TN "x" #TK "_" #SGR "x" #SGC)]] [[kernel]] void                           \
-    linear_kernel<TM, TN, TK, SGR, SGC>(device const float *x [[buffer(0)]], device const uchar *w [[buffer(1)]],     \
-                                        device const float *bias [[buffer(2), function_constant(has_bias)]],         \
-                                        device float *y [[buffer(3)]], constant LinearShape &shape [[buffer(4)]],     \
-                                        uint2 group [[threadgroup_position_in_grid]],                                 \
-                                        uint tid [[thread_index_in_threadgroup]],                                     \
-                                        uint sg [[simdgroup_index_in_threadgroup]]);
+    LINEAR_TILE_AT(TM, TN, TK, SGR, SGC, float, "")                                                                  \
+    LINEAR_TILE_AT(TM, TN, TK, SGR, SGC, half, "_f16")
 
 LINEAR_TILE(32, 32, 32, 2, 2)
 LINEAR_TILE(32, 64, 32, 2, 2)

@@ -32,17 +32,55 @@
 //! bge-small-en-v1.5, on hidden states of magnitude up to about ten. 1e-4
 //! is ten times the measured maximum and two orders below what a wrong
 //! weight, offset or stage order produces, which is what the test is for.
+//!
+//! # The fp16 tolerance
+//!
+//! A path with fp16 activations (`PathOptions::activations`, step 32) stores
+//! every hidden state in binary16, whose 11-bit significand rounds a value
+//! to within 2^-11 ≈ 4.9e-4 of itself; the products accumulate in fp32 and
+//! the fp16 weight copy rounds each weight once as well. Measured on
+//! 2026-11-13 on the reference machine with the measured options (fp16
+//! activations, the fp16 weight copy, the fused projection): the largest
+//! deviation over the three texts is 8.6e-3 after layer 5 of
+//! all-MiniLM-L6-v2 and 7.3e-3 after layer 5 of bge-small-en-v1.5, on
+//! hidden states of magnitude up to about ten, where one half ulp is 7.8e-3.
+//! The fp16 tolerance is 1e-1 + 1e-2 · |reference|: about twelve times the
+//! measured maximum in the absolute term, twenty times a half's relative
+//! rounding in the relative term, and an order below what a wrong weight,
+//! offset or stage order produces (a fused bias read in the wrong type gave
+//! deviations of 1.0 at layer 1 while this tolerance was being set, and
+//! the test named it). The fp32 path is held to the tolerance above
+//! unchanged. The test picks the tolerance by the loaded path's activation
+//! type and prints which it used; `ASIMA_PATH` (`PathOptions::parse`)
+//! chooses the path, the measured options apply without it.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use asima::error::Code;
 use asima::gpu::Device;
+use asima::gpu::routines::Precision;
 use asima::json::Value;
-use asima::model::{LoadOptions, Model};
+use asima::model::encoder_bert::PathOptions;
+use asima::model::{LoadOptions, Model, ModelPath};
 
 const ABSOLUTE_TOLERANCE: f32 = 1e-4;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
+const F16_ABSOLUTE_TOLERANCE: f32 = 1e-1;
+const F16_RELATIVE_TOLERANCE: f32 = 1e-2;
+
+/// The tolerance of a path with activations of `precision` (module header).
+fn tolerance(precision: Precision) -> (f32, f32) {
+    match precision {
+        Precision::F32 => (ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE),
+        Precision::F16 => (F16_ABSOLUTE_TOLERANCE, F16_RELATIVE_TOLERANCE),
+    }
+}
+
+/// The path options `ASIMA_PATH` names, if set.
+fn path_from_env() -> Option<PathOptions> {
+    std::env::var("ASIMA_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
+}
 
 /// The workspace root, where `make` runs and the relative paths start.
 fn workspace_root() -> PathBuf {
@@ -151,8 +189,13 @@ struct Deviation {
 }
 
 /// The largest deviation of `got` from `want`, and the first one outside
-/// the tolerance when there is one.
-fn compare(got: &[f32], want: &[f32], width: usize) -> (Deviation, Option<Deviation>) {
+/// the tolerance `(absolute, relative)` when there is one.
+fn compare(
+    got: &[f32],
+    want: &[f32],
+    width: usize,
+    (absolute, relative): (f32, f32),
+) -> (Deviation, Option<Deviation>) {
     assert_eq!(got.len(), want.len(), "the level has the record's size");
     let mut largest = Deviation { magnitude: 0.0, token: 0, dimension: 0 };
     let mut first_outside = None;
@@ -161,7 +204,7 @@ fn compare(got: &[f32], want: &[f32], width: usize) -> (Deviation, Option<Deviat
         if deviation.magnitude > largest.magnitude {
             largest = deviation;
         }
-        if first_outside.is_none() && deviation.magnitude > ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * want.abs() {
+        if first_outside.is_none() && deviation.magnitude > absolute + relative * want.abs() {
             first_outside = Some(deviation);
         }
     }
@@ -179,7 +222,8 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     let mut compared_models = 0usize;
     for dir in &dirs {
         let device = Device::open().expect("a Metal device");
-        let model = match Model::load(&models.join(dir), device, &LoadOptions::default()) {
+        let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
+        let model = match Model::load(&models.join(dir), device, &options) {
             Ok(model) => model,
             Err(error) if !selected && error.code() == Code::Unsupported => {
                 println!("layers {dir}: skipped, {error}");
@@ -187,8 +231,15 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
             }
             Err(error) => panic!("{error}"),
         };
+        let ModelPath::EncoderBert(path) = model.path();
+        let (absolute, relative) = tolerance(path.options().activations);
         let record = read_record(&reference.join(dir));
-        println!("layers {dir}: loaded in {:.3} s, {} texts", model.load_seconds(), record.texts.len());
+        println!(
+            "layers {dir}: loaded in {:.3} s with {}, {} texts; tolerance {absolute:e} + {relative:e} · |reference|",
+            model.load_seconds(),
+            path.options().describe(),
+            record.texts.len()
+        );
         let mut first_failure: Option<String> = None;
         let mut per_level_max = vec![0.0f32; 0];
         for text in &record.texts {
@@ -208,14 +259,14 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
                 format!("layers {dir}: {} index {} ({tokens} tokens), max |Δ| per level:", text.request, text.index);
             for (level, got) in states.iter().enumerate() {
                 let want = reference_level(&record, text, level);
-                let (largest, outside) = compare(got, &want, width);
+                let (largest, outside) = compare(got, &want, width, (absolute, relative));
                 per_level_max[level] = per_level_max[level].max(largest.magnitude);
                 write!(line, " {level}:{:.2e}", largest.magnitude).expect("a string takes the write");
                 if let (Some(deviation), None) = (outside, &first_failure) {
                     let name = if level == 0 { "the embedding".to_string() } else { format!("layer {level}") };
                     let at = deviation.token * width + deviation.dimension;
                     first_failure = Some(format!(
-                        "{dir}: {} index {}: the first deviating level is {name}, at token {} dimension {}: asima {} against the reference {} (|Δ| = {:.3e}, tolerance {ABSOLUTE_TOLERANCE:e} + {RELATIVE_TOLERANCE:e} · |reference|)",
+                        "{dir}: {} index {}: the first deviating level is {name}, at token {} dimension {}: asima {} against the reference {} (|Δ| = {:.3e}, tolerance {absolute:e} + {relative:e} · |reference|)",
                         text.request,
                         text.index,
                         deviation.token,

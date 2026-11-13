@@ -64,7 +64,7 @@
 //! unaffected by their arrival, and so is the shape.
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
-use super::{Extent, Operand, extent};
+use super::{Extent, Operand, Precision, extent};
 
 /// Which of the two forms of the kernel a pipeline runs (module header).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -232,6 +232,7 @@ pub struct Attention<'library> {
     pipeline: Pipeline<'library>,
     head_dim: u32,
     options: AttentionOptions,
+    precision: Precision,
 }
 
 impl<'library> Attention<'library> {
@@ -241,12 +242,24 @@ impl<'library> Attention<'library> {
     /// The threads of one threadgroup: four SIMD-groups of eight query rows.
     pub const THREADS: u32 = 128;
 
-    /// The pipeline for `head_dim` and `options`. Fails on a head dimension
-    /// the source does not instantiate, with the library's message naming
-    /// the function.
+    /// The pipeline for `head_dim` and `options` over fp32 activations.
+    /// Fails on a head dimension the source does not instantiate, with the
+    /// library's message naming the function.
     pub fn new(library: &'library Library, head_dim: u32, options: AttentionOptions) -> Result<Self, Error> {
+        Self::with_precision(library, head_dim, options, Precision::F32)
+    }
+
+    /// [`Attention::new`] over activations of `precision`: q, k, v and o
+    /// are read and written in that type, the scores and the softmax are
+    /// fp32.
+    pub fn with_precision(
+        library: &'library Library,
+        head_dim: u32,
+        options: AttentionOptions,
+        precision: Precision,
+    ) -> Result<Self, Error> {
         let constants = [Constant::Bool(0, options.form == Form::Tiled)];
-        let pipeline = library.pipeline(&format!("attention_packed_d{head_dim}"), &constants)?;
+        let pipeline = library.pipeline(&format!("attention_packed_d{head_dim}{}", precision.suffix()), &constants)?;
         if pipeline.max_threads_per_threadgroup() < Self::THREADS {
             return Err(Error::new(format!(
                 "the attention kernel needs {} threads per threadgroup, the pipeline allows {}",
@@ -254,7 +267,13 @@ impl<'library> Attention<'library> {
                 pipeline.max_threads_per_threadgroup()
             )));
         }
-        Ok(Attention { pipeline, head_dim, options })
+        Ok(Attention { pipeline, head_dim, options, precision })
+    }
+
+    /// The activation type the pipeline was made for.
+    #[must_use]
+    pub fn precision(&self) -> Precision {
+        self.precision
     }
 
     /// The head dimension the pipeline was made for.
@@ -302,10 +321,11 @@ impl<'library> Attention<'library> {
         }
         let q_width = shape.heads * shape.head_dim;
         let kv_width = shape.kv_heads * shape.head_dim;
-        operands.q.check_aligned("q", extent(shape.tokens, q_width, shape.ldq), 4)?;
-        operands.k.check_aligned("k", extent(shape.tokens, kv_width, shape.ldk), 4)?;
-        operands.v.check_aligned("v", extent(shape.tokens, kv_width, shape.ldv), 4)?;
-        operands.o.check_aligned("o", extent(shape.tokens, q_width, shape.ldo), 4)?;
+        let element = self.precision.size();
+        operands.q.check_aligned("q", extent(shape.tokens, q_width, shape.ldq), element)?;
+        operands.k.check_aligned("k", extent(shape.tokens, kv_width, shape.ldk), element)?;
+        operands.v.check_aligned("v", extent(shape.tokens, kv_width, shape.ldv), element)?;
+        operands.o.check_aligned("o", extent(shape.tokens, q_width, shape.ldo), element)?;
         operands.extents.check_aligned("extents", shape.sequences as usize, Extent::SIZE)?;
         let scratch_bytes = self.scratch_bytes(shape);
         match (self.options.form, operands.scratch) {

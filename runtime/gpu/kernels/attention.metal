@@ -12,18 +12,20 @@
 // below and not read by this version.)
 //
 // Operands, all row-major with a row stride in elements, one row per token:
-//   q        T × (heads × D)      fp32   buffer 0
-//   k        T × (kv_heads × D)   fp32   buffer 1
-//   v        T × (kv_heads × D)   fp32   buffer 2
-//   o        T × (heads × D)      fp32   buffer 3
+//   q        T × (heads × D)      AT     buffer 0
+//   k        T × (kv_heads × D)   AT     buffer 1
+//   v        T × (kv_heads × D)   AT     buffer 2
+//   o        T × (heads × D)      AT     buffer 3
 //   extents  sequences            Extent buffer 4
 //   shape                                buffer 5  (AttentionShape, set inline)
 //   scratch                       fp32   buffer 6  (the tiled form only)
 // Head h of q and o lies in the columns h·D to h·D + D of a row, and head h
 // reads the key and value head h / (heads / kv_heads), so a q, k or v
-// operand may be a column range of a wider projection output. Activations
-// are fp32 (the plan starts every model in fp32), the scores and the softmax
-// are accumulated in fp32.
+// operand may be a column range of a wider projection output. The
+// activation type AT is float or half (common.metal; the half instantiation
+// carries the host-name suffix `_f16`): the operands are widened as they are
+// staged, and the scores, the softmax and the output are accumulated in
+// fp32 in both instantiations.
 //
 // Function constants:
 //   0  tiled    false: the streaming form; true: the tiled form (below)
@@ -35,9 +37,10 @@
 // rows. The grid's x extent is the query blocks of the longest sequence; a
 // block beyond its sequence's length returns at once, so a batch of mixed
 // lengths wastes empty threadgroups and nothing else. The queries of the
-// block are staged once, scaled by 1/√D, and held as SIMD-group matrix
-// fragments; the keys and values are staged BK rows at a time (zero beyond
-// the sequence's end) and multiplied as fragments, so a sequence length that
+// block are staged once and held as SIMD-group matrix fragments, and the
+// scale 1/√D is applied to the scores; the keys and values are staged BK
+// rows at a time (zero beyond the sequence's end) and multiplied as
+// fragments, so a sequence length that
 // is no multiple of the block sizes needs no padding of the operands.
 //
 // The streaming form keeps a running maximum m and a running sum l per
@@ -50,6 +53,12 @@
 // score matrix: its memory is the threadgroup memory below, whatever the
 // sequence length, which is what lets 8 192 tokens (bge-m3) and 32 768
 // (Qwen3-Embedding) run.
+//
+// Staging type. The staging region is in the staging type of AT
+// (common.metal): float for the float instantiation, half for the half one,
+// which halves the threadgroup memory the key loop reads and writes; the
+// fragments are widened to float before they multiply, and the scores, the
+// softmax and the output accumulate in float in both (step 32).
 //
 // Barriers. Every hazard between a lane's own store to threadgroup memory
 // and a SIMD-group matrix load (and the reverse) is fenced with a
@@ -98,11 +107,11 @@ struct AttentionShape {
     float scale;
 };
 
-template <uint D>
-[[kernel]] void attention_kernel(device const float *q [[buffer(0)]],
-                                 device const float *k [[buffer(1)]],
-                                 device const float *v [[buffer(2)]],
-                                 device float *o [[buffer(3)]],
+template <uint D, typename AT>
+[[kernel]] void attention_kernel(device const AT *q [[buffer(0)]],
+                                 device const AT *k [[buffer(1)]],
+                                 device const AT *v [[buffer(2)]],
+                                 device AT *o [[buffer(3)]],
                                  device const Extent *extents [[buffer(4)]],
                                  constant AttentionShape &shape [[buffer(5)]],
                                  device float *scratch [[buffer(6), function_constant(tiled)]],
@@ -125,15 +134,17 @@ template <uint D>
     static_assert(D % 8 == 0 && BK % 8 == 0, "fragments are 8 x 8");
     static_assert(PER_LANE * 4 == BK, "a SIMD-group's score block is spread over 4 lanes per row");
 
-    // The staging region holds the queries first, then the keys and values of
-    // a block, then the finished output; the score block and the diagonal are
-    // per SIMD-group.
-    threadgroup float smem[STAGE_FLOATS + S_FLOATS + DIAG_FLOATS];
-    threadgroup float *stage = smem;
-    threadgroup float *ks = smem;
-    threadgroup float *vs = smem + BK * D;
-    threadgroup float *sblk = smem + STAGE_FLOATS + sg * 8 * BK;
-    threadgroup float *dg = smem + STAGE_FLOATS + S_FLOATS + sg * 64;
+    // The staging region, in the staging type of AT (common.metal), holds
+    // the queries first, then the keys and values of a block, then the
+    // finished output; the score block and the diagonal are float and per
+    // SIMD-group.
+    typedef typename staging<AT>::type ST;
+    threadgroup ST stage[STAGE_FLOATS];
+    threadgroup float smem[S_FLOATS + DIAG_FLOATS];
+    threadgroup ST *ks = stage;
+    threadgroup ST *vs = stage + BK * D;
+    threadgroup float *sblk = smem + sg * 8 * BK;
+    threadgroup float *dg = smem + S_FLOATS + sg * 64;
     // Whether a SIMD-group's rows need the rescaling of this block; read by
     // every thread, so that the decision is uniform over the threadgroup.
     threadgroup uint rescale[SGS];
@@ -147,22 +158,26 @@ template <uint D>
         return;
     }
     const uint kv_head = head / (shape.heads / shape.kv_heads);
-    device const float *qb = q + extent.start * shape.ldq + head * D;
-    device const float *kb_rows = k + extent.start * shape.ldk + kv_head * D;
-    device const float *vb_rows = v + extent.start * shape.ldv + kv_head * D;
-    device float *ob = o + extent.start * shape.ldo + head * D;
+    device const AT *qb = q + extent.start * shape.ldq + head * D;
+    device const AT *kb_rows = k + extent.start * shape.ldk + kv_head * D;
+    device const AT *vb_rows = v + extent.start * shape.ldv + kv_head * D;
+    device AT *ob = o + extent.start * shape.ldo + head * D;
 
-    // The queries of the block, scaled; zero beyond the sequence.
+    // The queries of the block, as they are (the scale 1/√D is applied to
+    // the scores, so a half query is staged exactly); zero beyond the
+    // sequence.
     for (uint e = tid; e < BQ * D; e += THREADS) {
         uint r = e / D;
         uint c = e % D;
-        stage[e] = (q0 + r < length) ? qb[(q0 + r) * shape.ldq + c] * shape.scale : 0.0f;
+        stage[e] = (q0 + r < length) ? ST(qb[(q0 + r) * shape.ldq + c]) : ST(0.0f);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     simdgroup_float8x8 qf[D8];
 #pragma clang loop unroll(full)
     for (uint i = 0; i < D8; i++) {
-        simdgroup_load(qf[i], stage, D, ulong2(i * 8, sg * 8), false);
+        simdgroup_matrix<ST, 8, 8> staged;
+        simdgroup_load(staged, stage, D, ulong2(i * 8, sg * 8), false);
+        qf[i] = widen(staged);
     }
 
     simdgroup_float8x8 of[D8];
@@ -190,8 +205,8 @@ template <uint D>
             uint r = e / D;
             uint c = e % D;
             bool valid = kb + r < length;
-            ks[e] = valid ? kb_rows[(kb + r) * shape.ldk + c] : 0.0f;
-            vs[e] = valid ? vb_rows[(kb + r) * shape.ldv + c] : 0.0f;
+            ks[e] = valid ? ST(kb_rows[(kb + r) * shape.ldk + c]) : ST(0.0f);
+            vs[e] = valid ? ST(vb_rows[(kb + r) * shape.ldv + c]) : ST(0.0f);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -206,9 +221,9 @@ template <uint D>
         for (uint i = 0; i < D8; i++) {
 #pragma clang loop unroll(full)
             for (uint j = 0; j < BK8; j++) {
-                simdgroup_float8x8 kf;
-                simdgroup_load(kf, ks, D, ulong2(i * 8, j * 8), true);
-                simdgroup_multiply_accumulate(sf[j], qf[i], kf, sf[j]);
+                simdgroup_matrix<ST, 8, 8> staged;
+                simdgroup_load(staged, ks, D, ulong2(i * 8, j * 8), true);
+                simdgroup_multiply_accumulate(sf[j], qf[i], widen(staged), sf[j]);
             }
         }
 #pragma clang loop unroll(full)
@@ -223,7 +238,7 @@ template <uint D>
             device float *srow = sblock + (sg * 8 + row) * shape.scratch_stride + kb + col0;
 #pragma clang loop unroll(full)
             for (uint t = 0; t < PER_LANE; t++) {
-                srow[t] = sblk[row * BK + col0 + t];
+                srow[t] = sblk[row * BK + col0 + t] * shape.scale;
             }
             continue;
         }
@@ -235,7 +250,7 @@ template <uint D>
 #pragma clang loop unroll(full)
         for (uint t = 0; t < PER_LANE; t++) {
             uint key = kb + col0 + t;
-            s[t] = (key < length) ? sblk[row * BK + col0 + t] : -INFINITY;
+            s[t] = (key < length) ? sblk[row * BK + col0 + t] * shape.scale : -INFINITY;
             block_max = max(block_max, s[t]);
         }
         block_max = max(block_max, simd_shuffle_xor(block_max, 1));
@@ -293,9 +308,9 @@ template <uint D>
             simdgroup_load(pf, sblk, BK, ulong2(i * 8, 0), false);
 #pragma clang loop unroll(full)
             for (uint j = 0; j < D8; j++) {
-                simdgroup_float8x8 vf;
-                simdgroup_load(vf, vs, D, ulong2(j * 8, i * 8), false);
-                simdgroup_multiply_accumulate(of[j], pf, vf, of[j]);
+                simdgroup_matrix<ST, 8, 8> staged;
+                simdgroup_load(staged, vs, D, ulong2(j * 8, i * 8), false);
+                simdgroup_multiply_accumulate(of[j], pf, widen(staged), of[j]);
             }
         }
     }
@@ -336,7 +351,7 @@ template <uint D>
             for (uint e = tid; e < BK * D; e += THREADS) {
                 uint vr = e / D;
                 uint c = e % D;
-                vs[e] = (kb + vr < length) ? vb_rows[(kb + vr) * shape.ldv + c] : 0.0f;
+                vs[e] = (kb + vr < length) ? ST(vb_rows[(kb + vr) * shape.ldv + c]) : ST(0.0f);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma clang loop unroll(full)
@@ -345,9 +360,9 @@ template <uint D>
                 simdgroup_load(pf, prow, shape.scratch_stride, ulong2(kb + i * 8, 0), false);
 #pragma clang loop unroll(full)
                 for (uint j = 0; j < D8; j++) {
-                    simdgroup_float8x8 vf;
-                    simdgroup_load(vf, vs, D, ulong2(j * 8, i * 8), false);
-                    simdgroup_multiply_accumulate(of[j], pf, vf, of[j]);
+                    simdgroup_matrix<ST, 8, 8> staged;
+                    simdgroup_load(staged, vs, D, ulong2(j * 8, i * 8), false);
+                    simdgroup_multiply_accumulate(of[j], pf, widen(staged), of[j]);
                 }
             }
         }
@@ -373,32 +388,35 @@ template <uint D>
     }
 
     // The output goes through the staging region, so that only the rows of
-    // the sequence are written.
+    // the sequence are written; a half output is rounded there, once.
     threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma clang loop unroll(full)
     for (uint j = 0; j < D8; j++) {
-        simdgroup_store(of[j], stage, D, ulong2(j * 8, sg * 8), false);
+        simdgroup_store(narrow<ST>(of[j]), stage, D, ulong2(j * 8, sg * 8), false);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint e = tid; e < BQ * D; e += THREADS) {
         uint r = e / D;
         uint c = e % D;
         if (q0 + r < length) {
-            ob[(q0 + r) * shape.ldo + c] = stage[r * D + c];
+            ob[(q0 + r) * shape.ldo + c] = AT(stage[r * D + c]);
         }
     }
 }
 
-// The instantiated head dimensions; `Attention::HEAD_DIMS` of
-// runtime/src/gpu/routines/attention.rs lists the same set.
+// The instantiated head dimensions, each for float and for half activations;
+// `Attention::HEAD_DIMS` of runtime/src/gpu/routines/attention.rs lists the
+// same set and `Precision::suffix` the same suffixes.
+#define ATTENTION_HEAD_DIM_AT(D, AT, SUFFIX)                                                                         \
+    template [[host_name("attention_packed_d" #D SUFFIX)]] [[kernel]] void attention_kernel<D, AT>(                  \
+        device const AT *q [[buffer(0)]], device const AT *k [[buffer(1)]], device const AT *v [[buffer(2)]],         \
+        device AT *o [[buffer(3)]], device const Extent *extents [[buffer(4)]],                                       \
+        constant AttentionShape &shape [[buffer(5)]], device float *scratch [[buffer(6), function_constant(tiled)]], \
+        uint3 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],                      \
+        uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
 #define ATTENTION_HEAD_DIM(D)                                                                                        \
-    template [[host_name("attention_packed_d" #D)]] [[kernel]] void attention_kernel<D>(                             \
-        device const float *q [[buffer(0)]], device const float *k [[buffer(1)]],                                    \
-        device const float *v [[buffer(2)]], device float *o [[buffer(3)]],                                          \
-        device const Extent *extents [[buffer(4)]], constant AttentionShape &shape [[buffer(5)]],                    \
-        device float *scratch [[buffer(6), function_constant(tiled)]], uint3 group [[threadgroup_position_in_grid]], \
-        uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],                        \
-        uint lane [[thread_index_in_simdgroup]]);
+    ATTENTION_HEAD_DIM_AT(D, float, "")                                                                              \
+    ATTENTION_HEAD_DIM_AT(D, half, "_f16")
 
 ATTENTION_HEAD_DIM(32)
 ATTENTION_HEAD_DIM(64)

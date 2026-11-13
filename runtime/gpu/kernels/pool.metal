@@ -5,10 +5,13 @@
 // the device (runtime/src/gpu/routines/pool.rs is the host side).
 //
 // Operands:
-//   x        T × width             fp32    buffer 0  (row stride ldx)
+//   x        T × width             AT      buffer 0  (row stride ldx)
 //   extents  sequences             Extent  buffer 1
 //   y        sequences × out_width fp32    buffer 2  (row stride ldy)
 //   shape                                  buffer 3  (PoolShape, set inline)
+// The input's activation type AT is float or half (common.metal; the half
+// instantiation carries the host-name suffix `_f16`); the output is always
+// fp32, because it is what the caller reads back, and every sum runs in fp32.
 // The mean is the sum over the rows divided by the length, the form of
 // sentence-transformers' Pooling with mean tokens (its mask sum is the length
 // here, because a packed batch has no padding). The cut precedes the
@@ -40,8 +43,8 @@ struct PoolShape {
     uint ldy;
 };
 
-template <uint MAXW>
-[[kernel]] void pool_normalise_kernel(device const float *x [[buffer(0)]],
+template <uint MAXW, typename AT>
+[[kernel]] void pool_normalise_kernel(device const AT *x [[buffer(0)]],
                                       device const Extent *extents [[buffer(1)]],
                                       device float *y [[buffer(2)]],
                                       constant PoolShape &shape [[buffer(3)]],
@@ -63,12 +66,12 @@ template <uint MAXW>
     }
     if (pooling == POOL_MEAN) {
         for (uint r = 0; r < extent.length; r++) {
-            device const float *row = x + (extent.start + r) * shape.ldx;
+            device const AT *row = x + (extent.start + r) * shape.ldx;
 #pragma clang loop unroll(full)
             for (uint i = 0; i < PER_THREAD; i++) {
                 uint c = tid + THREADS * i;
                 if (c < out_width) {
-                    acc[i] += row[c];
+                    acc[i] += float(row[c]);
                 }
             }
         }
@@ -79,12 +82,12 @@ template <uint MAXW>
         }
     } else {
         const uint index = (pooling == POOL_FIRST) ? 0 : extent.length - 1;
-        device const float *row = x + (extent.start + index) * shape.ldx;
+        device const AT *row = x + (extent.start + index) * shape.ldx;
 #pragma clang loop unroll(full)
         for (uint i = 0; i < PER_THREAD; i++) {
             uint c = tid + THREADS * i;
             if (c < out_width) {
-                acc[i] = row[c];
+                acc[i] = float(row[c]);
             }
         }
     }
@@ -118,8 +121,14 @@ template <uint MAXW>
     }
 }
 
-template [[host_name("pool_normalise_w1024")]] [[kernel]] void pool_normalise_kernel<1024>(
-    device const float *x [[buffer(0)]], device const Extent *extents [[buffer(1)]], device float *y [[buffer(2)]],
-    constant PoolShape &shape [[buffer(3)]], uint group [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]]);
+// One instantiation per activation type; `Precision::suffix` of
+// runtime/src/gpu/routines/mod.rs names the same suffixes.
+#define POOL_W1024_AT(AT, SUFFIX)                                                                                    \
+    template [[host_name("pool_normalise_w1024" SUFFIX)]] [[kernel]] void pool_normalise_kernel<1024, AT>(           \
+        device const AT *x [[buffer(0)]], device const Extent *extents [[buffer(1)]], device float *y [[buffer(2)]],  \
+        constant PoolShape &shape [[buffer(3)]], uint group [[threadgroup_position_in_grid]],                        \
+        uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],                        \
+        uint lane [[thread_index_in_simdgroup]]);
+
+POOL_W1024_AT(float, "")
+POOL_W1024_AT(half, "_f16")

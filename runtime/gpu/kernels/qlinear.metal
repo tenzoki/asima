@@ -332,7 +332,7 @@ template <uint TM, uint TN, uint TK, uint SGR, uint SGC>
                                uint2 group [[threadgroup_position_in_grid]],
                                uint tid [[thread_index_in_threadgroup]],
                                uint sg [[simdgroup_index_in_threadgroup]]) {
-    threadgroup float smem[tile_smem_floats<TM, TN, TK>()];
+    threadgroup float smem[tile_smem_floats<TM, TN, TK, float>()];
     const QuantWeights weights = {w, params, shape.groups};
     tile_product<TM, TN, TK, SGR, SGC>(x, weights, bias, y, shape.m, shape.n, shape.k, shape.ldx, shape.ldy,
                                        shape.x_vector_loads != 0, smem, group, tid, sg);

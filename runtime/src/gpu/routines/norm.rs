@@ -17,7 +17,7 @@
 //! refused.
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
-use super::{Operand, extent};
+use super::{Operand, Precision, extent};
 
 /// The normalisation a pipeline applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +141,7 @@ pub struct Norm<'library> {
     pipeline: Pipeline<'library>,
     options: NormOptions,
     max_width: u32,
+    precision: Precision,
 }
 
 impl<'library> Norm<'library> {
@@ -156,14 +157,26 @@ impl<'library> Norm<'library> {
     /// the encoders' instantiation, one row together for the wide one.
     pub const THREADS: u32 = 256;
 
-    /// The pipeline for `options` on rows up to [`Norm::MAX_WIDTH`].
+    /// The pipeline for `options` on rows up to [`Norm::MAX_WIDTH`], over
+    /// fp32 activations.
     pub fn new(library: &'library Library, options: NormOptions) -> Result<Self, Error> {
-        Self::with_width(library, options, Self::MAX_WIDTH, "norm_residual_w")
+        Self::with_precision(library, options, Precision::F32)
     }
 
-    /// The pipeline for `options` on rows up to [`Norm::WIDE_WIDTH`].
+    /// [`Norm::new`] over activations of `precision`: `x`, `residual`, `y`
+    /// and `sum` are read and written in that type, the reductions are fp32.
+    pub fn with_precision(
+        library: &'library Library,
+        options: NormOptions,
+        precision: Precision,
+    ) -> Result<Self, Error> {
+        Self::with_width(library, options, Self::MAX_WIDTH, "norm_residual_w", precision)
+    }
+
+    /// The pipeline for `options` on rows up to [`Norm::WIDE_WIDTH`], over
+    /// fp32 activations.
     pub fn wide(library: &'library Library, options: NormOptions) -> Result<Self, Error> {
-        Self::with_width(library, options, Self::WIDE_WIDTH, "norm_residual_wide_w")
+        Self::with_width(library, options, Self::WIDE_WIDTH, "norm_residual_wide_w", Precision::F32)
     }
 
     fn with_width(
@@ -171,14 +184,21 @@ impl<'library> Norm<'library> {
         options: NormOptions,
         max_width: u32,
         prefix: &str,
+        precision: Precision,
     ) -> Result<Self, Error> {
         let constants = [
             Constant::U32(0, options.kind.constant()),
             Constant::Bool(1, options.residual),
             Constant::Bool(2, options.write_sum),
         ];
-        let pipeline = library.pipeline(&format!("{prefix}{max_width}"), &constants)?;
-        Ok(Norm { pipeline, options, max_width })
+        let pipeline = library.pipeline(&format!("{prefix}{max_width}{}", precision.suffix()), &constants)?;
+        Ok(Norm { pipeline, options, max_width, precision })
+    }
+
+    /// The activation type the pipeline was made for.
+    #[must_use]
+    pub fn precision(&self) -> Precision {
+        self.precision
     }
 
     /// Whether the pipeline is the wide instantiation, one threadgroup per row.
@@ -206,17 +226,18 @@ impl<'library> Norm<'library> {
         given_exactly("residual", operands.residual.is_some(), self.options.residual)?;
         given_exactly("beta", operands.beta.is_some(), needs_beta)?;
         given_exactly("sum", operands.sum.is_some(), self.options.write_sum)?;
-        operands.x.check_aligned("x", extent(shape.rows, shape.width, shape.ldx), 4)?;
-        operands.y.check_aligned("y", extent(shape.rows, shape.width, shape.ldy), 4)?;
+        let element = self.precision.size();
+        operands.x.check_aligned("x", extent(shape.rows, shape.width, shape.ldx), element)?;
+        operands.y.check_aligned("y", extent(shape.rows, shape.width, shape.ldy), element)?;
         operands.gamma.check_aligned("gamma", shape.width as usize, 4)?;
         if let Some(residual) = operands.residual {
-            residual.check_aligned("residual", extent(shape.rows, shape.width, shape.ldr), 4)?;
+            residual.check_aligned("residual", extent(shape.rows, shape.width, shape.ldr), element)?;
         }
         if let Some(beta) = operands.beta {
             beta.check_aligned("beta", shape.width as usize, 4)?;
         }
         if let Some(sum) = operands.sum {
-            sum.check_aligned("sum", extent(shape.rows, shape.width, shape.lds), 4)?;
+            sum.check_aligned("sum", extent(shape.rows, shape.width, shape.lds), element)?;
         }
         let arguments = ShapeArguments {
             rows: shape.rows,

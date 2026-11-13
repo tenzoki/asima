@@ -16,7 +16,7 @@
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::linear::WeightDtype;
 use super::norm::given_exactly;
-use super::{Extent, Operand, extent};
+use super::{Extent, Operand, Precision, extent};
 
 /// What a pipeline is made for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +136,7 @@ pub struct EmbedOperands<'a> {
 pub struct Embed<'library> {
     pipeline: Pipeline<'library>,
     options: EmbedOptions,
+    precision: Precision,
 }
 
 impl<'library> Embed<'library> {
@@ -145,8 +146,18 @@ impl<'library> Embed<'library> {
     /// The threads of one threadgroup.
     pub const THREADS: u32 = 32 * EmbedShape::ROWS_PER_GROUP;
 
-    /// The pipeline for `options`.
+    /// The pipeline for `options`, writing fp32 activations.
     pub fn new(library: &'library Library, options: EmbedOptions) -> Result<Self, Error> {
+        Self::with_precision(library, options, Precision::F32)
+    }
+
+    /// [`Embed::new`] writing `y` in `precision`; the tables are read in
+    /// their own type and the sum and the norm are fp32.
+    pub fn with_precision(
+        library: &'library Library,
+        options: EmbedOptions,
+        precision: Precision,
+    ) -> Result<Self, Error> {
         if options.type_ids && !options.type_table {
             return Err(Error::new("type ids without a type table"));
         }
@@ -155,8 +166,15 @@ impl<'library> Embed<'library> {
             Constant::Bool(1, options.type_table),
             Constant::Bool(2, options.type_ids),
         ];
-        let pipeline = library.pipeline(&format!("embed_sum_norm_w{}", Self::MAX_WIDTH), &constants)?;
-        Ok(Embed { pipeline, options })
+        let name = format!("embed_sum_norm_w{}{}", Self::MAX_WIDTH, precision.suffix());
+        let pipeline = library.pipeline(&name, &constants)?;
+        Ok(Embed { pipeline, options, precision })
+    }
+
+    /// The activation type of `y`.
+    #[must_use]
+    pub fn precision(&self) -> Precision {
+        self.precision
     }
 
     /// The options the pipeline was made for.
@@ -190,7 +208,7 @@ impl<'library> Embed<'library> {
         }
         operands.gamma.check_aligned("gamma", shape.width as usize, 4)?;
         operands.beta.check_aligned("beta", shape.width as usize, 4)?;
-        operands.y.check_aligned("y", extent(shape.tokens, shape.width, shape.ldy), 4)?;
+        operands.y.check_aligned("y", extent(shape.tokens, shape.width, shape.ldy), self.precision.size())?;
         let arguments = ShapeArguments {
             tokens: shape.tokens,
             sequences: shape.sequences,

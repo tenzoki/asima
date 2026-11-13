@@ -101,7 +101,7 @@ pub struct asima_load_options {
 
 impl asima_load_options {
     fn to_options(self) -> LoadOptions {
-        LoadOptions { memory_limit: (self.memory_limit > 0).then_some(self.memory_limit) }
+        LoadOptions { memory_limit: (self.memory_limit > 0).then_some(self.memory_limit), ..LoadOptions::default() }
     }
 }
 

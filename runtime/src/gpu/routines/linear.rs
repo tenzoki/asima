@@ -59,7 +59,7 @@
 //! ran at a fifth of the speed above.
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
-use super::Operand;
+use super::{Operand, Precision};
 
 /// The type of the weights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,10 +243,17 @@ impl Tile {
         32 * self.simdgroup_rows * self.simdgroup_cols
     }
 
-    /// The kernel function's host name.
+    /// The kernel function's host name for fp32 activations.
     #[must_use]
     pub fn function_name(&self) -> String {
-        format!("linear_{}", self.suffix())
+        self.function_name_for(Precision::F32)
+    }
+
+    /// The kernel function's host name for `precision` activations: the
+    /// fp32 name with [`Precision::suffix`].
+    #[must_use]
+    pub fn function_name_for(&self, precision: Precision) -> String {
+        format!("linear_{}{}", self.suffix(), precision.suffix())
     }
 
     /// The tile's part of a kernel function's host name,
@@ -266,12 +273,14 @@ pub struct Linear<'library> {
     dtype: WeightDtype,
     has_bias: bool,
     activation: Activation,
+    precision: Precision,
 }
 
 impl<'library> Linear<'library> {
     /// The pipeline for `dtype` weights, with or without a bias, with
-    /// `activation`, on `tile`. Fails on a tile the source does not
-    /// instantiate, with the library's message naming the function.
+    /// `activation`, on `tile`, over fp32 activations. Fails on a tile the
+    /// source does not instantiate, with the library's message naming the
+    /// function.
     pub fn new(
         library: &'library Library,
         dtype: WeightDtype,
@@ -279,18 +288,37 @@ impl<'library> Linear<'library> {
         activation: Activation,
         tile: Tile,
     ) -> Result<Self, Error> {
+        Self::with_precision(library, dtype, has_bias, activation, tile, Precision::F32)
+    }
+
+    /// [`Linear::new`] over activations of `precision`: `x` and `y` are
+    /// read and written in that type, the product accumulates in fp32.
+    pub fn with_precision(
+        library: &'library Library,
+        dtype: WeightDtype,
+        has_bias: bool,
+        activation: Activation,
+        tile: Tile,
+        precision: Precision,
+    ) -> Result<Self, Error> {
         let constants =
             [Constant::U32(0, dtype.constant()), Constant::Bool(1, has_bias), Constant::U32(2, activation.constant())];
-        let pipeline = library.pipeline(&tile.function_name(), &constants)?;
+        let name = tile.function_name_for(precision);
+        let pipeline = library.pipeline(&name, &constants)?;
         if pipeline.max_threads_per_threadgroup() < tile.threads() {
             return Err(Error::new(format!(
-                "the tile {} needs {} threads per threadgroup, the pipeline allows {}",
-                tile.function_name(),
+                "the tile {name} needs {} threads per threadgroup, the pipeline allows {}",
                 tile.threads(),
                 pipeline.max_threads_per_threadgroup()
             )));
         }
-        Ok(Linear { pipeline, tile, dtype, has_bias, activation })
+        Ok(Linear { pipeline, tile, dtype, has_bias, activation, precision })
+    }
+
+    /// The activation type the pipeline was made for.
+    #[must_use]
+    pub fn precision(&self) -> Precision {
+        self.precision
     }
 
     /// The tile the pipeline was made for.
@@ -337,16 +365,20 @@ impl<'library> Linear<'library> {
                 "a bias was given to a pipeline made without one"
             }));
         }
-        x.check("x", LinearShape::extent(shape.m, shape.k, shape.ldx), 4)?;
+        let element = self.precision.size();
+        x.check("x", LinearShape::extent(shape.m, shape.k, shape.ldx), element)?;
         w.check("w", LinearShape::extent(shape.n, shape.k, shape.ldw), self.dtype.size())?;
-        y.check("y", LinearShape::extent(shape.m, shape.n, shape.ldy), 4)?;
+        y.check("y", LinearShape::extent(shape.m, shape.n, shape.ldy), element)?;
         if let Some(bias) = bias {
             bias.check("bias", shape.n as usize, 4)?;
             if !bias.offset.is_multiple_of(4) {
                 return Err(Error::new("the bias offset is not a multiple of 4 bytes"));
             }
         }
-        if !x.offset.is_multiple_of(4) || !w.offset.is_multiple_of(self.dtype.size()) || !y.offset.is_multiple_of(4) {
+        if !x.offset.is_multiple_of(element)
+            || !w.offset.is_multiple_of(self.dtype.size())
+            || !y.offset.is_multiple_of(element)
+        {
             return Err(Error::new("an operand offset is not a multiple of its element size"));
         }
         // The kernel reads four elements at once only where every such read is
@@ -389,6 +421,7 @@ mod tests {
     fn tiles_name_their_kernel_functions() {
         assert_eq!(Tile::T64X64.function_name(), "linear_64x64x32_2x2");
         assert_eq!(Tile::T64X64S8.function_name(), "linear_64x64x32_4x2");
+        assert_eq!(Tile::T32X32.function_name_for(Precision::F16), "linear_32x32x32_2x2_f16");
         assert_eq!(Tile::T64X64S8.threads(), 256);
         assert!(Tile::ALL.contains(&Tile::DEFAULT));
     }

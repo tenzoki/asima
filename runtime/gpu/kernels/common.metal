@@ -34,14 +34,74 @@ static inline float load_element(device const uchar *table, uint index, uint dty
     return as_type<float>(uint(((device const ushort *)table)[index]) << 16);
 }
 
+// The activation type of a kernel. Every kernel that reads or writes an
+// activation buffer is templated over AT, float or half, and instantiated
+// for both; the host name of the half instantiation carries the suffix
+// `_f16` (`Precision` of runtime/src/gpu/routines/mod.rs). The arithmetic
+// inside a kernel stays float whatever AT is: a half activation is widened
+// when it is read and rounded once when it is written, so the two
+// instantiations differ in storage and in nothing else (plan step 32, fp16
+// activations where the closeness test still passes).
+
+// The staging type of a kernel over activations of AT: the type its slices
+// take in threadgroup memory. A float kernel stages float; a half kernel
+// stages half, which halves the threadgroup memory its loops read and write
+// (the fragments are widened to float before they multiply, `widen` below),
+// the measure of step 32 that the GPU rewarded where fp16 activations in
+// device memory alone did not. The products of linear_common.metal and the
+// attention of attention.metal stage this way.
+template <typename AT>
+struct staging {
+    typedef float type;
+};
+template <>
+struct staging<half> {
+    typedef half type;
+};
+
+// A fragment widened to float: the identity for float, a conversion of the
+// two elements a lane holds for half. `thread_elements` exposes the
+// fragment's storage as a vector of the shape's elements, of which a lane
+// holds the first two; the layout over the lanes is the hardware's and the
+// same for both element types of one shape, and the tests of
+// runtime/tests/kernel_f16.rs check the products that rest on it. (A
+// conversion of the whole storage vector in one expression crashed the
+// compiler service of macOS 27.2; the two indexed conversions compile.)
+static inline simdgroup_float8x8 widen(simdgroup_float8x8 m) {
+    return m;
+}
+static inline simdgroup_float8x8 widen(simdgroup_half8x8 m) {
+    simdgroup_float8x8 r;
+    r.thread_elements()[0] = float(m.thread_elements()[0]);
+    r.thread_elements()[1] = float(m.thread_elements()[1]);
+    return r;
+}
+
+
+// A float fragment narrowed to the staging type ST: the identity for float,
+// the two conversions of `widen` the other way for half.
+template <typename ST>
+static inline simdgroup_matrix<ST, 8, 8> narrow(simdgroup_float8x8 m);
+template <>
+inline simdgroup_matrix<float, 8, 8> narrow<float>(simdgroup_float8x8 m) {
+    return m;
+}
+template <>
+inline simdgroup_matrix<half, 8, 8> narrow<half>(simdgroup_float8x8 m) {
+    simdgroup_half8x8 r;
+    r.thread_elements()[0] = half(m.thread_elements()[0]);
+    r.thread_elements()[1] = half(m.thread_elements()[1]);
+    return r;
+}
+
 // LayerNorm over one row that a SIMD-group holds in registers: lane `lane`
 // holds the columns lane + 32 i in v[i], zero beyond `width`. Mean and
 // variance are two passes over the registers, the variance as the mean of the
 // squared deviations (the form of torch.nn.LayerNorm), the normalised value
 // scaled by gamma and shifted by beta. Writes the row to `out`.
-template <uint PER_LANE>
+template <uint PER_LANE, typename AT>
 static inline void simdgroup_layer_norm(thread const float *v, uint width, uint lane, device const float *gamma,
-                                        device const float *beta, float eps, device float *out) {
+                                        device const float *beta, float eps, device AT *out) {
     float total = 0.0f;
 #pragma clang loop unroll(full)
     for (uint i = 0; i < PER_LANE; i++) {
@@ -62,7 +122,7 @@ static inline void simdgroup_layer_norm(thread const float *v, uint width, uint 
     for (uint i = 0; i < PER_LANE; i++) {
         uint c = lane + 32 * i;
         if (c < width) {
-            out[c] = (v[i] - mean) * inv * gamma[c] + beta[c];
+            out[c] = AT((v[i] - mean) * inv * gamma[c] + beta[c]);
         }
     }
 }

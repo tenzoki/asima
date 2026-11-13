@@ -22,20 +22,27 @@
 //!    completed, put back into the caller's order, and each text carries
 //!    its `shortened` flag and its token count.
 //!
+//! With [`Timers`] handed in ([`embed_timed`]), every CPU stage is timed
+//! and the GPU section runs through a [`Timed`] sink, one command buffer
+//! per dispatch, waited for batch by batch (`super::timers`); without them
+//! nothing is timed and the path is the one above.
+//!
 //! [`hidden_states`] runs the same path over one sequence with a
 //! [`Trace`] sink, a command buffer per level, and returns the hidden state
 //! after every level: the layer test's input.
 
 use std::thread;
+use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::Operand;
 use crate::gpu::routines::pool::PoolOptions;
 use crate::gpu::{Buffer, Device, SubmittedPass};
-use crate::model::encoder_bert::{BatchInputs, EncoderBert, OnePass, PoolOutput, Run, Trace, Workspace};
+use crate::model::encoder_bert::{BatchInputs, EncoderBert, OnePass, PoolOutput, Run, Timed, Trace, Workspace};
 use crate::model::{Model, ModelPath};
 use crate::tokenizer::Encoding;
 
+use super::timers::{CpuStage, Timers};
 use super::{EmbedOptions, EmbedResult, Embedding, Plan, pack};
 
 /// The command buffers committed ahead of the GPU before the oldest is
@@ -44,6 +51,35 @@ pub const IN_FLIGHT: usize = 8;
 
 /// Embeds `texts` with `model` (module header).
 pub fn embed(model: &Model, texts: &[&str], options: &EmbedOptions) -> Result<EmbedResult, Error> {
+    embed_with(model, texts, options, None)
+}
+
+/// [`embed`] with every stage timed into `timers` (module header).
+pub fn embed_timed(
+    model: &Model,
+    texts: &[&str],
+    options: &EmbedOptions,
+    timers: &mut Timers,
+) -> Result<EmbedResult, Error> {
+    embed_with(model, texts, options, Some(timers))
+}
+
+/// Runs `body` as `stage` when timers are on, plainly otherwise.
+fn timed<T>(timers: &mut Option<&mut Timers>, stage: CpuStage, body: impl FnOnce() -> T) -> T {
+    match timers {
+        Some(timers) => timers.time(stage, body),
+        None => body(),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn embed_with(
+    model: &Model,
+    texts: &[&str],
+    options: &EmbedOptions,
+    mut timers: Option<&mut Timers>,
+) -> Result<EmbedResult, Error> {
+    let started = Instant::now();
     let width = model.width();
     let dimension = match options.dimensions {
         None => width,
@@ -66,22 +102,26 @@ pub fn embed(model: &Model, texts: &[&str], options: &EmbedOptions) -> Result<Em
         return Ok(EmbedResult { dimension, embeddings: Vec::new() });
     }
 
-    let encodings = tokenise(model, texts, options.prefix.as_deref(), limit);
-    let lengths: Vec<usize> = encodings.iter().map(Encoding::len).collect();
-    let plan = pack(&lengths);
+    let encodings = timed(&mut timers, CpuStage::Tokenise, || tokenise(model, texts, options.prefix.as_deref(), limit));
+    let plan = timed(&mut timers, CpuStage::Pack, || {
+        let lengths: Vec<usize> = encodings.iter().map(Encoding::len).collect();
+        pack(&lengths)
+    });
 
     let ModelPath::EncoderBert(path) = model.path();
     let device = model.device();
-    let inputs = PlanBuffers::new(device, &plan, &encodings)?;
-    let mut output = device.new_buffer(texts.len() * dimension * 4)?;
+    let (inputs, mut output) = timed(&mut timers, CpuStage::Upload, || {
+        Ok::<_, Error>((PlanBuffers::new(device, &plan, &encodings)?, device.new_buffer(texts.len() * dimension * 4)?))
+    })?;
     let pooling = PoolOptions { pooling: model.modules().pooling, normalise: model.modules().normalise };
     let pipelines = path.pipelines(model.libraries(), Some(pooling))?;
-    let buffers = weight_buffers(model)?;
+    let buffers = path.buffers(weight_buffers(model)?);
 
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
     let workspace = workspace_for(&mut guard, device, path, plan.largest_tokens(), plan.largest_sequences())?;
     let run = Run { pipelines: &pipelines, workspace, buffers: &buffers };
 
+    let gpu_started = Instant::now();
     let mut in_flight: Vec<SubmittedPass> = Vec::with_capacity(IN_FLIGHT + 1);
     let mut extent_start = 0usize;
     for batch in &plan.batches {
@@ -98,34 +138,58 @@ pub fn embed(model: &Model, texts: &[&str], options: &EmbedOptions) -> Result<Em
             }),
         };
         extent_start += sequences;
-        let mut sink = OnePass::new(device.begin_pass()?);
-        path.encode(&run, &inputs, &mut sink)?;
-        in_flight.push(sink.into_pass()?.commit()?);
-        while in_flight.len() > IN_FLIGHT {
-            in_flight.remove(0).wait()?;
+        if let Some(timers) = timers.as_deref_mut() {
+            // One command buffer per dispatch, waited for per batch: the
+            // stage shares, not the plain wall time (super::timers).
+            let mut sink = Timed::new(device);
+            path.encode(&run, &inputs, &mut sink)?;
+            sink.finish(timers)?;
+        } else {
+            let mut sink = OnePass::new(device.begin_pass()?);
+            path.encode(&run, &inputs, &mut sink)?;
+            in_flight.push(sink.into_pass()?.commit()?);
+            while in_flight.len() > IN_FLIGHT {
+                in_flight.remove(0).wait()?;
+            }
         }
     }
     for pass in in_flight {
         pass.wait()?;
     }
     drop(guard);
+    if let Some(timers) = timers.as_deref_mut() {
+        timers.add_cpu(CpuStage::Gpu, gpu_started.elapsed().as_secs_f64());
+    }
 
     // SAFETY: every pass that wrote the output has completed.
     let pooled = unsafe { output.bytes_mut() };
-    let mut position = vec![0usize; texts.len()];
-    for (sorted, &original) in plan.order.iter().enumerate() {
-        position[original] = sorted;
+    let rows: Vec<Vec<f32>> = timed(&mut timers, CpuStage::Download, || {
+        pooled
+            .chunks_exact(dimension * 4)
+            .map(|row| {
+                row.chunks_exact(4).map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect()
+            })
+            .collect()
+    });
+    let embeddings = timed(&mut timers, CpuStage::Reorder, || {
+        let mut position = vec![0usize; texts.len()];
+        for (sorted, &original) in plan.order.iter().enumerate() {
+            position[original] = sorted;
+        }
+        let mut rows: Vec<Option<Vec<f32>>> = rows.into_iter().map(Some).collect();
+        encodings
+            .iter()
+            .zip(&position)
+            .map(|(encoding, &sorted)| Embedding {
+                vector: rows[sorted].take().expect("every sorted row is used once"),
+                shortened: encoding.shortened,
+                tokens: encoding.len(),
+            })
+            .collect()
+    });
+    if let Some(timers) = timers {
+        timers.add_call(started.elapsed().as_secs_f64());
     }
-    let embeddings = encodings
-        .iter()
-        .zip(&position)
-        .map(|(encoding, &sorted)| {
-            let row = &pooled[sorted * dimension * 4..(sorted + 1) * dimension * 4];
-            let vector =
-                row.chunks_exact(4).map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect();
-            Embedding { vector, shortened: encoding.shortened, tokens: encoding.len() }
-        })
-        .collect();
     Ok(EmbedResult { dimension, embeddings })
 }
 
@@ -144,7 +208,7 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
     let plan = pack(&[ids.len()]);
     let inputs = PlanBuffers::new(device, &plan, std::slice::from_ref(&encoding))?;
     let pipelines = path.pipelines(model.libraries(), None)?;
-    let buffers = weight_buffers(model)?;
+    let buffers = path.buffers(weight_buffers(model)?);
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
     let workspace = workspace_for(&mut guard, device, path, plan.largest_tokens(), 1)?;
     let run = Run { pipelines: &pipelines, workspace, buffers: &buffers };
@@ -157,7 +221,7 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
         extents: Operand::whole(&inputs.extents),
         output: None,
     };
-    let mut trace = Trace::new(device, path.shape().width);
+    let mut trace = Trace::new(device, path.shape().width, path.options().activations);
     path.encode(&run, &batch_inputs, &mut trace)?;
     trace.finish()?;
     Ok(trace.states)
@@ -235,7 +299,7 @@ fn workspace_for<'g>(
 ) -> Result<&'g Workspace, Error> {
     let fits = guard.as_ref().is_some_and(|workspace| workspace.fits(tokens, sequences));
     if !fits {
-        *guard = Some(Workspace::new(device, path.shape(), tokens, sequences)?);
+        *guard = Some(Workspace::new(device, path, tokens, sequences)?);
     }
     Ok(guard.as_ref().expect("a workspace was made"))
 }

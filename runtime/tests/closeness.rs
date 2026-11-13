@@ -36,8 +36,10 @@ use std::time::Instant;
 use asima::error::Code;
 use asima::gpu::Device;
 use asima::json::Value;
-use asima::model::{LoadOptions, Model};
+use asima::model::encoder_bert::PathOptions;
+use asima::model::{LoadOptions, Model, ModelPath};
 use asima::pipeline::EmbedOptions;
+use asima::pipeline::timers::Timers;
 
 /// Spec C7: every cosine at least this.
 const COSINE_MINIMUM: f64 = 0.999;
@@ -183,10 +185,25 @@ fn first_percentile(values: &[f64]) -> f64 {
     ascending[(values.len().div_ceil(100)).saturating_sub(1)]
 }
 
+/// The path options `ASIMA_PATH` names, if set.
+fn path_from_env() -> Option<PathOptions> {
+    std::env::var("ASIMA_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
+}
+
 fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
     let device = Device::open().expect("a Metal device");
-    match Model::load(&models.join(dir), device, &LoadOptions::default()) {
-        Ok(model) => Some(model),
+    let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
+    match Model::load(&models.join(dir), device, &options) {
+        Ok(model) => {
+            let ModelPath::EncoderBert(path) = model.path();
+            println!(
+                "closeness {dir}: loaded in {:.3} s with {}; weight copy {} bytes",
+                model.load_seconds(),
+                path.options().describe(),
+                path.own_weight_bytes()
+            );
+            Some(model)
+        }
         Err(error) if !selected && error.code() == Code::Unsupported => {
             println!("closeness {dir}: skipped, {error}");
             None
@@ -335,5 +352,15 @@ fn the_wall_time_over_the_frozen_request_set() {
             "wall time {dir}: {} requests, {texts} texts, {tokens} tokens; warm-up {warm_up:.3} s, timed passes {passes:?}; median {median:.3} s, spread {spread:.3} s; {beside}",
             requests.len()
         );
+        if std::env::var_os("ASIMA_TIMERS").is_some() {
+            let mut timers = Timers::new();
+            for request in &requests {
+                let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
+                model
+                    .embed_timed(&texts, &options_for(&reference, &request.role), &mut timers)
+                    .unwrap_or_else(|error| panic!("{error}"));
+            }
+            println!("stage {dir}: one pass with a command buffer per dispatch\n{timers}");
+        }
     }
 }

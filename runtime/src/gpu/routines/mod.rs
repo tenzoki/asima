@@ -19,6 +19,55 @@ pub mod qlinear;
 
 use super::Error;
 
+/// The element type of the activation buffers a routine reads and writes
+/// (`AT` of `common.metal`). Every encoder kernel is instantiated for both;
+/// the arithmetic inside is fp32 either way, so the two differ in storage
+/// and in the rounding of what is written. The plan starts every model in
+/// fp32 and switches fp16 on per model where the closeness test still
+/// passes (step 32); the model path makes the choice
+/// (`crate::model::encoder_bert::PathOptions`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Precision {
+    /// IEEE 754 binary32 activations.
+    #[default]
+    F32,
+    /// IEEE 754 binary16 activations.
+    F16,
+}
+
+impl Precision {
+    /// Both precisions, for the tests.
+    pub const ALL: [Precision; 2] = [Precision::F32, Precision::F16];
+
+    /// The size of one activation in bytes.
+    #[must_use]
+    pub fn size(self) -> usize {
+        match self {
+            Precision::F32 => 4,
+            Precision::F16 => 2,
+        }
+    }
+
+    /// The suffix of a kernel's host name for this precision: none for
+    /// fp32, `_f16` for fp16 (the instantiation macros of the kernel sources).
+    #[must_use]
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Precision::F32 => "",
+            Precision::F16 => "_f16",
+        }
+    }
+
+    /// The name in a record or a report.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Precision::F32 => "fp32",
+            Precision::F16 => "fp16",
+        }
+    }
+}
+
 /// One sequence of a packed batch: the row of its first token and its
 /// length in tokens. The layout is the kernels' `Extent` of `common.metal`.
 #[repr(C)]
@@ -139,5 +188,15 @@ mod tests {
         assert!(Extent::check_table(&[Extent { start: 0, length: 0 }], 8, 4).is_err(), "an empty sequence");
         assert_eq!(extent(3, 4, 10), 24);
         assert_eq!(extent(0, 4, 10), 0);
+    }
+
+    #[test]
+    fn a_precision_names_its_size_and_suffix() {
+        assert_eq!(Precision::default(), Precision::F32);
+        assert_eq!(Precision::F32.size(), 4);
+        assert_eq!(Precision::F16.size(), 2);
+        assert_eq!(Precision::F32.suffix(), "");
+        assert_eq!(Precision::F16.suffix(), "_f16");
+        assert_eq!(Precision::F16.name(), "fp16");
     }
 }

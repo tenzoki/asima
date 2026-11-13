@@ -4,17 +4,19 @@
 // (runtime/src/gpu/routines/norm.rs is the host side).
 //
 // Operands, all row-major with a row stride in elements:
-//   x         rows × width   fp32   buffer 0
-//   residual  rows × width   fp32   buffer 1  (bound when has_residual)
+//   x         rows × width   AT     buffer 0
+//   residual  rows × width   AT     buffer 1  (bound when has_residual)
 //   gamma     width          fp32   buffer 2
 //   beta      width          fp32   buffer 3  (bound for LayerNorm)
-//   y         rows × width   fp32   buffer 4
-//   sum       rows × width   fp32   buffer 5  (bound when write_sum: x + residual before the norm)
+//   y         rows × width   AT     buffer 4
+//   sum       rows × width   AT     buffer 5  (bound when write_sum: x + residual before the norm)
 //   shape                           buffer 6  (NormShape, set inline)
 // y may be the x operand: a row is read in full before it is written. `sum`
 // serves the pre-norm decoders, whose residual stream carries the sum while
 // the normalised value feeds the next block; the post-norm encoders leave it
-// unbound.
+// unbound. The activation type AT is float or half (common.metal; the half
+// instantiation carries the host-name suffix `_f16`); the row is widened into
+// registers and every reduction runs in fp32.
 //
 // Function constants:
 //   0  norm_kind     0 LayerNorm, 1 RMS norm
@@ -54,13 +56,13 @@ struct NormShape {
     float eps;
 };
 
-template <uint MAXW>
-[[kernel]] void norm_residual_kernel(device const float *x [[buffer(0)]],
-                                     device const float *residual [[buffer(1), function_constant(has_residual)]],
+template <uint MAXW, typename AT>
+[[kernel]] void norm_residual_kernel(device const AT *x [[buffer(0)]],
+                                     device const AT *residual [[buffer(1), function_constant(has_residual)]],
                                      device const float *gamma [[buffer(2)]],
                                      device const float *beta [[buffer(3), function_constant(has_beta)]],
-                                     device float *y [[buffer(4)]],
-                                     device float *sum [[buffer(5), function_constant(write_sum)]],
+                                     device AT *y [[buffer(4)]],
+                                     device AT *sum [[buffer(5), function_constant(write_sum)]],
                                      constant NormShape &shape [[buffer(6)]],
                                      uint gid [[thread_position_in_grid]],
                                      uint lane [[thread_index_in_simdgroup]]) {
@@ -76,17 +78,17 @@ template <uint MAXW>
         uint c = lane + 32 * i;
         float t = 0.0f;
         if (c < width) {
-            t = x[row * shape.ldx + c];
+            t = float(x[row * shape.ldx + c]);
             if (has_residual) {
-                t += residual[row * shape.ldr + c];
+                t += float(residual[row * shape.ldr + c]);
             }
             if (write_sum) {
-                sum[row * shape.lds + c] = t;
+                sum[row * shape.lds + c] = AT(t);
             }
         }
         v[i] = t;
     }
-    device float *out = y + row * shape.ldy;
+    device AT *out = y + row * shape.ldy;
     if (norm_kind == NORM_LAYER) {
         simdgroup_layer_norm<PER_LANE>(v, width, lane, gamma, beta, shape.eps, out);
         return;
@@ -103,17 +105,21 @@ template <uint MAXW>
     for (uint i = 0; i < PER_LANE; i++) {
         uint c = lane + 32 * i;
         if (c < width) {
-            out[c] = v[i] * inv * gamma[c];
+            out[c] = AT(v[i] * inv * gamma[c]);
         }
     }
 }
 
-template [[host_name("norm_residual_w1024")]] [[kernel]] void norm_residual_kernel<1024>(
-    device const float *x [[buffer(0)]], device const float *residual [[buffer(1), function_constant(has_residual)]],
-    device const float *gamma [[buffer(2)]], device const float *beta [[buffer(3), function_constant(has_beta)]],
-    device float *y [[buffer(4)]], device float *sum [[buffer(5), function_constant(write_sum)]],
-    constant NormShape &shape [[buffer(6)]], uint gid [[thread_position_in_grid]],
-    uint lane [[thread_index_in_simdgroup]]);
+#define NORM_W1024_AT(AT, SUFFIX)                                                                                    \
+    template [[host_name("norm_residual_w1024" SUFFIX)]] [[kernel]] void norm_residual_kernel<1024, AT>(             \
+        device const AT *x [[buffer(0)]], device const AT *residual [[buffer(1), function_constant(has_residual)]],   \
+        device const float *gamma [[buffer(2)]], device const float *beta [[buffer(3), function_constant(has_beta)]], \
+        device AT *y [[buffer(4)]], device AT *sum [[buffer(5), function_constant(write_sum)]],                       \
+        constant NormShape &shape [[buffer(6)]], uint gid [[thread_position_in_grid]],                               \
+        uint lane [[thread_index_in_simdgroup]]);
+
+NORM_W1024_AT(float, "")
+NORM_W1024_AT(half, "_f16")
 
 // The sum of `value` over the threadgroup's WIDE_THREADS threads: a
 // SIMD-group sum, the eight partials through threadgroup memory. Every
@@ -138,13 +144,13 @@ static inline float threadgroup_sum(float value, threadgroup float *partial, uin
 
 // One threadgroup of WIDE_THREADS per row (the header). The operands and the
 // function constants are those of norm_residual_kernel.
-template <uint MAXW>
-[[kernel]] void norm_residual_wide_kernel(device const float *x [[buffer(0)]],
-                                          device const float *residual [[buffer(1), function_constant(has_residual)]],
+template <uint MAXW, typename AT>
+[[kernel]] void norm_residual_wide_kernel(device const AT *x [[buffer(0)]],
+                                          device const AT *residual [[buffer(1), function_constant(has_residual)]],
                                           device const float *gamma [[buffer(2)]],
                                           device const float *beta [[buffer(3), function_constant(has_beta)]],
-                                          device float *y [[buffer(4)]],
-                                          device float *sum [[buffer(5), function_constant(write_sum)]],
+                                          device AT *y [[buffer(4)]],
+                                          device AT *sum [[buffer(5), function_constant(write_sum)]],
                                           constant NormShape &shape [[buffer(6)]],
                                           uint row [[threadgroup_position_in_grid]],
                                           uint tid [[thread_index_in_threadgroup]],
@@ -164,17 +170,17 @@ template <uint MAXW>
         uint c = tid + WIDE_THREADS * i;
         float t = 0.0f;
         if (c < width) {
-            t = x[row * shape.ldx + c];
+            t = float(x[row * shape.ldx + c]);
             if (has_residual) {
-                t += residual[row * shape.ldr + c];
+                t += float(residual[row * shape.ldr + c]);
             }
             if (write_sum) {
-                sum[row * shape.lds + c] = t;
+                sum[row * shape.lds + c] = AT(t);
             }
         }
         v[i] = t;
     }
-    device float *out = y + row * shape.ldy;
+    device AT *out = y + row * shape.ldy;
     if (norm_kind == NORM_LAYER) {
         float total = 0.0f;
 #pragma clang loop unroll(full)
@@ -196,7 +202,7 @@ template <uint MAXW>
         for (uint i = 0; i < PER_THREAD; i++) {
             uint c = tid + WIDE_THREADS * i;
             if (c < width) {
-                out[c] = (v[i] - mean) * inv * gamma[c] + beta[c];
+                out[c] = AT((v[i] - mean) * inv * gamma[c] + beta[c]);
             }
         }
         return;
@@ -211,16 +217,20 @@ template <uint MAXW>
     for (uint i = 0; i < PER_THREAD; i++) {
         uint c = tid + WIDE_THREADS * i;
         if (c < width) {
-            out[c] = v[i] * inv * gamma[c];
+            out[c] = AT(v[i] * inv * gamma[c]);
         }
     }
 }
 
 // `Norm::WIDE_WIDTH` of runtime/src/gpu/routines/norm.rs names the same width.
-template [[host_name("norm_residual_wide_w8192")]] [[kernel]] void norm_residual_wide_kernel<8192>(
-    device const float *x [[buffer(0)]], device const float *residual [[buffer(1), function_constant(has_residual)]],
-    device const float *gamma [[buffer(2)]], device const float *beta [[buffer(3), function_constant(has_beta)]],
-    device float *y [[buffer(4)]], device float *sum [[buffer(5), function_constant(write_sum)]],
-    constant NormShape &shape [[buffer(6)]], uint row [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]]);
+#define NORM_WIDE_AT(AT, SUFFIX)                                                                                     \
+    template [[host_name("norm_residual_wide_w8192" SUFFIX)]] [[kernel]] void norm_residual_wide_kernel<8192, AT>(   \
+        device const AT *x [[buffer(0)]], device const AT *residual [[buffer(1), function_constant(has_residual)]],   \
+        device const float *gamma [[buffer(2)]], device const float *beta [[buffer(3), function_constant(has_beta)]], \
+        device AT *y [[buffer(4)]], device AT *sum [[buffer(5), function_constant(write_sum)]],                       \
+        constant NormShape &shape [[buffer(6)]], uint row [[threadgroup_position_in_grid]],                          \
+        uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],                        \
+        uint lane [[thread_index_in_simdgroup]]);
+
+NORM_WIDE_AT(float, "")
+NORM_WIDE_AT(half, "_f16")

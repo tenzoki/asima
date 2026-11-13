@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "bge-small-en-v1.5",
+  "project": "ollama",
+  "date": "2026-11-13T00:08:06Z",
+  "session": {
+    "id": "20261113T000806Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-small-en-v1.5/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 runs bge-small-en-v1.5 not through Ollama"
+}

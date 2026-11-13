@@ -12,7 +12,7 @@
 //! `modules.json`, read on 2026-11-12).
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
-use super::{Extent, Operand, extent};
+use super::{Extent, Operand, Precision, extent};
 
 /// The vector a sequence's rows are reduced to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +114,7 @@ struct ShapeArguments {
 pub struct Pool<'library> {
     pipeline: Pipeline<'library>,
     options: PoolOptions,
+    precision: Precision,
 }
 
 impl<'library> Pool<'library> {
@@ -123,11 +124,28 @@ impl<'library> Pool<'library> {
     /// The threads of one threadgroup, one threadgroup per sequence.
     pub const THREADS: u32 = 256;
 
-    /// The pipeline for `options`.
+    /// The pipeline for `options`, reading fp32 activations.
     pub fn new(library: &'library Library, options: PoolOptions) -> Result<Self, Error> {
+        Self::with_precision(library, options, Precision::F32)
+    }
+
+    /// [`Pool::new`] reading `x` in `precision`; `y` is fp32 in every case,
+    /// because it is what the caller reads back.
+    pub fn with_precision(
+        library: &'library Library,
+        options: PoolOptions,
+        precision: Precision,
+    ) -> Result<Self, Error> {
         let constants = [Constant::U32(0, options.pooling.constant()), Constant::Bool(1, options.normalise)];
-        let pipeline = library.pipeline(&format!("pool_normalise_w{}", Self::MAX_WIDTH), &constants)?;
-        Ok(Pool { pipeline, options })
+        let name = format!("pool_normalise_w{}{}", Self::MAX_WIDTH, precision.suffix());
+        let pipeline = library.pipeline(&name, &constants)?;
+        Ok(Pool { pipeline, options, precision })
+    }
+
+    /// The activation type of `x`.
+    #[must_use]
+    pub fn precision(&self) -> Precision {
+        self.precision
     }
 
     /// The options the pipeline was made for.
@@ -148,7 +166,7 @@ impl<'library> Pool<'library> {
         y: Operand<'_>,
     ) -> Result<(), Error> {
         shape.check()?;
-        x.check_aligned("x", extent(shape.tokens, shape.width, shape.ldx), 4)?;
+        x.check_aligned("x", extent(shape.tokens, shape.width, shape.ldx), self.precision.size())?;
         extents.check_aligned("extents", shape.sequences as usize, Extent::SIZE)?;
         y.check_aligned("y", extent(shape.sequences, shape.out_width, shape.ldy), 4)?;
         let arguments = ShapeArguments {

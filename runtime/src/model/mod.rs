@@ -27,11 +27,12 @@ use crate::error::Error;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Device, Library};
 use crate::json::Value;
+use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult};
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, Need};
-use encoder_bert::{EncoderBert, Workspace};
+use encoder_bert::{EncoderBert, PathOptions, Workspace};
 
 /// What a caller may set when loading.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -39,6 +40,10 @@ pub struct LoadOptions {
     /// Lowers the memory the model may take below what the machine
     /// provides, in bytes; the budget check of step 27 is held to it.
     pub memory_limit: Option<u64>,
+    /// The choices of step 32 for the model path, in place of the measured
+    /// ones ([`PathOptions::measured`]); the tests set it to compare the
+    /// paths, a caller leaves it unset.
+    pub path: Option<PathOptions>,
 }
 
 /// What the sentence-transformers files of an embedder prescribe:
@@ -201,7 +206,8 @@ impl Model {
         let mut weights = weights;
         weights.wrap(&device)?;
         let libraries = Libraries::compile(&device)?;
-        let path = EncoderBert::new(encoder, position_offset, &weights).map_err(|error| error.in_file(dir))?;
+        let path = EncoderBert::new(encoder, position_offset, &weights, &device, options.path)
+            .map_err(|error| error.in_file(dir))?;
         // Every pipeline is made once here, so that a routine the GPU cannot
         // run fails the load and not the first call.
         path.pipelines(&libraries, Some(PoolOptions { pooling: modules.pooling, normalise: modules.normalise }))?;
@@ -304,6 +310,18 @@ impl Model {
     /// Embeds `texts`: the pipeline of [`crate::pipeline::embed`].
     pub fn embed(&self, texts: &[&str], options: &EmbedOptions) -> Result<EmbedResult, Error> {
         crate::pipeline::embed::embed(self, texts, options)
+    }
+
+    /// [`Model::embed`] with every stage timed into `timers`
+    /// ([`crate::pipeline::timers`]): a measurement, slower than the plain
+    /// call because every dispatch gets its own command buffer.
+    pub fn embed_timed(
+        &self,
+        texts: &[&str],
+        options: &EmbedOptions,
+        timers: &mut Timers,
+    ) -> Result<EmbedResult, Error> {
+        crate::pipeline::embed::embed_timed(self, texts, options, timers)
     }
 
     /// The hidden state of one sequence of token ids after the embedding
