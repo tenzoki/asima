@@ -8,26 +8,29 @@
 //! ```
 //!
 //! The kinds are `category` (the general category, from `UnicodeData.txt`),
-//! `white-space` (the `White_Space` property, from `PropList.txt`) and
+//! `white-space` (the `White_Space` property, from `PropList.txt`),
 //! `decomposition` (the full canonical decomposition and the canonical
-//! combining class, from `UnicodeData.txt`). The directory's name is the
-//! Unicode version, and the generated module's header records it with the
-//! inputs' SHA-256 and the invocation, so that a regeneration is
+//! combining class, from `UnicodeData.txt`) and `grapheme` (the
+//! `Grapheme_Cluster_Break`, `Extended_Pictographic` and
+//! `Indic_Conjunct_Break` properties, from `GraphemeBreakProperty.txt`,
+//! `emoji-data.txt` and `DerivedCoreProperties.txt`). The directory's
+//! name is the Unicode version, and the generated module's header records it
+//! with the inputs' SHA-256 and the invocation, so that a regeneration is
 //! reproducible and `git diff --exit-code` after `make unicode-tables`
 //! proves the committed tables match their inputs.
 //!
 //! A kind is one module with a `generate` function that reads its files
 //! through [`ucd`] and returns an [`emit::Table`]; [`emit::render`] writes
-//! the module. A new kind (plan step 33 adds grapheme segmentation) is a
-//! fourth such module and a line in [`run`]'s match, with the table encodings
-//! of [`emit`] reused where the data is a map from every code point to a
-//! small value.
+//! the module. A new kind is one more such module and a line in [`run`]'s
+//! match, with the table encodings of [`emit`] reused where the data is a
+//! map from every code point to a small value.
 //!
 //! Exit 0 when the file was written, 1 on a failure, 2 on a usage error.
 
 mod category;
 mod decomposition;
 mod emit;
+mod grapheme;
 #[path = "../../kernel-bench/src/sha256.rs"]
 mod sha256;
 mod ucd;
@@ -81,7 +84,8 @@ struct Arguments {
     out: PathBuf,
 }
 
-const USAGE: &str = "usage: unicode-gen <category|white-space|decomposition> --ucd <data/ucd/version> --out <file>";
+const USAGE: &str =
+    "usage: unicode-gen <category|white-space|decomposition|grapheme> --ucd <data/ucd/version> --out <file>";
 
 fn parse_arguments(args: &[String]) -> Result<Arguments, String> {
     let mut kind = None;
@@ -123,6 +127,7 @@ fn run(arguments: &Arguments, invocation: &str) -> Result<(), Failure> {
         "category" => category::generate(&arguments.ucd, &version, &mut inputs)?,
         "white-space" => white_space::generate(&arguments.ucd, &version, &mut inputs)?,
         "decomposition" => decomposition::generate(&arguments.ucd, &version, &mut inputs)?,
+        "grapheme" => grapheme::generate(&arguments.ucd, &version, &mut inputs)?,
         other => return Err(Failure::new(format!("unknown table kind {other}; {USAGE}"))),
     };
     let text = emit::render(&table, invocation);

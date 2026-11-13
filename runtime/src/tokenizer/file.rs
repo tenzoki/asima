@@ -32,9 +32,14 @@
 //! **Where a later step adds a stage.** Each stage kind has one reader
 //! function with a `match` over the type's name; a new type is a new arm
 //! that reads its options through [`Members`] and a new variant of the
-//! stage's enum in [`super`]. A `Sequence` of normalisers or
-//! pre-tokenisers (step 33) is an arm that calls its reader on each
-//! element. Nothing else moves.
+//! stage's enum in [`super`]. A `Sequence` of normalisers (step 33) is an
+//! arm that calls its reader on each element; a `Sequence` of
+//! pre-tokenisers (step 34) takes the same shape. Nothing else moves.
+//!
+//! **One stage alone.** [`TokenizerFile::read_normalizer_stage`] reads the
+//! file's `normalizer` member and passes over everything else, so that a
+//! stage can be checked against the reference records before the model
+//! and the pre-tokeniser of its file are readable (`normalizer_exact`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -42,6 +47,8 @@ use std::path::Path;
 
 use super::bert_normalizer::BertNormalizer;
 use super::postprocess::{Piece, SequenceId, SpecialToken, TemplateProcessing};
+use super::precompiled::Precompiled;
+use super::replace::{Pattern, Replace};
 use super::wordpiece::WordPiece;
 use super::{
     AddedToken, Decoder, Direction, Model, Normalizer, Padding, PaddingStrategy, PostProcessor, PreTokenizer,
@@ -126,6 +133,33 @@ impl TokenizerFile {
             post_processor: post_processor.flatten(),
             decoder: decoder.flatten(),
         })
+    }
+
+    /// The normaliser of the file at `path` and nothing else: the other
+    /// members are passed over unread, the model's vocabulary among them,
+    /// so a file whose model or pre-tokeniser the runtime does not read
+    /// yet still yields its normaliser. `None` for a `null` or absent
+    /// member. The error names the file.
+    pub fn read_normalizer_stage(path: &Path) -> Result<Option<Normalizer>, Error> {
+        let bytes = fs::read(path).map_err(|error| Error::io(error.to_string()).in_file(path))?;
+        TokenizerFile::parse_normalizer_stage(&bytes).map_err(|error| error.in_file(path))
+    }
+
+    /// [`read_normalizer_stage`](TokenizerFile::read_normalizer_stage) over
+    /// a file held in memory.
+    pub fn parse_normalizer_stage(bytes: &[u8]) -> Result<Option<Normalizer>, Error> {
+        let mut parser = Parser::new(bytes);
+        parser.begin_object()?;
+        let mut normalizer = None;
+        while let Some(key) = parser.next_key()? {
+            if &*key == "normalizer" {
+                set(&mut normalizer, &key, read_normalizer(&parser.read_value()?)?)?;
+            } else {
+                parser.skip_value()?;
+            }
+        }
+        parser.finish()?;
+        Ok(normalizer.flatten())
     }
 }
 
@@ -351,6 +385,61 @@ fn read_normalizer(value: &Value) -> Result<Option<Normalizer>, Error> {
             };
             members.finish()?;
             Ok(Some(Normalizer::Bert(normalizer)))
+        }
+        "Precompiled" => {
+            let charsmap = members.string("precompiled_charsmap")?;
+            members.finish()?;
+            let precompiled = Precompiled::from_base64(&charsmap)
+                .map_err(|error| Error::new(error.code(), format!("normalizer `Precompiled`: {}", error.reason())))?;
+            Ok(Some(Normalizer::Precompiled(precompiled)))
+        }
+        "Replace" => {
+            let pattern = members.required("pattern")?;
+            let content = members.string("content")?;
+            let pattern = match pattern.as_object() {
+                Some([(kind, text)]) => match (kind.as_str(), text.as_str()) {
+                    ("String", Some(text)) => Pattern::String(text),
+                    ("Regex", Some(text)) => Pattern::Regex(text),
+                    (_, None) => {
+                        return Err(Error::format(format!(
+                            "normalizer `Replace`: the pattern `{kind}` must carry a string, found {}",
+                            text.kind()
+                        )));
+                    }
+                    (other, Some(_)) => {
+                        return Err(Error::format(format!(
+                            "normalizer `Replace`: the pattern is `String` or `Regex`, found `{other}`"
+                        )));
+                    }
+                },
+                _ => {
+                    return Err(Error::format(format!(
+                        "normalizer `Replace`: `pattern` must be an object with one member, found {}",
+                        pattern.kind()
+                    )));
+                }
+            };
+            members.finish()?;
+            Ok(Some(Normalizer::Replace(Replace::new(pattern, &content)?)))
+        }
+        "Sequence" => {
+            let elements = members.required("normalizers")?;
+            let Some(elements) = elements.as_array() else {
+                return Err(Error::format(format!(
+                    "normalizer `Sequence`: `normalizers` must be an array, found {}",
+                    elements.kind()
+                )));
+            };
+            members.finish()?;
+            let normalizers = elements
+                .iter()
+                .enumerate()
+                .map(|(index, element)| {
+                    read_normalizer(element)?
+                        .ok_or_else(|| Error::format(format!("normalizer `Sequence`: element {index} is null")))
+                })
+                .collect::<Result<Vec<Normalizer>, Error>>()?;
+            Ok(Some(Normalizer::Sequence(normalizers)))
         }
         other => Err(unsupported_stage("normalizer", other)),
     }
@@ -693,9 +782,9 @@ mod tests {
     #[test]
     fn unknown_stages_options_and_members_are_refused_by_name() {
         let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
-        let error = refuse(&file(&model, r#""normalizer": {"type": "Precompiled", "precompiled_charsmap": ""},"#));
+        let error = refuse(&file(&model, r#""normalizer": {"type": "NFC"},"#));
         assert_eq!(error.code(), Code::Unsupported);
-        assert_eq!(error.reason(), "normalizer type `Precompiled` is not supported");
+        assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
         let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace"},"#));
         assert_eq!(error.reason(), "pre-tokenizer type `Metaspace` is not supported");
         let error = refuse(&file(&model, r#""post_processor": {"type": "RobertaProcessing"},"#));
@@ -726,6 +815,100 @@ mod tests {
         assert_eq!(error.reason(), "the tokenizer file lacks `version`");
         let error = refuse(r#"{"version": "1.0"}"#);
         assert_eq!(error.reason(), "the tokenizer file lacks `model`");
+    }
+
+    /// Standard base64 of `bytes`, for a charsmap written into a test file.
+    fn base64(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let mut bits = 0u32;
+            for (index, &byte) in chunk.iter().enumerate() {
+                bits |= u32::from(byte) << (16 - 8 * index);
+            }
+            for index in 0..4 {
+                if index <= chunk.len() {
+                    out.push(char::from(ALPHABET[((bits >> (18 - 6 * index)) & 63) as usize]));
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    /// A charsmap whose trie has a root and no key: a root unit with the
+    /// offset 0, so its children would stand at the byte's position, and 255
+    /// empty units behind it for them to be looked up in.
+    fn empty_charsmap() -> String {
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&(256u32 * 4).to_le_bytes());
+        blob.extend_from_slice(&[0u8; 256 * 4]);
+        base64(&blob)
+    }
+
+    #[test]
+    fn the_precompiled_replace_and_sequence_normalisers_are_read() {
+        let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
+        let charsmap = empty_charsmap();
+        let alone = format!(r#""normalizer": {{"type": "Precompiled", "precompiled_charsmap": "{charsmap}"}},"#);
+        let read = TokenizerFile::parse(file(&model, &alone).as_bytes()).expect("parsed");
+        let Some(Normalizer::Precompiled(precompiled)) = &read.normalizer else { panic!("a charsmap") };
+        assert_eq!(precompiled.normalize("a  b"), "a  b");
+        let sequence = format!(
+            r#""normalizer": {{"type": "Sequence", "normalizers": [{{"type": "Precompiled", "precompiled_charsmap": "{charsmap}"}}, {{"type": "Replace", "pattern": {{"Regex": " {{2,}}"}}, "content": " "}}]}},"#
+        );
+        let read = TokenizerFile::parse(file(&model, &sequence).as_bytes()).expect("parsed");
+        let Some(Normalizer::Sequence(stages)) = &read.normalizer else { panic!("a sequence") };
+        assert_eq!(stages.len(), 2);
+        assert!(matches!(stages[0], Normalizer::Precompiled(_)));
+        assert_eq!(stages[1], Normalizer::Replace(Replace::SpaceRuns));
+        assert_eq!(read.normalizer.as_ref().expect("a normaliser").normalize("a  b"), "a b");
+
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Precompiled", "precompiled_charsmap": "AAAA"},"#));
+        assert_eq!(error.code(), Code::Format);
+        assert!(error.reason().starts_with("normalizer `Precompiled`: the charsmap"), "{error}");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Precompiled"},"#));
+        assert_eq!(error.reason(), "normalizer `Precompiled` lacks `precompiled_charsmap`");
+        let error = refuse(&file(
+            &model,
+            r#""normalizer": {"type": "Replace", "pattern": {"String": "''"}, "content": "\""},"#,
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("string pattern \"''\""), "{error}");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Replace", "pattern": " {2,}", "content": " "},"#));
+        assert!(error.reason().contains("object with one member"), "{error}");
+        let error =
+            refuse(&file(&model, r#""normalizer": {"type": "Replace", "pattern": {"Glob": "*"}, "content": " "},"#));
+        assert!(error.reason().contains("found `Glob`"), "{error}");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": [null]},"#));
+        assert_eq!(error.reason(), "normalizer `Sequence`: element 0 is null");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": [{"type": "NFC"}]},"#));
+        assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": {}},"#));
+        assert!(error.reason().contains("must be an array"), "{error}");
+    }
+
+    #[test]
+    fn the_normaliser_stage_is_read_alone() {
+        // A Unigram file with a Metaspace pre-tokeniser: the whole file is
+        // refused, its normaliser alone is read.
+        let charsmap = empty_charsmap();
+        let text = format!(
+            r#"{{"version": "1.0", "normalizer": {{"type": "Precompiled", "precompiled_charsmap": "{charsmap}"}}, "pre_tokenizer": {{"type": "Metaspace", "replacement": "▁", "add_prefix_space": true}}, "model": {{"type": "Unigram", "unk_id": 0, "vocab": [["<unk>", 0.0]]}}}}"#
+        );
+        assert_eq!(refuse(&text).code(), Code::Unsupported);
+        let normalizer = TokenizerFile::parse_normalizer_stage(text.as_bytes()).expect("the stage");
+        assert!(matches!(normalizer, Some(Normalizer::Precompiled(_))));
+        let none = TokenizerFile::parse_normalizer_stage(br#"{"version": "1.0", "normalizer": null, "model": {}}"#);
+        assert_eq!(none.expect("read"), None);
+        let absent = TokenizerFile::parse_normalizer_stage(br#"{"version": "1.0", "model": {}}"#);
+        assert_eq!(absent.expect("read"), None);
+        let error = TokenizerFile::parse_normalizer_stage(br#"{"normalizer": {"type": "NFC"}}"#).unwrap_err();
+        assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
+        let error = TokenizerFile::read_normalizer_stage(Path::new("/nonexistent/tokenizer.json")).unwrap_err();
+        assert_eq!(error.code(), Code::Io);
+        assert_eq!(error.file(), Some(Path::new("/nonexistent/tokenizer.json")));
     }
 
     #[test]

@@ -27,16 +27,20 @@
 //!
 //! **The stages** are the enums below, one variant per stage type the model
 //! set uses; [`file`] reads them and refuses what it does not know. The
-//! plan's later steps add variants: Unigram with Metaspace and the
-//! whitespace split (step 34), the precompiled character map and the
-//! replace stage (step 33), NFC (step 39), byte-level BPE (steps 40 and 46).
-//! Decoding is not implemented: an encoder returns no text.
+//! normalisers of the XLM-R family are read since step 33: the precompiled
+//! character map ([`precompiled`]), alone or first in a `Sequence` with the
+//! replace stage ([`replace`]). The plan's later steps add variants:
+//! Unigram with Metaspace and the whitespace split (step 34), NFC (step
+//! 39), byte-level BPE (steps 40 and 46). Decoding is not implemented: an
+//! encoder returns no text.
 
 pub mod added_tokens;
 pub mod bert_normalizer;
 pub mod bert_pretokenizer;
 pub mod file;
 pub mod postprocess;
+pub mod precompiled;
+pub mod replace;
 pub mod wordpiece;
 
 use std::path::Path;
@@ -47,6 +51,8 @@ use crate::error::Error;
 use added_tokens::{AddedVocabulary, Segment};
 use bert_normalizer::BertNormalizer;
 use postprocess::TemplateProcessing;
+use precompiled::Precompiled;
+use replace::Replace;
 use wordpiece::WordPiece;
 
 /// The normaliser stage.
@@ -54,6 +60,13 @@ use wordpiece::WordPiece;
 pub enum Normalizer {
     /// `BertNormalizer`.
     Bert(BertNormalizer),
+    /// `Precompiled`, `SentencePiece`'s character map.
+    Precompiled(Precompiled),
+    /// `Replace`.
+    Replace(Replace),
+    /// `Sequence`: its normalisers applied in order, each to the output of
+    /// the one before.
+    Sequence(Vec<Normalizer>),
 }
 
 impl Normalizer {
@@ -62,6 +75,11 @@ impl Normalizer {
     pub fn normalize(&self, text: &str) -> String {
         match self {
             Normalizer::Bert(normalizer) => normalizer.normalize(text),
+            Normalizer::Precompiled(normalizer) => normalizer.normalize(text),
+            Normalizer::Replace(normalizer) => normalizer.normalize(text),
+            Normalizer::Sequence(normalizers) => {
+                normalizers.iter().fold(text.to_owned(), |current, normalizer| normalizer.normalize(&current))
+            }
         }
     }
 }

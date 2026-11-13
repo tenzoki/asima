@@ -6,17 +6,20 @@
 //!
 //! **One Unicode version per reference component.** The reference tokenizer
 //! is `tokenizers==0.23.3` (`bench/harness/requirements.lock`), built by
-//! rustc 1.99.0; its BERT normaliser and pre-tokeniser take their character
-//! properties from three sources that do not share a version, so each table
-//! here carries the version of the component it reproduces (plan line 275):
+//! rustc 1.99.0; its BERT normaliser and pre-tokeniser and its precompiled
+//! character map take their character properties from four sources that do
+//! not share a version, so each table here carries the version of the
+//! component it reproduces (plan line 275):
 //!
 //! | Table | Property | Reference component | Unicode |
 //! |---|---|---|---|
 //! | `tables_category.rs` | general category | crate `unicode_categories` 0.1.1, whose tables equal the rows of `UnicodeData.txt` 8.0.0 | 8.0.0 |
 //! | `tables_white_space.rs` | `White_Space` | `char::is_whitespace` of the standard library of rustc 1.99.0 (`char::UNICODE_VERSION`) | 17.0.0 |
 //! | `tables_decomposition.rs` | canonical decomposition, combining class | crate `unicode-normalization-alignments` 0.1.12 (`UNICODE_VERSION` in its `tables.rs`) | 9.0.0 |
+//! | `tables_grapheme.rs` | `Grapheme_Cluster_Break`, `Extended_Pictographic`, `Indic_Conjunct_Break` | crate `unicode-segmentation` 1.13.3 (`UNICODE_VERSION` in its `tables.rs`), through which the precompiled character map segments | 17.0.0 |
 //!
 //! `data/ucd/<version>/README.md` says how each version was established.
+//! The grapheme cluster rules over the fourth table are [`grapheme`].
 //! The case mapping the normaliser's lowercase step takes is the standard
 //! library's as well, 17.0.0 in the reference and in this project's own
 //! toolchain (1.97.1); plan step 29 reads it from `char::to_lowercase`.
@@ -47,7 +50,12 @@ mod tables_category;
 mod tables_decomposition;
 #[rustfmt::skip]
 #[allow(clippy::unreadable_literal)]
+mod tables_grapheme;
+#[rustfmt::skip]
+#[allow(clippy::unreadable_literal)]
 mod tables_white_space;
+
+pub mod grapheme;
 
 use std::ops::Deref;
 

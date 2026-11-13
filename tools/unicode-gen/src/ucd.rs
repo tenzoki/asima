@@ -1,6 +1,10 @@
-//! Readers of the two Unicode Character Database files the table kinds take,
-//! `UnicodeData.txt` and `PropList.txt`, in the formats UAX #44 fixes. A line
-//! the reader cannot read is a [`Failure`] naming the file and the line.
+//! Readers of the Unicode Character Database files the table kinds take, in
+//! the two formats UAX #44 fixes: `UnicodeData.txt` with its fifteen fields
+//! ([`read_unicode_data`]), and the property files, one range and one or
+//! more value fields per line ([`read_property_lines`], used for
+//! `PropList.txt`, `GraphemeBreakProperty.txt`, `emoji-data.txt` and
+//! `DerivedCoreProperties.txt`). A line the reader cannot read is a
+//! [`Failure`] naming the file and the line.
 
 use std::fs;
 use std::path::Path;
@@ -83,25 +87,39 @@ pub fn read_unicode_data(path: &Path) -> Result<Vec<Assigned>, Failure> {
     Ok(entries)
 }
 
-/// The code point ranges `PropList.txt` assigns to `property`, in file order.
-/// A property the file never names is a failure, because an empty table
-/// would be a silent wrong answer.
-pub fn read_prop_list(path: &Path, property: &str) -> Result<Vec<(u32, u32)>, Failure> {
+/// One line of a property file: a code point range and the fields after it,
+/// trimmed, the comment removed. `PropList.txt`, `GraphemeBreakProperty.txt`
+/// and `emoji-data.txt` carry one field, the property or its value;
+/// `DerivedCoreProperties.txt` carries two for `InCB` (the property and its
+/// value) and one otherwise.
+#[derive(Debug, Clone)]
+pub struct PropertyLine {
+    /// The first code point of the range.
+    pub first: u32,
+    /// The last code point of the range, equal to `first` for a single one.
+    pub last: u32,
+    /// The fields after the range, in order.
+    pub fields: Vec<String>,
+    /// The line number, for a failure the caller reports.
+    pub number: usize,
+}
+
+/// Every data line of a property file, in file order.
+pub fn read_property_lines(path: &Path) -> Result<Vec<PropertyLine>, Failure> {
     let text = read(path)?;
-    let mut ranges = Vec::new();
+    let mut lines = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
         let content = line.split('#').next().unwrap_or("").trim();
         if content.is_empty() {
             continue;
         }
-        let Some((range, name)) = content.split_once(';') else {
+        let mut parts = content.split(';').map(str::trim);
+        let range = parts.next().unwrap_or("");
+        let fields: Vec<String> = parts.map(str::to_owned).collect();
+        if fields.is_empty() {
             return Err(Failure::at(path, number, "no `;` between the range and the property"));
-        };
-        if name.trim() != property {
-            continue;
         }
-        let range = range.trim();
         let (first, last) = match range.split_once("..") {
             Some((first, last)) => (first, last),
             None => (range, range),
@@ -111,8 +129,20 @@ pub fn read_prop_list(path: &Path, property: &str) -> Result<Vec<(u32, u32)>, Fa
         if first > last {
             return Err(Failure::at(path, number, &format!("the range {range} runs backwards")));
         }
-        ranges.push((first, last));
+        lines.push(PropertyLine { first, last, fields, number });
     }
+    Ok(lines)
+}
+
+/// The code point ranges a one-field property file assigns to `property`,
+/// in file order. A property the file never names is a failure, because an
+/// empty table would be a silent wrong answer.
+pub fn read_prop_list(path: &Path, property: &str) -> Result<Vec<(u32, u32)>, Failure> {
+    let ranges: Vec<(u32, u32)> = read_property_lines(path)?
+        .iter()
+        .filter(|line| line.fields.len() == 1 && line.fields[0] == property)
+        .map(|line| (line.first, line.last))
+        .collect();
     if ranges.is_empty() {
         return Err(Failure::new(format!("{}: no line assigns the property {property}", path.display())));
     }
