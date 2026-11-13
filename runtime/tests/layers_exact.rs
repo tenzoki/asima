@@ -13,13 +13,15 @@
 //! `bench/reference`; without it the test takes every reference record
 //! whose model the runtime can load and says which it skipped and why: an
 //! architecture without a path yet (`Unsupported`), or a directory without
-//! a weight file the runtime reads (`Missing`; bge-m3 and the named-entity
-//! model publish `pytorch_model.bin` only, which step 36 reads).
+//! a weight file the runtime reads (`Missing`; since step 36 the reader
+//! takes `pytorch_model.bin` as well, so bge-m3 is no longer skipped).
 //!
 //! # Tolerance
 //!
-//! |Δ| ≤ 1e-4 + 1e-4 · |reference| per element, the tolerance of the
-//! routine tests (`kernel_encoder.rs`). The reference ran the publisher's
+//! |Δ| ≤ 3e-3 + 1e-4 · |reference| per element. The relative term and,
+//! until step 36, the absolute term of 1e-4 were the tolerance of the
+//! routine tests (`kernel_encoder.rs`); `# bge-m3` below says why the
+//! absolute term moved. The reference ran the publisher's
 //! `BertModel` in float32 on the CPU with the `sdpa` attention
 //! (`encoders-record.json`, `producer`), asima runs float32 on the GPU, so
 //! the two differ in the order of the summations, in the GELU (asima's erf
@@ -63,6 +65,29 @@
 //! level, both on hidden states of magnitude up to about 32, where one
 //! half ulp is 1.6e-2; the two tolerances hold it at 3.2e-3 and 4.2e-1
 //! there.
+//!
+//! # bge-m3
+//!
+//! bge-m3 (step 36: XLM-RoBERTa large, 24 layers of width 1 024, read from
+//! its checkpoint archive) joined on 2026-11-13 and moved the fp32 absolute
+//! term from 1e-4 to 3e-3. In fp32 its deviation on the two short texts (4
+//! and 32 tokens) stays at 2e-5 through every layer, and on the 127-token
+//! text e-011 it grows from layer 12 on to 9.9e-4 after layer 20, on hidden
+//! states of magnitude up to about 30; the first element outside the old
+//! tolerance was one of magnitude 0.18 after layer 19, off by 1.4e-4. That
+//! growth is the model's and not asima's: a float64 run of the publisher's
+//! model on the same ids (`bench/.venv`, `XLMRobertaModel` in float64 with
+//! the eager attention) differs from the recorded float32 reference by the
+//! same profile, 1.3e-4 after layer 12 and 1.4e-3 after layer 20 on that
+//! text and 2e-5 on the two short ones, so asima is as close to the record
+//! as the record is to float64, and the text's deep layers amplify every
+//! rounding by about a hundred. 3e-3 is three times asima's measured
+//! maximum and twice the record's own distance from float64, and still two
+//! orders below what a wrong weight, offset or stage order produces. In
+//! fp16 the same amplification turns the half's rounding into deviations
+//! of up to 8.5e-1 after layer 20 on that text, far outside the fp16
+//! tolerance, which is why `PathOptions::measured` keeps the activations of
+//! this width in fp32 (`encoder_bert.rs`).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -74,7 +99,7 @@ use asima::json::Value;
 use asima::model::encoder_bert::PathOptions;
 use asima::model::{LoadOptions, Model, ModelPath};
 
-const ABSOLUTE_TOLERANCE: f32 = 1e-4;
+const ABSOLUTE_TOLERANCE: f32 = 3e-3;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
 const F16_ABSOLUTE_TOLERANCE: f32 = 1e-1;
 const F16_RELATIVE_TOLERANCE: f32 = 1e-2;

@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "fb4feda7-0a2d-4174-bf4c-55634f00c247",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261113-1030-the-fp16-weight-copy-leaves-the-fp32-paths-hidden-states-bit-identical-to-the-uncopied-path.md"
+  },
+  "filed_by": {
+    "actor": "code-implementer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

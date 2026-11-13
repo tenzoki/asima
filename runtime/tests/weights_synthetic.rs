@@ -337,7 +337,10 @@ fn a_directory_without_weights_is_refused() {
     let error = Weights::open(&scratch.0).unwrap_err_or_else("empty directory");
     assert_eq!(error.code(), Code::Missing);
     assert_eq!(error.file(), Some(scratch.0.as_path()));
-    assert_eq!(error.reason(), "the directory holds neither model.safetensors nor model.safetensors.index.json");
+    assert_eq!(
+        error.reason(),
+        "the directory holds none of model.safetensors, model.safetensors.index.json and pytorch_model.bin"
+    );
     let error = Weights::open(&scratch.path("absent")).unwrap_err_or_else("absent directory");
     assert_eq!(error.code(), Code::Missing);
 }

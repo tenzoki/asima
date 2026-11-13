@@ -21,8 +21,8 @@
 //! test takes every closeness record whose model the runtime can load and
 //! says which it skipped and why: an architecture without a path yet
 //! (`Unsupported`), or a directory without a weight file the runtime reads
-//! (`Missing`; bge-m3 and the named-entity model publish
-//! `pytorch_model.bin` only, which step 36 reads).
+//! (`Missing`; since step 36 the reader takes `pytorch_model.bin` as well,
+//! so bge-m3 is no longer skipped).
 //!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it embeds the model's frozen request set

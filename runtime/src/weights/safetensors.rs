@@ -263,6 +263,13 @@ impl Header {
         &self.metadata
     }
 
+    /// The tensors and the metadata, taken out of the header for a table
+    /// that no longer needs the header's own checks.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<TensorInfo>, Vec<(String, String)>) {
+        (self.tensors, self.metadata)
+    }
+
     /// The offset of the data section inside the file.
     #[must_use]
     pub fn data_start(&self) -> usize {

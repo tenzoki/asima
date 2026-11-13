@@ -1,33 +1,45 @@
-//! A model's weights: the safetensors files of a model directory, mapped,
+//! A model's weights: the weight files of a model directory, mapped,
 //! validated and looked up by tensor name, and the memory check that runs
 //! before any of it is computed on.
 //!
-//! [`Weights::open`] reads a single `model.safetensors` or a sharded set
-//! (`model.safetensors.index.json` and the shards it names). Every file is
-//! mapped read-only ([`mmap`]) and its header validated ([`safetensors`])
-//! without a byte of the data section being touched; the 14B model's six
-//! shards of 26 GiB cost their headers. [`Weights::wrap`] then hands every
-//! file to the GPU as one buffer without a copy, and [`Weights::tensor`]
-//! names a tensor as bytes on the CPU and as a buffer and offset on the GPU.
-//! [`budget`] computes what the model will take and refuses one the machine
-//! cannot hold.
+//! [`Weights::open`] reads what the directory holds: a single
+//! `model.safetensors`, a sharded set (`model.safetensors.index.json` and
+//! the shards it names), or, where the publisher ships neither, a torch
+//! checkpoint archive `pytorch_model.bin` (plan step 36; the two models of
+//! the set that publish only one are bge-m3 and the named-entity model).
+//! Every file is mapped read-only ([`mmap`]) and its directory validated
+//! ([`safetensors`] for the header of a safetensors file, [`torch_zip`] and
+//! [`pickle`] for the ZIP directory and the state dictionary of a
+//! checkpoint) without a byte of tensor data being touched; the 14B model's
+//! six shards of 26 GiB cost their headers, the 2.1 GiB checkpoint of
+//! bge-m3 its central directory and its 49 KiB pickle. [`Weights::wrap`]
+//! then hands every file to the GPU as one buffer without a copy, and
+//! [`Weights::tensor`] names a tensor as bytes on the CPU and as a buffer
+//! and offset on the GPU: the model path does not know which format the
+//! file came in. [`budget`] computes what the model will take and refuses
+//! one the machine cannot hold; it counts every mapped file in full, the
+//! checkpoint archive with its pickle and headers included.
 //!
 //! The errors, through [`Error`] with the codes of `error.rs`, each naming
 //! the file: a directory without a weight file, a shard the index names and
 //! the directory lacks, a tensor the index places in a shard that lacks it,
-//! and a tensor asked for that no file holds are
+//! a storage a checkpoint's tensor names and the archive lacks, and a
+//! tensor asked for that no file holds are
 //! [`Code::Missing`](crate::error::Code::Missing); a file that cannot be
-//! opened or mapped is [`Code::Io`](crate::error::Code::Io); a header that
-//! fails validation, an empty file, and a tensor two shards both hold are
-//! [`Code::Format`](crate::error::Code::Format); a tensor asked for as a
-//! weight whose dtype the runtime does not compute on is
-//! [`Code::Unsupported`](crate::error::Code::Unsupported) naming the tensor
-//! and its dtype; a model that exceeds the budget is
+//! opened or mapped is [`Code::Io`](crate::error::Code::Io); a header or
+//! directory that fails validation, an empty file, and a tensor two shards
+//! both hold are [`Code::Format`](crate::error::Code::Format); a compressed
+//! archive entry, a tensor with a stride that is not the row-major one, and
+//! a tensor asked for as a weight whose dtype the runtime does not compute
+//! on are [`Code::Unsupported`](crate::error::Code::Unsupported) naming the
+//! entry or the tensor; a model that exceeds the budget is
 //! [`Code::Memory`](crate::error::Code::Memory).
 
 pub mod budget;
 pub mod mmap;
+pub mod pickle;
 pub mod safetensors;
+pub mod torch_zip;
 
 use std::path::{Path, PathBuf};
 
@@ -37,27 +49,36 @@ use crate::gpu::routines::linear::WeightDtype;
 use crate::gpu::{Buffer, Device};
 use mmap::MappedFile;
 use safetensors::{Dtype, Header, Index, TensorInfo};
+use torch_zip::Checkpoint;
 
 /// The weight file of a model that has one.
 pub const SINGLE_FILE: &str = "model.safetensors";
 /// The index of a sharded set.
 pub const INDEX_FILE: &str = "model.safetensors.index.json";
+/// The checkpoint archive `torch.save` writes of a model that publishes no safetensors
+/// file.
+pub const TORCH_FILE: &str = "pytorch_model.bin";
 
 /// The weight files of one model, mapped and validated.
 #[derive(Debug)]
 pub struct Weights {
-    /// The file every lookup error is attributed to: the single file or the
-    /// index.
+    /// The file every lookup error is attributed to: the single file, the
+    /// index or the archive.
     origin: PathBuf,
     files: Vec<WeightFile>,
-    /// Every tensor by name, sorted by name, as (file, index in its header).
+    /// Every tensor by name, sorted by name, as (file, index in its table).
     table: Vec<(String, usize, usize)>,
 }
 
+/// One mapped file and its directory of tensors, whatever its format: the
+/// tensors in file order with byte ranges relative to `data_start`, which
+/// is the end of a safetensors header and 0 for a checkpoint archive.
 #[derive(Debug)]
 struct WeightFile {
     mapped: MappedFile,
-    header: Header,
+    tensors: Vec<TensorInfo>,
+    metadata: Vec<(String, String)>,
+    data_start: usize,
 }
 
 /// One tensor of the table: its description, its bytes, and its place on
@@ -112,7 +133,7 @@ impl<'a> Tensor<'a> {
     /// offset inside the file's buffer.
     #[must_use]
     pub fn offset(&self) -> usize {
-        self.file.header.data_start() + self.info.begin
+        self.file.data_start + self.info.begin
     }
 
     /// The bytes, read through the mapping.
@@ -139,7 +160,8 @@ impl<'a> Tensor<'a> {
 impl Weights {
     /// Opens the weights of the model directory `dir`: `model.safetensors`
     /// where it exists, else the sharded set of
-    /// `model.safetensors.index.json`.
+    /// `model.safetensors.index.json`, else the checkpoint archive
+    /// `pytorch_model.bin`.
     pub fn open(dir: &Path) -> Result<Weights, Error> {
         let single = dir.join(SINGLE_FILE);
         if single.is_file() {
@@ -149,15 +171,24 @@ impl Weights {
         if index.is_file() {
             return Weights::open_sharded(&index);
         }
-        Err(Error::missing(format!("the directory holds neither {SINGLE_FILE} nor {INDEX_FILE}")).in_file(dir))
+        let torch = dir.join(TORCH_FILE);
+        if torch.is_file() {
+            return Weights::open_torch(&torch);
+        }
+        Err(Error::missing(format!("the directory holds none of {SINGLE_FILE}, {INDEX_FILE} and {TORCH_FILE}"))
+            .in_file(dir))
     }
 
     /// Opens one safetensors file as the whole table.
     pub fn open_single(path: &Path) -> Result<Weights, Error> {
-        let file = WeightFile::open(path)?;
-        let mut weights = Weights { origin: path.to_path_buf(), files: vec![file], table: Vec::new() };
-        weights.build_table()?;
-        Ok(weights)
+        let file = WeightFile::safetensors(path)?;
+        Weights::over(path, vec![file])
+    }
+
+    /// Opens one checkpoint archive (`pytorch_model.bin`) as the whole table.
+    pub fn open_torch(path: &Path) -> Result<Weights, Error> {
+        let file = WeightFile::torch(path)?;
+        Weights::over(path, vec![file])
     }
 
     /// Opens the sharded set the index file at `path` describes; the shards
@@ -174,10 +205,10 @@ impl Weights {
                 ))
                 .in_file(path));
             }
-            files.push(WeightFile::open(&shard_path)?);
+            files.push(WeightFile::safetensors(&shard_path)?);
         }
         for (tensor, shard) in index.weight_map() {
-            if files[*shard].header.tensor(tensor).is_none() {
+            if !files[*shard].tensors.iter().any(|known| known.name == *tensor) {
                 return Err(Error::missing(format!(
                     "the index places tensor \"{tensor}\" in {}, which does not hold it",
                     index.shards()[*shard]
@@ -185,7 +216,11 @@ impl Weights {
                 .in_file(path));
             }
         }
-        let mut weights = Weights { origin: path.to_path_buf(), files, table: Vec::new() };
+        Weights::over(path, files)
+    }
+
+    fn over(origin: &Path, files: Vec<WeightFile>) -> Result<Weights, Error> {
+        let mut weights = Weights { origin: origin.to_path_buf(), files, table: Vec::new() };
         weights.build_table()?;
         Ok(weights)
     }
@@ -198,12 +233,7 @@ impl Weights {
             .iter()
             .enumerate()
             .flat_map(|(file, weight_file)| {
-                weight_file
-                    .header
-                    .tensors()
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, tensor)| (tensor.name.clone(), file, index))
+                weight_file.tensors.iter().enumerate().map(move |(index, tensor)| (tensor.name.clone(), file, index))
             })
             .collect();
         table.sort_by(|a, b| a.0.cmp(&b.0));
@@ -241,8 +271,8 @@ impl Weights {
         self.files.iter().map(|file| file.mapped.len() as u64).sum()
     }
 
-    /// The weight files in the order they were opened: the single file, or
-    /// the shards as the index first names them.
+    /// The weight files in the order they were opened: the single file or
+    /// the archive, or the shards as the index first names them.
     pub fn files(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().map(|file| file.mapped.path())
     }
@@ -252,9 +282,11 @@ impl Weights {
         self.files.iter().map(|file| file.mapped.buffer())
     }
 
-    /// The `__metadata__` of every file, as (file, pairs).
+    /// The metadata of every file, as (file, pairs): the `__metadata__` of
+    /// a safetensors file, the `version` and `byteorder` entries of a
+    /// checkpoint archive.
     pub fn metadata(&self) -> impl Iterator<Item = (&Path, &[(String, String)])> {
-        self.files.iter().map(|file| (file.mapped.path(), file.header.metadata()))
+        self.files.iter().map(|file| (file.mapped.path(), file.metadata.as_slice()))
     }
 
     /// The number of tensors over every file, whatever their dtype.
@@ -279,7 +311,7 @@ impl Weights {
     #[must_use]
     pub fn describe(&self, name: &str) -> Option<&TensorInfo> {
         let (file, index) = self.find(name)?;
-        Some(&self.files[file].header.tensors()[index])
+        Some(&self.files[file].tensors[index])
     }
 
     /// The tensor `name` as a weight: its dtype is one the runtime computes
@@ -290,7 +322,7 @@ impl Weights {
             return Err(Error::missing(format!("tensor \"{name}\" is in no weight file")).in_file(&self.origin));
         };
         let file = &self.files[file];
-        let info = &file.header.tensors()[index];
+        let info = &file.tensors[index];
         let Some(weight_dtype) = info.dtype.weight() else {
             return Err(Error::unsupported(format!(
                 "tensor \"{name}\" has dtype {}, which the runtime does not compute on (F32, F16 and BF16)",
@@ -301,7 +333,7 @@ impl Weights {
         Ok(Tensor { info, weight_dtype, file })
     }
 
-    /// The file and the index inside its header of the tensor `name`.
+    /// The file and the index inside its table of the tensor `name`.
     fn find(&self, name: &str) -> Option<(usize, usize)> {
         let at = self.table.binary_search_by(|(known, _, _)| known.as_str().cmp(name)).ok()?;
         let (_, file, index) = self.table[at];
@@ -310,9 +342,21 @@ impl Weights {
 }
 
 impl WeightFile {
-    fn open(path: &Path) -> Result<WeightFile, Error> {
+    /// Maps a safetensors file and validates its header.
+    fn safetensors(path: &Path) -> Result<WeightFile, Error> {
         let mapped = MappedFile::open(path)?;
         let header = Header::parse(mapped.bytes()).map_err(|error| error.in_file(path))?;
-        Ok(WeightFile { mapped, header })
+        let data_start = header.data_start();
+        let (tensors, metadata) = header.into_parts();
+        Ok(WeightFile { mapped, tensors, metadata, data_start })
+    }
+
+    /// Maps a checkpoint archive and reads its directory and state
+    /// dictionary.
+    fn torch(path: &Path) -> Result<WeightFile, Error> {
+        let mapped = MappedFile::open(path)?;
+        let checkpoint = Checkpoint::parse(mapped.bytes()).map_err(|error| error.in_file(path))?;
+        let Checkpoint { tensors, metadata, .. } = checkpoint;
+        Ok(WeightFile { mapped, tensors, metadata, data_start: 0 })
     }
 }

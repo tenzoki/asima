@@ -1,0 +1,26 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "3e556f7b-9d7c-4241-9ebc-88fb64e7a39e",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "decision",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/decisions/261113-1030-does-bge-m3-run-with-fp16-activations-on-the-closeness-bar-alone-or-in-fp32-where-the-layer-test-passes.md"
+  },
+  "filed_by": {
+    "actor": "code-implementer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "answer_ref": null,
+    "implementation_ref": null,
+    "superseded_by": null,
+    "deferral": null
+  }
+}

@@ -227,6 +227,26 @@ impl PathOptions {
     /// hidden states of magnitude up to about 32, and the median wall time
     /// over its frozen request set fell from 8.187 s to 6.129 s.
     ///
+    /// **bge-m3 (step 36, XLM-RoBERTa large: 24 layers of width 1 024)
+    /// keeps its activations in fp32**, with the fp16 weight copy and the
+    /// fused projection, and so does every model of that width, which is
+    /// the rule's test. Measured on 2026-11-13 over its frozen request set
+    /// (40 requests, 1 456 texts, 176 085 tokens): fp32 where the weights
+    /// lie 25.297 s, fp32 with the fused projection 24.855 s, fp32 with the
+    /// fp16 copy and the fusion 24.161 s, fp16 with both 20.053 s. The fp16
+    /// path passes the closeness bar (minimum cosine 0.999957673 against
+    /// 0.999999996 in fp32, both at the full 1 024 dimensions) but fails the
+    /// layer test: on the 127-token text of the hidden-states record its
+    /// deviation grows from layer 12 on to 8.5e-1 after layer 20 against a
+    /// tolerance of 1e-1 + 1e-2 · |reference|, where the fp32 path deviates
+    /// by 9.9e-4 and the recorded float32 reference itself lies 1.4e-3 from
+    /// a float64 run (`runtime/tests/layers_exact.rs`, `# bge-m3`): the
+    /// text's deep layers amplify every rounding a hundredfold, and the
+    /// half's rounding becomes a deviation of the order of a wrong weight,
+    /// which the layer test cannot tell apart. fp16 stays available through
+    /// `ASIMA_PATH`; whether the closeness bar alone should decide for this
+    /// model is put to the user with the step's report.
+    ///
     /// Measured on 2026-11-13 on the reference machine, median wall time
     /// over the frozen request set (`runtime/tests/closeness.rs`,
     /// `wall_time`), all-MiniLM-L6-v2 / bge-small-en-v1.5, one change at a
@@ -255,9 +275,13 @@ impl PathOptions {
     ///   0.855 s / 1.667 s stands.
     #[must_use]
     pub fn measured(shape: &BertShape) -> PathOptions {
-        let _ = shape;
-        PathOptions { activations: Precision::F16, weights: WeightCopy::F16, fuse_qkv: true }
+        let activations = if shape.width >= Self::F32_WIDTH { Precision::F32 } else { Precision::F16 };
+        PathOptions { activations, weights: WeightCopy::F16, fuse_qkv: true }
     }
+
+    /// The hidden size from which the activations stay in fp32
+    /// ([`PathOptions::measured`], bge-m3).
+    pub const F32_WIDTH: u32 = 1024;
 
     /// Options from a specification of comma-separated words, the form the
     /// tests take from `ASIMA_PATH`: `step30` (the whole of

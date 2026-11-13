@@ -42,3 +42,6 @@ Option 1. It is the only option that keeps both models and C5 as written. The pl
 
 ---
 Answered: `261109-1629-apple-silicon-inference-runtime-v1.md` `## The user's words` — option 1: asima gets a second own reader, for PyTorch checkpoint archives, so bge-m3 and the named-entity model stay in version 1 and plan step 36 runs; ruled by user, Kai Stalmann <ks@qantr.com>
+
+---
+Implemented: `runtime/src/weights/torch_zip.rs` (module header), `runtime/src/weights/pickle.rs` (module header), `runtime/src/weights/mod.rs` `Weights::open`, `runtime/tests/weights_torch.rs` — asima reads `pytorch_model.bin` as a ZIP of stored entries with the state-dictionary subset of pickle protocol 2, executing nothing; bge-m3 loads, passes the layer test and the closeness check through it (plan step 36), the named-entity model loads its 200 tensors for step 37
