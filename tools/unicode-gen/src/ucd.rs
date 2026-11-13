@@ -3,8 +3,9 @@
 //! ([`read_unicode_data`]), and the property files, one range and one or
 //! more value fields per line ([`read_property_lines`], used for
 //! `PropList.txt`, `GraphemeBreakProperty.txt`, `emoji-data.txt` and
-//! `DerivedCoreProperties.txt`). A line the reader cannot read is a
-//! [`Failure`] naming the file and the line.
+//! `DerivedCoreProperties.txt`), and the one-code-point-per-line list of
+//! `CompositionExclusions.txt` ([`read_code_points`]). A line the reader
+//! cannot read is a [`Failure`] naming the file and the line.
 
 use std::fs;
 use std::path::Path;
@@ -147,6 +148,29 @@ pub fn read_prop_list(path: &Path, property: &str) -> Result<Vec<(u32, u32)>, Fa
         return Err(Failure::new(format!("{}: no line assigns the property {property}", path.display())));
     }
     Ok(ranges)
+}
+
+/// Every code point of a file that lists one per line before an optional
+/// comment, `CompositionExclusions.txt` among them, in file order. A file
+/// that lists none is a failure, because an empty exclusion list would be a
+/// silent wrong answer.
+pub fn read_code_points(path: &Path) -> Result<Vec<u32>, Failure> {
+    let text = read(path)?;
+    let mut codes = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let content = line.split('#').next().unwrap_or("").trim();
+        if content.is_empty() {
+            continue;
+        }
+        if content.contains(char::is_whitespace) || content.contains(';') {
+            return Err(Failure::at(path, index + 1, "more than one code point on the line"));
+        }
+        codes.push(parse_code(content).map_err(|reason| Failure::at(path, index + 1, &reason))?);
+    }
+    if codes.is_empty() {
+        return Err(Failure::new(format!("{}: no line lists a code point", path.display())));
+    }
+    Ok(codes)
 }
 
 fn read(path: &Path) -> Result<String, Failure> {

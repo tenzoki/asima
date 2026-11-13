@@ -17,9 +17,11 @@
 //! | `tables_white_space.rs` | `White_Space` | `char::is_whitespace` of the standard library of rustc 1.99.0 (`char::UNICODE_VERSION`) | 17.0.0 |
 //! | `tables_decomposition.rs` | canonical decomposition, combining class | crate `unicode-normalization-alignments` 0.1.12 (`UNICODE_VERSION` in its `tables.rs`) | 9.0.0 |
 //! | `tables_grapheme.rs` | `Grapheme_Cluster_Break`, `Extended_Pictographic`, `Indic_Conjunct_Break` | crate `unicode-segmentation` 1.13.3 (`UNICODE_VERSION` in its `tables.rs`), through which the precompiled character map segments | 17.0.0 |
+//! | `tables_composition.rs` | primary composites, `NFC_Quick_Check` | the same crate as the decomposition, through which the `NFC` normaliser composes | 9.0.0 |
 //!
 //! `data/ucd/<version>/README.md` says how each version was established.
-//! The grapheme cluster rules over the fourth table are [`grapheme`].
+//! The grapheme cluster rules over the fourth table are [`grapheme`]; the
+//! NFC normaliser over the third and the fifth is [`nfc`].
 //! The case mapping the normaliser's lowercase step takes is the standard
 //! library's as well, 17.0.0 in the reference and in this project's own
 //! toolchain (1.97.1); plan step 29 reads it from `char::to_lowercase`.
@@ -47,6 +49,9 @@
 mod tables_category;
 #[rustfmt::skip]
 #[allow(clippy::unreadable_literal)]
+mod tables_composition;
+#[rustfmt::skip]
+#[allow(clippy::unreadable_literal)]
 mod tables_decomposition;
 #[rustfmt::skip]
 #[allow(clippy::unreadable_literal)]
@@ -56,6 +61,7 @@ mod tables_grapheme;
 mod tables_white_space;
 
 pub mod grapheme;
+pub mod nfc;
 
 use std::ops::Deref;
 

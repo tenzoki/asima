@@ -33,9 +33,10 @@
 //! step 29, the Unigram family (the precompiled character map alone or in
 //! a `Sequence` with the replace stage; `Metaspace`, alone or after
 //! `WhitespaceSplit` in a `Sequence`; the Unigram model) since steps 33
-//! and 34. The plan's later steps add variants: NFC (step 39), byte-level
-//! BPE (steps 40 and 46). Decoding is not implemented: an encoder returns
-//! no text, and the decoder stage is read and kept.
+//! and 34, the `NFC` normaliser of the Qwen family since step 39. The
+//! plan's later steps add variants: byte-level BPE (steps 40 and 46).
+//! Decoding is not implemented: an encoder returns no text, and the decoder
+//! stage is read and kept.
 
 pub mod added_tokens;
 pub mod bert_normalizer;
@@ -68,6 +69,9 @@ use wordpiece::WordPiece;
 pub enum Normalizer {
     /// `BertNormalizer`.
     Bert(BertNormalizer),
+    /// `NFC`: canonical composition at Unicode 9.0.0
+    /// ([`crate::unicode::nfc`]).
+    Nfc,
     /// `Precompiled`, `SentencePiece`'s character map.
     Precompiled(Precompiled),
     /// `Replace`.
@@ -83,6 +87,7 @@ impl Normalizer {
     pub fn normalize(&self, text: &str) -> String {
         match self {
             Normalizer::Bert(normalizer) => normalizer.normalize(text),
+            Normalizer::Nfc => crate::unicode::nfc::nfc(text).into_owned(),
             Normalizer::Precompiled(normalizer) => normalizer.normalize(text),
             Normalizer::Replace(normalizer) => normalizer.normalize(text),
             Normalizer::Sequence(normalizers) => {

@@ -13,7 +13,9 @@
 //! combining class, from `UnicodeData.txt`) and `grapheme` (the
 //! `Grapheme_Cluster_Break`, `Extended_Pictographic` and
 //! `Indic_Conjunct_Break` properties, from `GraphemeBreakProperty.txt`,
-//! `emoji-data.txt` and `DerivedCoreProperties.txt`). The directory's
+//! `emoji-data.txt` and `DerivedCoreProperties.txt`) and `composition`
+//! (the primary composites and the `NFC_Quick_Check` property, from
+//! `UnicodeData.txt` and `CompositionExclusions.txt`). The directory's
 //! name is the Unicode version, and the generated module's header records it
 //! with the inputs' SHA-256 and the invocation, so that a regeneration is
 //! reproducible and `git diff --exit-code` after `make unicode-tables`
@@ -28,6 +30,7 @@
 //! Exit 0 when the file was written, 1 on a failure, 2 on a usage error.
 
 mod category;
+mod composition;
 mod decomposition;
 mod emit;
 mod grapheme;
@@ -84,8 +87,7 @@ struct Arguments {
     out: PathBuf,
 }
 
-const USAGE: &str =
-    "usage: unicode-gen <category|white-space|decomposition|grapheme> --ucd <data/ucd/version> --out <file>";
+const USAGE: &str = "usage: unicode-gen <category|white-space|decomposition|grapheme|composition> --ucd <data/ucd/version> --out <file>";
 
 fn parse_arguments(args: &[String]) -> Result<Arguments, String> {
     let mut kind = None;
@@ -128,6 +130,7 @@ fn run(arguments: &Arguments, invocation: &str) -> Result<(), Failure> {
         "white-space" => white_space::generate(&arguments.ucd, &version, &mut inputs)?,
         "decomposition" => decomposition::generate(&arguments.ucd, &version, &mut inputs)?,
         "grapheme" => grapheme::generate(&arguments.ucd, &version, &mut inputs)?,
+        "composition" => composition::generate(&arguments.ucd, &version, &mut inputs)?,
         other => return Err(Failure::new(format!("unknown table kind {other}; {USAGE}"))),
     };
     let text = emit::render(&table, invocation);

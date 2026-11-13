@@ -404,6 +404,10 @@ fn read_normalizer(value: &Value) -> Result<Option<Normalizer>, Error> {
             members.finish()?;
             Ok(Some(Normalizer::Bert(normalizer)))
         }
+        "NFC" => {
+            members.finish()?;
+            Ok(Some(Normalizer::Nfc))
+        }
         "Precompiled" => {
             let charsmap = members.string("precompiled_charsmap")?;
             members.finish()?;
@@ -1040,9 +1044,12 @@ mod tests {
     #[test]
     fn unknown_stages_options_and_members_are_refused_by_name() {
         let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
-        let error = refuse(&file(&model, r#""normalizer": {"type": "NFC"},"#));
+        let error = refuse(&file(&model, r#""normalizer": {"type": "NFKC"},"#));
         assert_eq!(error.code(), Code::Unsupported);
-        assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
+        assert_eq!(error.reason(), "normalizer type `NFKC` is not supported");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "NFC", "extra": 1},"#));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "normalizer `NFC`: the option `extra` is not supported");
         let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Punctuation"},"#));
         assert_eq!(error.reason(), "pre-tokenizer type `Punctuation` is not supported");
         let error = refuse(&file(&model, r#""post_processor": {"type": "RobertaProcessing"},"#));
@@ -1141,10 +1148,26 @@ mod tests {
         assert!(error.reason().contains("found `Glob`"), "{error}");
         let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": [null]},"#));
         assert_eq!(error.reason(), "normalizer `Sequence`: element 0 is null");
-        let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": [{"type": "NFC"}]},"#));
-        assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
+        let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": [{"type": "NFKC"}]},"#));
+        assert_eq!(error.reason(), "normalizer type `NFKC` is not supported");
         let error = refuse(&file(&model, r#""normalizer": {"type": "Sequence", "normalizers": {}},"#));
         assert!(error.reason().contains("must be an array"), "{error}");
+    }
+
+    #[test]
+    fn the_nfc_normaliser_is_read_alone_and_in_a_sequence() {
+        // The shape of the Qwen files: `NFC` with no option, before a
+        // pre-tokeniser and a model the runtime does not read yet.
+        let text = r#"{"version": "1.0", "normalizer": {"type": "NFC"}, "pre_tokenizer": {"type": "ByteLevel"}, "model": {"type": "BPE"}}"#;
+        let normalizer = TokenizerFile::parse_normalizer_stage(text.as_bytes()).expect("the stage");
+        assert_eq!(normalizer, Some(Normalizer::Nfc));
+        assert_eq!(normalizer.expect("the stage").normalize("cafe\u{0301}"), "caf\u{E9}");
+        let text = r#"{"normalizer": {"type": "Sequence", "normalizers": [{"type": "NFC"}, {"type": "Replace", "pattern": {"Regex": " {2,}"}, "content": " "}]}}"#;
+        let normalizer = TokenizerFile::parse_normalizer_stage(text.as_bytes()).expect("the stage");
+        assert_eq!(
+            normalizer,
+            Some(Normalizer::Sequence(vec![Normalizer::Nfc, Normalizer::Replace(Replace::SpaceRuns)]))
+        );
     }
 
     #[test]
@@ -1162,8 +1185,8 @@ mod tests {
         assert_eq!(none.expect("read"), None);
         let absent = TokenizerFile::parse_normalizer_stage(br#"{"version": "1.0", "model": {}}"#);
         assert_eq!(absent.expect("read"), None);
-        let error = TokenizerFile::parse_normalizer_stage(br#"{"normalizer": {"type": "NFC"}}"#).unwrap_err();
-        assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
+        let error = TokenizerFile::parse_normalizer_stage(br#"{"normalizer": {"type": "NFKC"}}"#).unwrap_err();
+        assert_eq!(error.reason(), "normalizer type `NFKC` is not supported");
         let error = TokenizerFile::read_normalizer_stage(Path::new("/nonexistent/tokenizer.json")).unwrap_err();
         assert_eq!(error.code(), Code::Io);
         assert_eq!(error.file(), Some(Path::new("/nonexistent/tokenizer.json")));
