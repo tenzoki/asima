@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "model": "bge-m3",
+  "project": "asima",
+  "configuration": "default",
+  "project_version": "0.1.0+5dfacc628ae6.dirty",
+  "date": "2026-11-13T17:06:08Z",
+  "session": {
+    "id": "20261113T170608Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.2939453125,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.2373699579620734,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.23291015625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.2939453125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.2939453125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 5dfacc628ae6f3d422848e06077f7365efd7440e; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 8192,
+    "memory_limit": "the machine's own figure",
+    "normalise": "unit length where a Normalize module follows the pooling",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "as the model's sentence-transformers modules prescribe",
+    "query_prefix": "",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/pytorch_model.bin",
+      "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/config.json",
+      "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/tokenizer.json",
+      "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/tokenizer_config.json",
+      "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/1_Pooling/config.json",
+      "sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/sentence_bert_config.json",
+      "sha256": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3/config_sentence_transformers.json",
+      "sha256": "1eef72430e7194a1e59680e635aed81ffa083f05668dbc5bb1c56c04c0999c38"
+    }
+  ],
+  "run": {
+    "loading_seconds": 0.82117475,
+    "warmup_seconds": 22.688941292,
+    "timed_seconds": 23.67318075
+  },
+  "readings": {
+    "peak_footprint_bytes": 1462782736,
+    "peak_resident_bytes": 2476949504,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "the weight files asima maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin",
+    "files": [
+      {
+        "path": "models/bge-m3/pytorch_model.bin",
+        "bytes": 2271145830
+      }
+    ],
+    "bytes": 2271145830
+  },
+  "reading": {
+    "rule": "the peak footprint of the asima process plus the bytes of the weight files it mapped and wrapped as GPU buffers (ruling 4.6 of 2026-11-12)",
+    "bytes": 3733928566
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)",
+    "max_length": 8194,
+    "sequences": 16,
+    "weight_bytes": 2271145830,
+    "copy_bytes": 603979776,
+    "table_bytes": 289556480,
+    "activation_bytes": 6444548224,
+    "bytes": 9609230310,
+    "difference_bytes": 5875301744,
+    "above_reading": true
+  }
+}

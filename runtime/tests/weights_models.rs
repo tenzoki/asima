@@ -112,23 +112,39 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
             opened.as_secs_f64() * 1000.0
         );
         println!(
-            "  need {} = {} of files + {} of activations at {} tokens",
+            "  need {} = {} of files + {} of copies + {} of tables + {} of activations for {} sequences at {} tokens ({} bytes: {} + {} + {} + {})",
             gib(need.total()),
             gib(need.weights),
+            gib(need.copies),
+            gib(need.tables),
             gib(need.activations),
-            need.max_length
+            need.sequences,
+            need.max_length,
+            need.total(),
+            need.weights,
+            need.copies,
+            need.tables,
+            need.activations
         );
         assert!(taken > 0, "{}: no tensor the runtime computes on", dir.display());
 
         machine.admit(&need).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+        // The cap of 8 GiB refuses the two generative models at bf16 by
+        // their weights alone; an encoder model is admitted or refused by
+        // its figure, and since plan step 43 the figure holds a batch of
+        // sixteen sequences at the position table's length, which puts the
+        // models with 8 192 positions and more over the cap.
         let verdict = capped.admit(&need);
         if is_generative(&config) {
             let error = verdict.expect_err("a generative model at bf16 exceeds 8 GiB");
             assert_eq!(error.code(), Code::Memory);
             println!("  8 GiB: refused, {}", error.reason());
         } else {
-            verdict.unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
-            println!("  8 GiB: admitted");
+            assert_eq!(verdict.is_ok(), need.total() <= 8 * GIB, "{}: {verdict:?}", dir.display());
+            match verdict {
+                Ok(()) => println!("  8 GiB: admitted"),
+                Err(error) => println!("  8 GiB: refused, {}", error.reason()),
+            }
         }
     }
 }

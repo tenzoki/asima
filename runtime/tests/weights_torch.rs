@@ -742,13 +742,21 @@ fn the_two_archives_of_the_model_set_are_read_against_their_configuration() {
         let need = Need::estimate(&config, weights.file_bytes(), encoder.max_position_embeddings);
         assert_eq!(need.weights, fs::metadata(dir.join(TORCH_FILE)).expect("the archive").len());
         machine.admit(&need).unwrap_or_else(|error| panic!("{model}: {error}"));
-        machine.cap(8 * GIB).admit(&need).unwrap_or_else(|error| panic!("{model}: {error}"));
+        // The 8 GiB cap admits or refuses by the figure: bge-m3's batch of
+        // sixteen sequences of 8 194 tokens is over it, the named-entity
+        // model's of 514 tokens under it (plan step 43).
+        let at_8_gib = machine.cap(8 * GIB).admit(&need);
+        assert_eq!(at_8_gib.is_ok(), need.total() <= 8 * GIB, "{model}: {at_8_gib:?}");
         println!(
-            "  need {} = {} of the archive + {} of activations at {} tokens; admitted at 8 GiB",
+            "  need {} = {} of the archive + {} of copies + {} of tables + {} of activations for {} sequences at {} tokens; {} at 8 GiB",
             gib(need.total()),
             gib(need.weights),
+            gib(need.copies),
+            gib(need.tables),
             gib(need.activations),
-            need.max_length
+            need.sequences,
+            need.max_length,
+            if at_8_gib.is_ok() { "admitted" } else { "refused" }
         );
 
         // One small tensor summed on the GPU through the no-copy buffer.

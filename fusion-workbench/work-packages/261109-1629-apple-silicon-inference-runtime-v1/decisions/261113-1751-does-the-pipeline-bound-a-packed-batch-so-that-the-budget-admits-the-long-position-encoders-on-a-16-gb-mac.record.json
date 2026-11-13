@@ -1,0 +1,26 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "40bec1fd-36f6-4390-b078-79380546d85e",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "decision",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/decisions/261113-1751-does-the-pipeline-bound-a-packed-batch-so-that-the-budget-admits-the-long-position-encoders-on-a-16-gb-mac.md"
+  },
+  "filed_by": {
+    "actor": "code-implementer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "answer_ref": null,
+    "implementation_ref": null,
+    "superseded_by": null,
+    "deferral": null
+  }
+}

@@ -353,7 +353,9 @@ fn the_budget_is_checked_before_anything_is_computed() {
         "max_position_embeddings": 512, "layer_norm_eps": 1e-12, "hidden_act": "gelu", "pad_token_id": 0}"#;
     let config = ModelConfig::from_value(&Value::parse(text.as_bytes()).expect("json")).expect("bert");
     let need = Need::estimate(&config, 420 * 1024 * 1024, 512);
-    assert_eq!(need.activations, 4 * 512 * (8 * 768 + 3072));
+    // A batch of sixteen sequences of 512 tokens, one word of ids per token
+    // (the header of runtime/src/weights/budget.rs).
+    assert_eq!(need.activations, 16 * 512 * (8 * 768 + 3072 + 1) * 4);
     Budget::over(16 * GIB).admit(&need).unwrap_or_else(|error| panic!("{error}"));
     Budget::over(16 * GIB).cap(5 * GIB).admit(&need).unwrap_or_else(|error| panic!("{error}"));
     let error = Budget::over(16 * GIB).cap(256 * 1024 * 1024).admit(&need).unwrap_err();

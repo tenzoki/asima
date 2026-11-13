@@ -9,32 +9,69 @@
 //! `261109-1629-apple-silicon-inference-runtime-v1.md`, `## The user's
 //! words`, ruling 4.6; the probe of step 20 showed that no reading of the
 //! process counts weights the GPU alone reads). [`Need`] follows that
-//! reading: the weight files are counted **in full**, every byte of every
-//! file the model maps, whether or not a page is ever touched, and the
-//! activations are what the model path will allocate as Metal buffers, which
-//! the footprint counts.
+//! reading and bounds it from above: an estimate below the reading
+//! measured over a frozen request set is a defect of the estimate (plan
+//! step 43; the memory records under `bench/results/memory/` hold the two
+//! side by side). What the footprint counts for a loaded encoder model, read
+//! with `footprint` on the harness's runner on 2026-11-13, and the term that
+//! bounds each:
+//!
+//! - **The weight files**, counted in full, every byte of every file the
+//!   model maps, whether or not a page is ever touched: `weights`.
+//! - **The weight copies** the model path makes at load
+//!   ([`crate::model::encoder_bert::PathOptions::measured`]: every product
+//!   weight copied to fp16 where the copy is lossless, the three
+//!   projections fused into one tensor inside that copy): `copies`, counted
+//!   as if every product weight were copied, 2 bytes each, so that a model
+//!   whose weights stay where they lie is bounded too. Measured as the
+//!   `IOAccelerator` lines after load: 20 MB on all-MiniLM-L6-v2 (21 MB
+//!   bounded), 162 MB on multilingual-e5-base (170 MB bounded).
+//! - **The runtime's own tables**, the tokenizer above all: `tables`,
+//!   bounded by [`TABLE_BYTES_PER_ENTRY`] per vocabulary entry plus
+//!   [`RUNTIME_BYTES`] for the compiled routines, the device's objects and
+//!   the small heap. Measured as the `Malloc` lines after load: 33 MB for
+//!   30 522 `WordPiece` entries, 205 MB for 250 002 Unigram entries, 57 MB
+//!   for 151 669 byte-level BPE entries, of which 9 to 16 MB are the small
+//!   heap that does not grow with the vocabulary.
+//! - **The activations of the largest batch the pipeline packs**:
+//!   `activations`, the workspace of [`crate::pipeline::BATCH_SEQUENCES`]
+//!   sequences of `max_length` tokens each, in fp32, the precision every
+//!   path starts in and twice what the fp16 paths allocate, plus the ids of
+//!   that batch and, on the Qwen3 path, the partials of the split attention
+//!   over a sequence longer than
+//!   [`crate::model::encoder_bert::OnePass::SPLIT_LENGTH`]. The workspace is
+//!   made at the first call and grown to the largest batch seen
+//!   (`crate::pipeline::workspace_for`), so the bound is what a call of
+//!   `BATCH_SEQUENCES` texts at the model's limit allocates; a call of
+//!   shorter texts allocates less, which is why the measured reading over a
+//!   request set lies under the estimate by the batch's headroom.
+//!
+//! The label scores of a token-label call (one value per token and label,
+//! 13 labels at most in the model set) and the pooled rows of a call lie
+//! below 0.3 percent of the workspace and are left out, as the plan's
+//! header for this module always said of the label heads.
 //!
 //! # The formula
 //!
-//! `need = weights + activations(family, max_length)`, with `max_length` the
-//! longest packed batch the caller configures, in tokens, and activations in
-//! fp32 (4 bytes), the precision every path starts in. The per-family
-//! formulas below are the starting estimate; the step that brings up a path
-//! (30 for BERT, 35 for XLM-RoBERTa, 38 for GTE, 41 for Qwen3, 50 for
-//! Mistral, 52 for Qwen3.5) refines its line to what the path allocates.
-//! With `H` the hidden width, `I` the feed-forward width, `A` the query
-//! heads, `KV` the key-value heads, `d` the head width, `V` the vocabulary,
-//! `L` the maximum length and `N` the layers:
+//! `need = weights + copies + tables + activations`, with `max_length` the
+//! longest sequence the caller may send (the position table; `Model::load`
+//! passes it), `S` = [`crate::pipeline::BATCH_SEQUENCES`], `H` the hidden
+//! width, `I` the feed-forward width, `A` the query heads, `KV` the
+//! key-value heads, `d` the head width, `V` the vocabulary, `L` the maximum
+//! length and `N` the layers:
 //!
-//! | Family | Activations |
-//! |---|---|
-//! | BERT, XLM-RoBERTa, GTE | `4 L (8 H + I)`: four hidden-state buffers, the packed query-key-value buffer (`3 H`), the feed-forward intermediate, the pooled or per-token output; attention runs in the streaming form and stores no scores |
-//! | Qwen3 (embedder) | `4 L (4 H + A d + 2 KV d + 2 I)`: the decoder's prompt pass with the gated feed-forward pair, no cache |
-//! | Mistral | the prompt pass above, plus the key-value cache `N · 2 · L · KV · d · 4`, plus the logits of one token `4 V` |
-//! | Qwen3.5 | the prompt pass with the wider of the attention and the linear-attention projections, plus the cache of the full-attention layers, plus the recurrent and convolution states of the linear-attention layers, plus `4 V` |
+//! | Family | Copies (2 bytes each) | Activations (4 bytes each) |
+//! |---|---|---|
+//! | BERT, XLM-RoBERTa | `N (4 H² + 2 H I)` | `S L (8 H + I + 1)`: four hidden-state rows, the packed query-key-value rows (`3 H`), the attention rows, the feed-forward rows, and one word of ids per token; the streaming attention stores no scores |
+//! | GTE | `N (4 H² + 3 H I)` | `S L (8 H + 2 I + 1)`: the gated feed-forward block holds `2 I` rows |
+//! | Qwen3 (embedder) | `N (2 H A d + 2 H KV d + 3 H I)` | `S L (4 H + 2 A d + 2 KV d + I + 1)`, plus the partials of the split attention of a batch of `S` sequences at `L` tokens when `L` is over the split length |
+//! | Mistral | none yet (step 50 refines) | the prompt pass of one sequence, `L (4 H + A d + 2 KV d + 2 I)`, plus the key-value cache `N · 2 · L · KV · d`, plus the logits of one token `V`; the starting estimate until the path exists |
+//! | Qwen3.5 | none yet (step 52 refines) | the prompt pass of one sequence with the wider of the attention and the linear-attention projections, plus the cache of the full-attention layers, plus the recurrent and convolution states of the linear-attention layers, plus `V`; the starting estimate until the path exists |
 //!
-//! The label heads of the token and pair models add `4 L · labels`, which is
-//! below a megabyte and left out.
+//! `tables = V · TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES` for every family.
+//! The harness transcribes the encoder lines for its memory record
+//! (`bench/harness/memory.py`, "The estimate"), because the library
+//! publishes no accessor for the figure; a change here is a change there.
 //!
 //! # What the machine provides
 //!
@@ -45,16 +82,34 @@
 //! reference machine) is the GPU's advice on how much of it to hold in
 //! buffers and would need a host-module call the module does not have. The
 //! caller lowers the amount with [`Budget::cap`], which is how the 16 GB and
-//! 8 GB tiers are checked on the reference machine: a cap of 8 GiB refuses
-//! the two generative models at bf16 (`runtime/tests/weights_models.rs`).
+//! 8 GB tiers are checked on the reference machine
+//! (`runtime/tests/weights_models.rs`).
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
 use crate::config::{Architecture, DecoderConfig, EncoderConfig, LayerType, ModelConfig, Qwen3_5Config};
 use crate::error::Error;
+use crate::gpu::routines::attention::{Attention, AttentionShape};
+use crate::model::encoder_bert::OnePass;
+use crate::pipeline::BATCH_SEQUENCES;
 
 /// The bytes of one activation value: every path starts in fp32.
 pub const ACTIVATION_BYTES: u64 = 4;
+
+/// The bytes of one copied product weight: the fp16 copy of
+/// [`crate::model::encoder_bert::WeightCopy::F16`].
+pub const COPY_BYTES: u64 = 2;
+
+/// The bytes the runtime's tables take per vocabulary entry, a bound over
+/// the three tokenizer families (module header, "The runtime's own
+/// tables": 786 bytes measured for `WordPiece`, 768 and 784 for Unigram, 270
+/// for byte-level BPE).
+pub const TABLE_BYTES_PER_ENTRY: u64 = 1024;
+
+/// The bytes the runtime takes beside its tables: the compiled routines,
+/// the device's objects and the small heap, 9 to 16 MB measured (module
+/// header).
+pub const RUNTIME_BYTES: u64 = 32 << 20;
 
 /// The sysctl name of the machine's physical memory.
 const MEMSIZE: &CStr = c"hw.memsize";
@@ -87,16 +142,25 @@ pub fn machine_memory() -> Result<u64, Error> {
     Ok(value)
 }
 
-/// What a model will take: its weight files in full and the activations of
-/// its path at the configured maximum length.
+/// What a model will take: its weight files in full, the weight copies of
+/// its path, the runtime's tables, and the activations of the largest batch
+/// at the configured maximum length (module header).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Need {
     /// The bytes of every weight file the model maps.
     pub weights: u64,
-    /// The bytes the path allocates at `max_length`.
+    /// The bytes of the fp16 copies of the product weights, counted as if
+    /// every product weight were copied.
+    pub copies: u64,
+    /// The bytes of the runtime's tables and objects beside the buffers.
+    pub tables: u64,
+    /// The bytes the path allocates for a batch of `sequences` sequences
+    /// of `max_length` tokens.
     pub activations: u64,
     /// The maximum length the activations were estimated for, in tokens.
     pub max_length: usize,
+    /// The sequences of the batch the activations were estimated for.
+    pub sequences: usize,
 }
 
 impl Need {
@@ -105,32 +169,67 @@ impl Need {
     #[must_use]
     pub fn estimate(config: &ModelConfig, weights: u64, max_length: usize) -> Need {
         let length = max_length as u64;
-        let activations = match &config.architecture {
-            Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => encoder_pass(encoder, length),
-            Architecture::Gte(gte) => encoder_pass(&gte.encoder, length),
-            Architecture::Qwen3(qwen) => decoder_pass(&qwen.decoder, attention_width(&qwen.decoder), length),
+        let batch = BATCH_SEQUENCES as u64;
+        let (copies, activations, sequences, vocab) = match &config.architecture {
+            Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => (
+                encoder_copies(encoder, 2),
+                batch * length * (encoder_columns(encoder, 1) + 1) * ACTIVATION_BYTES,
+                BATCH_SEQUENCES,
+                encoder.vocab_size,
+            ),
+            Architecture::Gte(gte) => (
+                encoder_copies(&gte.encoder, 3),
+                batch * length * (encoder_columns(&gte.encoder, 2) + 1) * ACTIVATION_BYTES,
+                BATCH_SEQUENCES,
+                gte.encoder.vocab_size,
+            ),
+            Architecture::Qwen3(qwen) => {
+                let decoder = &qwen.decoder;
+                (
+                    qwen3_copies(decoder),
+                    batch * length * (qwen3_columns(decoder) + 1) * ACTIVATION_BYTES + qwen3_scratch(decoder, length),
+                    BATCH_SEQUENCES,
+                    decoder.vocab_size,
+                )
+            }
             Architecture::Mistral3(mistral) => {
                 let decoder = &mistral.decoder;
-                decoder_pass(decoder, attention_width(decoder), length)
-                    + kv_cache(decoder, decoder.num_hidden_layers as u64, length)
-                    + logits(decoder)
+                (
+                    0,
+                    decoder_pass(decoder, attention_width(decoder), length)
+                        + kv_cache(decoder, decoder.num_hidden_layers as u64, length)
+                        + logits(decoder),
+                    1,
+                    decoder.vocab_size,
+                )
             }
-            Architecture::Qwen3_5(qwen) => qwen3_5_pass(qwen, length),
+            Architecture::Qwen3_5(qwen) => (0, qwen3_5_pass(qwen, length), 1, qwen.decoder.vocab_size),
         };
-        Need { weights, activations, max_length }
+        let tables = vocab as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES;
+        Need { weights, copies, tables, activations, max_length, sequences }
     }
 
-    /// Weights and activations together.
+    /// Every term together.
     #[must_use]
     pub fn total(&self) -> u64 {
-        self.weights + self.activations
+        self.weights + self.copies + self.tables + self.activations
     }
 }
 
-/// `4 L (8 H + I)`.
-fn encoder_pass(encoder: &EncoderConfig, length: u64) -> u64 {
-    let (hidden, intermediate) = (encoder.hidden_size as u64, encoder.intermediate_size as u64);
-    ACTIVATION_BYTES * length * (8 * hidden + intermediate)
+/// `N (4 H² + ffn · H I)` product weights at [`COPY_BYTES`]: the four
+/// attention projections and the feed-forward products, `ffn` of them (two
+/// on the BERT paths, three on the GTE path with its gate).
+fn encoder_copies(encoder: &EncoderConfig, ffn: u64) -> u64 {
+    let (hidden, intermediate, layers) =
+        (encoder.hidden_size as u64, encoder.intermediate_size as u64, encoder.num_hidden_layers as u64);
+    layers * (4 * hidden * hidden + ffn * hidden * intermediate) * COPY_BYTES
+}
+
+/// The columns of one workspace row of an encoder path: `8 H + ffn · I`
+/// (`crate::model::ModelPath::columns`: four rows of the width, `3 H` of
+/// projections, `H` of attention output, `ffn · I` of feed-forward rows).
+fn encoder_columns(encoder: &EncoderConfig, ffn: u64) -> u64 {
+    8 * encoder.hidden_size as u64 + ffn * encoder.intermediate_size as u64
 }
 
 /// The width of a token's query, key and value projections.
@@ -140,7 +239,42 @@ fn attention_width(decoder: &DecoderConfig) -> u64 {
     heads * head_dim + 2 * kv_heads * head_dim
 }
 
-/// `4 L (4 H + projection + 2 I)`.
+/// `N (2 H A d + 2 H KV d + 3 H I)` product weights at [`COPY_BYTES`]: the
+/// query and output projections, the key and value projections, the gate,
+/// up and down products.
+fn qwen3_copies(decoder: &DecoderConfig) -> u64 {
+    let (hidden, intermediate, layers) =
+        (decoder.hidden_size as u64, decoder.intermediate_size as u64, decoder.num_hidden_layers as u64);
+    let (heads, head_dim) = (decoder.num_attention_heads as u64, decoder.head_dim as u64);
+    layers * (hidden * attention_width(decoder) + hidden * heads * head_dim + 3 * hidden * intermediate) * COPY_BYTES
+}
+
+/// The columns of one workspace row of the Qwen3 path: `4 H + 2 A d +
+/// 2 KV d + I` (`crate::model::decoder_qwen3::DecoderQwen3::columns`: four
+/// rows of the width, the projections, the attention output of `A d`, the
+/// fused gated feed-forward rows).
+fn qwen3_columns(decoder: &DecoderConfig) -> u64 {
+    let (heads, head_dim) = (decoder.num_attention_heads as u64, decoder.head_dim as u64);
+    4 * decoder.hidden_size as u64 + attention_width(decoder) + heads * head_dim + decoder.intermediate_size as u64
+}
+
+/// The partials of the split attention of a batch of
+/// [`BATCH_SEQUENCES`] sequences at `length` tokens on the Qwen3 path,
+/// one head per dispatch (`crate::model::decoder_qwen3`,
+/// `long_attention_shape`); nothing at or under the split length.
+fn qwen3_scratch(decoder: &DecoderConfig, length: u64) -> u64 {
+    let Ok(max_length) = u32::try_from(length) else { return u64::MAX / 4 };
+    if !OnePass::splits_long_sequences(max_length) {
+        return 0;
+    }
+    let shape = AttentionShape {
+        key_chunk: AttentionShape::LONG_KEY_CHUNK,
+        ..AttentionShape::packed(max_length, BATCH_SEQUENCES as u32, max_length, 1, decoder.head_dim as u32)
+    };
+    Attention::split_scratch_bytes(&shape) as u64
+}
+
+/// `4 L (4 H + projection + 2 I)`, the prompt pass of one sequence.
 fn decoder_pass(decoder: &DecoderConfig, projection_width: u64, length: u64) -> u64 {
     let (hidden, intermediate) = (decoder.hidden_size as u64, decoder.intermediate_size as u64);
     ACTIVATION_BYTES * length * (4 * hidden + projection_width + 2 * intermediate)
@@ -232,10 +366,14 @@ impl Budget {
             _ => format!("{} on the machine", gib(available)),
         };
         Err(Error::memory(format!(
-            "the model needs {} ({} of weight files and {} of activations at {} tokens) and {provided} is available",
+            "the model needs {} ({} of weight files, {} of weight copies, {} of tables and {} of activations for a batch of {} sequence{} at {} tokens) and {provided} is available",
             gib(need.total()),
             gib(need.weights),
+            gib(need.copies),
+            gib(need.tables),
             gib(need.activations),
+            need.sequences,
+            if need.sequences == 1 { "" } else { "s" },
             need.max_length
         )))
     }
@@ -264,6 +402,18 @@ mod tests {
         "max_position_embeddings": 512, "type_vocab_size": 2, "layer_norm_eps": 1e-12, "hidden_act": "gelu",
         "pad_token_id": 0}"#;
 
+    const GTE: &str = r#"{"architectures": ["GteModel"], "model_type": "gte", "hidden_size": 768,
+        "num_hidden_layers": 12, "num_attention_heads": 12, "intermediate_size": 3072, "vocab_size": 250048,
+        "max_position_embeddings": 8192, "type_vocab_size": 1, "layer_norm_eps": 1e-12, "hidden_act": "gelu",
+        "pad_token_id": 1, "position_embedding_type": "rope", "rope_theta": 160000, "rope_scaling": null,
+        "pack_qkv": true, "layer_norm_type": "layer_norm", "unpad_inputs": "true"}"#;
+
+    const QWEN3: &str = r#"{"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3", "hidden_size": 1024,
+        "num_hidden_layers": 28, "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 128,
+        "intermediate_size": 3072, "vocab_size": 151669, "max_position_embeddings": 32768,
+        "rms_norm_eps": 1e-06, "rope_theta": 1000000, "rope_scaling": null, "hidden_act": "silu",
+        "attention_bias": false, "tie_word_embeddings": true, "use_sliding_window": false}"#;
+
     const MISTRAL: &str = r#"{"architectures": ["Mistral3ForConditionalGeneration"], "model_type": "mistral3",
         "text_config": {"hidden_size": 5120, "num_hidden_layers": 40, "num_attention_heads": 32,
         "num_key_value_heads": 8, "head_dim": 128, "intermediate_size": 16384, "vocab_size": 131072,
@@ -280,16 +430,40 @@ mod tests {
 
     #[test]
     fn the_estimate_follows_the_formula_of_the_header() {
+        // BERT: the four attention and two feed-forward products copied, a
+        // batch of sixteen sequences of 512 tokens with one word of ids each.
         let need = Need::estimate(&config(BERT), 1000, 512);
         assert_eq!(need.weights, 1000);
-        assert_eq!(need.activations, 4 * 512 * (8 * 384 + 1536));
-        assert_eq!(need.total(), 1000 + need.activations);
-        assert_eq!(need.max_length, 512);
+        assert_eq!(need.copies, 6 * (4 * 384 * 384 + 2 * 384 * 1536) * 2);
+        assert_eq!(need.tables, 30522 * 1024 + (32 << 20));
+        assert_eq!(need.activations, 16 * 512 * (8 * 384 + 1536 + 1) * 4);
+        assert_eq!(need.total(), 1000 + need.copies + need.tables + need.activations);
+        assert_eq!((need.max_length, need.sequences), (512, 16));
 
+        // GTE: three feed-forward products, two intermediate rows per token.
+        let need = Need::estimate(&config(GTE), 0, 8192);
+        assert_eq!(need.copies, 12 * (4 * 768 * 768 + 3 * 768 * 3072) * 2);
+        assert_eq!(need.activations, 16 * 8192 * (8 * 768 + 2 * 3072 + 1) * 4);
+
+        // Qwen3: the projections of the grouped-query attention, the gated
+        // feed-forward products; the split attention's partials above the
+        // split length, none at it.
+        let need = Need::estimate(&config(QWEN3), 0, 32_768);
+        assert_eq!(need.copies, 28 * (1024 * 4096 + 1024 * 2048 + 3 * 1024 * 3072) * 2);
+        let rows = 16 * 32_768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4;
+        let scratch = 16 * (32_768 / 32) * (32_768 / 4096) * 32 * (128 + 2) * 4;
+        assert_eq!(need.activations, rows + scratch);
+        let short = Need::estimate(&config(QWEN3), 0, 4096);
+        assert_eq!(short.activations, 16 * 4096 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4);
+
+        // Mistral: the starting estimate of one sequence, no copies yet.
         let need = Need::estimate(&config(MISTRAL), 0, 32_768);
         let pass = 4 * 32_768 * (4 * 5120 + 32 * 128 + 2 * 8 * 128 + 2 * 16_384);
         let cache = 40 * 2 * 32_768 * 8 * 128 * 4;
         assert_eq!(need.activations, pass + cache + 4 * 131_072);
+        assert_eq!(need.copies, 0);
+        assert_eq!(need.tables, 131_072 * 1024 + (32 << 20));
+        assert_eq!(need.sequences, 1);
     }
 
     #[test]
@@ -306,7 +480,7 @@ mod tests {
         assert_eq!(error.code(), Code::Memory);
         assert!(error.reason().starts_with(&format!("the model needs {}", gib(need.total()))), "{error}");
         assert!(error.reason().contains("26.00 GiB of weight files"), "{error}");
-        assert!(error.reason().contains("at 32768 tokens"), "{error}");
+        assert!(error.reason().contains("for a batch of 1 sequence at 32768 tokens"), "{error}");
         assert!(
             error
                 .reason()
@@ -316,6 +490,10 @@ mod tests {
 
         let error = Budget::over(16 * GIB).admit(&need).unwrap_err();
         assert!(error.reason().ends_with("16.00 GiB on the machine is available"), "{error}");
+
+        let batch = Need::estimate(&config(BERT), GIB, 512);
+        let error = Budget::over(GIB).admit(&batch).unwrap_err();
+        assert!(error.reason().contains("for a batch of 16 sequences at 512 tokens"), "{error}");
         assert_eq!(gib(GIB / 2), "0.50 GiB");
     }
 }

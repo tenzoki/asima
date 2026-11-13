@@ -1,0 +1,293 @@
+"""The memory run against a fake adapter: the record it writes, the ruled
+reading and the budget verdicts, the file term by the opening rule of the
+weight readers, the transcription of the budget estimate pinned to the
+figures of `budget.rs`, the check of a record and of its frozen hash, and
+the two ways a run writes nothing. No test runs a model or reads the
+machine."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from bench.harness import memory, records
+from bench.harness.adapters.base import CannotRun, ModelFile, ProjectInfo
+from bench.harness.tests.fakes import (
+    EMBED_LINES,
+    GIB,
+    VALID_MANIFEST,
+    FakeAdapter,
+    FakeReaders,
+    busy_machine,
+    fake_module,
+    ready_machine,
+    request_bytes,
+)
+
+STARTED = datetime(2026, 11, 13, 18, 0, 0, tzinfo=timezone.utc)
+SESSION = "20261113T180000Z"
+
+# The BERT configuration of `budget.rs`'s own test, and the figures that
+# test asserts for it with 1 000 bytes of weights.
+BERT = {
+    "architectures": ["BertModel"], "model_type": "bert", "hidden_size": 384, "num_hidden_layers": 6,
+    "num_attention_heads": 12, "intermediate_size": 1536, "vocab_size": 30522, "max_position_embeddings": 512,
+}
+BERT_COPIES = 6 * (4 * 384 * 384 + 2 * 384 * 1536) * 2
+BERT_TABLES = 30522 * 1024 + (32 << 20)
+BERT_ACTIVATIONS = 16 * 512 * (8 * 384 + 1536 + 1) * 4
+GTE = {**BERT, "model_type": "gte", "hidden_size": 768, "num_hidden_layers": 12, "intermediate_size": 3072,
+       "vocab_size": 250048, "max_position_embeddings": 8192}
+QWEN3 = {
+    "model_type": "qwen3", "hidden_size": 1024, "num_hidden_layers": 28, "num_attention_heads": 16,
+    "num_key_value_heads": 8, "head_dim": 128, "intermediate_size": 3072, "vocab_size": 151669,
+    "max_position_embeddings": 32768,
+}
+
+WEIGHT_BYTES = 1000
+
+
+class MemoryFakeAdapter(FakeAdapter):
+    """The fake adapter with the model files of the temporary tree, as
+    asima's adapter records them from the manifest."""
+
+    def __init__(self, *arguments, files=(), **options):
+        super().__init__(*arguments, **options)
+        self.files = tuple(files)
+
+    def info(self) -> ProjectInfo:
+        info = super().info()
+        return ProjectInfo(version=info.version, settings=info.settings, model_files=self.files, details=info.details)
+
+
+class EstimateTest(unittest.TestCase):
+    def test_the_transcription_gives_the_figures_of_the_budget_tests(self):
+        need = memory.estimate(BERT, WEIGHT_BYTES)
+        self.assertEqual(need["weight_bytes"], WEIGHT_BYTES)
+        self.assertEqual(need["copy_bytes"], BERT_COPIES)
+        self.assertEqual(need["table_bytes"], BERT_TABLES)
+        self.assertEqual(need["activation_bytes"], BERT_ACTIVATIONS)
+        self.assertEqual(need["bytes"], WEIGHT_BYTES + BERT_COPIES + BERT_TABLES + BERT_ACTIVATIONS)
+        self.assertEqual((need["max_length"], need["sequences"]), (512, 16))
+
+        need = memory.estimate(GTE, 0)
+        self.assertEqual(need["copy_bytes"], 12 * (4 * 768 * 768 + 3 * 768 * 3072) * 2)
+        self.assertEqual(need["activation_bytes"], 16 * 8192 * (8 * 768 + 2 * 3072 + 1) * 4)
+
+        need = memory.estimate(QWEN3, 0)
+        self.assertEqual(need["copy_bytes"], 28 * (1024 * 4096 + 1024 * 2048 + 3 * 1024 * 3072) * 2)
+        rows = 16 * 32768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4
+        scratch = 16 * (32768 // 32) * (32768 // 4096) * 32 * (128 + 2) * 4
+        self.assertEqual(need["activation_bytes"], rows + scratch)
+        short = memory.estimate({**QWEN3, "max_position_embeddings": 4096}, 0)
+        self.assertEqual(short["activation_bytes"], 16 * 4096 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4)
+
+    def test_the_reference_models_figures_as_the_runtime_printed_them(self):
+        # `runtime/tests/weights_models.rs` on 2026-11-13: all-MiniLM-L6-v2 and
+        # Qwen3-Embedding-0.6B, bytes of the files and the total.
+        minilm = {**BERT, "vocab_size": 30522}
+        self.assertEqual(memory.estimate(minilm, 90868376)["bytes"], 327938712)
+        self.assertEqual(memory.estimate(QWEN3, 1191586416)["bytes"], 32361676400)
+
+    def test_a_family_without_a_transcription_is_refused_by_name(self):
+        with self.assertRaises(memory.MemoryRunError) as caught:
+            memory.estimate({**BERT, "model_type": "mistral3"}, 0)
+        self.assertIn("mistral3", str(caught.exception))
+        with self.assertRaises(memory.MemoryRunError):
+            memory.estimate({**BERT, "hidden_size": "wide"}, 0)
+
+
+class WeightFilesTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.dir = Path(temporary.name)
+
+    def test_the_single_file_comes_first_then_the_index_then_the_archive(self):
+        with self.assertRaises(memory.MemoryRunError):
+            memory.weight_files(self.dir)
+        (self.dir / "pytorch_model.bin").write_bytes(b"t")
+        self.assertEqual(memory.weight_files(self.dir), [self.dir / "pytorch_model.bin"])
+        (self.dir / "model.safetensors.index.json").write_text(
+            json.dumps({"weight_map": {"a": "shard-2.safetensors", "b": "shard-1.safetensors", "c": "shard-2.safetensors"}}),
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            memory.weight_files(self.dir), [self.dir / "shard-1.safetensors", self.dir / "shard-2.safetensors"]
+        )
+        (self.dir / "model.safetensors").write_bytes(b"s")
+        self.assertEqual(memory.weight_files(self.dir), [self.dir / "model.safetensors"])
+
+    def test_the_file_term_sums_the_sizes_of_files_the_adapter_recorded(self):
+        weights = self.dir / "model.safetensors"
+        weights.write_bytes(b"x" * WEIGHT_BYTES)
+        term = memory.file_term(self.dir, [{"path": str(weights)}, {"path": str(self.dir / "config.json")}])
+        self.assertEqual(term["bytes"], WEIGHT_BYTES)
+        self.assertEqual(term["files"], [{"path": str(weights), "bytes": WEIGHT_BYTES}])
+        with self.assertRaises(memory.MemoryRunError):
+            memory.file_term(self.dir, [{"path": str(self.dir / "config.json")}])
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "models.toml").write_text(VALID_MANIFEST, encoding="utf-8")
+        (self.root / "requests" / "tiny-embedder").mkdir(parents=True)
+        self.request_path = self.root / "requests" / "tiny-embedder" / "requests.jsonl"
+        self.request_path.write_bytes(request_bytes(EMBED_LINES))
+        self.model_dir = self.root / "models" / "tiny-embedder"
+        self.model_dir.mkdir(parents=True)
+        self.weights = self.model_dir / "model.safetensors"
+        self.weights.write_bytes(b"w" * WEIGHT_BYTES)
+        (self.model_dir / "config.json").write_text(json.dumps(BERT), encoding="utf-8")
+        self.frozen = self.root / "FROZEN.sha256"
+        request_set = memory.protocol.read_request_set(self.root / "requests", {"dir": "tiny-embedder", "kind": "embed"})[0]
+        self.frozen.write_text(f"{request_set.sha256}  tiny-embedder/requests.jsonl\n", encoding="utf-8")
+        self.out = self.root / "results"
+        self.log = []
+        self.readers = FakeReaders()
+        self.output = ""
+        self.errors = ""
+
+    def module(self, memory_bytes=GIB, refuse=None):
+        def create(context):
+            if refuse is not None:
+                raise refuse
+            self.assertIsNone(context.configuration)
+            adapter = MemoryFakeAdapter(
+                "asima",
+                self.log,
+                memory_bytes=memory_bytes,
+                files=(ModelFile(path=str(self.weights), sha256="ab" * 32), ModelFile(path=str(self.model_dir / "config.json"), sha256="cd" * 32)),
+            )
+            self.readers.adapters.append(adapter)
+            return adapter
+
+        return fake_module(create)
+
+    def run_cli(self, module, *arguments, machine_check=ready_machine):
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = memory.main(
+                [
+                    "--manifest", str(self.root / "models.toml"),
+                    "--requests", str(self.root / "requests"),
+                    "--models", str(self.root / "models"),
+                    "--out", str(self.out),
+                    *arguments,
+                ],
+                find_module=lambda project, part: module,
+                readers=self.readers,
+                machine_check=machine_check,
+                now=lambda: STARTED,
+            )
+        self.output, self.errors = output.getvalue(), errors.getvalue()
+        return code
+
+    def check_cli(self, *arguments):
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = memory.main(["--check", *arguments, "--frozen", str(self.frozen)])
+        self.output, self.errors = output.getvalue(), errors.getvalue()
+        return code
+
+    def test_a_run_writes_the_record_with_the_ruled_reading_and_the_verdicts(self):
+        self.assertEqual(self.run_cli(self.module(), "--model", "tiny-embedder"), 0, self.errors)
+        path = self.out / "tiny-embedder" / f"{SESSION}-asima-default.json"
+        self.assertTrue(path.is_file())
+        self.assertIn(str(path), self.output)
+        record = memory.read(path)
+        self.assertEqual(record["model"], "tiny-embedder")
+        self.assertEqual((record["project"], record["configuration"]), ("asima", "default"))
+        self.assertEqual(record["session"]["id"], SESSION)
+        self.assertEqual(record["request_set"]["path"], str(self.request_path))
+        self.assertEqual(record["machine"]["checked"], True)
+        # Load, warm-up, the timed pass, unload; nothing else is asked of the adapter.
+        self.assertEqual([event for _, event, _ in self.log], ["load", "run", "run", "unload"])
+        self.assertEqual(record["readings"]["peak_footprint_bytes"], GIB)
+        self.assertEqual(record["readings"]["peak_resident_bytes"], GIB + 4096)
+        self.assertEqual(record["readings"]["peak_resident_source"], records.RESIDENT_FROM_WAIT4)
+        self.assertEqual(record["file_term"]["bytes"], WEIGHT_BYTES)
+        self.assertEqual(record["file_term"]["files"], [{"path": str(self.weights), "bytes": WEIGHT_BYTES}])
+        self.assertEqual(record["reading"]["bytes"], GIB + WEIGHT_BYTES)
+        self.assertEqual(
+            record["budgets"],
+            [
+                {"tier": "16 GB", "budget_bytes": 12 * GIB, "verdict": "within"},
+                {"tier": "8 GB", "budget_bytes": 5 * GIB, "verdict": "within"},
+            ],
+        )
+        estimate = record["estimate"]
+        self.assertEqual(estimate["weight_bytes"], WEIGHT_BYTES)
+        self.assertEqual(estimate["bytes"], WEIGHT_BYTES + BERT_COPIES + BERT_TABLES + BERT_ACTIVATIONS)
+        self.assertEqual(estimate["difference_bytes"], estimate["bytes"] - record["reading"]["bytes"])
+        self.assertFalse(estimate["above_reading"])
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+        self.assertIn("estimate BELOW the reading", self.output)
+
+    def test_a_reading_over_a_budget_is_a_verdict_over_and_a_second_run_is_a_second_file(self):
+        self.assertEqual(self.run_cli(self.module(memory_bytes=6 * GIB), "--model", "tiny-embedder"), 0, self.errors)
+        files = sorted((self.out / "tiny-embedder").glob("*.json"))
+        self.assertEqual([file.name for file in files], [f"{SESSION}-asima-default.json"])
+        record = memory.read(files[0])
+        self.assertEqual([entry["verdict"] for entry in record["budgets"]], ["within", "over"])
+        with self.assertRaises(FileExistsError):
+            memory.write(record, self.out / "tiny-embedder")
+
+    def test_the_machine_check_refuses_the_run_before_any_load(self):
+        self.assertEqual(self.run_cli(self.module(), "--model", "tiny-embedder", machine_check=busy_machine), 1)
+        self.assertIn("the machine is not ready", self.errors)
+        self.assertEqual(self.log, [])
+        self.assertFalse(self.out.exists())
+
+    def test_a_model_asima_cannot_run_gets_no_record(self):
+        module = self.module(refuse=CannotRun("asima serves the kind generate from step 53 on"))
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        self.assertIn("cannot run it", self.output)
+        self.assertFalse(self.out.exists())
+
+    def test_the_check_refuses_broken_arithmetic_and_a_hash_outside_the_freeze(self):
+        self.assertEqual(self.run_cli(self.module(), "--model", "tiny-embedder"), 0, self.errors)
+        path = self.out / "tiny-embedder" / f"{SESSION}-asima-default.json"
+        record = memory.read(path)
+
+        def broken(**changes):
+            copy = json.loads(json.dumps(record))
+            for key, value in changes.items():
+                section, field = key.split("__")
+                copy[section][field] = value
+            return copy
+
+        self.assertIn("reading.bytes is not the peak footprint plus the file term", memory.problems(broken(reading__bytes=1)))
+        over = broken()
+        over["budgets"][0]["verdict"] = "over"
+        self.assertIn("budgets[16 GB].verdict does not follow from the reading and the budget", memory.problems(over))
+        self.assertIn("estimate.bytes is not the sum of its four terms", memory.problems(broken(estimate__bytes=7)))
+        self.assertIn("estimate.weight_bytes is not the file term", memory.problems(broken(estimate__weight_bytes=7)))
+        self.assertIn("file_term.bytes is not the sum of its files", memory.problems(broken(file_term__bytes=7)))
+        self.assertIn("estimate.difference_bytes is not the estimate minus the reading", memory.problems(broken(estimate__difference_bytes=0)))
+        self.assertEqual(memory.problems(record), [])
+
+        self.frozen.write_text(f"{'0' * 64}  tiny-embedder/requests.jsonl\n", encoding="utf-8")
+        self.assertEqual(self.check_cli(str(path)), 1)
+        self.assertIn("differs from the frozen one", self.errors)
+        self.frozen.write_text(f"{'0' * 64}  other/requests.jsonl\n", encoding="utf-8")
+        self.assertEqual(self.check_cli(str(path)), 1)
+        self.assertIn("not named in FROZEN.sha256", self.errors)
+
+    def test_check_and_run_exclude_each_other(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli(self.module(), "--check", "x", "--model", "tiny-embedder")
+        with self.assertRaises(SystemExit):
+            self.run_cli(self.module())
+
+
+if __name__ == "__main__":
+    unittest.main()

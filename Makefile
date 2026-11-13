@@ -415,4 +415,19 @@ compare-check:
 # project whose deciding record has to be timed; the directory and the
 # project list are bench/harness/compare.py's, so that they are spelled once.
 .PHONY: compare-check
-## mem: Measure peak memory per model against the memory budget (PART)
+## mem: Measure asima's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; LOAD_MAX)
+mem: asima-go
+	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders is required" >&2; exit 2; }
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.memory $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART))
+# Plan step 43. Per model one run through asima's adapter on an idle machine
+# behind the machine check: load, the frozen request set once as a warm-up
+# and once more, unload; no protocol session. The record under
+# bench/results/memory/<model>/<session>-asima-default.json carries both
+# memory readings of the harness as peaks, the file term (the weight files
+# asima maps, summed), the ruled reading (footprint plus file term, the
+# user's ruling 4.6 of 2026-11-12) against the 12 GiB and 5 GiB budgets of
+# C8, and the estimate of runtime/src/weights/budget.rs beside it;
+# bench/harness/memory.py defines the layout and `python3 -B -m
+# bench.harness.memory --check bench/results/memory` checks the records.
+# The runner is built first against the current library, as `compare` does.
+.PHONY: mem

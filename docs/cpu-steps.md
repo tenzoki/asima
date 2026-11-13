@@ -1,0 +1,49 @@
+# The CPU steps and the GPU use of the encoder part
+
+What C2.5 asks for: which steps of an encoder call stay on the CPU and what share of the wall time they take, and the evidence that the work runs on the GPU. The figures are the stage timers of the runtime (`runtime/src/pipeline/timers.rs`, `ASIMA_TIMERS=1`) over one pass of each model's frozen request set, and the GPU ratio of the newest interim session per model (`bench/results/interim/<model directory>/<session>-asima.json`, `gpu.ratio`). Plan step 43 wrote this page on 2026-11-13 at the library build `0.1.0+5dfacc628ae6.dirty`; no stage was moved for it, and the throughput work of step 44 is where a figure here changes.
+
+## The stages an encoder call runs on the CPU
+
+A call runs these stages in this order (`runtime/src/pipeline/mod.rs`, `# What the three pipelines share`), the GPU section between the upload and the download:
+
+| Stage | What it does | Where |
+|---|---|---|
+| tokenise | every text through the model's tokenizer, in parallel on standard library threads, as many as the machine has cores | CPU |
+| pack | sort the sequences by length and cut them into batches of 16, with the extent table of every batch and the permutation back to the caller's order | CPU |
+| upload | write the ids and the extents into two GPU buffers | CPU |
+| gpu section | encode one command buffer per batch (one per dispatch over a sequence longer than 4 096 tokens), at most eight committed ahead, wait for the last | CPU encodes, GPU computes |
+| download | read the pooled rows, the token scores or the pair scores out of the output buffer | CPU |
+| reorder | put the results back into the caller's order; for a token-label call also the windows' average and the labels' argmax, for a pair call the softmax over the head's scores (`runtime/src/model/heads.rs`, `runtime/src/pipeline/label_tokens.rs`, `label_pairs.rs`) | CPU |
+
+## Shares of the wall time, per model
+
+One pass of the frozen request set with a command buffer per dispatch (`ASIMA_MODELS=models ASIMA_MODEL=<m> ASIMA_TIMERS=1 cargo test --offline --release --test closeness -- --ignored --nocapture wall_time`), which is why the timed wall time stands above the plain median of the same run. The timers exist on the embedding call (`Model::embed_timed`); the three label models have no timed call yet, so their rows carry the GPU ratio alone and the kernel bound's stage split (`bench/results/kernel-bounds/encoders.json`, `stages`) stands in for the GPU side.
+
+| Model | Wall, timed pass | tokenise | pack | upload | gpu section | download | reorder | GPU ratio (session) |
+|---|---|---|---|---|---|---|---|---|
+| all-MiniLM-L6-v2 | 0.887 s (median 0.859 s) | 1.9 % | 0.0 % | 0.1 % | 97.6 % | 0.1 % | 0.0 % | 0.970 (`20261113T000552Z`) |
+| bge-small-en-v1.5 | 1.831 s (1.723 s) | 1.0 % | 0.0 % | 0.1 % | 98.8 % | 0.0 % | 0.0 % | 0.982 (`20261113T000806Z`) |
+| multilingual-e5-base | 6.309 s (6.218 s) | 2.8 % | 0.0 % | 0.0 % | 97.1 % | 0.0 % | 0.0 % | 0.928 (`20261113T082940Z`) |
+| bge-m3 | 27.567 s (25.148 s) | 0.7 % | 0.0 % | 0.0 % | 99.3 % | 0.0 % | 0.0 % | 0.966 (`20261113T093059Z`) |
+| snowflake-arctic-embed-m-v2.0 | 8.758 s (9.725 s) | 2.3 % | 0.0 % | 0.0 % | 97.6 % | 0.0 % | 0.0 % | 0.956 (`20261113T155421Z`) |
+| Qwen3-Embedding-0.6B | 36.836 s (36.778 s) | 0.1 % | 0.0 % | 0.0 % | 99.9 % | 0.0 % | 0.0 % | 0.965 (`20261113T145230Z`) |
+| sat-3l-sm | no timed call | | | | | | | 0.887 (`20261113T104101Z`) |
+| xlm-roberta-base-mapa_coarse-ner | no timed call | | | | | | | 0.898 (`20261113T105229Z`) |
+| bge-m3-zeroshot-v2.0-c | no timed call | | | | | | | 0.983 (`20261113T104400Z`) |
+
+The headline: on every embedder the CPU stages together take under 3 percent of the wall time (tokenisation 0.1 to 2.8 percent, the rest under 0.2 percent together), and the GPU section takes 97 to 99.9 percent. The GPU ratio of the process, its accumulated GPU time over the summed wall time of the ten timed runs of a session, lies between 0.887 (sat-3l-sm, whose 512-token windows are many short dispatches) and 0.983; a ratio of 1 would mean the GPU never idled between two command buffers.
+
+## Where the GPU time goes
+
+The GPU stages of the same timed pass, as shares of the GPU total: the four `linear` products (the query-key-value projection, the output projection, the intermediate product with its activation, the down product) take 78.8 to 88.8 percent, the attention 8.5 to 13.1 percent, the norms 1.4 to 7.4 percent, the embedding and the pooling under 1 percent each.
+
+| Model | GPU total | every linear | attention | norm + residual | q/k head norm | gate | embedding + pooling |
+|---|---|---|---|---|---|---|---|
+| all-MiniLM-L6-v2 | 0.840 s | 78.8 % | 12.2 % | 7.4 % | | | 1.7 % |
+| bge-small-en-v1.5 | 1.778 s | 80.0 % | 12.3 % | 7.3 % | | | 0.4 % |
+| multilingual-e5-base | 6.088 s | 88.8 % | 8.5 % | 2.5 % | | | 0.3 % |
+| bge-m3 | 27.327 s | 87.9 % | 10.4 % | 1.6 % | | | 0.0 % |
+| snowflake-arctic-embed-m-v2.0 | 8.508 s | 85.0 % | 11.6 % | 1.9 % | | 1.5 % | 0.1 % |
+| Qwen3-Embedding-0.6B | 36.734 s | 83.3 % | 13.1 % | 1.4 % | 2.1 % | | 0.0 % |
+
+For the three label models the kernel bound's stage split over the same request sets (an fp32 pass with random weights, `bench/results/kernel-bounds/encoders.json`) puts the products at 73 percent and the attention at 24 to 25 percent on the two token-label models with their 512-token windows, and the products at 92 percent on the zero-shot classifier.

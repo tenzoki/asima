@@ -20,7 +20,7 @@ The two language lines above bind every session: replies in the chat are German;
 `make help` is the entry point: it lists every target of the plan, and a target marked `planned` has no rule yet. A change to the runtime is validated with these four, and `make lint` runs after every Rust edit:
 
 - `make build`: builds the runtime library; `rust-toolchain.toml` pins the compiler and `runtime/build.rs` compiles the Objective-C Metal host module with the system clang.
-- `make test`: runs the runtime tests that need no model, the GPU self-test on the device among them.
+- `make test`: runs the units and the GPU routines, which need no model (the GPU self-test on the device among them), then the model walk of `runtime/tests/capi_models.rs` in release over every encoder model fetched under `models/`, skipping a model that is not fetched by name; with `models/` filled the walk takes minutes.
 - `make lint`: rustfmt, then clippy with warnings as errors.
 - `make audit-own-code`: confirms that the workspace holds no external package and that the link line names only system libraries and frameworks.
 

@@ -1,0 +1,715 @@
+"""The memory run of plan step 43: asima's peak memory per model, held
+against the budgets of C8, and the memory record it writes.
+
+    python3 -B -m bench.harness.memory --part encoders
+    python3 -B -m bench.harness.memory --model bge-m3
+    python3 -B -m bench.harness.memory --check bench/results/memory
+
+The reading (ruling 4.6)
+------------------------
+
+The user ruled on 2026-11-12 (work item
+`261109-1629-apple-silicon-inference-runtime-v1.md`, `## The user's words`,
+4.6; option 6 of the report `261112-1144-is-a-lead-reachable.md`, `### 4.
+The memory reading`) that the figure held against the budgets of C8 is
+
+    the peak footprint of the asima process
+    + the bytes of the weight files asima has mapped and wrapped as GPU buffers.
+
+The two probes behind it (`bench/results/probes/readers.json`,
+`bench/results/probes/mapped_buffer.json`; the header of `readers.py`): the
+footprint (`ri_lifetime_max_phys_footprint`) counts every Metal buffer the
+runtime allocates, the weight copies and the fused projection buffers of
+`PathOptions` among them, and leaves out the pages of a mapped file the GPU
+alone reads; no counter of the process counts those pages. So the file term
+adds the mapped files and nothing else, and where a later configuration
+copies weights into Metal buffers those bytes move into the footprint and the
+file term drops, so the rule stays right.
+
+**The invariant the file term rests on: asima maps each weight file once and
+whole, never a range** (`runtime/src/weights/mod.rs`, `Weights::open` and
+`wrap`: the single `model.safetensors`, the shards an index names, or
+`pytorch_model.bin`, each mapped read-only from its page-aligned start and
+wrapped as one Metal buffer without a copy). The file term is therefore the
+summed size on disk of those files, and `weight_files` selects them by the
+same rule as `Weights::open`. A change to the readers that mapped a range,
+or copied a file, is the one thing that would have to keep or change this
+term; nothing else in the harness touches it.
+
+The run
+-------
+
+One run per model through asima's adapter (`bench/harness/adapters/asima.py`,
+the runner `bench/asima-go` as its child), on an idle machine behind the
+machine check as every timed session: load, the whole frozen request set once
+as a warm-up, once more as the timed pass, then unload. No protocol session,
+no record of times; both memory figures of step 4 are read after each pass
+as peaks over the run (the footprint's peak from `proc_pid_rusage`, the
+resident size's from `wait4` at the end of the child), and the GPU is not
+read, because C2.5's GPU reading comes from the result records of the
+interim sessions and the part comparison (`docs/cpu-steps.md`).
+
+The estimate
+------------
+
+`runtime/src/weights/budget.rs` estimates a model's need before any GPU
+buffer exists, and `Model::load` refuses with `ASIMA_ERROR_MEMORY` what does
+not fit (C5.3). It estimates the same quantity the ruled reading measures,
+so the record holds the two side by side: an estimate below the reading is
+a defect of the estimate. The runtime publishes no accessor for its figure,
+so `estimate` transcribes the formula of `budget.rs` `# The formula` for the
+encoder families the part holds (BERT, XLM-RoBERTa, GTE, the Qwen3 embedder)
+from the same fields of `config.json`, and refuses any other `model_type`
+(step 55 extends it for the generative models). `test_memory.py` pins the
+transcription to the figures of `budget.rs`'s own tests; a change to the
+formula is a change to both files.
+
+The record
+----------
+
+One file per model and configuration, `<session id>-asima-<configuration>.json`
+under `bench/results/memory/<model directory>/`, written once and never
+overwritten (the plan's `## Data Structures`, "Memory record"):
+
+    {
+      "schema": 1, "model", "project": "asima", "configuration": "default",
+      "project_version", "date", "session": {"id"},
+      "request_set": {"path", "sha256", "kind", "requests"},
+      "machine": the machine report, "settings", "model_files",
+      "run": {"loading_seconds", "warmup_seconds", "timed_seconds"},
+      "readings": {"peak_footprint_bytes", "peak_resident_bytes", "peak_resident_source"},
+      "file_term": {"rule", "files": [{"path", "bytes"}], "bytes"},
+      "reading": {"rule", "bytes"},
+      "budgets": [{"tier", "budget_bytes", "verdict": "within" | "over"}, ...],
+      "estimate": {"source", "max_length", "sequences", "weight_bytes", "copy_bytes",
+                   "table_bytes", "activation_bytes", "bytes", "difference_bytes", "above_reading"}
+    }
+
+`--check` holds a record to the layout and its arithmetic (the reading is
+the footprint plus the file term, each verdict follows from the reading and
+its budget, the estimate's sum and difference are consistent) and compares
+the request set's hash with the frozen one for the model's set.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from bench.harness import closeness, machine, manifest, protocol, records
+from bench.harness.adapters.base import (
+    DEFAULT_CONFIGURATION,
+    Adapter,
+    AdapterContext,
+    AdapterContractError,
+    AdapterError,
+    CannotRun,
+    DoesNotTakePart,
+    ProjectInfo,
+)
+from bench.harness.readers import ReaderError, SystemReaders
+from bench.harness.requests import RequestFileError
+
+SCHEMA = 1
+PROJECT = "asima"
+
+MEMORY_ROOT = "bench/results/memory"
+MODELS_ROOT = "models"
+FROZEN_REQUESTS = "bench/requests/FROZEN.sha256"
+
+GIB = 2**30
+
+# The budgets of C8, standing in for the two machine tiers (spec, `### C8`
+# and `## User Decisions Pending` item 4, read as GiB as the plan reads them).
+BUDGET_16_GB = ("16 GB", 12 * GIB)
+BUDGET_8_GB = ("8 GB", 5 * GIB)
+BUDGETS = (BUDGET_16_GB, BUDGET_8_GB)
+
+VERDICT_WITHIN = "within"
+VERDICT_OVER = "over"
+VERDICTS = (VERDICT_WITHIN, VERDICT_OVER)
+
+READING_RULE = (
+    "the peak footprint of the asima process plus the bytes of the weight files it mapped and wrapped "
+    "as GPU buffers (ruling 4.6 of 2026-11-12)"
+)
+FILE_TERM_RULE = (
+    "the weight files asima maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: "
+    "model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin"
+)
+ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)"
+
+# The weight files as `Weights::open` looks for them, in its order.
+SINGLE_FILE = "model.safetensors"
+INDEX_FILE = "model.safetensors.index.json"
+TORCH_FILE = "pytorch_model.bin"
+
+
+class MemoryRunError(RuntimeError):
+    """The run or the check cannot do what it was asked."""
+
+
+class MemoryRecordError(records.RecordError):
+    """A memory record does not have the layout this module defines."""
+
+
+# --- The file term -------------------------------------------------------------------
+
+
+def weight_files(model_dir: Path) -> list[Path]:
+    """The files asima maps for the model in `model_dir`, by the rule of
+    `Weights::open` (module header, the invariant)."""
+    single = model_dir / SINGLE_FILE
+    if single.is_file():
+        return [single]
+    index = model_dir / INDEX_FILE
+    if index.is_file():
+        try:
+            weight_map = json.loads(index.read_text(encoding="utf-8")).get("weight_map")
+        except (OSError, ValueError) as error:
+            raise MemoryRunError(f"{index} cannot be read as the shard index: {error}") from error
+        if not isinstance(weight_map, dict) or not weight_map:
+            raise MemoryRunError(f"{index} holds no weight_map")
+        shards = sorted(set(str(shard) for shard in weight_map.values()))
+        return [model_dir / shard for shard in shards]
+    torch = model_dir / TORCH_FILE
+    if torch.is_file():
+        return [torch]
+    raise MemoryRunError(f"{model_dir} holds none of {SINGLE_FILE}, {INDEX_FILE} and {TORCH_FILE}")
+
+
+def file_term(model_dir: Path, recorded: Sequence[Mapping[str, str]]) -> dict:
+    """The file term: every weight file with its size on disk, each one a
+    file the adapter recorded and checked against the manifest."""
+    known = {str(Path(entry["path"]).resolve()) for entry in recorded}
+    files = []
+    for path in weight_files(model_dir):
+        if str(path.resolve()) not in known:
+            raise MemoryRunError(f"{path} is a weight file asima maps, and the adapter did not record it from the manifest")
+        files.append({"path": str(path), "bytes": os.stat(path).st_size})
+    return {"rule": FILE_TERM_RULE, "files": files, "bytes": sum(entry["bytes"] for entry in files)}
+
+
+# --- The estimate of budget.rs -------------------------------------------------------
+
+# The constants of `budget.rs`, by their names there: the bytes of one
+# activation value (fp32, the precision every path starts in), of one copied
+# product weight (fp16), of the runtime's tables per vocabulary entry and
+# beside them; the sequences of one packed batch
+# (`runtime/src/pipeline/mod.rs`, `BATCH_SEQUENCES`); the length over which
+# the Qwen3 path splits a sequence's attention into key chunks and the
+# chunk, with the query block of the kernel
+# (`runtime/src/model/encoder_bert.rs` `OnePass::SPLIT_LENGTH`,
+# `runtime/src/gpu/routines/attention.rs` `AttentionShape`).
+ACTIVATION_BYTES = 4
+COPY_BYTES = 2
+TABLE_BYTES_PER_ENTRY = 1024
+RUNTIME_BYTES = 32 << 20
+BATCH_SEQUENCES = 16
+SPLIT_LENGTH = 4096
+LONG_KEY_CHUNK = 4096
+QUERY_BLOCK = 32
+
+BERT_TYPES = ("bert", "xlm-roberta", "xlm-token")
+GTE_TYPE = "gte"
+QWEN3_TYPE = "qwen3"
+ENCODER_TYPES = BERT_TYPES + (GTE_TYPE,)
+
+
+def read_config(model_dir: Path) -> dict:
+    path = model_dir / "config.json"
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise MemoryRunError(f"{path} cannot be read: {error}") from error
+    except ValueError as error:
+        raise MemoryRunError(f"{path} is not JSON: {error}") from error
+    if not isinstance(config, dict):
+        raise MemoryRunError(f"{path} is not a JSON object")
+    return config
+
+
+def _field(config: Mapping[str, Any], key: str, default: int | None = None) -> int:
+    value = config.get(key, default)
+    if type(value) is not int or value <= 0:
+        raise MemoryRunError(f"config.json: {key} is {value!r}, not a positive integer")
+    return value
+
+
+def estimate(config: Mapping[str, Any], weight_bytes: int) -> dict:
+    """`Need::estimate` of `budget.rs` for the model of `config` with
+    `weight_bytes` of weight files, at the length `Model::load` configures,
+    the position table, and the batch of `BATCH_SEQUENCES` sequences the
+    pipeline packs (module header, "The estimate"; the table of `budget.rs`
+    `# The formula`)."""
+    model_type = config.get("model_type")
+    hidden = _field(config, "hidden_size")
+    intermediate = _field(config, "intermediate_size")
+    layers = _field(config, "num_hidden_layers")
+    vocab = _field(config, "vocab_size")
+    max_length = _field(config, "max_position_embeddings")
+    rows = BATCH_SEQUENCES * max_length
+    if model_type in ENCODER_TYPES:
+        # Two feed-forward products and `I` intermediate rows on the BERT
+        # paths; three products and `2 I` rows on the GTE path with its gate.
+        ffn = 3 if model_type == GTE_TYPE else 2
+        copies = layers * (4 * hidden * hidden + ffn * hidden * intermediate) * COPY_BYTES
+        activations = rows * (8 * hidden + (ffn - 1) * intermediate + 1) * ACTIVATION_BYTES
+    elif model_type == QWEN3_TYPE:
+        heads = _field(config, "num_attention_heads")
+        kv_heads = _field(config, "num_key_value_heads", heads)
+        head_dim = _field(config, "head_dim", hidden // max(heads, 1))
+        qkv = heads * head_dim + 2 * kv_heads * head_dim
+        copies = layers * (hidden * qkv + hidden * heads * head_dim + 3 * hidden * intermediate) * COPY_BYTES
+        activations = rows * (4 * hidden + qkv + heads * head_dim + intermediate + 1) * ACTIVATION_BYTES
+        if max_length > SPLIT_LENGTH:
+            # The partials of the split attention, one head per dispatch:
+            # per sequence, query block and key chunk a block of
+            # `QUERY_BLOCK` rows of `head_dim + 2` floats.
+            blocks = BATCH_SEQUENCES * -(-max_length // QUERY_BLOCK) * -(-max_length // LONG_KEY_CHUNK)
+            activations += blocks * QUERY_BLOCK * (head_dim + 2) * ACTIVATION_BYTES
+    else:
+        raise MemoryRunError(
+            f"no transcription of the budget estimate for the model_type {model_type!r}; "
+            f"the encoder families are {', '.join(ENCODER_TYPES)} and {QWEN3_TYPE}, the generative ones come with step 55"
+        )
+    tables = vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES
+    return {
+        "source": ESTIMATE_SOURCE,
+        "max_length": max_length,
+        "sequences": BATCH_SEQUENCES,
+        "weight_bytes": weight_bytes,
+        "copy_bytes": copies,
+        "table_bytes": tables,
+        "activation_bytes": activations,
+        "bytes": weight_bytes + copies + tables + activations,
+    }
+
+
+# --- The run ---------------------------------------------------------------------------
+
+
+def budget_verdicts(reading_bytes: int) -> list[dict]:
+    return [
+        {"tier": tier, "budget_bytes": budget, "verdict": VERDICT_WITHIN if reading_bytes <= budget else VERDICT_OVER}
+        for tier, budget in BUDGETS
+    ]
+
+
+def memory_record(
+    *,
+    model: str,
+    configuration: str,
+    info: ProjectInfo,
+    started: datetime,
+    request_set: Any,
+    machine_report: machine.MachineReport,
+    run: Mapping[str, float],
+    readings: Mapping[str, Any],
+    file_term_: Mapping[str, Any],
+    estimate_: Mapping[str, Any],
+) -> dict:
+    """The record of one run (module header, "The record")."""
+    reading = int(readings["peak_footprint_bytes"]) + int(file_term_["bytes"])
+    difference = int(estimate_["bytes"]) - reading
+    return {
+        "schema": SCHEMA,
+        "model": model,
+        "project": PROJECT,
+        "configuration": configuration,
+        "project_version": info.version,
+        "date": protocol.iso_date(started),
+        "session": {"id": protocol.session_id(started)},
+        "request_set": records.request_set_field(request_set),
+        "machine": machine_report.as_record(),
+        "settings": dict(info.settings),
+        "model_files": [{"path": file.path, "sha256": file.sha256} for file in info.model_files],
+        "run": dict(run),
+        "readings": dict(readings),
+        "file_term": dict(file_term_),
+        "reading": {"rule": READING_RULE, "bytes": reading},
+        "budgets": budget_verdicts(reading),
+        "estimate": {**dict(estimate_), "difference_bytes": difference, "above_reading": difference >= 0},
+    }
+
+
+def run_model(
+    *,
+    model: Mapping[str, Any],
+    models: manifest.Manifest,
+    module: Any,
+    requests_root: Path,
+    models_root: Path,
+    out: Path,
+    started: datetime,
+    readers: protocol.Readers | None,
+    machine_check: Callable[[], machine.MachineReport],
+) -> Path | None:
+    """Run one model and write its record; `None` where asima cannot run
+    the model, with the reason printed."""
+    request_set, _ = protocol.read_request_set(requests_root, model)
+    context = AdapterContext(
+        model=model, manifest=models, request_set=request_set, repository_root=Path.cwd(), configuration=None
+    )
+    try:
+        adapter: Adapter = module.create(context)
+    except (DoesNotTakePart, CannotRun) as reason:
+        print(f"{model['name']}: no memory record, {PROJECT} cannot run it: {reason}")
+        return None
+    if adapter.project != PROJECT:
+        raise AdapterContractError(f"the adapter for {PROJECT} names itself {adapter.project}")
+    readers = readers or SystemReaders()
+
+    report = machine_check()
+    if report.checked and report.failures:
+        raise protocol.MachineNotReady("the machine is not ready: " + "; ".join(report.failures))
+
+    requests = request_set.requests
+    peak_footprint = 0
+    largest_resident = 0
+    loaded = False
+
+    def read_memory() -> None:
+        nonlocal peak_footprint, largest_resident
+        memory = readers.memory(adapter.process_id())
+        peak_footprint = max(peak_footprint, memory.peak_footprint_bytes)
+        largest_resident = max(largest_resident, memory.resident_bytes)
+
+    loading_seconds = adapter.load()
+    loaded = True
+    try:
+        info = protocol.checked_info(PROJECT, adapter.info())
+        warmup = adapter.run(requests)
+        read_memory()
+        timed = adapter.run(requests)
+        read_memory()
+        loaded = False
+        wait4_peak = adapter.unload()
+    finally:
+        if loaded:
+            adapter.unload()
+    for result in (warmup, timed):
+        if [outcome.request_id for outcome in result.outcomes] != [request.id for request in requests]:
+            raise AdapterContractError(f"{PROJECT}: a run does not report one outcome per request in order")
+
+    if wait4_peak is not None:
+        resident, source = max(wait4_peak, largest_resident), records.RESIDENT_FROM_WAIT4
+    else:
+        resident, source = largest_resident, records.RESIDENT_FROM_SAMPLES
+    model_dir = models_root / model["dir"]
+    term = file_term(model_dir, [{"path": file.path} for file in info.model_files])
+    record = memory_record(
+        model=model["name"],
+        configuration=adapter.configuration,
+        info=info,
+        started=started,
+        request_set=request_set,
+        machine_report=report,
+        run={"loading_seconds": loading_seconds, "warmup_seconds": warmup.seconds, "timed_seconds": timed.seconds},
+        readings={"peak_footprint_bytes": peak_footprint, "peak_resident_bytes": resident, "peak_resident_source": source},
+        file_term_=term,
+        estimate_=estimate(read_config(model_dir), term["bytes"]),
+    )
+    return write(record, out / model["dir"])
+
+
+# --- The record --------------------------------------------------------------------------
+
+
+def problems(record: Any) -> list[str]:
+    """Name everything in which `record` departs from the layout or its
+    arithmetic. An empty list is a valid record."""
+    if not isinstance(record, dict):
+        return ["the record is not a JSON object"]
+    found: list[str] = []
+    check = records._Check(record, found)
+    check.equal("schema", SCHEMA)
+    check.equal("project", PROJECT)
+    for key in ("model", "configuration", "project_version", "date"):
+        check.text(key)
+    session = check.mapping("session")
+    if session is not None:
+        records._Check(session, found, "session.").text("id")
+    request_set = check.mapping("request_set")
+    if request_set is not None:
+        inner = records._Check(request_set, found, "request_set.")
+        inner.text("path")
+        inner.sha256("sha256")
+        inner.text("kind")
+        inner.count("requests", minimum=1)
+    check.mapping("machine")
+    check.mapping("settings")
+    model_files = record.get("model_files")
+    if not isinstance(model_files, list) or not model_files:
+        found.append("model_files is not a non-empty list")
+    else:
+        for index, model_file in enumerate(model_files):
+            if not isinstance(model_file, dict):
+                found.append(f"model_files[{index}] is not an object")
+                continue
+            inner = records._Check(model_file, found, f"model_files[{index}].")
+            inner.text("path")
+            inner.sha256("sha256")
+    run = check.mapping("run")
+    if run is not None:
+        inner = records._Check(run, found, "run.")
+        for key in ("loading_seconds", "warmup_seconds", "timed_seconds"):
+            inner.seconds(key)
+
+    readings = check.mapping("readings")
+    footprint = None
+    if readings is not None:
+        inner = records._Check(readings, found, "readings.")
+        inner.count("peak_footprint_bytes", minimum=1)
+        inner.count("peak_resident_bytes", minimum=1)
+        if readings.get("peak_resident_source") not in (records.RESIDENT_FROM_WAIT4, records.RESIDENT_FROM_SAMPLES):
+            found.append("readings.peak_resident_source names neither of the two sources")
+        footprint = readings.get("peak_footprint_bytes")
+
+    term = check.mapping("file_term")
+    term_bytes = None
+    if term is not None:
+        inner = records._Check(term, found, "file_term.")
+        inner.text("rule")
+        inner.count("bytes", minimum=1)
+        files = term.get("files")
+        if not isinstance(files, list) or not files:
+            found.append("file_term.files is not a non-empty list")
+        else:
+            total = 0
+            for index, entry in enumerate(files):
+                if not isinstance(entry, dict):
+                    found.append(f"file_term.files[{index}] is not an object")
+                    continue
+                entry_check = records._Check(entry, found, f"file_term.files[{index}].")
+                entry_check.text("path")
+                entry_check.count("bytes", minimum=1)
+                if type(entry.get("bytes")) is int:
+                    total += entry["bytes"]
+            if type(term.get("bytes")) is int and term["bytes"] != total:
+                found.append("file_term.bytes is not the sum of its files")
+        term_bytes = term.get("bytes")
+
+    reading = check.mapping("reading")
+    reading_bytes = None
+    if reading is not None:
+        inner = records._Check(reading, found, "reading.")
+        inner.text("rule")
+        inner.count("bytes", minimum=1)
+        reading_bytes = reading.get("bytes")
+        if type(footprint) is int and type(term_bytes) is int and reading_bytes != footprint + term_bytes:
+            found.append("reading.bytes is not the peak footprint plus the file term")
+
+    budgets = record.get("budgets")
+    if not isinstance(budgets, list) or [entry.get("tier") for entry in budgets if isinstance(entry, dict)] != [
+        tier for tier, _ in BUDGETS
+    ]:
+        found.append(f"budgets does not list the tiers {', '.join(tier for tier, _ in BUDGETS)} in order")
+    else:
+        for (tier, budget), entry in zip(BUDGETS, budgets):
+            inner = records._Check(entry, found, f"budgets[{tier}].")
+            inner.equal("budget_bytes", budget)
+            verdict = entry.get("verdict")
+            if verdict not in VERDICTS:
+                found.append(f"budgets[{tier}].verdict is {verdict!r}, not one of {', '.join(VERDICTS)}")
+            elif type(reading_bytes) is int and verdict != (VERDICT_WITHIN if reading_bytes <= budget else VERDICT_OVER):
+                found.append(f"budgets[{tier}].verdict does not follow from the reading and the budget")
+
+    estimate_ = check.mapping("estimate")
+    if estimate_ is not None:
+        inner = records._Check(estimate_, found, "estimate.")
+        inner.text("source")
+        inner.count("max_length", minimum=1)
+        inner.count("sequences", minimum=1)
+        terms = ("weight_bytes", "copy_bytes", "table_bytes", "activation_bytes")
+        for key in terms:
+            inner.count(key, minimum=1)
+        inner.count("bytes", minimum=1)
+        inner.integer("difference_bytes")
+        inner.typed("above_reading", bool)
+        if all(type(estimate_.get(key)) is int for key in terms + ("bytes",)):
+            if estimate_["bytes"] != sum(estimate_[key] for key in terms):
+                found.append("estimate.bytes is not the sum of its four terms")
+            if type(term_bytes) is int and estimate_["weight_bytes"] != term_bytes:
+                found.append("estimate.weight_bytes is not the file term")
+            if type(reading_bytes) is int and type(estimate_.get("difference_bytes")) is int:
+                if estimate_["difference_bytes"] != estimate_["bytes"] - reading_bytes:
+                    found.append("estimate.difference_bytes is not the estimate minus the reading")
+                if estimate_.get("above_reading") != (estimate_["difference_bytes"] >= 0):
+                    found.append("estimate.above_reading does not follow from difference_bytes")
+    return found
+
+
+def check(record: Any) -> None:
+    found = problems(record)
+    if found:
+        raise MemoryRecordError("; ".join(found))
+
+
+def record_name(record: Mapping[str, Any]) -> str:
+    return f"{record['session']['id']}-{record['project']}-{record['configuration']}.json"
+
+
+def write(record: Mapping[str, Any], directory: str | Path) -> Path:
+    """Check the record and write it; an existing file is never overwritten."""
+    check(record)
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / record_name(record)
+    text = json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    with open(path, "x", encoding="utf-8", newline="\n") as file:
+        file.write(text)
+    return path
+
+
+def read(path: str | Path) -> dict:
+    """Read one memory record and check it."""
+    try:
+        record = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise MemoryRecordError(f"{path}: not a JSON file: {error}") from error
+    found = problems(record)
+    if found:
+        raise MemoryRecordError(f"{path}: " + "; ".join(found))
+    return record
+
+
+def frozen_problems(record: Mapping[str, Any], frozen: Mapping[str, str]) -> list[str]:
+    """Compare the record's request-set hash with the frozen one for the
+    model's set: the frozen file names `<directory>/requests.jsonl` below
+    `bench/requests/`, the record the path from the repository root."""
+    parts = Path(record["request_set"]["path"]).parts
+    name = "/".join(parts[-2:])
+    if name not in frozen:
+        return [f"the request set {record['request_set']['path']} is not named in FROZEN.sha256"]
+    if frozen[name] != record["request_set"]["sha256"]:
+        return [f"the request set's SHA-256 differs from the frozen one for {name}"]
+    return []
+
+
+# --- Command line ----------------------------------------------------------------------
+
+
+def main(
+    arguments: Sequence[str] | None = None,
+    *,
+    find_module: Callable[[str, str], Any] = protocol.find_adapter_module,
+    readers: protocol.Readers | None = None,
+    machine_check: Callable[[], machine.MachineReport] | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> int:
+    """The keyword parameters exist for the tests, which hand in a fake
+    adapter module, stand-in readers, a stand-in machine check and a fixed
+    clock."""
+    parser = argparse.ArgumentParser(
+        prog="python3 -B -m bench.harness.memory",
+        description="Measure asima's peak memory per model against the budgets of C8, or check memory records.",
+    )
+    parser.add_argument("--check", nargs="+", metavar="PATH", help="memory records or directories to check")
+    parser.add_argument("--frozen", default=FROZEN_REQUESTS, help="the frozen request sets, for --check")
+    chosen = parser.add_mutually_exclusive_group()
+    chosen.add_argument("--model", help="one model, by its name or its directory name")
+    chosen.add_argument("--part", choices=manifest.PARTS, help="every model of one part")
+    parser.add_argument("--manifest", default="bench/models.toml", help="the model manifest")
+    parser.add_argument("--requests", default="bench/requests", help="the directory of the request sets")
+    parser.add_argument("--models", default=MODELS_ROOT, help="the directory of the downloaded models")
+    parser.add_argument("--out", default=MEMORY_ROOT, help="the directory the records go to, one subdirectory per model")
+    parser.add_argument(
+        "--skip-machine-checks",
+        action="store_true",
+        help="record the machine state without checking it; the record says so",
+    )
+    options = parser.parse_args(arguments)
+
+    if options.check:
+        if options.model or options.part:
+            parser.error("--check takes neither --model nor --part")
+        return _check_files(options.check, options.frozen)
+    if not options.model and not options.part:
+        parser.error("--model or --part is required unless --check is given")
+    if machine_check is None:
+        machine_check = machine.read_unchecked if options.skip_machine_checks else machine.check
+    try:
+        models = manifest.load(options.manifest)
+        if options.model:
+            chosen_models = [models.model(options.model)]
+        else:
+            chosen_models = [model for model in models.models if manifest.part_of(model) == options.part]
+        previous: datetime | None = None
+        for model in chosen_models:
+            started = protocol._next_start(now(), previous)
+            previous = started
+            path = run_model(
+                model=model,
+                models=models,
+                module=find_module(PROJECT, manifest.part_of(model)),
+                requests_root=Path(options.requests),
+                models_root=Path(options.models),
+                out=Path(options.out),
+                started=started,
+                readers=readers,
+                machine_check=machine_check,
+            )
+            if path is not None:
+                record = read(path)
+                verdicts = ", ".join(f"{entry['tier']} {entry['verdict']}" for entry in record["budgets"])
+                print(f"{path}  reading {record['reading']['bytes']} bytes; {verdicts}; estimate {record['estimate']['bytes']} bytes")
+    except OSError as error:
+        print(f"error: {error.filename}: {error.strerror}", file=sys.stderr)
+        return 1
+    except (
+        MemoryRunError,
+        protocol.ProtocolError,
+        AdapterContractError,
+        AdapterError,
+        RequestFileError,
+        manifest.ManifestError,
+        records.RecordError,
+        machine.MachineError,
+        ReaderError,
+    ) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _check_files(names: Sequence[str], frozen_file: str) -> int:
+    files: list[Path] = []
+    for name in names:
+        path = Path(name)
+        if path.is_dir():
+            files.extend(sorted(path.rglob("*.json")))
+        else:
+            files.append(path)
+    if not files:
+        print("no memory record found", file=sys.stderr)
+        return 1
+    try:
+        frozen = closeness.frozen_hashes(frozen_file)
+    except (OSError, closeness.ClosenessError) as error:
+        print(f"FAILED  {error}", file=sys.stderr)
+        return 1
+    failed = 0
+    for path in files:
+        try:
+            record = read(path)
+            found = frozen_problems(record, frozen)
+            if found:
+                raise MemoryRecordError(f"{path}: " + "; ".join(found))
+        except (MemoryRecordError, OSError) as error:
+            failed += 1
+            print(f"FAILED  {error}", file=sys.stderr)
+        else:
+            verdicts = ", ".join(f"{entry['tier']} {entry['verdict']}" for entry in record["budgets"])
+            above = "above" if record["estimate"]["above_reading"] else "BELOW"
+            print(f"ok      {path}  reading {record['reading']['bytes']} bytes; {verdicts}; estimate {above} the reading")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
