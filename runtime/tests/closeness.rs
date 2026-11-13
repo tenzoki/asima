@@ -12,7 +12,15 @@
 //!   stays out of the figures and is printed beside them; the pass is every
 //!   compared cosine at least 0.999. The test prints the minimum, the first
 //!   percentile (the value at index ⌈n / 100⌉ − 1 of the ascending cosines)
-//!   and the mean.
+//!   and the mean. Where the record carries cut vectors (`cut_dimensions`
+//!   of its producer, the optional shortening of C2: snowflake-arctic-embed-m-v2.0
+//!   at 256 of its 768 dimensions, step 38), the check set runs once more
+//!   per cut with the embedding call's `dimensions`, and the cosines
+//!   against the record's cut vectors are held to the same bar and printed
+//!   apart. The record cut the normalised vector and normalised again
+//!   (`cut_rule`); asima cuts the pooled row and scales it to unit length,
+//!   which is the same vector, because a cut commutes with a uniform
+//!   scaling.
 //! - `label_tokens`: the share of identical labels over all tokens of the
 //!   compared texts, labels compared by index where asima's token ids
 //!   equal the reference's, a text whose ids differ counting with all its
@@ -56,7 +64,7 @@ use asima::error::Code;
 use asima::gpu::Device;
 use asima::json::Value;
 use asima::model::encoder_bert::PathOptions;
-use asima::model::{LoadOptions, Model, ModelPath};
+use asima::model::{LoadOptions, Model};
 use asima::pipeline::timers::Timers;
 use asima::pipeline::{EmbedOptions, LabelOptions};
 
@@ -154,6 +162,9 @@ struct RecordResult {
     index: u64,
     state: String,
     vector: Vec<f64>,
+    /// The record's vectors at each cut dimension, in the order of
+    /// `Reference::cut_dimensions`.
+    cut_vectors: Vec<Vec<f64>>,
     ids: Vec<u32>,
     labels: Vec<u32>,
     label: Option<u64>,
@@ -170,6 +181,8 @@ struct Reference {
     token_limit: usize,
     stride: Option<usize>,
     threshold: Option<f64>,
+    /// The cut dimensions the record carries vectors for (module header).
+    cut_dimensions: Vec<usize>,
     /// Per text or pair in check-set order.
     results: Vec<RecordResult>,
 }
@@ -179,8 +192,13 @@ fn read_reference(path: &Path) -> Reference {
     let producer = record.get("producer").unwrap_or_else(|| panic!("{}: no `producer`", path.display()));
     let string = |key: &str| producer.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
     let count = |key: &str| producer.get(key).and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok());
-    let cuts = producer.get("cut_dimensions").and_then(Value::as_array).map_or(0, <[Value]>::len);
-    assert_eq!(cuts, 0, "{}: the record's vectors are at the full dimension", path.display());
+    let cut_dimensions: Vec<usize> = producer
+        .get("cut_dimensions")
+        .and_then(Value::as_array)
+        .map(|cuts| {
+            cuts.iter().map(|cut| cut.as_u64().and_then(|cut| usize::try_from(cut).ok()).expect("a cut")).collect()
+        })
+        .unwrap_or_default();
     let numbers = |result: &Value, key: &str| -> Vec<f64> {
         result
             .get(key)
@@ -207,6 +225,18 @@ fn read_reference(path: &Path) -> Reference {
             index: result.get("index").and_then(Value::as_u64).expect("an index"),
             state: result.get("state").and_then(Value::as_str).expect("a state").to_owned(),
             vector: numbers(result, "vector"),
+            cut_vectors: cut_dimensions
+                .iter()
+                .map(|cut| {
+                    result
+                        .get("cut_vectors")
+                        .and_then(|cuts| cuts.get(&cut.to_string()))
+                        .map(|vector| {
+                            vector.as_array().expect("a vector").iter().map(|v| v.as_f64().expect("a number")).collect()
+                        })
+                        .unwrap_or_default()
+                })
+                .collect(),
             ids: integers(result, "ids"),
             labels: integers(result, "labels"),
             label: result.get("label").and_then(Value::as_u64),
@@ -221,12 +251,14 @@ fn read_reference(path: &Path) -> Reference {
         token_limit: count("token_limit").unwrap_or_else(|| panic!("{}: no `token_limit`", path.display())),
         stride: count("stride"),
         threshold: producer.get("threshold").and_then(Value::as_f64),
+        cut_dimensions,
         results,
     }
 }
 
-/// The embedding options of one request under the reference's conditions.
-fn embed_options_for(reference: &Reference, role: &str) -> EmbedOptions {
+/// The embedding options of one request under the reference's conditions,
+/// cut to `dimensions` where the cut is checked.
+fn embed_options_for(reference: &Reference, role: &str, dimensions: Option<usize>) -> EmbedOptions {
     let prefix = match role {
         "query" => &reference.query_prefix,
         "passage" => &reference.passage_prefix,
@@ -234,7 +266,7 @@ fn embed_options_for(reference: &Reference, role: &str) -> EmbedOptions {
     };
     EmbedOptions {
         prefix: (!prefix.is_empty()).then(|| prefix.clone()),
-        dimensions: None,
+        dimensions,
         token_limit: Some(reference.token_limit),
     }
 }
@@ -277,7 +309,7 @@ fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
     let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
     match Model::load(&models.join(dir), device, &options) {
         Ok(model) => {
-            let ModelPath::EncoderBert(path) = model.path();
+            let path = model.path();
             println!(
                 "closeness {dir}: loaded in {:.3} s with {}; weight copy {} bytes",
                 model.load_seconds(),
@@ -307,15 +339,16 @@ struct Answer {
     probabilities: Vec<f32>,
 }
 
-/// Runs every request of `requests` through the pipeline of its kind.
-fn answer(model: &Model, reference: &Reference, requests: &[Request]) -> Vec<Answer> {
+/// Runs every request of `requests` through the pipeline of its kind, the
+/// embedding call cut to `dimensions` where given.
+fn answer(model: &Model, reference: &Reference, requests: &[Request], dimensions: Option<usize>) -> Vec<Answer> {
     let mut answers = Vec::with_capacity(reference.results.len());
     for request in requests {
         match request.kind.as_str() {
             "embed" => {
                 let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
                 let result = model
-                    .embed(&texts, &embed_options_for(reference, &request.role))
+                    .embed(&texts, &embed_options_for(reference, &request.role, dimensions))
                     .unwrap_or_else(|error| panic!("{error}"));
                 for (index, embedding) in result.embeddings.into_iter().enumerate() {
                     answers.push(Answer {
@@ -375,23 +408,51 @@ fn answer(model: &Model, reference: &Reference, requests: &[Request]) -> Vec<Ans
 }
 
 /// The embedding figures over the compared texts (module header), and the
-/// failures.
-fn compare_embeddings(dir: &str, compared: &[(&Answer, &RecordResult)], seconds: f64, failures: &mut Vec<String>) {
-    let cosines: Vec<f64> = compared.iter().map(|(answer, record)| cosine(&answer.vector, &record.vector)).collect();
+/// failures; `what` names the vectors compared (the full vector, or a cut).
+fn compare_embeddings(dir: &str, what: &str, cosines: &[f64], seconds: f64, failures: &mut Vec<String>) {
     let minimum = cosines.iter().copied().fold(f64::INFINITY, f64::min);
     let mean = cosines.iter().sum::<f64>() / cosines.len() as f64;
     let below = cosines.iter().filter(|&&value| value < COSINE_MINIMUM).count();
     println!(
-        "closeness {dir}: {} texts compared in {seconds:.3} s; cosine minimum {minimum:.9} (1 − minimum {:.1e}), first percentile {:.9}, mean {mean:.9}; {below} below {COSINE_MINIMUM}",
+        "closeness {dir}: {what}: {} texts compared in {seconds:.3} s; cosine minimum {minimum:.9} (1 − minimum {:.1e}), first percentile {:.9}, mean {mean:.9}; {below} below {COSINE_MINIMUM}",
         cosines.len(),
         1.0 - minimum,
-        first_percentile(&cosines),
+        first_percentile(cosines),
     );
     if below > 0 {
         failures.push(format!(
-            "{dir}: {below} of {} texts below {COSINE_MINIMUM}, the minimum is {minimum:.9}",
+            "{dir}: {what}: {below} of {} texts below {COSINE_MINIMUM}, the minimum is {minimum:.9}",
             cosines.len()
         ));
+    }
+}
+
+/// The cut vectors of the record against asima's embedding cut to each of
+/// the record's dimensions (module header): one more pass over the check
+/// set per cut, the texts the full comparison compared.
+fn compare_cuts(
+    dir: &str,
+    model: &Model,
+    reference: &Reference,
+    requests: &[Request],
+    compared_indices: &[usize],
+    failures: &mut Vec<String>,
+) {
+    for (position, &cut) in reference.cut_dimensions.iter().enumerate() {
+        let started = Instant::now();
+        let answers = answer(model, reference, requests, Some(cut));
+        let seconds = started.elapsed().as_secs_f64();
+        assert_eq!(answers.len(), reference.results.len(), "{dir}: as many cut results as the record");
+        let cosines: Vec<f64> = compared_indices
+            .iter()
+            .map(|&index| {
+                let (answer, record) = (&answers[index], &reference.results[index]);
+                assert_eq!(answer.vector.len(), cut, "{dir}: asima's vector is cut to {cut}");
+                assert_eq!(record.cut_vectors[position].len(), cut, "{dir}: the record's vector is cut to {cut}");
+                cosine(&answer.vector, &record.cut_vectors[position])
+            })
+            .collect();
+        compare_embeddings(dir, &format!("cut to {cut} dimensions"), &cosines, seconds, failures);
     }
 }
 
@@ -491,14 +552,15 @@ fn every_text_of_the_check_set_reaches_the_bar() {
         let requests =
             read_requests(&root.join("bench").join("checksets").join("closeness").join(format!("{dir}.jsonl")));
         let started = Instant::now();
-        let answers = answer(&model, &reference, &requests);
+        let answers = answer(&model, &reference, &requests, None);
         let seconds = started.elapsed().as_secs_f64();
         assert_eq!(answers.len(), reference.results.len(), "{dir}: as many results as the record");
 
         let mut compared = Vec::new();
+        let mut compared_indices = Vec::new();
         let mut excluded = Vec::new();
         let mut flags_differing = Vec::new();
-        for (answer, record) in answers.iter().zip(&reference.results) {
+        for (index, (answer, record)) in answers.iter().zip(&reference.results).enumerate() {
             assert!(
                 answer.request == record.request && answer.index == record.index,
                 "{dir}: {} {} stands where the record has {} {}",
@@ -519,6 +581,7 @@ fn every_text_of_the_check_set_reaches_the_bar() {
             }
             if record.state == "ok" {
                 compared.push((answer, record));
+                compared_indices.push(index);
             } else {
                 excluded.push(format!(
                     "{} {} ({}, asima {} tokens{})",
@@ -531,7 +594,12 @@ fn every_text_of_the_check_set_reaches_the_bar() {
             }
         }
         match reference.kind.as_str() {
-            "embed" => compare_embeddings(dir, &compared, seconds, &mut failures),
+            "embed" => {
+                let cosines: Vec<f64> =
+                    compared.iter().map(|(answer, record)| cosine(&answer.vector, &record.vector)).collect();
+                compare_embeddings(dir, "the full vector", &cosines, seconds, &mut failures);
+                compare_cuts(dir, &model, &reference, &requests, &compared_indices, &mut failures);
+            }
             "label_tokens" => compare_token_labels(dir, &compared, seconds, &mut failures),
             "label_pairs" => compare_pair_labels(dir, &compared, seconds, &mut failures),
             other => panic!("{dir}: a record of kind {other}"),
@@ -580,7 +648,7 @@ fn the_wall_time_over_the_frozen_request_set() {
         let requests = read_requests(&root.join("bench").join("requests").join(dir).join("requests.jsonl"));
         let run = || {
             let started = Instant::now();
-            let answers = answer(&model, &reference, &requests);
+            let answers = answer(&model, &reference, &requests, None);
             let tokens = answers.iter().map(|answer| answer.tokens).sum::<usize>();
             (started.elapsed().as_secs_f64(), answers.len(), tokens)
         };
@@ -608,7 +676,7 @@ fn the_wall_time_over_the_frozen_request_set() {
             for request in &requests {
                 let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
                 model
-                    .embed_timed(&texts, &embed_options_for(&reference, &request.role), &mut timers)
+                    .embed_timed(&texts, &embed_options_for(&reference, &request.role, None), &mut timers)
                     .unwrap_or_else(|error| panic!("{error}"));
             }
             println!("stage {dir}: one pass with a command buffer per dispatch\n{timers}");

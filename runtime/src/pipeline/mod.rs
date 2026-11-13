@@ -45,8 +45,8 @@ use std::time::Instant;
 use crate::error::Error;
 use crate::gpu::routines::{Extent, Operand, Precision};
 use crate::gpu::{Buffer, Device, SubmittedPass};
-use crate::model::Model;
-use crate::model::encoder_bert::{BatchInputs, BatchOutput, EncoderBert, OnePass, Pipelines, Run, Timed, Workspace};
+use crate::model::encoder_bert::{BatchInputs, BatchOutput, OnePass, Pipelines, Run, Timed, Workspace};
+use crate::model::{Model, ModelPath};
 use crate::tokenizer::Encoding;
 use timers::{CpuStage, Timers};
 
@@ -358,7 +358,7 @@ pub(crate) fn weight_buffers(model: &Model) -> Result<Vec<&Buffer>, Error> {
 pub(crate) fn workspace_for<'g>(
     guard: &'g mut Option<Workspace>,
     device: &Device,
-    path: &EncoderBert,
+    path: &ModelPath,
     tokens: u32,
     sequences: u32,
 ) -> Result<&'g Workspace, Error> {
@@ -374,7 +374,7 @@ pub(crate) fn workspace_for<'g>(
 /// names for it, and every pass completed before this returns.
 pub(crate) fn run_plan<'o>(
     model: &Model,
-    path: &EncoderBert,
+    path: &ModelPath,
     pipelines: &Pipelines<'_>,
     plan: &Plan,
     inputs: &PlanBuffers,

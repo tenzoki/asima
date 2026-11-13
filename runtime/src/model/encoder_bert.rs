@@ -95,6 +95,7 @@ use crate::config::{Activation as ConfigActivation, EncoderConfig, Head};
 use crate::error::Error;
 use crate::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
 use crate::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
+use crate::gpu::routines::gate::{Gate, GateShape};
 use crate::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
 use crate::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use crate::gpu::routines::pool::{Pool, PoolOptions, PoolShape};
@@ -103,8 +104,8 @@ use crate::gpu::{Buffer, Device, Pass, SubmittedPass};
 use crate::pipeline::timers::{GpuStage, Timers};
 use crate::weights::{Tensor, Weights};
 
-use super::Libraries;
 use super::heads::{HeadOutput, HeadPath, HeadPipelines};
+use super::{Libraries, ModelPath};
 
 /// The dimensions of the path, read from `config.json`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,7 +140,10 @@ impl BertShape {
     /// The widest row the encoder routines hold in registers.
     const MAX_WIDTH: u32 = Norm::MAX_WIDTH;
 
-    fn of(config: &EncoderConfig, position_offset: u32, dtype: WeightDtype) -> Result<BertShape, Error> {
+    /// The shape of `config` with the family's position offset and the
+    /// file's dtype, checked against what the routines take; the GTE path
+    /// (`super::encoder_gte`) reads the same fields of its configuration.
+    pub(super) fn of(config: &EncoderConfig, position_offset: u32, dtype: WeightDtype) -> Result<BertShape, Error> {
         let dimension = |name: &str, value: usize| -> Result<u32, Error> {
             u32::try_from(value)
                 .ok()
@@ -258,6 +262,18 @@ impl PathOptions {
     /// `ASIMA_PATH`; whether the closeness bar alone should decide for this
     /// model is put to the user with the step's report.
     ///
+    /// snowflake-arctic-embed-m-v2.0 (step 38, the GTE path of
+    /// `super::encoder_gte`: width 768, so fp16) measured on 2026-11-13 over
+    /// its frozen request set (40 requests, 1 456 texts, 176 613 tokens):
+    /// fp32 where the weights lie 10.405 s, fp32 with the fp16 copy 10.065 s,
+    /// fp16 with the copy 8.265 s (the fused-projection flag changes nothing
+    /// on that path, whose file packs the projections already). Its
+    /// closeness run passed in fp16 with a minimum cosine of 0.999999449
+    /// over the full 768 dimensions and 0.999999563 over the cut to 256
+    /// (1.000000000 for both in fp32), and its layer test with a largest
+    /// deviation of 1.10e-1 after layer 9 on the 127-token text in fp16
+    /// (3.98e-4 in fp32; `runtime/tests/layers_exact.rs`, `# The GTE path`).
+    ///
     /// The three label models of step 37 follow the same rule, measured on
     /// 2026-11-13: sat-3l-sm (width 768, fp16) passes its token-label bar
     /// with 28 467 of 28 468 labels identical and the named-entity model
@@ -330,7 +346,7 @@ impl PathOptions {
     }
 
     /// The dtype the product weights have on the GPU under these options.
-    fn product_dtype(self, file_dtype: WeightDtype) -> WeightDtype {
+    pub(super) fn product_dtype(self, file_dtype: WeightDtype) -> WeightDtype {
         match self.weights {
             WeightCopy::F16 => WeightDtype::F16,
             WeightCopy::None | WeightCopy::Aligned => file_dtype,
@@ -379,9 +395,9 @@ pub(super) struct Map {
 
 /// A `LayerNorm`'s scale and shift.
 #[derive(Debug, Clone, Copy)]
-struct NormWeights {
-    gamma: Bound,
-    beta: Bound,
+pub(super) struct NormWeights {
+    pub(super) gamma: Bound,
+    pub(super) beta: Bound,
 }
 
 /// The query, key and value maps of a layer: three, or one over the
@@ -477,6 +493,31 @@ pub(super) struct Binder<'w> {
 }
 
 impl<'w> Binder<'w> {
+    /// A binder over `weights` whose tables and product weights are of
+    /// `dtype`, copying under `options`.
+    pub(super) fn new(weights: &'w Weights, dtype: WeightDtype, options: PathOptions) -> Binder<'w> {
+        Binder {
+            weights,
+            files: weights.files().collect(),
+            dtype,
+            options,
+            copy: Copy { bytes: Vec::new() },
+            copy_dtype: options.product_dtype(dtype),
+        }
+    }
+
+    /// The copy buffer on `device` once every tensor is bound: `None` when
+    /// nothing was copied.
+    pub(super) fn into_own_buffer(self, device: &Device) -> Result<Option<Buffer>, Error> {
+        if self.copy.bytes.is_empty() {
+            return Ok(None);
+        }
+        let mut buffer = device.new_buffer(self.copy.bytes.len())?;
+        // SAFETY: a fresh buffer; no pass uses it yet.
+        unsafe { buffer.bytes_mut() }.copy_from_slice(&self.copy.bytes);
+        Ok(Some(buffer))
+    }
+
     /// The tensor `name` checked against `shape`; a table or product weight
     /// (`parameter` false) must have the model's dtype, a bias or norm
     /// parameter may have any, because it is widened to fp32 where it is
@@ -511,14 +552,14 @@ impl<'w> Binder<'w> {
     }
 
     /// Binds a table of the model's dtype where it lies.
-    fn table(&self, name: &str, shape: &[usize]) -> Result<Bound, Error> {
+    pub(super) fn table(&self, name: &str, shape: &[usize]) -> Result<Bound, Error> {
         let tensor = self.tensor(name, shape, false)?;
         self.in_place(&tensor)
     }
 
     /// Binds a bias or norm parameter in fp32: where it lies when the file
     /// holds it in fp32, widened exactly into the copy otherwise.
-    fn parameter(&mut self, name: &str, shape: &[usize]) -> Result<Bound, Error> {
+    pub(super) fn parameter(&mut self, name: &str, shape: &[usize]) -> Result<Bound, Error> {
         let tensor = self.tensor(name, shape, true)?;
         if tensor.weight_dtype() == WeightDtype::F32 {
             return self.in_place(&tensor);
@@ -528,7 +569,7 @@ impl<'w> Binder<'w> {
 
     /// Binds a product weight under the options: in the copy when the
     /// options copy it, where it lies otherwise.
-    fn product_weight(&mut self, name: &str, n: usize, k: usize) -> Result<Bound, Error> {
+    pub(super) fn product_weight(&mut self, name: &str, n: usize, k: usize) -> Result<Bound, Error> {
         let tensor = self.tensor(name, &[n, k], false)?;
         let copied = match self.options.weights {
             WeightCopy::None => false,
@@ -572,7 +613,8 @@ impl<'w> Binder<'w> {
         Ok(Map { weight, bias })
     }
 
-    fn norm(&mut self, prefix: &str, width: usize) -> Result<NormWeights, Error> {
+    /// A `LayerNorm`'s `prefix.weight` and `prefix.bias` of `width`.
+    pub(super) fn norm(&mut self, prefix: &str, width: usize) -> Result<NormWeights, Error> {
         Ok(NormWeights {
             gamma: self.parameter(&format!("{prefix}.weight"), &[width])?,
             beta: self.parameter(&format!("{prefix}.bias"), &[width])?,
@@ -643,14 +685,7 @@ impl EncoderBert {
         let dtype = weights.tensor(&word_name)?.weight_dtype();
         let shape = BertShape::of(config, position_offset, dtype)?;
         let options = options.unwrap_or_else(|| PathOptions::measured(&shape));
-        let mut binder = Binder {
-            weights,
-            files: weights.files().collect(),
-            dtype,
-            options,
-            copy: Copy { bytes: Vec::new() },
-            copy_dtype: options.product_dtype(dtype),
-        };
+        let mut binder = Binder::new(weights, dtype, options);
         let (width, intermediate) = (shape.width as usize, shape.intermediate as usize);
         let mut layers = Vec::with_capacity(shape.layers as usize);
         for index in 0..shape.layers {
@@ -683,14 +718,7 @@ impl EncoderBert {
             .table(&format!("{prefix}embeddings.token_type_embeddings.weight"), &[shape.types as usize, width])?;
         let embed_norm = binder.norm(&format!("{prefix}embeddings.LayerNorm"), width)?;
         let head = HeadPath::bind(&mut binder, head, width)?;
-        let own = if binder.copy.bytes.is_empty() {
-            None
-        } else {
-            let mut buffer = device.new_buffer(binder.copy.bytes.len())?;
-            // SAFETY: a fresh buffer; no pass uses it yet.
-            unsafe { buffer.bytes_mut() }.copy_from_slice(&binder.copy.bytes);
-            Some(buffer)
-        };
+        let own = binder.into_own_buffer(device)?;
         Ok(EncoderBert { shape, options, word, position, types, embed_norm, layers, head, own })
     }
 
@@ -746,15 +774,16 @@ impl EncoderBert {
                 [linear(Activation::None, Tile::T32X32)?, linear(shape.activation, Tile::T32X32)?],
                 [linear(Activation::None, Tile::DEFAULT)?, linear(shape.activation, Tile::DEFAULT)?],
             ],
+            linear_no_bias: None,
             attention: Attention::with_precision(
                 &libraries.attention,
                 shape.head_dim,
-                AttentionOptions { form: Form::MEASURED },
+                AttentionOptions { form: Form::MEASURED, rotary: None },
                 precision,
             )?,
             embed: Embed::with_precision(
                 &libraries.embed,
-                EmbedOptions { dtype: shape.dtype, type_table: true, type_ids: false },
+                EmbedOptions { dtype: shape.dtype, position_table: true, type_table: true, type_ids: false },
                 precision,
             )?,
             norm: Norm::with_precision(
@@ -762,6 +791,7 @@ impl EncoderBert {
                 NormOptions { kind: NormKind::LayerNorm, residual: true, write_sum: false },
                 precision,
             )?,
+            gate: None,
             pool: pooling.map(|options| Pool::with_precision(&libraries.pool, options, precision)).transpose()?,
             head: self.head.as_ref().map(|head| head.pipelines(libraries, product_dtype, precision)).transpose()?,
         })
@@ -830,7 +860,7 @@ impl EncoderBert {
                 ids: batch.ids,
                 extents: batch.extents,
                 word: self.word.operand(buffers),
-                position: self.position.operand(buffers),
+                position: Some(self.position.operand(buffers)),
                 types: Some(self.types.operand(buffers)),
                 type_ids: None,
                 gamma: self.embed_norm.gamma.operand(buffers),
@@ -870,24 +900,7 @@ impl EncoderBert {
             }
         }
 
-        let attention = AttentionShape {
-            ldq: 3 * w,
-            ldk: 3 * w,
-            ldv: 3 * w,
-            ..AttentionShape::packed(t, batch.sequences, batch.max_length, shape.heads, shape.head_dim)
-        };
-        run.pipelines.attention.encode(
-            sink.pass(GpuStage::Attention)?,
-            &attention,
-            &AttentionOperands {
-                q: column(0),
-                k: column(1),
-                v: column(2),
-                o: Operand::whole(&ws.attention),
-                extents: batch.extents,
-                scratch: None,
-            },
-        )?;
+        run.attention(sink, batch, shape.heads, shape.head_dim)?;
 
         let square = LinearShape::packed(t, w, w);
         let (x, y) = (Operand::whole(&ws.attention), Operand::whole(&ws.o));
@@ -905,15 +918,22 @@ impl EncoderBert {
     }
 }
 
-/// The pipelines of one model, bound to the libraries.
+/// The pipelines of one model, bound to the libraries. The BERT path makes
+/// the ones every encoder dispatches; the GTE path (`super::encoder_gte`)
+/// adds the product without a bias and the gate of its feed-forward block.
 #[derive(Debug)]
 pub struct Pipelines<'l> {
     /// Indexed by [tile fills the GPU, activation fused].
-    linear: [[Linear<'l>; 2]; 2],
-    attention: Attention<'l>,
-    embed: Embed<'l>,
-    norm: Norm<'l>,
-    pool: Option<Pool<'l>>,
+    pub(super) linear: [[Linear<'l>; 2]; 2],
+    /// The product without a bias, indexed by [tile fills the GPU]; the
+    /// GTE path's `up_gate_proj`.
+    pub(super) linear_no_bias: Option<[Linear<'l>; 2]>,
+    pub(super) attention: Attention<'l>,
+    pub(super) embed: Embed<'l>,
+    pub(super) norm: Norm<'l>,
+    /// The gate of a gated feed-forward block; the GTE path.
+    pub(super) gate: Option<Gate<'l>>,
+    pub(super) pool: Option<Pool<'l>>,
     /// The head's own pipelines, when the model carries a head.
     pub(super) head: Option<HeadPipelines<'l>>,
 }
@@ -931,6 +951,8 @@ pub struct Workspace {
     qkv: Buffer,
     attention: Buffer,
     o: Buffer,
+    /// The feed-forward block's rows: `intermediate` columns on the BERT
+    /// path, `2 · intermediate` on the GTE path ([`ModelPath::ffn_columns`]).
     ffn: Buffer,
     down: Buffer,
 }
@@ -938,9 +960,9 @@ pub struct Workspace {
 impl Workspace {
     /// Buffers for at most `tokens` rows and `sequences` sequences of
     /// `path`.
-    pub fn new(device: &Device, path: &EncoderBert, tokens: u32, sequences: u32) -> Result<Workspace, Error> {
-        let shape = &path.shape;
-        let element = path.options.activations.size();
+    pub fn new(device: &Device, path: &ModelPath, tokens: u32, sequences: u32) -> Result<Workspace, Error> {
+        let shape = path.shape();
+        let element = path.options().activations.size();
         let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * element).max(4));
         Ok(Workspace {
             tokens,
@@ -951,7 +973,7 @@ impl Workspace {
             qkv: rows(3 * shape.width)?,
             attention: rows(shape.width)?,
             o: rows(shape.width)?,
-            ffn: rows(shape.intermediate)?,
+            ffn: rows(path.ffn_columns())?,
             down: rows(shape.width)?,
         })
     }
@@ -968,6 +990,22 @@ impl Workspace {
         &self.x
     }
 
+    /// The buffers a layer runs through, for the GTE path's stage order
+    /// (`super::encoder_gte`): the block input `x`, the attention-normed
+    /// `x1`, the projections `qkv`, the attention output, the output
+    /// projection `o`, the feed-forward rows `ffn` and the down projection.
+    pub(super) fn layer_buffers(&self) -> LayerBuffers<'_> {
+        LayerBuffers {
+            x: &self.x,
+            x1: &self.x1,
+            qkv: &self.qkv,
+            attention: &self.attention,
+            o: &self.o,
+            ffn: &self.ffn,
+            down: &self.down,
+        }
+    }
+
     /// The width of a row of `x`.
     #[must_use]
     pub fn width(&self) -> u32 {
@@ -979,6 +1017,18 @@ impl Workspace {
     pub fn bytes(&self) -> usize {
         [&self.x, &self.x1, &self.qkv, &self.attention, &self.o, &self.ffn, &self.down].iter().map(|b| b.len()).sum()
     }
+}
+
+/// The workspace's buffers by their role in a layer ([`Workspace::layer_buffers`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LayerBuffers<'a> {
+    pub(super) x: &'a Buffer,
+    pub(super) x1: &'a Buffer,
+    pub(super) qkv: &'a Buffer,
+    pub(super) attention: &'a Buffer,
+    pub(super) o: &'a Buffer,
+    pub(super) ffn: &'a Buffer,
+    pub(super) down: &'a Buffer,
 }
 
 /// What one run of the path works with: the pipelines, the workspace and
@@ -1020,8 +1070,77 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// One product `y = x · Wᵀ` without a bias or activation, on the tile
+    /// the measurement picks for the shape; the pipelines must carry the
+    /// product without a bias ([`Pipelines::linear_no_bias`]).
+    pub(super) fn product_no_bias(
+        &self,
+        sink: &mut dyn Sink,
+        stage: GpuStage,
+        shape: &LinearShape,
+        x: Operand<'_>,
+        weight: Bound,
+        y: Operand<'_>,
+    ) -> Result<(), Error> {
+        let pipelines = self.pipelines.linear_no_bias.as_ref().ok_or_else(|| {
+            Error::argument("a product without a bias was asked for and the pipelines were made without one")
+        })?;
+        let filling = usize::from(Tile::for_shape(shape.m, shape.n) == Tile::DEFAULT);
+        pipelines[filling].encode(sink.pass(stage)?, shape, x, weight.operand(self.buffers), None, y)?;
+        Ok(())
+    }
+
+    /// The self-attention of a layer over the three column ranges of the
+    /// workspace's `qkv` into its attention buffer, under the pipeline's
+    /// options (rotary positions for the GTE path).
+    pub(super) fn attention(
+        &self,
+        sink: &mut dyn Sink,
+        batch: &BatchInputs<'_>,
+        heads: u32,
+        head_dim: u32,
+    ) -> Result<(), Error> {
+        let ws = self.workspace;
+        let w = ws.width;
+        let element = self.pipelines.attention.precision().size();
+        let column = |index: u32| Operand { buffer: &ws.qkv, offset: (index * w) as usize * element };
+        let shape = AttentionShape {
+            ldq: 3 * w,
+            ldk: 3 * w,
+            ldv: 3 * w,
+            ..AttentionShape::packed(batch.tokens, batch.sequences, batch.max_length, heads, head_dim)
+        };
+        self.pipelines.attention.encode(
+            sink.pass(GpuStage::Attention)?,
+            &shape,
+            &AttentionOperands {
+                q: column(0),
+                k: column(1),
+                v: column(2),
+                o: Operand::whole(&ws.attention),
+                extents: batch.extents,
+                scratch: None,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// The gate of a gated feed-forward block in place over the first half
+    /// of every row of the workspace's `ffn` ([`GateShape::in_place`]); the
+    /// pipelines must carry the gate ([`Pipelines::gate`]).
+    pub(super) fn gate(&self, sink: &mut dyn Sink, rows: u32, n: u32) -> Result<(), Error> {
+        let gate = self
+            .pipelines
+            .gate
+            .as_ref()
+            .ok_or_else(|| Error::argument("a gate was asked for and the pipelines were made without one"))?;
+        let ffn = Operand::whole(&self.workspace.ffn);
+        gate.encode(sink.pass(GpuStage::Gate)?, &GateShape::in_place(rows, n), ffn, ffn)?;
+        Ok(())
+    }
+
     /// One `y = LayerNorm(x + residual)`.
-    fn norm(
+    pub(super) fn norm(
         &self,
         sink: &mut dyn Sink,
         shape: &NormShape,

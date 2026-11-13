@@ -690,7 +690,7 @@ impl<'lib> Pipelines<'lib> {
             attention: Attention::new(
                 &libraries.attention,
                 ATTENTION_HEAD_DIM,
-                AttentionOptions { form: Form::MEASURED },
+                AttentionOptions { form: Form::MEASURED, ..AttentionOptions::default() },
             )?,
         })
     }

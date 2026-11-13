@@ -202,6 +202,68 @@ pub fn dequantise(q: &Quantised) -> Vec<f32> {
 
 // --- The encoder routines ------------------------------------------------------
 
+/// The rotary position rotation of `attention_packed` (the kernel header
+/// of `attention.metal`, "Rotary positions"), applied in place to `x`,
+/// `heads` heads of `head_dim` per row at the row stride `ld`, in f64: for
+/// every sequence of `extents`, every row at position `p` counted from the
+/// sequence's first row, every head and every column pair `(i, i + d/2)`
+/// with the inverse frequency `base^(−2i/d)`, the pair is rotated by the
+/// angle `p · f_i`. The queries and the keys of a dispatch are rotated with
+/// two calls, each over its own heads and stride.
+///
+/// # Panics
+/// When the slice is shorter than the extents and the layout need.
+pub fn rotary(extents: &[Extent], heads: usize, head_dim: usize, ld: usize, base: f64, x: &mut [f32]) {
+    let half = head_dim / 2;
+    assert!(half * 2 == head_dim, "the head dimension is even");
+    let inv_freq: Vec<f64> = (0..half).map(|i| base.powf(-(2.0 * i as f64) / head_dim as f64)).collect();
+    for extent in extents {
+        for index in 0..extent.length as usize {
+            let row = extent.start as usize + index;
+            let angles: Vec<(f64, f64)> = inv_freq
+                .iter()
+                .map(|f| (index as f64 * f).cos())
+                .zip(inv_freq.iter().map(|f| (index as f64 * f).sin()))
+                .collect();
+            for head in 0..heads {
+                let at = row * ld + head * head_dim;
+                assert!(x.len() >= at + head_dim, "x is too short for the layout");
+                for (i, &(cos, sin)) in angles.iter().enumerate() {
+                    let (a, b) = (f64::from(x[at + i]), f64::from(x[at + i + half]));
+                    x[at + i] = (a * cos - b * sin) as f32;
+                    x[at + i + half] = (b * cos + a * sin) as f32;
+                }
+            }
+        }
+    }
+}
+
+/// The gate of a gated feed-forward block (`gate.metal`), in f64:
+/// `y[r, j] = activation(x[r, n + j]) · x[r, j]` over `rows` rows, `x` at the
+/// row stride `ldx` holding `2n` columns and `y` at `ldy` holding `n`.
+///
+/// # Panics
+/// When a slice is shorter than the shape needs.
+pub fn gated_activation(
+    activation: Activation,
+    rows: usize,
+    n: usize,
+    ldx: usize,
+    ldy: usize,
+    x: &[f32],
+    y: &mut [f32],
+) {
+    assert!(x.len() >= (rows - 1) * ldx + 2 * n, "x is too short for the shape");
+    assert!(y.len() >= (rows - 1) * ldy + n, "y is too short for the shape");
+    for row in 0..rows {
+        for col in 0..n {
+            let up = f64::from(x[row * ldx + col]);
+            let gate = f64::from(activate(activation, x[row * ldx + n + col]));
+            y[row * ldy + col] = (gate * up) as f32;
+        }
+    }
+}
+
 /// Self-attention over a packed batch, every sum and every exponential in
 /// f64: for each sequence of `extents`, each head and each query row of
 /// `rows` (every row of the batch when `None`), `o = softmax(q · kᵀ / √d) · v`
@@ -347,8 +409,8 @@ pub fn norm_residual(
 pub struct EmbedTables<'a> {
     /// The word table, `vocab` rows.
     pub word: &'a [f32],
-    /// The position table, `positions` rows.
-    pub position: &'a [f32],
+    /// The position table, `positions` rows, when the model has one.
+    pub position: Option<&'a [f32]>,
     /// The type table, `types` rows, when the model has one.
     pub types: Option<&'a [f32]>,
     /// The type id per token; every token is type 0 without them.
@@ -361,8 +423,9 @@ pub struct EmbedTables<'a> {
 
 /// The input embedding over a packed batch, in f64:
 /// `y = LayerNorm(word[id] + position[index + offset] + type[t])` for every
-/// token, the sum formed in f32 as the kernel forms it. An id beyond its
-/// table marks the row NaN, as the kernel does.
+/// token, the sum formed in f32 as the kernel forms it, the position term
+/// left out when the model has no position table. An id beyond its table
+/// marks the row NaN, as the kernel does.
 ///
 /// # Panics
 /// When a slice is shorter than the shape needs.
@@ -381,14 +444,17 @@ pub fn embed_sum_norm(shape: &EmbedShape, extents: &[Extent], ids: &[u32], table
             let type_id = tables.type_ids.map_or(0, |type_ids| type_ids[token] as usize);
             let out = &mut y[token * ldy..token * ldy + width];
             let in_range = id < shape.vocab as usize
-                && pos < shape.positions as usize
+                && tables.position.is_none_or(|_| pos < shape.positions as usize)
                 && tables.types.is_none_or(|_| type_id < shape.types as usize);
             if !in_range {
                 out.fill(f32::NAN);
                 continue;
             }
             for (col, value) in row.iter_mut().enumerate() {
-                let mut t = tables.word[id * width + col] + tables.position[pos * width + col];
+                let mut t = tables.word[id * width + col];
+                if let Some(position) = tables.position {
+                    t += position[pos * width + col];
+                }
                 if let Some(types) = tables.types {
                     t += types[type_id * width + col];
                 }
@@ -631,6 +697,42 @@ mod tests {
         let q = quantise(&[0.25; 64], 1, 64, 64, 8);
         assert_eq!(q.group_params(0, 0), (0.0, 0.25));
         assert!(dequantise(&q).iter().all(|value| value.to_bits() == 0.25f32.to_bits()));
+    }
+
+    #[test]
+    fn the_rotation_turns_each_pair_by_its_position_and_frequency() {
+        // Two sequences of lengths 2 and 1, one head of 4 at stride 5.
+        let extents = Extent::packed(&[2, 1]);
+        let mut x = vec![0.0f32; 3 * 5];
+        for (i, value) in x.iter_mut().enumerate() {
+            *value = i as f32;
+        }
+        let before = x.clone();
+        rotary(&extents, 1, 4, 5, 100.0, &mut x);
+        // Position 0 rotates by nothing; the stride column is untouched.
+        assert_eq!(x[..4], before[..4]);
+        assert_eq!(x[4].to_bits(), before[4].to_bits());
+        assert_eq!(x[10..14], before[10..14], "the second sequence starts at position 0 again");
+        // Position 1: pair (0, 2) by angle 1, pair (1, 3) by angle 100^(-1/2) = 0.1.
+        let (a, b) = (f64::from(before[5]), f64::from(before[7]));
+        assert!((f64::from(x[5]) - (a * 1f64.cos() - b * 1f64.sin())).abs() < 1e-5);
+        assert!((f64::from(x[7]) - (b * 1f64.cos() + a * 1f64.sin())).abs() < 1e-5);
+        let (a, b) = (f64::from(before[6]), f64::from(before[8]));
+        assert!((f64::from(x[6]) - (a * 0.1f64.cos() - b * 0.1f64.sin())).abs() < 1e-5);
+        assert!((f64::from(x[8]) - (b * 0.1f64.cos() + a * 0.1f64.sin())).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_gate_multiplies_the_activated_second_half_into_the_first() {
+        let x = [1.0f32, 2.0, 1.0, -1.0, 9.0, 0.5, 0.5, 0.0, 2.0, 9.0];
+        let mut y = [7.0f32; 5];
+        gated_activation(Activation::Relu, 2, 2, 5, 2, &x, &mut y);
+        assert_eq!(y[..4], [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(y[4].to_bits(), 7.0f32.to_bits(), "beyond the shape is untouched");
+        let mut y = [0.0f32; 2];
+        gated_activation(Activation::Gelu, 1, 2, 5, 2, &x, &mut y);
+        assert!((y[0] - activate(Activation::Gelu, 1.0)).abs() < 1e-7);
+        assert!((y[1] - 2.0 * activate(Activation::Gelu, -1.0)).abs() < 1e-7);
     }
 
     #[test]

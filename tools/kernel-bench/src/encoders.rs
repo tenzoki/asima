@@ -979,12 +979,25 @@ impl<'lib> Pipelines<'lib> {
             ],
             head_linear: (shape.kind != Kind::Embed).then(|| linear(Activation::None, Tile::T32X32)).transpose()?,
             attention: [
-                Attention::new(&libraries.attention, shape.head_dim, AttentionOptions { form: Form::Streaming })?,
-                Attention::new(&libraries.attention, shape.head_dim, AttentionOptions { form: Form::Tiled })?,
+                Attention::new(
+                    &libraries.attention,
+                    shape.head_dim,
+                    AttentionOptions { form: Form::Streaming, ..AttentionOptions::default() },
+                )?,
+                Attention::new(
+                    &libraries.attention,
+                    shape.head_dim,
+                    AttentionOptions { form: Form::Tiled, ..AttentionOptions::default() },
+                )?,
             ],
             embed: Embed::new(
                 &libraries.embed,
-                EmbedOptions { dtype: shape.dtype, type_table: shape.type_rows > 0, type_ids: false },
+                EmbedOptions {
+                    dtype: shape.dtype,
+                    position_table: true,
+                    type_table: shape.type_rows > 0,
+                    type_ids: false,
+                },
             )?,
             norm_plain: Norm::new(&libraries.norm, NormOptions { kind, residual: false, write_sum: false })?,
             norm_residual: Norm::new(
@@ -1120,7 +1133,7 @@ impl<'a> Forward<'a> {
                 ids: Operand::whole(&buffers.ids),
                 extents: Operand::whole(&buffers.extents),
                 word: Operand::whole(&weights.word),
-                position: Operand::whole(&weights.position),
+                position: Some(Operand::whole(&weights.position)),
                 types: weights.types.as_ref().map(Operand::whole),
                 type_ids: None,
                 gamma: Operand::whole(&weights.embed_norm.gamma),

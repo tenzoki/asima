@@ -9,8 +9,9 @@
 //!    the extents of every batch in one table, so that nothing on the CPU
 //!    side is written while a pass runs.
 //! 3. **GPU passes** ([`super::run_plan`]): one command buffer per packed
-//!    batch, the whole path of [`EncoderBert`] with the pooling dispatch at
-//!    its end writing the batch's rows of one output buffer.
+//!    batch, the whole path of the model (`crate::model::ModelPath`) with
+//!    the pooling dispatch at its end writing the batch's rows of one
+//!    output buffer.
 //! 4. **Pooling, cut and unit length** are the `pool_normalise` dispatch of
 //!    step 3: the pooling the model's modules prescribe, the first `n`
 //!    columns when the caller cut, and the scaling to unit length where a
@@ -32,8 +33,8 @@ use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::Operand;
+use crate::model::Model;
 use crate::model::encoder_bert::{BatchInputs, BatchOutput, PoolOutput, Run, Trace};
-use crate::model::{Model, ModelPath};
 use crate::tokenizer::Encoding;
 
 use super::timers::{CpuStage, Timers};
@@ -96,7 +97,7 @@ fn embed_with(
         pack(&lengths)
     });
 
-    let ModelPath::EncoderBert(path) = model.path();
+    let path = model.path();
     let device = model.device();
     let (inputs, mut output) = timed(&mut timers, CpuStage::Upload, || {
         Ok::<_, Error>((PlanBuffers::new(device, &plan, &encodings)?, device.new_buffer(texts.len() * dimension * 4)?))
@@ -142,7 +143,7 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
             model.positions()
         )));
     }
-    let ModelPath::EncoderBert(path) = model.path();
+    let path = model.path();
     let device = model.device();
     let encoding = Encoding { ids: ids.to_vec(), type_ids: vec![0; ids.len()], shortened: false };
     let plan = pack(&[ids.len()]);

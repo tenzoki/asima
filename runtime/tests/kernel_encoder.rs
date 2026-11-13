@@ -2,8 +2,10 @@
 //! `embed_sum_norm` and `pool_normalise`, against the scalar f64 references
 //! of `asima::gpu::reference`: sequences of length one, mixed lengths in one
 //! batch, the longest length each model of `bench/models.toml` allows (256,
-//! 512, 8 192, 32 768), both attention forms, every pooling and every norm.
-//! Needs a GPU of the Apple7 family or later and no model.
+//! 512, 8 192, 32 768), both attention forms with and without rotary
+//! positions (step 38), every pooling and every norm; and `gated_activation`
+//! of step 38 over every activation. Needs a GPU of the Apple7 family or
+//! later and no model.
 //!
 //! With the environment variable `ASIMA_REPORT_ALL` set, a deviating element
 //! is printed as a `DIFF` line instead of ending the test, so that a run
@@ -42,11 +44,14 @@ use std::fmt::Write as _;
 use asima::gpu::reference::{self, EmbedTables, f32_to_bf16, f32_to_f16};
 use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
 use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
-use asima::gpu::routines::linear::WeightDtype;
+use asima::gpu::routines::gate::{Gate, GateShape};
+use asima::gpu::routines::linear::{Activation, WeightDtype};
 use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use asima::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
 use asima::gpu::routines::{Extent, Operand};
-use asima::gpu::{ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, Library, NORM_SOURCE, POOL_SOURCE, ROUTINE_SOURCES};
+use asima::gpu::{
+    ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, GATE_SOURCE, Library, NORM_SOURCE, POOL_SOURCE, ROUTINE_SOURCES,
+};
 
 const ABSOLUTE_TOLERANCE: f32 = 1e-4;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
@@ -161,13 +166,15 @@ struct AttentionCase<'a> {
     q_scale: f32,
     /// Whether q, k and v lie as column ranges of one wide buffer.
     strided: bool,
+    /// The base of the rotary positions, when the queries and keys are rotated.
+    rotary: Option<f32>,
 }
 
 impl AttentionCase<'_> {
     fn label(&self, form: Form) -> String {
         format!(
-            "attention {form:?} lengths {:?} heads {} kv {} d {} q_scale {} strided {}",
-            self.lengths, self.heads, self.kv_heads, self.head_dim, self.q_scale, self.strided
+            "attention {form:?} lengths {:?} heads {} kv {} d {} q_scale {} strided {} rotary {:?}",
+            self.lengths, self.heads, self.kv_heads, self.head_dim, self.q_scale, self.strided, self.rotary
         )
     }
 
@@ -195,6 +202,14 @@ impl AttentionCase<'_> {
         }
         shape
     }
+}
+
+/// Rotates the queries and the keys of a case in f64, each over its own
+/// heads and stride, as the kernel rotates them in f32.
+fn rotate_reference(shape: &AttentionShape, extents: &[Extent], base: f32, q: &mut [f32], k: &mut [f32]) {
+    let (heads, kv_heads, dim) = (shape.heads as usize, shape.kv_heads as usize, shape.head_dim as usize);
+    reference::rotary(extents, heads, dim, shape.ldq as usize, f64::from(base), q);
+    reference::rotary(extents, kv_heads, dim, shape.ldk as usize, f64::from(base), k);
 }
 
 /// Runs one case in one form and returns the largest difference against the
@@ -250,7 +265,8 @@ fn check_attention(device: &Device, library: &Library, case: &AttentionCase<'_>,
     let o_buffer = float_buffer(device, &o_init);
     let extents_buffer = buffer_with(device, &extents_as_bytes(&extents));
 
-    let attention = Attention::new(library, shape.head_dim, AttentionOptions { form }).expect("an attention pipeline");
+    let attention = Attention::new(library, shape.head_dim, AttentionOptions { form, rotary: case.rotary })
+        .expect("an attention pipeline");
     let scratch = (attention.scratch_bytes(&shape) > 0)
         .then(|| device.new_buffer(attention.scratch_bytes(&shape)).expect("a scratch"));
     let mut pass = device.begin_pass().expect("a pass");
@@ -272,7 +288,12 @@ fn check_attention(device: &Device, library: &Library, case: &AttentionCase<'_>,
 
     let o = read_floats(&o_buffer);
     let mut expected = o_init.clone();
-    // The reference reads q, k and v at their column offsets inside the row.
+    // The reference reads q, k and v at their column offsets inside the row,
+    // the queries and keys rotated in f64 first where the case rotates.
+    let (mut q, mut k) = (q, k);
+    if let Some(base) = case.rotary {
+        rotate_reference(&shape, &extents, base, &mut q[q_offset / 4..], &mut k[k_offset / 4..]);
+    }
     reference::attention(
         &shape,
         &extents,
@@ -318,7 +339,16 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
     let device = device();
     let library = compile(&device, ATTENTION_SOURCE);
     let cases = [
-        AttentionCase { lengths: &[1], heads: 1, kv_heads: 1, head_dim: 32, rows: None, q_scale: 1.0, strided: false },
+        AttentionCase {
+            lengths: &[1],
+            heads: 1,
+            kv_heads: 1,
+            head_dim: 32,
+            rows: None,
+            q_scale: 1.0,
+            strided: false,
+            rotary: None,
+        },
         AttentionCase {
             lengths: &[1, 1, 1],
             heads: 12,
@@ -327,6 +357,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 1.0,
             strided: false,
+            rotary: None,
         },
         AttentionCase {
             lengths: &[1, 5, 37, 64, 100, 33, 256],
@@ -336,6 +367,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 1.0,
             strided: false,
+            rotary: None,
         },
         AttentionCase {
             lengths: &[31, 32, 33, 1, 65],
@@ -345,6 +377,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 1.0,
             strided: false,
+            rotary: None,
         },
         AttentionCase {
             lengths: &[17, 1, 50],
@@ -354,6 +387,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 1.0,
             strided: false,
+            rotary: None,
         },
         AttentionCase {
             lengths: &[40, 200],
@@ -363,6 +397,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 4.0,
             strided: false,
+            rotary: None,
         },
         AttentionCase {
             lengths: &[9, 70, 3],
@@ -372,6 +407,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 1.0,
             strided: true,
+            rotary: None,
         },
         AttentionCase {
             lengths: &[13, 90],
@@ -381,6 +417,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             rows: None,
             q_scale: 2.0,
             strided: true,
+            rotary: None,
         },
     ];
     for case in &cases {
@@ -389,6 +426,82 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             println!("{}: largest difference {worst:e}", case.label(form));
         }
     }
+}
+
+/// Rotary positions (plan step 38): the GTE shape of snowflake-arctic-embed-m-v2.0
+/// (12 heads of 64, base 160 000, the projections as column ranges of one
+/// wide row) over a length of one, mixed lengths with partial query and
+/// key blocks, the other two head dimensions with grouped keys, and one
+/// sequence of 512 at sampled rows; both forms. The reference rotates in
+/// f64 and the kernel in f32 (the angle `p · f_i` rounds to a float, as the
+/// publisher's code rounds it), so the deviation grows with the position:
+/// about 3e-5 relative at p = 512, inside the tolerance.
+#[test]
+fn attention_with_rotary_positions_in_both_forms() {
+    let device = device();
+    let library = compile(&device, ATTENTION_SOURCE);
+    let gte = Some(160_000.0f32);
+    let cases = [
+        AttentionCase {
+            lengths: &[1],
+            heads: 12,
+            kv_heads: 12,
+            head_dim: 64,
+            rows: None,
+            q_scale: 1.0,
+            strided: true,
+            rotary: gte,
+        },
+        AttentionCase {
+            lengths: &[1, 5, 37, 64, 100, 33, 256],
+            heads: 12,
+            kv_heads: 12,
+            head_dim: 64,
+            rows: None,
+            q_scale: 1.0,
+            strided: true,
+            rotary: gte,
+        },
+        AttentionCase {
+            lengths: &[31, 32, 33, 1, 65],
+            heads: 12,
+            kv_heads: 12,
+            head_dim: 32,
+            rows: None,
+            q_scale: 2.0,
+            strided: false,
+            rotary: Some(10_000.0),
+        },
+        AttentionCase {
+            lengths: &[17, 1, 50],
+            heads: 4,
+            kv_heads: 2,
+            head_dim: 128,
+            rows: None,
+            q_scale: 1.0,
+            strided: false,
+            rotary: Some(1_000_000.0),
+        },
+        AttentionCase {
+            lengths: &[512],
+            heads: 12,
+            kv_heads: 12,
+            head_dim: 64,
+            rows: Some(sampled_rows(512)),
+            q_scale: 1.0,
+            strided: true,
+            rotary: gte,
+        },
+    ];
+    for case in &cases {
+        for form in Form::ALL {
+            let (worst, _) = check_attention(&device, &library, case, form);
+            println!("{}: largest difference {worst:e}", case.label(form));
+        }
+    }
+    let error = Attention::new(&library, 64, AttentionOptions { form: Form::Streaming, rotary: Some(0.0) })
+        .expect_err("a base of zero");
+    assert!(error.to_string().contains("rotary base"), "{error}");
 }
 
 /// The rows the reference checks of a sequence of `length` tokens: the
@@ -449,6 +562,7 @@ fn attention_at_the_longest_length_of_each_model() {
             rows: Some(sampled_rows(length as usize)),
             q_scale: 1.0,
             strided: false,
+            rotary: None,
         };
         for &form in forms {
             let (worst, seconds) = check_attention(&device, &library, &case, form);
@@ -473,7 +587,7 @@ fn attention_refuses_a_wrong_scratch_a_short_operand_and_an_unknown_head_dimensi
         scratch,
     };
     let streaming = Attention::new(&library, 32, AttentionOptions::default()).expect("a pipeline");
-    let tiled = Attention::new(&library, 32, AttentionOptions { form: Form::Tiled }).expect("a pipeline");
+    let tiled = Attention::new(&library, 32, AttentionOptions { form: Form::Tiled, rotary: None }).expect("a pipeline");
     let mut pass = device.begin_pass().expect("a pass");
 
     let error = tiled.encode(&mut pass, &shape, &operands(None)).expect_err("no scratch");
@@ -746,7 +860,8 @@ fn check_embed(device: &Device, library: &Library, options: EmbedOptions, case: 
     }
     let type_ids: Option<Vec<u32>> = options.type_ids.then(|| (0..tokens).map(|_| random.below(types)).collect());
     let (word_bytes, word) = table(&mut random, options.dtype, case.vocab as usize, width, 1.0);
-    let (position_bytes, position) = table(&mut random, options.dtype, case.positions as usize, width, 0.5);
+    let position_table =
+        options.position_table.then(|| table(&mut random, options.dtype, case.positions as usize, width, 0.5));
     let type_table = options.type_table.then(|| table(&mut random, options.dtype, types as usize, width, 0.5));
     let gamma = random.uniforms(width, 2.0);
     let beta = random.uniforms(width, 1.0);
@@ -756,7 +871,7 @@ fn check_embed(device: &Device, library: &Library, options: EmbedOptions, case: 
     let ids_buffer = buffer_with(device, &words_as_bytes(&ids));
     let extents_buffer = buffer_with(device, &extents_as_bytes(&extents));
     let word_buffer = buffer_with(device, &word_bytes);
-    let position_buffer = buffer_with(device, &position_bytes);
+    let position_buffer = position_table.as_ref().map(|(bytes, _)| buffer_with(device, bytes));
     let type_buffer = type_table.as_ref().map(|(bytes, _)| buffer_with(device, bytes));
     let type_ids_buffer = type_ids.as_ref().map(|ids| buffer_with(device, &words_as_bytes(ids)));
     let gamma_buffer = float_buffer(device, &gamma);
@@ -773,7 +888,7 @@ fn check_embed(device: &Device, library: &Library, options: EmbedOptions, case: 
                 ids: Operand::whole(&ids_buffer),
                 extents: Operand::whole(&extents_buffer),
                 word: Operand::whole(&word_buffer),
-                position: Operand::whole(&position_buffer),
+                position: position_buffer.as_ref().map(Operand::whole),
                 types: type_buffer.as_ref().map(Operand::whole),
                 type_ids: type_ids_buffer.as_ref().map(Operand::whole),
                 gamma: Operand::whole(&gamma_buffer),
@@ -791,7 +906,7 @@ fn check_embed(device: &Device, library: &Library, options: EmbedOptions, case: 
         &ids,
         &EmbedTables {
             word: &word,
-            position: &position,
+            position: position_table.as_ref().map(|(_, values)| values.as_slice()),
             types: type_table.as_ref().map(|(_, values)| values.as_slice()),
             type_ids: type_ids.as_deref(),
             gamma: &gamma,
@@ -844,8 +959,12 @@ fn embeddings_of_every_table_type_with_and_without_types_over_mixed_batches() {
         },
     ];
     for dtype in [WeightDtype::F32, WeightDtype::F16, WeightDtype::Bf16] {
-        for (type_table, type_ids) in [(false, false), (true, false), (true, true)] {
-            let options = EmbedOptions { dtype, type_table, type_ids };
+        // The fourth row is the GTE embedding (step 38): no position table,
+        // the type table's row 0 for every token.
+        for (position_table, type_table, type_ids) in
+            [(true, false, false), (true, true, false), (true, true, true), (false, true, false)]
+        {
+            let options = EmbedOptions { dtype, position_table, type_table, type_ids };
             for case in &cases {
                 let worst = check_embed(&device, &library, options, case);
                 println!("{options:?} lengths {:?} width {}: largest difference {worst:e}", case.lengths, case.width);
@@ -858,7 +977,7 @@ fn embeddings_of_every_table_type_with_and_without_types_over_mixed_batches() {
 fn embeddings_at_the_longest_lengths_and_a_position_beyond_the_table() {
     let device = device();
     let library = compile(&device, EMBED_SOURCE);
-    let options = EmbedOptions { dtype: WeightDtype::F32, type_table: true, type_ids: false };
+    let options = EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: true, type_ids: false };
     // bge-m3: 8 194 positions, offset 2, so 8 192 tokens fill the table.
     let worst = check_embed(
         &device,
@@ -880,7 +999,7 @@ fn embeddings_at_the_longest_lengths_and_a_position_beyond_the_table() {
     let worst = check_embed(
         &device,
         &library,
-        EmbedOptions { dtype: WeightDtype::Bf16, type_table: false, type_ids: false },
+        EmbedOptions { dtype: WeightDtype::Bf16, position_table: true, type_table: false, type_ids: false },
         &EmbedCase { lengths: &[32768], width: 1024, vocab: 500, positions: 32768, position_offset: 0, bad_ids: &[] },
     );
     println!("32768 tokens: largest difference {worst:e}");
@@ -890,11 +1009,17 @@ fn embeddings_at_the_longest_lengths_and_a_position_beyond_the_table() {
 fn embed_refuses_type_ids_without_a_table_and_a_short_table() {
     let device = device();
     let library = compile(&device, EMBED_SOURCE);
-    let error = Embed::new(&library, EmbedOptions { dtype: WeightDtype::F32, type_table: false, type_ids: true })
-        .expect_err("ids without a table");
+    let error = Embed::new(
+        &library,
+        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: false, type_ids: true },
+    )
+    .expect_err("ids without a table");
     assert!(error.to_string().contains("type"), "{error}");
-    let embed = Embed::new(&library, EmbedOptions { dtype: WeightDtype::F32, type_table: false, type_ids: false })
-        .expect("a pipeline");
+    let embed = Embed::new(
+        &library,
+        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: false, type_ids: false },
+    )
+    .expect("a pipeline");
     let shape = EmbedShape {
         tokens: 4,
         sequences: 1,
@@ -918,7 +1043,7 @@ fn embed_refuses_type_ids_without_a_table_and_a_short_table() {
                 ids: Operand::whole(&small),
                 extents: Operand::whole(&small),
                 word: Operand::whole(&small),
-                position: Operand::whole(&big),
+                position: Some(Operand::whole(&big)),
                 types: None,
                 type_ids: None,
                 gamma: Operand::whole(&big),
@@ -928,6 +1053,94 @@ fn embed_refuses_type_ids_without_a_table_and_a_short_table() {
         )
         .expect_err("the word table is short");
     assert!(error.to_string().contains("operand word"), "{error}");
+}
+
+// --- The gate ------------------------------------------------------------------
+
+/// `gated_activation` (plan step 38) over every activation: rows of 2n
+/// with strides on both sides and a sentinel beyond the shape, and the
+/// in-place form the GTE path dispatches, where y is x at the stride 2n.
+#[test]
+fn the_gate_over_every_activation_with_strides_and_in_place() {
+    let device = device();
+    let library = compile(&device, GATE_SOURCE);
+    let mut random = Random(0x6a7e);
+    for activation in Activation::ALL {
+        let gate = Gate::new(&library, activation).expect("a gate pipeline");
+        assert_eq!(gate.activation(), activation);
+        let (rows, n) = (37u32, 100u32);
+        let shape = GateShape { rows, n, ldx: 2 * n + 3, ldy: n + 2 };
+        let x = random.uniforms(rows as usize * shape.ldx as usize, 3.0);
+        let sentinel = -12345.0f32;
+        let y_init = vec![sentinel; rows as usize * shape.ldy as usize];
+        let x_buffer = float_buffer(&device, &x);
+        let y_buffer = float_buffer(&device, &y_init);
+        let mut pass = device.begin_pass().expect("a pass");
+        gate.encode(&mut pass, &shape, Operand::whole(&x_buffer), Operand::whole(&y_buffer)).expect("the gate encodes");
+        pass.commit().expect("commit").wait().expect("the gate completes");
+        let mut expected = y_init.clone();
+        reference::gated_activation(
+            activation,
+            rows as usize,
+            n as usize,
+            shape.ldx as usize,
+            shape.ldy as usize,
+            &x,
+            &mut expected,
+        );
+        let got = read_floats(&y_buffer);
+        let label = format!("gate {activation:?}");
+        let mut worst = 0.0f32;
+        for (row, (got_row, want_row)) in
+            got.chunks(shape.ldy as usize).zip(expected.chunks(shape.ldy as usize)).enumerate()
+        {
+            worst = worst.max(compare(&format!("{label}, row {row}"), &got_row[..n as usize], &want_row[..n as usize]));
+            assert!(
+                got_row[n as usize..].iter().all(|value| value.to_bits() == sentinel.to_bits()),
+                "{label}: row {row} wrote beyond n"
+            );
+        }
+        println!("{label}: largest difference {worst:e}");
+
+        // In place: the first n columns of every row of 2n become the gate.
+        let in_place = GateShape::in_place(rows, n);
+        let x = random.uniforms(rows as usize * 2 * n as usize, 3.0);
+        let buffer = float_buffer(&device, &x);
+        let mut pass = device.begin_pass().expect("a pass");
+        gate.encode(&mut pass, &in_place, Operand::whole(&buffer), Operand::whole(&buffer)).expect("the gate encodes");
+        pass.commit().expect("commit").wait().expect("the gate completes");
+        let mut expected = x.clone();
+        let source = x.clone();
+        reference::gated_activation(
+            activation,
+            rows as usize,
+            n as usize,
+            2 * n as usize,
+            2 * n as usize,
+            &source,
+            &mut expected,
+        );
+        let got = read_floats(&buffer);
+        let worst = compare(&format!("{label} in place"), &got, &expected);
+        assert!(
+            got.chunks(2 * n as usize)
+                .zip(x.chunks(2 * n as usize))
+                .all(|(got, x)| got[n as usize..] == x[n as usize..]),
+            "{label}: the gate half is untouched"
+        );
+        println!("{label} in place: largest difference {worst:e}");
+    }
+    let gate = Gate::new(&library, Activation::Gelu).expect("a gate pipeline");
+    let small = device.new_buffer(16).expect("a buffer");
+    let mut pass = device.begin_pass().expect("a pass");
+    let error = gate
+        .encode(&mut pass, &GateShape { rows: 2, n: 4, ldx: 7, ldy: 4 }, Operand::whole(&small), Operand::whole(&small))
+        .expect_err("a narrow x stride");
+    assert!(error.to_string().contains("ldx"), "{error}");
+    let error = gate
+        .encode(&mut pass, &GateShape::in_place(4, 4), Operand::whole(&small), Operand::whole(&small))
+        .expect_err("a short operand");
+    assert!(error.to_string().contains("operand x"), "{error}");
 }
 
 // --- Pooling -------------------------------------------------------------------
@@ -1078,7 +1291,7 @@ fn measure_attention() {
         let v_buffer = float_buffer(&device, &random.uniforms(length as usize * width, 1.0));
         let o_buffer = device.new_buffer(length as usize * width * 4).expect("a buffer");
         let extents_buffer = buffer_with(&device, &extents_as_bytes(&Extent::packed(&[length])));
-        let attention = Attention::new(&library, 64, AttentionOptions { form }).expect("a pipeline");
+        let attention = Attention::new(&library, 64, AttentionOptions { form, rotary: None }).expect("a pipeline");
         let scratch = (attention.scratch_bytes(&shape) > 0)
             .then(|| device.new_buffer(attention.scratch_bytes(&shape)).expect("a scratch"));
         let mut seconds = f64::INFINITY;

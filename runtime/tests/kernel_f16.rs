@@ -20,11 +20,14 @@
 use asima::gpu::reference::{self, EmbedTables, f16_to_f32, f32_to_f16};
 use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
 use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
+use asima::gpu::routines::gate::{Gate, GateShape};
 use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
 use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use asima::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
 use asima::gpu::routines::{Extent, Operand, Precision};
-use asima::gpu::{ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, LINEAR_SOURCE, Library, NORM_SOURCE, POOL_SOURCE};
+use asima::gpu::{
+    ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, GATE_SOURCE, LINEAR_SOURCE, Library, NORM_SOURCE, POOL_SOURCE,
+};
 
 const ABSOLUTE_TOLERANCE: f32 = 1e-3;
 const RELATIVE_TOLERANCE: f32 = 1e-3;
@@ -218,11 +221,17 @@ fn linear_in_half_refuses_a_misaligned_operand() {
 fn attention_in_half_over_mixed_batches_as_column_ranges() {
     let device = device();
     let library = compile(&device, ATTENTION_SOURCE);
-    for (lengths, heads, head_dim, q_scale) in [
-        (&[1u32][..], 1, 32, 1.0),
-        (&[1, 5, 37, 64, 100, 33, 256][..], 12, 32, 1.0),
-        (&[31, 32, 33, 1, 65][..], 12, 64, 2.0),
-        (&[17, 1, 50][..], 4, 128, 1.0),
+    for (lengths, heads, head_dim, q_scale, rotary) in [
+        (&[1u32][..], 1, 32, 1.0, None),
+        (&[1, 5, 37, 64, 100, 33, 256][..], 12, 32, 1.0, None),
+        (&[31, 32, 33, 1, 65][..], 12, 64, 2.0, None),
+        (&[17, 1, 50][..], 4, 128, 1.0, None),
+        // Rotary positions (step 38) at the GTE shape and at the other two
+        // head dimensions; the rotated values are staged in half.
+        (&[1u32][..], 12, 64, 1.0, Some(160_000.0f32)),
+        (&[1, 5, 37, 64, 100, 33, 256][..], 12, 64, 1.0, Some(160_000.0)),
+        (&[31, 32, 33, 1, 65][..], 12, 32, 2.0, Some(10_000.0)),
+        (&[17, 1, 50][..], 4, 128, 1.0, Some(1_000_000.0)),
     ] {
         let tokens: u32 = lengths.iter().sum();
         let max_length = *lengths.iter().max().expect("a length");
@@ -247,9 +256,13 @@ fn attention_in_half_over_mixed_batches_as_column_ranges() {
         let o_buffer = half_buffer(&device, &o_init);
         let extents_buffer = extents_buffer(&device, &extents);
         let element = Precision::F16.size();
-        let attention =
-            Attention::with_precision(&library, head_dim, AttentionOptions { form: Form::MEASURED }, Precision::F16)
-                .expect("a half pipeline");
+        let attention = Attention::with_precision(
+            &library,
+            head_dim,
+            AttentionOptions { form: Form::MEASURED, rotary },
+            Precision::F16,
+        )
+        .expect("a half pipeline");
         assert_eq!(attention.precision(), Precision::F16);
         let mut pass = device.begin_pass().expect("a pass");
         attention
@@ -268,19 +281,55 @@ fn attention_in_half_over_mixed_batches_as_column_ranges() {
             .expect("the attention encodes");
         pass.commit().expect("commit").wait().expect("the attention completes");
         let mut expected = o_init.clone();
+        let (mut q, mut k) = (rows.clone(), rows.clone());
+        if let Some(base) = rotary {
+            let (heads, d, ld) = (heads as usize, head_dim as usize, wide as usize);
+            reference::rotary(&extents, heads, d, ld, f64::from(base), &mut q);
+            reference::rotary(&extents, heads, d, ld, f64::from(base), &mut k[width as usize..]);
+        }
         reference::attention(
             &shape,
             &extents,
-            &rows,
-            &rows[width as usize..],
+            &q,
+            &k[width as usize..],
             &rows[2 * width as usize..],
             None,
             &mut expected,
         );
-        let label = format!("attention f16 lengths {lengths:?} heads {heads} d {head_dim}");
+        let label = format!("attention f16 lengths {lengths:?} heads {heads} d {head_dim} rotary {rotary:?}");
         let worst = compare(&label, &read_halves(&o_buffer), &expected);
         println!("{label}: largest difference {worst:e}");
     }
+}
+
+/// `gated_activation` in half, in place over rows of 2n as the GTE path
+/// dispatches it (step 38): the inputs are halves, the product rounds once.
+#[test]
+fn the_gate_in_half_in_place() {
+    let device = device();
+    let library = compile(&device, GATE_SOURCE);
+    let (rows, n) = (21u32, 50u32);
+    let mut random = Random(0x6a7e_0f16);
+    let x = random.halves(rows as usize * 2 * n as usize, 3.0);
+    let buffer = half_buffer(&device, &x);
+    let gate = Gate::with_precision(&library, Activation::Gelu, Precision::F16).expect("a half pipeline");
+    assert_eq!(gate.precision(), Precision::F16);
+    let mut pass = device.begin_pass().expect("a pass");
+    gate.encode(&mut pass, &GateShape::in_place(rows, n), Operand::whole(&buffer), Operand::whole(&buffer))
+        .expect("the gate encodes");
+    pass.commit().expect("commit").wait().expect("the gate completes");
+    let mut expected = x.clone();
+    reference::gated_activation(
+        Activation::Gelu,
+        rows as usize,
+        n as usize,
+        2 * n as usize,
+        2 * n as usize,
+        &x,
+        &mut expected,
+    );
+    let worst = compare("gate f16 in place", &read_halves(&buffer), &expected);
+    println!("gate f16 in place: largest difference {worst:e}");
 }
 
 #[test]
@@ -401,7 +450,7 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
         let gamma_buffer = float_buffer(&device, &gamma);
         let beta_buffer = float_buffer(&device, &beta);
         let y_buffer = half_buffer(&device, &y_init);
-        let options = EmbedOptions { dtype, type_table: true, type_ids: false };
+        let options = EmbedOptions { dtype, position_table: true, type_table: true, type_ids: false };
         let embed = Embed::with_precision(&library, options, Precision::F16).expect("a half pipeline");
         assert_eq!(embed.precision(), Precision::F16);
         let mut pass = device.begin_pass().expect("a pass");
@@ -413,7 +462,7 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
                     ids: Operand::whole(&ids_buffer),
                     extents: Operand::whole(&extents_buffer),
                     word: Operand::whole(&word_buffer),
-                    position: Operand::whole(&position_buffer),
+                    position: Some(Operand::whole(&position_buffer)),
                     types: Some(Operand::whole(&type_buffer)),
                     type_ids: None,
                     gamma: Operand::whole(&gamma_buffer),
@@ -430,7 +479,7 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
             &ids,
             &EmbedTables {
                 word: &word,
-                position: &position,
+                position: Some(&position),
                 types: Some(&type_values),
                 type_ids: None,
                 gamma: &gamma,

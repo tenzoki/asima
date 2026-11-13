@@ -7,9 +7,22 @@
 // range of T tokens, and the extent table names each sequence's first row and
 // its length. A query attends to the keys of its own sequence and to nothing
 // else; since the batch holds no padding, there is no padding mask, and the
-// extent table is the whole of the mask. (The causal mask and the rotary
-// positions of the later steps are the function constants 1 and 2, reserved
-// below and not read by this version.)
+// extent table is the whole of the mask. (The causal mask of a later step is
+// the function constant 1, reserved below and not read by this version.)
+//
+// Rotary positions (function constants 2 and 3, plan step 38). With `rotary`
+// set, every query and key row is rotated as it is staged, in the rotate-half
+// form of the GTE encoder's `apply_rotary_pos_emb` and of the decoders of
+// the model set: for a row at position p inside its sequence (0 for the
+// first token, the extent's row index: a packed batch numbers every sequence
+// from 0, as the publisher's code numbers unpadded inputs), the pair of
+// columns (i, i + D/2) with the inverse frequency f_i = base^(−2i/D) becomes
+// (x_i cos(p f_i) − x_{i+D/2} sin(p f_i), x_{i+D/2} cos(p f_i) + x_i sin(p f_i)).
+// The angle is the float product p · f_i, as the reference computes it, and
+// the sine and cosine are the precise forms of the shading language, because
+// the fast forms lose accuracy on angles of thousands of radians (8 192
+// positions at f_0 = 1). The scale 1/√D is applied to the scores afterwards,
+// as without the rotation.
 //
 // Operands, all row-major with a row stride in elements, one row per token:
 //   q        T × (heads × D)      AT     buffer 0
@@ -28,9 +41,10 @@
 // fp32 in both instantiations.
 //
 // Function constants:
-//   0  tiled    false: the streaming form; true: the tiled form (below)
-//   1  reserved for the causal mask (step 35)
-//   2  reserved for rotary positions (step 29)
+//   0  tiled        false: the streaming form; true: the tiled form (below)
+//   1  reserved for the causal mask (step 41)
+//   2  rotary       whether the queries and keys are rotated by their positions (above)
+//   3  rotary_base  the base of the inverse frequencies, read when rotary is set
 //
 // The grid. One threadgroup per (query block of BQ = 32 rows, sequence,
 // head), 128 threads in four SIMD-groups, each SIMD-group owning eight query
@@ -88,6 +102,18 @@
 // of this file; the host side names the same set.
 
 constant bool tiled [[function_constant(0)]];
+constant bool rotary [[function_constant(2)]];
+constant float rotary_base [[function_constant(3)]];
+
+// Element `c` of a row of D at position `pos`, rotated by its position with
+// the inverse frequency `inv_freq` of its column pair (header): `partner` is
+// the row's element c ± D/2.
+static inline float rotate_element(float value, float partner, bool lower, uint pos, float inv_freq) {
+    const float angle = float(pos) * inv_freq;
+    const float c = precise::cos(angle);
+    const float s = precise::sin(angle);
+    return lower ? value * c - partner * s : value * c + partner * s;
+}
 
 // The shape of one dispatch. `q_blocks` is the number of query blocks of the
 // longest sequence (the grid's x extent); `scratch_stride` is the row stride
@@ -133,6 +159,15 @@ template <uint D, typename AT>
     constexpr uint DIAG_FLOATS = SGS * 64;
     static_assert(D % 8 == 0 && BK % 8 == 0, "fragments are 8 x 8");
     static_assert(PER_LANE * 4 == BK, "a SIMD-group's score block is spread over 4 lanes per row");
+    static_assert(THREADS % D == 0, "every element a thread stages lies in one column, so its rotation is fixed");
+
+    // The rotation of the column a thread stages (header): its partner
+    // column and the inverse frequency of the pair, computed once.
+    const uint rot_col = tid % D;
+    const bool rot_lower = rot_col < D / 2;
+    const uint rot_partner = rot_lower ? rot_col + D / 2 : rot_col - D / 2;
+    const float inv_freq =
+        rotary ? 1.0f / precise::pow(rotary_base, float(2 * (rot_col % (D / 2))) / float(D)) : 0.0f;
 
     // The staging region, in the staging type of AT (common.metal), holds
     // the queries first, then the keys and values of a block, then the
@@ -163,13 +198,21 @@ template <uint D, typename AT>
     device const AT *vb_rows = v + extent.start * shape.ldv + kv_head * D;
     device AT *ob = o + extent.start * shape.ldo + head * D;
 
-    // The queries of the block, as they are (the scale 1/√D is applied to
-    // the scores, so a half query is staged exactly); zero beyond the
-    // sequence.
+    // The queries of the block, as they are or rotated by their positions
+    // (the scale 1/√D is applied to the scores, so an unrotated half query
+    // is staged exactly); zero beyond the sequence.
     for (uint e = tid; e < BQ * D; e += THREADS) {
         uint r = e / D;
         uint c = e % D;
-        stage[e] = (q0 + r < length) ? ST(qb[(q0 + r) * shape.ldq + c]) : ST(0.0f);
+        float v = 0.0f;
+        if (q0 + r < length) {
+            device const AT *qrow = qb + (q0 + r) * shape.ldq;
+            v = float(qrow[c]);
+            if (rotary) {
+                v = rotate_element(v, float(qrow[rot_partner]), rot_lower, q0 + r, inv_freq);
+            }
+        }
+        stage[e] = ST(v);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     simdgroup_float8x8 qf[D8];
@@ -205,7 +248,15 @@ template <uint D, typename AT>
             uint r = e / D;
             uint c = e % D;
             bool valid = kb + r < length;
-            ks[e] = valid ? ST(kb_rows[(kb + r) * shape.ldk + c]) : ST(0.0f);
+            float key = 0.0f;
+            if (valid) {
+                device const AT *krow = kb_rows + (kb + r) * shape.ldk;
+                key = float(krow[c]);
+                if (rotary) {
+                    key = rotate_element(key, float(krow[rot_partner]), rot_lower, kb + r, inv_freq);
+                }
+            }
+            ks[e] = ST(key);
             vs[e] = valid ? ST(vb_rows[(kb + r) * shape.ldv + c]) : ST(0.0f);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);

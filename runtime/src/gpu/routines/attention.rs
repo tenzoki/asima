@@ -54,14 +54,18 @@
 //!
 //! # Options of later steps
 //!
-//! The plan's routine table names rotary positions (step 29), the causal
-//! mask and grouped keys (step 35). Grouped keys are part of the operand
-//! layout and are in from the start: [`AttentionShape::kv_heads`] names the
-//! key and value heads, and head `h` reads head `h / (heads / kv_heads)`.
-//! The other two arrive as fields of [`AttentionOptions`] with a default of
-//! "off" (function constants 1 and 2 of the kernel, reserved); a caller that
-//! writes `AttentionOptions { form, ..AttentionOptions::default() }` is
-//! unaffected by their arrival, and so is the shape.
+//! The plan's routine table names rotary positions, the causal mask and
+//! grouped keys. Grouped keys are part of the operand layout and are in
+//! from the start: [`AttentionShape::kv_heads`] names the key and value
+//! heads, and head `h` reads head `h / (heads / kv_heads)`. Rotary
+//! positions arrived with step 38 as [`AttentionOptions::rotary`] (function
+//! constants 2 and 3 of the kernel, the kernel header states the form): the
+//! queries and keys are rotated as they are staged, by their position
+//! inside their sequence counted from 0 and the base the option names, so
+//! the operands stay the plain projections. The causal mask arrives as a
+//! further field with a default of "off" (function constant 1, reserved); a
+//! caller that writes `AttentionOptions { form, ..AttentionOptions::default() }`
+//! is unaffected by its arrival, and so is the shape.
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::{Extent, Operand, Precision, extent};
@@ -91,10 +95,15 @@ impl Form {
 /// (module header) are added here with a default of "off"; construct the
 /// value with `..AttentionOptions::default()` so their arrival changes
 /// nothing for you.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AttentionOptions {
     /// The form of the kernel.
     pub form: Form,
+    /// The base of the rotary position frequencies, when the queries and
+    /// keys are rotated by their positions (`rope_theta` of a model's
+    /// `config.json`; the kernel header states the form); `None` leaves
+    /// them as they are.
+    pub rotary: Option<f32>,
 }
 
 /// The shape of one dispatch: the packed batch, the heads and the row
@@ -258,7 +267,18 @@ impl<'library> Attention<'library> {
         options: AttentionOptions,
         precision: Precision,
     ) -> Result<Self, Error> {
-        let constants = [Constant::Bool(0, options.form == Form::Tiled)];
+        if let Some(base) = options.rotary
+            && !(base.is_finite() && base > 0.0)
+        {
+            return Err(Error::new(format!("a rotary base of {base}; it is a positive number")));
+        }
+        // The base is set whether or not the rotation is on, so that the
+        // kernel's reference to it is always valued.
+        let constants = [
+            Constant::Bool(0, options.form == Form::Tiled),
+            Constant::Bool(2, options.rotary.is_some()),
+            Constant::F32(3, options.rotary.unwrap_or(0.0)),
+        ];
         let pipeline = library.pipeline(&format!("attention_packed_d{head_dim}{}", precision.suffix()), &constants)?;
         if pipeline.max_threads_per_threadgroup() < Self::THREADS {
             return Err(Error::new(format!(
@@ -398,5 +418,11 @@ mod tests {
         assert!(AttentionShape { max_length: 101, ..shape }.check().is_err(), "a sequence longer than the batch");
         assert!(AttentionShape { ldo: 700, ..shape }.check().is_err(), "a short stride");
         assert!(AttentionShape::packed(0, 1, 1, 1, 64).check().is_err());
+    }
+
+    #[test]
+    fn the_options_default_to_the_streaming_form_without_a_rotation() {
+        let options = AttentionOptions { form: Form::MEASURED, ..AttentionOptions::default() };
+        assert_eq!(options, AttentionOptions { form: Form::Streaming, rotary: None });
     }
 }

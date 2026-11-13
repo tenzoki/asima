@@ -7,7 +7,7 @@
 //   ids       T              uint                 buffer 0
 //   extents   sequences      Extent               buffer 1
 //   word      vocab × width  fp32, fp16 or bf16   buffer 2
-//   position  positions × width, same type        buffer 3
+//   position  positions × width, same type        buffer 3  (bound when has_position_table)
 //   type      types × width, same type            buffer 4  (bound when has_type_table)
 //   type_ids  T              uint                 buffer 5  (bound when has_type_ids; else every token is type 0)
 //   gamma     width          fp32                 buffer 6
@@ -23,7 +23,10 @@
 // whose reference implementation numbers the positions of the non-padding
 // tokens from padding_idx + 1 on (transformers,
 // create_position_ids_from_input_ids); a packed batch has no padding, so the
-// offset is all that remains of that rule. The width is the hidden size.
+// offset is all that remains of that rule. The width is the hidden size. A
+// model whose positions enter the attention as rotations (the GTE encoder,
+// step 38) has no position table: without has_position_table nothing is
+// added for the position and no position is checked.
 //
 // An id beyond its table (a token id ≥ vocab, a position ≥ positions, a type
 // id ≥ types) would read outside the buffer; the kernel writes NaN into that
@@ -32,9 +35,10 @@
 // token limit).
 //
 // Function constants:
-//   0  table_dtype     0 fp32, 1 fp16, 2 bf16
-//   1  has_type_table  whether buffer 4 is bound and added
-//   2  has_type_ids    whether buffer 5 is bound; without it, type 0 is added
+//   0  table_dtype         0 fp32, 1 fp16, 2 bf16
+//   1  has_type_table      whether buffer 4 is bound and added
+//   2  has_type_ids        whether buffer 5 is bound; without it, type 0 is added
+//   3  has_position_table  whether buffer 3 is bound and added
 //
 // One SIMD-group per token, eight tokens per threadgroup of 256 threads, the
 // grid's x extent covering the longest sequence's tokens in blocks of eight
@@ -45,6 +49,7 @@
 constant uint table_dtype [[function_constant(0)]];
 constant bool has_type_table [[function_constant(1)]];
 constant bool has_type_ids [[function_constant(2)]];
+constant bool has_position_table [[function_constant(3)]];
 
 struct EmbedShape {
     uint tokens;
@@ -62,7 +67,7 @@ template <uint MAXW, typename AT>
 [[kernel]] void embed_sum_norm_kernel(device const uint *ids [[buffer(0)]],
                                       device const Extent *extents [[buffer(1)]],
                                       device const uchar *word [[buffer(2)]],
-                                      device const uchar *position [[buffer(3)]],
+                                      device const uchar *position [[buffer(3), function_constant(has_position_table)]],
                                       device const uchar *type_table [[buffer(4), function_constant(has_type_table)]],
                                       device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],
                                       device const float *gamma [[buffer(6)]],
@@ -89,7 +94,10 @@ template <uint MAXW, typename AT>
     if (has_type_table && has_type_ids) {
         type_id = type_ids[token];
     }
-    bool in_range = id < shape.vocab && pos < shape.positions;
+    bool in_range = id < shape.vocab;
+    if (has_position_table) {
+        in_range = in_range && pos < shape.positions;
+    }
     if (has_type_table) {
         in_range = in_range && type_id < shape.types;
     }
@@ -106,7 +114,10 @@ template <uint MAXW, typename AT>
         uint c = lane + 32 * i;
         float t = 0.0f;
         if (c < width) {
-            t = load_element(word, id * width + c, table_dtype) + load_element(position, pos * width + c, table_dtype);
+            t = load_element(word, id * width + c, table_dtype);
+            if (has_position_table) {
+                t += load_element(position, pos * width + c, table_dtype);
+            }
             if (has_type_table) {
                 t += load_element(type_table, type_id * width + c, table_dtype);
             }
@@ -121,7 +132,8 @@ template <uint MAXW, typename AT>
 #define EMBED_W1024_AT(AT, SUFFIX)                                                                                   \
     template [[host_name("embed_sum_norm_w1024" SUFFIX)]] [[kernel]] void embed_sum_norm_kernel<1024, AT>(           \
         device const uint *ids [[buffer(0)]], device const Extent *extents [[buffer(1)]],                            \
-        device const uchar *word [[buffer(2)]], device const uchar *position [[buffer(3)]],                          \
+        device const uchar *word [[buffer(2)]],                                                                      \
+        device const uchar *position [[buffer(3), function_constant(has_position_table)]],                           \
         device const uchar *type_table [[buffer(4), function_constant(has_type_table)]],                             \
         device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],                                  \
         device const float *gamma [[buffer(6)]], device const float *beta [[buffer(7)]], device AT *y [[buffer(8)]],  \

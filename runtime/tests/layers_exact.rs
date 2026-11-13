@@ -101,6 +101,22 @@
 //! layer 9 of the named-entity model, inside the fp16 tolerance; the
 //! classifier runs in fp32 and its largest deviation is 4.30e-4 after
 //! layer 16 on the 128-token pair, inside the fp32 tolerance.
+//!
+//! # The GTE path
+//!
+//! snowflake-arctic-embed-m-v2.0 (step 38: rotary positions, the packed
+//! projection and the gated feed-forward block, `runtime/src/model/encoder_gte.rs`)
+//! joined on 2026-11-13, its record made by the publisher's `GteModel`
+//! with the `sdpa` attention and the padded path (`unpad_inputs` off). In
+//! fp32 its largest deviation is 1.05e-5 through layer 8 on every text and
+//! 3.98e-4 after layer 9 on the 127-token text e-011 (1.33e-4 after the
+//! last), the same deep-layer growth as bge-m3's; under the measured
+//! options (fp16) it is 1.10e-1 after layer 9 on that text, on an element
+//! of magnitude above one, inside the fp16 tolerance by its relative term,
+//! and 2.53e-2 at most on the two shorter texts. The rotation enters the
+//! kernel in f32 (the angle `p · f_i` rounds to a float as the publisher's
+//! code rounds it), which the per-level figures through layer 8 put below
+//! the summation noise of the products.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -110,7 +126,7 @@ use asima::gpu::Device;
 use asima::gpu::routines::Precision;
 use asima::json::Value;
 use asima::model::encoder_bert::PathOptions;
-use asima::model::{LoadOptions, Model, ModelPath};
+use asima::model::{LoadOptions, Model};
 
 const ABSOLUTE_TOLERANCE: f32 = 3e-3;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
@@ -279,7 +295,7 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
             }
             Err(error) => panic!("{error}"),
         };
-        let ModelPath::EncoderBert(path) = model.path();
+        let path = model.path();
         let (absolute, relative) = tolerance(path.options().activations);
         let record = read_record(&reference.join(dir));
         println!(

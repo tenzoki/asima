@@ -34,6 +34,49 @@ static inline float load_element(device const uchar *table, uint index, uint dty
     return as_type<float>(uint(((device const ushort *)table)[index]) << 16);
 }
 
+// The activations a product's epilogue or the gate routine applies, as the
+// activation function constant of linear_common.metal and gate.metal names
+// them (`Activation::constant` of runtime/src/gpu/routines/linear.rs).
+constant uint ACT_NONE = 0;
+constant uint ACT_GELU = 1;
+constant uint ACT_GELU_TANH = 2;
+constant uint ACT_RELU = 3;
+constant uint ACT_SILU = 4;
+constant uint ACT_TANH = 5;
+
+// erf by Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7, which is
+// at the resolution of a float; the standard library of the shading language
+// has no erf. The CPU reference uses the C library's erf instead, so the two
+// do not share a formula.
+static inline float erf_approx(float v) {
+    float a = fabs(v);
+    float t = 1.0f / (1.0f + 0.3275911f * a);
+    float poly = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
+    float r = 1.0f - poly * exp(-a * a);
+    return v < 0.0f ? -r : r;
+}
+
+// `v` under the activation `kind` (ACT_*); the callers pass a function
+// constant, so the branches fold at pipeline creation.
+static inline float activate(uint kind, float v) {
+    if (kind == ACT_GELU) {
+        return 0.5f * v * (1.0f + erf_approx(v * 0.70710678118654752f));
+    }
+    if (kind == ACT_GELU_TANH) {
+        return 0.5f * v * (1.0f + tanh(0.79788456080286536f * (v + 0.044715f * v * v * v)));
+    }
+    if (kind == ACT_RELU) {
+        return max(v, 0.0f);
+    }
+    if (kind == ACT_SILU) {
+        return v / (1.0f + exp(-v));
+    }
+    if (kind == ACT_TANH) {
+        return tanh(v);
+    }
+    return v;
+}
+
 // The activation type of a kernel. Every kernel that reads or writes an
 // activation buffer is templated over AT, float or half, and instantiated
 // for both; the host name of the half instantiation carries the suffix

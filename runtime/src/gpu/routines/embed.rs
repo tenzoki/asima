@@ -3,15 +3,18 @@
 //! (`runtime/gpu/kernels/embed.metal`, whose header states the operand
 //! layout, the position rule and what an id beyond its table does).
 //!
-//! An [`Embed`] is one table type, with or without a token-type table and
-//! with or without per-token type ids, bound to its pipeline. The tables are
-//! the model's own weights, read where they lie as the linear routine reads
-//! its weights. The position of a token is its index inside its sequence
-//! plus [`EmbedShape::position_offset`]: 0 for BERT, `pad_token_id + 1` for
-//! XLM-RoBERTa (`models/*/config.json`: 2 for every XLM-RoBERTa model of the
-//! model set, read on 2026-11-12). A model whose `type_vocab_size` is 1 (the
-//! XLM-RoBERTa models) or whose inputs are single texts (the BERT embedders)
-//! adds row 0 of its type table to every token and gives no type ids.
+//! An [`Embed`] is one table type, with or without a position table, with
+//! or without a token-type table and with or without per-token type ids,
+//! bound to its pipeline. The tables are the model's own weights, read where
+//! they lie as the linear routine reads its weights. The position of a token
+//! is its index inside its sequence plus [`EmbedShape::position_offset`]: 0
+//! for BERT, `pad_token_id + 1` for XLM-RoBERTa (`models/*/config.json`: 2
+//! for every XLM-RoBERTa model of the model set, read on 2026-11-12). A
+//! model whose positions enter the attention as rotations (the GTE encoder,
+//! step 38) has no position table and sets [`EmbedOptions::position_table`]
+//! off. A model whose `type_vocab_size` is 1 (the XLM-RoBERTa and GTE
+//! models) or whose inputs are single texts (the BERT embedders) adds row 0
+//! of its type table to every token and gives no type ids.
 
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::linear::WeightDtype;
@@ -23,6 +26,9 @@ use super::{Extent, Operand, Precision, extent};
 pub struct EmbedOptions {
     /// The element type of the three tables.
     pub dtype: WeightDtype,
+    /// Whether the model has a position table; without one, nothing is
+    /// added for the position.
+    pub position_table: bool,
     /// Whether the model has a token-type table.
     pub type_table: bool,
     /// Whether a type id per token is given; without one, every token is
@@ -43,7 +49,7 @@ pub struct EmbedShape {
     pub width: u32,
     /// The rows of the word table.
     pub vocab: u32,
-    /// The rows of the position table.
+    /// The rows of the position table; 0 without one.
     pub positions: u32,
     /// The rows of the type table; 0 without one.
     pub types: u32,
@@ -60,16 +66,10 @@ impl EmbedShape {
     pub const ROWS_PER_GROUP: u32 = 8;
 
     fn check(&self) -> Result<(), Error> {
-        if self.tokens == 0
-            || self.sequences == 0
-            || self.max_length == 0
-            || self.width == 0
-            || self.vocab == 0
-            || self.positions == 0
-        {
+        if self.tokens == 0 || self.sequences == 0 || self.max_length == 0 || self.width == 0 || self.vocab == 0 {
             return Err(Error::new(format!(
-                "an empty embedding: tokens {}, sequences {}, max_length {}, width {}, vocab {}, positions {}",
-                self.tokens, self.sequences, self.max_length, self.width, self.vocab, self.positions
+                "an empty embedding: tokens {}, sequences {}, max_length {}, width {}, vocab {}",
+                self.tokens, self.sequences, self.max_length, self.width, self.vocab
             )));
         }
         if self.max_length > self.tokens {
@@ -107,8 +107,9 @@ struct ShapeArguments {
     eps: f32,
 }
 
-/// The operands of one dispatch. `types` is given exactly when the
-/// configuration has a type table, `type_ids` exactly when it takes them.
+/// The operands of one dispatch. `position` is given exactly when the
+/// configuration has a position table, `types` exactly when it has a type
+/// table, `type_ids` exactly when it takes them.
 #[derive(Debug, Clone, Copy)]
 pub struct EmbedOperands<'a> {
     /// The token ids, `tokens` of `u32`.
@@ -118,7 +119,7 @@ pub struct EmbedOperands<'a> {
     /// The word table, `vocab` rows of `width`.
     pub word: Operand<'a>,
     /// The position table, `positions` rows of `width`.
-    pub position: Operand<'a>,
+    pub position: Option<Operand<'a>>,
     /// The type table, `types` rows of `width`.
     pub types: Option<Operand<'a>>,
     /// The type id per token, `tokens` of `u32`.
@@ -165,6 +166,7 @@ impl<'library> Embed<'library> {
             Constant::U32(0, options.dtype.constant()),
             Constant::Bool(1, options.type_table),
             Constant::Bool(2, options.type_ids),
+            Constant::Bool(3, options.position_table),
         ];
         let name = format!("embed_sum_norm_w{}{}", Self::MAX_WIDTH, precision.suffix());
         let pipeline = library.pipeline(&name, &constants)?;
@@ -189,8 +191,12 @@ impl<'library> Embed<'library> {
     /// table marks the token's row NaN (kernel header).
     pub fn encode(&self, pass: &mut Pass, shape: &EmbedShape, operands: &EmbedOperands<'_>) -> Result<(), Error> {
         shape.check()?;
+        given_exactly("position table", operands.position.is_some(), self.options.position_table)?;
         given_exactly("type table", operands.types.is_some(), self.options.type_table)?;
         given_exactly("type id operand", operands.type_ids.is_some(), self.options.type_ids)?;
+        if self.options.position_table && shape.positions == 0 {
+            return Err(Error::new("the pipeline takes a position table and the shape has no position rows"));
+        }
         if self.options.type_table && shape.types == 0 {
             return Err(Error::new("the pipeline takes a type table and the shape has no type rows"));
         }
@@ -199,7 +205,9 @@ impl<'library> Embed<'library> {
         operands.ids.check_aligned("ids", shape.tokens as usize, 4)?;
         operands.extents.check_aligned("extents", shape.sequences as usize, Extent::SIZE)?;
         operands.word.check_aligned("word", table_rows(shape.vocab), element)?;
-        operands.position.check_aligned("position", table_rows(shape.positions), element)?;
+        if let Some(position) = operands.position {
+            position.check_aligned("position", table_rows(shape.positions), element)?;
+        }
         if let Some(types) = operands.types {
             types.check_aligned("types", table_rows(shape.types), element)?;
         }
@@ -225,7 +233,9 @@ impl<'library> Embed<'library> {
         pass.set_buffer(0, operands.ids.buffer, operands.ids.offset)?;
         pass.set_buffer(1, operands.extents.buffer, operands.extents.offset)?;
         pass.set_buffer(2, operands.word.buffer, operands.word.offset)?;
-        pass.set_buffer(3, operands.position.buffer, operands.position.offset)?;
+        if let Some(position) = operands.position {
+            pass.set_buffer(3, position.buffer, position.offset)?;
+        }
         if let Some(types) = operands.types {
             pass.set_buffer(4, types.buffer, types.offset)?;
         }

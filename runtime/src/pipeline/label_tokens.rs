@@ -33,9 +33,9 @@ use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::Operand;
+use crate::model::Model;
 use crate::model::encoder_bert::BatchOutput;
 use crate::model::heads::{HeadOutput, HeadPath, token_label};
-use crate::model::{Model, ModelPath};
 use crate::tokenizer::postprocess::TemplateProcessing;
 use crate::tokenizer::{Encoding, PostProcessor, Tokenizer};
 
@@ -194,7 +194,7 @@ fn label_tokens_with(
     mut timers: Option<&mut Timers>,
 ) -> Result<LabelTokensResult, Error> {
     let started = Instant::now();
-    let ModelPath::EncoderBert(path) = model.path();
+    let path = model.path();
     let Some(HeadPath::Tokens(_)) = path.head() else {
         return Err(Error::argument(format!(
             "{} carries no token-label head; it takes {}",

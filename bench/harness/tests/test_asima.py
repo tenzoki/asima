@@ -257,6 +257,20 @@ class CreateTest(unittest.TestCase):
             self.assertIn("qwen3", str(caught.exception))
             self.assertIn("Model::load", str(caught.exception))
 
+    def test_the_gte_architecture_of_step_38_passes_the_architecture_check(self):
+        # The check after the architecture is the runner, so with no runner
+        # on disk a built architecture reaches the build target's message and
+        # an unbuilt one does not.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            content = {**MODEL_CONTENT, "config.json": b'{"model_type": "gte", "hidden_size": 768}\n'}
+            model = model_entry()
+            model["files"][0] = {"path": "config.json", "size": len(content["config.json"]), "git_oid": git_blob_id(content["config.json"])}
+            write_model(root, model, content)
+            with self.assertRaises(AdapterError) as caught:
+                asima.create(context(model, root))
+            self.assertIn(asima.BUILD_TARGET, str(caught.exception))
+
     def test_a_missing_runner_names_the_build_target(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

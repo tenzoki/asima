@@ -15,49 +15,18 @@
 //   0  weight_format  0 fp32, 1 fp16, 2 bf16 (the DTYPE_* of common.metal);
 //                     qlinear.metal adds 4 and 8 for its code widths
 //   1  has_bias       whether the bias buffer is bound and added
-//   2  activation     0 none, 1 GELU (erf form), 2 GELU (tanh form), 3 ReLU, 4 SiLU,
-//                     5 tanh (the dense stage of a sequence-classification head)
+//   2  activation     the ACT_* of common.metal: 0 none, 1 GELU (erf form), 2 GELU (tanh form),
+//                     3 ReLU, 4 SiLU, 5 tanh (the dense stage of a sequence-classification head)
 
 constant uint weight_format [[function_constant(0)]];
 constant bool has_bias [[function_constant(1)]];
 constant uint activation [[function_constant(2)]];
 
-constant uint ACT_NONE = 0;
-constant uint ACT_GELU = 1;
-constant uint ACT_GELU_TANH = 2;
-constant uint ACT_RELU = 3;
-constant uint ACT_SILU = 4;
-constant uint ACT_TANH = 5;
-
-// erf by Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7, which is
-// at the resolution of a float; the standard library of the shading language
-// has no erf. The CPU reference uses the C library's erf instead, so the two
-// do not share a formula.
-static inline float erf_approx(float v) {
-    float a = fabs(v);
-    float t = 1.0f / (1.0f + 0.3275911f * a);
-    float poly = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
-    float r = 1.0f - poly * exp(-a * a);
-    return v < 0.0f ? -r : r;
-}
-
+// The activation numbering and the function itself are `activate` of
+// common.metal, which the gate routine (gate.metal) shares under its own
+// function constant.
 static inline float apply_activation(float v) {
-    if (activation == ACT_GELU) {
-        return 0.5f * v * (1.0f + erf_approx(v * 0.70710678118654752f));
-    }
-    if (activation == ACT_GELU_TANH) {
-        return 0.5f * v * (1.0f + tanh(0.79788456080286536f * (v + 0.044715f * v * v * v)));
-    }
-    if (activation == ACT_RELU) {
-        return max(v, 0.0f);
-    }
-    if (activation == ACT_SILU) {
-        return v / (1.0f + exp(-v));
-    }
-    if (activation == ACT_TANH) {
-        return tanh(v);
-    }
-    return v;
+    return activate(activation, v);
 }
 
 // Four consecutive dense weights from element `index` on, widened to float.

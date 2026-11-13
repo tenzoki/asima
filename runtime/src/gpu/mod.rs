@@ -62,10 +62,14 @@ pub const EMBED_SOURCE: &str =
 pub const POOL_SOURCE: &str =
     concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/pool.metal"));
 
+/// The kernels of the `gated_activation` routine ([`routines::gate`]).
+pub const GATE_SOURCE: &str =
+    concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/gate.metal"));
+
 /// Every routine source, for a caller that compiles them all; each entry is
 /// a complete library source.
-pub const ROUTINE_SOURCES: [&str; 6] =
-    [LINEAR_SOURCE, QLINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE];
+pub const ROUTINE_SOURCES: [&str; 7] =
+    [LINEAR_SOURCE, QLINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE, GATE_SOURCE];
 
 /// The largest number of bytes [`Pass::set_bytes`] binds; Metal's limit.
 pub const MAX_INLINE_BYTES: usize = 4096;

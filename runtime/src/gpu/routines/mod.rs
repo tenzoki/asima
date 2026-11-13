@@ -12,6 +12,7 @@
 
 pub mod attention;
 pub mod embed;
+pub mod gate;
 pub mod linear;
 pub mod norm;
 pub mod pool;

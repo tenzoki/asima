@@ -81,8 +81,11 @@ pub enum GpuStage {
     Output,
     /// `norm_residual`, both norms of a layer.
     Norm,
-    /// The intermediate product with the fused activation.
+    /// The intermediate product with the fused activation, or the GTE
+    /// path's `up_gate_proj` product.
     Intermediate,
+    /// `gated_activation`, the gate of the GTE path's feed-forward block.
+    Gate,
     /// The down product.
     Down,
     /// `pool_normalise`.
@@ -95,13 +98,14 @@ pub enum GpuStage {
 
 impl GpuStage {
     /// Every GPU stage, in the order of a layer.
-    pub const ALL: [GpuStage; 9] = [
+    pub const ALL: [GpuStage; 10] = [
         GpuStage::Embedding,
         GpuStage::Projection,
         GpuStage::Attention,
         GpuStage::Output,
         GpuStage::Norm,
         GpuStage::Intermediate,
+        GpuStage::Gate,
         GpuStage::Down,
         GpuStage::Pool,
         GpuStage::Head,
@@ -117,6 +121,7 @@ impl GpuStage {
             GpuStage::Output => "output projection",
             GpuStage::Norm => "norm + residual",
             GpuStage::Intermediate => "intermediate (gelu)",
+            GpuStage::Gate => "gate",
             GpuStage::Down => "down projection",
             GpuStage::Pool => "pooling",
             GpuStage::Head => "label head",
@@ -313,7 +318,7 @@ mod tests {
 
     #[test]
     fn every_stage_is_listed_once_and_the_linear_kinds_are_the_four_products() {
-        assert_eq!(GpuStage::ALL.len(), 9);
+        assert_eq!(GpuStage::ALL.len(), 10);
         assert_eq!(GpuStage::ALL.iter().filter(|stage| stage.is_linear()).count(), 4);
         for (index, stage) in GpuStage::ALL.iter().enumerate() {
             assert_eq!(stage.index(), index);

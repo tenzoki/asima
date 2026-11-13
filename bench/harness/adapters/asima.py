@@ -95,7 +95,7 @@ MODELS_ROOT = Path("models")
 # bring up another architecture add it here and there: `bert` from step 30,
 # `xlm-roberta` and `xlm-token` (wtpsplit's name for the same encoder,
 # runtime/src/config.rs) from step 35.
-BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token")
+BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte")
 
 # The kinds the runner serves today, with the step that adds the others.
 KINDS_NOT_YET = {"generate": "step 53"}

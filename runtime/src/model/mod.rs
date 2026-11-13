@@ -18,9 +18,13 @@
 //! two as the same path with the position offset `pad_token_id + 1` and
 //! the single token type their configuration states (`encoder_bert`,
 //! module header), with the label head the class name announces bound on
-//! top where there is one (`heads`, step 37). Every other architecture of
-//! the model set loads its configuration and is then refused as
-//! unsupported, naming the plan step that brings it up.
+//! top where there is one (`heads`, step 37); [`ModelPath::EncoderGte`]
+//! serves `gte` (step 38: rotary positions, the packed projection and the
+//! gated feed-forward block, `encoder_gte`). The pipelines run a path
+//! through the enum's own methods, which delegate to the variant, so a
+//! pipeline names no variant. Every other architecture of the model set
+//! loads its configuration and is then refused as unsupported, naming the
+//! plan step that brings it up.
 //!
 //! What a model answers follows its head ([`crate::config::Head`]), which
 //! makes the three calls disjoint: an embedder ([`Head::None`], with the
@@ -31,6 +35,7 @@
 //! model takes.
 
 pub mod encoder_bert;
+pub mod encoder_gte;
 pub mod heads;
 
 use std::path::{Path, PathBuf};
@@ -39,14 +44,16 @@ use std::sync::Mutex;
 use crate::config::{Architecture, Head, ModelConfig};
 use crate::error::Error;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
-use crate::gpu::{Device, Library};
+use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, Need};
-use encoder_bert::{EncoderBert, PathOptions, Workspace};
+use encoder_bert::{BatchInputs, BertShape, EncoderBert, PathOptions, Pipelines, Run, Sink, Workspace};
+use encoder_gte::EncoderGte;
+use heads::HeadPath;
 
 /// What a caller may set when loading.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,6 +158,8 @@ pub struct Libraries {
     pub embed: Library,
     /// `pool_normalise`.
     pub pool: Library,
+    /// `gated_activation`.
+    pub gate: Library,
 }
 
 impl Libraries {
@@ -162,15 +171,98 @@ impl Libraries {
             norm: device.compile(crate::gpu::NORM_SOURCE)?,
             embed: device.compile(crate::gpu::EMBED_SOURCE)?,
             pool: device.compile(crate::gpu::POOL_SOURCE)?,
+            gate: device.compile(crate::gpu::GATE_SOURCE)?,
         })
     }
 }
 
-/// The typed path of a model.
+/// The typed path of a model. Its methods are what the pipelines run a
+/// model through (module header); each delegates to the variant.
 #[derive(Debug)]
 pub enum ModelPath {
     /// BERT and, from step 35, XLM-RoBERTa.
     EncoderBert(EncoderBert),
+    /// GTE, from step 38.
+    EncoderGte(EncoderGte),
+}
+
+impl ModelPath {
+    /// The dimensions of the path.
+    #[must_use]
+    pub fn shape(&self) -> &BertShape {
+        match self {
+            ModelPath::EncoderBert(path) => path.shape(),
+            ModelPath::EncoderGte(path) => path.shape(),
+        }
+    }
+
+    /// The options the path runs with.
+    #[must_use]
+    pub fn options(&self) -> &PathOptions {
+        match self {
+            ModelPath::EncoderBert(path) => path.options(),
+            ModelPath::EncoderGte(path) => path.options(),
+        }
+    }
+
+    /// The label head, when the model carries one.
+    #[must_use]
+    pub fn head(&self) -> Option<&HeadPath> {
+        match self {
+            ModelPath::EncoderBert(path) => path.head(),
+            ModelPath::EncoderGte(_) => None,
+        }
+    }
+
+    /// The bytes of the copy of the product weights, 0 without one.
+    #[must_use]
+    pub fn own_weight_bytes(&self) -> usize {
+        match self {
+            ModelPath::EncoderBert(path) => path.own_weight_bytes(),
+            ModelPath::EncoderGte(path) => path.own_weight_bytes(),
+        }
+    }
+
+    /// The columns of a row of the workspace's feed-forward buffer: the
+    /// intermediate size, or twice it where the up and gate halves lie
+    /// side by side (`encoder_gte`).
+    #[must_use]
+    pub fn ffn_columns(&self) -> u32 {
+        match self {
+            ModelPath::EncoderBert(path) => path.shape().intermediate,
+            ModelPath::EncoderGte(path) => 2 * path.shape().intermediate,
+        }
+    }
+
+    /// The buffers a run binds its tensors against: the weight files'
+    /// buffers in file order, then the copy buffer when there is one.
+    #[must_use]
+    pub fn buffers<'a>(&'a self, files: Vec<&'a Buffer>) -> Vec<&'a Buffer> {
+        match self {
+            ModelPath::EncoderBert(path) => path.buffers(files),
+            ModelPath::EncoderGte(path) => path.buffers(files),
+        }
+    }
+
+    /// The pipelines the path dispatches, bound to the compiled libraries.
+    pub fn pipelines<'l>(
+        &self,
+        libraries: &'l Libraries,
+        pooling: Option<PoolOptions>,
+    ) -> Result<Pipelines<'l>, Error> {
+        match self {
+            ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
+            ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
+        }
+    }
+
+    /// Encodes the whole path over one batch (`encoder_bert`, `encoder_gte`).
+    pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
+        match self {
+            ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
+            ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
+        }
+    }
 }
 
 /// A model loaded on a device.
@@ -209,7 +301,9 @@ impl Model {
             // create_position_ids_from_input_ids); a packed batch has no
             // padding, so the offset is all that remains of that rule.
             Architecture::XlmRoberta(encoder) => (encoder, encoder.pad_token_id + 1),
-            Architecture::Gte(_) => return Err(not_yet(&config, "step 39")),
+            // GTE's positions are rotations inside the attention, counted
+            // from 0 in every sequence (`encoder_gte`); no table, no offset.
+            Architecture::Gte(gte) => (&gte.encoder, 0),
             Architecture::Qwen3(_) => return Err(not_yet(&config, "step 41")),
             Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
             Architecture::Qwen3_5(_) => return Err(not_yet(&config, "step 52")),
@@ -235,9 +329,17 @@ impl Model {
         let mut weights = weights;
         weights.wrap(&device)?;
         let libraries = Libraries::compile(&device)?;
-        let prefix = EncoderBert::prefix(&weights).map_err(|error| error.in_file(dir))?;
-        let path = EncoderBert::new(encoder, position_offset, prefix, &config.head, &weights, &device, options.path)
-            .map_err(|error| error.in_file(dir))?;
+        let path = if let Architecture::Gte(gte) = &config.architecture {
+            ModelPath::EncoderGte(
+                EncoderGte::new(gte, &weights, &device, options.path).map_err(|error| error.in_file(dir))?,
+            )
+        } else {
+            let prefix = EncoderBert::prefix(&weights).map_err(|error| error.in_file(dir))?;
+            ModelPath::EncoderBert(
+                EncoderBert::new(encoder, position_offset, prefix, &config.head, &weights, &device, options.path)
+                    .map_err(|error| error.in_file(dir))?,
+            )
+        };
         // Every pipeline is made once here, so that a routine the GPU cannot
         // run fails the load and not the first call.
         path.pipelines(&libraries, modules.as_ref().map(SentenceModules::pooling))?;
@@ -250,7 +352,7 @@ impl Model {
             weights,
             device,
             libraries,
-            path: ModelPath::EncoderBert(path),
+            path,
             token_limit,
             load_seconds: started.elapsed().as_secs_f64(),
             workspace: Mutex::new(None),
@@ -307,21 +409,16 @@ impl Model {
     /// The width of a hidden state, the dimension of an uncut embedding.
     #[must_use]
     pub fn width(&self) -> usize {
-        match &self.path {
-            ModelPath::EncoderBert(path) => path.shape().width as usize,
-        }
+        self.path.shape().width as usize
     }
 
     /// The longest sequence the path takes: the rows of the position table
+    /// (`max_position_embeddings` for a model whose positions are rotations)
     /// less the family's position offset.
     #[must_use]
     pub fn positions(&self) -> usize {
-        match &self.path {
-            ModelPath::EncoderBert(path) => {
-                let shape = path.shape();
-                shape.positions.saturating_sub(shape.position_offset).max(1) as usize
-            }
-        }
+        let shape = self.path.shape();
+        shape.positions.saturating_sub(shape.position_offset).max(1) as usize
     }
 
     /// The token limit a text is shortened to unless the caller sets one:

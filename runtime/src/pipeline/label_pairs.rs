@@ -13,9 +13,9 @@ use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::{Operand, Precision};
+use crate::model::Model;
 use crate::model::encoder_bert::BatchOutput;
 use crate::model::heads::{HeadOutput, HeadPath, argmax, softmax};
-use crate::model::{Model, ModelPath};
 use crate::tokenizer::Encoding;
 
 use super::timers::{CpuStage, Timers};
@@ -46,7 +46,7 @@ fn label_pairs_with(
     mut timers: Option<&mut Timers>,
 ) -> Result<LabelPairsResult, Error> {
     let started = Instant::now();
-    let ModelPath::EncoderBert(path) = model.path();
+    let path = model.path();
     let Some(HeadPath::Sequence(_)) = path.head() else {
         return Err(Error::argument(format!(
             "{} carries no sequence-label head; it takes {}",
