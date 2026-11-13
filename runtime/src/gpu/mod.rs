@@ -66,10 +66,18 @@ pub const POOL_SOURCE: &str =
 pub const GATE_SOURCE: &str =
     concat!(include_str!("../../gpu/kernels/common.metal"), include_str!("../../gpu/kernels/gate.metal"));
 
+/// The kernels of the `gated_mlp` routine ([`routines::mlp`]); the product
+/// helpers of `linear_common.metal` stand in front of it, as for `linear`.
+pub const MLP_SOURCE: &str = concat!(
+    include_str!("../../gpu/kernels/common.metal"),
+    include_str!("../../gpu/kernels/linear_common.metal"),
+    include_str!("../../gpu/kernels/mlp.metal")
+);
+
 /// Every routine source, for a caller that compiles them all; each entry is
 /// a complete library source.
-pub const ROUTINE_SOURCES: [&str; 7] =
-    [LINEAR_SOURCE, QLINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE, GATE_SOURCE];
+pub const ROUTINE_SOURCES: [&str; 8] =
+    [LINEAR_SOURCE, QLINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE, GATE_SOURCE, MLP_SOURCE];
 
 /// The largest number of bytes [`Pass::set_bytes`] binds; Metal's limit.
 pub const MAX_INLINE_BYTES: usize = 4096;

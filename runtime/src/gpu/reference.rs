@@ -282,6 +282,26 @@ pub fn attention(
     rows: Option<&[usize]>,
     out: &mut [f32],
 ) {
+    attention_masked(shape, extents, queries, keys, values, rows, false, out);
+}
+
+/// [`attention`] with the causal mask of `attention.metal` when `causal`:
+/// a query at position `p` of its sequence sees the keys at positions
+/// `0..=p` and no later one.
+///
+/// # Panics
+/// As [`attention`].
+#[allow(clippy::too_many_arguments)]
+pub fn attention_masked(
+    shape: &AttentionShape,
+    extents: &[Extent],
+    queries: &[f32],
+    keys: &[f32],
+    values: &[f32],
+    rows: Option<&[usize]>,
+    causal: bool,
+    out: &mut [f32],
+) {
     let (heads, kv_heads, d) = (shape.heads as usize, shape.kv_heads as usize, shape.head_dim as usize);
     let (ldq, ldk, ldv, ldo) = (shape.ldq as usize, shape.ldk as usize, shape.ldv as usize, shape.ldo as usize);
     let tokens = shape.tokens as usize;
@@ -301,12 +321,14 @@ pub fn attention(
             {
                 continue;
             }
+            // Under the causal mask the keys end at the row's own position.
+            let last_key = if causal { row + 1 } else { start + length };
             for head in 0..heads {
                 let kv_head = head / group;
                 let q_row = &queries[row * ldq + head * d..row * ldq + head * d + d];
                 scores.clear();
                 let mut max = f64::NEG_INFINITY;
-                for key in start..start + length {
+                for key in start..last_key {
                     let k_row = &keys[key * ldk + kv_head * d..key * ldk + kv_head * d + d];
                     let mut dot = 0.0f64;
                     for (left, right) in q_row.iter().zip(k_row) {
@@ -318,7 +340,7 @@ pub fn attention(
                 }
                 let mut sum = 0.0f64;
                 acc.fill(0.0);
-                for (key, score) in (start..start + length).zip(&scores) {
+                for (key, score) in (start..last_key).zip(&scores) {
                     let p = (score - max).exp();
                     sum += p;
                     let v_row = &values[key * ldv + kv_head * d..key * ldv + kv_head * d + d];
@@ -345,9 +367,10 @@ pub fn attention(
     }
 }
 
-/// y = Norm(x + residual) over `shape.rows` rows, in f64: `LayerNorm` as
-/// `(x − mean) / √(var + eps) · gamma + beta` with the variance the mean of
-/// the squared deviations, RMS norm as `x / √(mean(x²) + eps) · gamma`
+/// y = Norm(x + residual) over `shape.rows` rows of `shape.groups` groups
+/// each (the kernel header of `norm.metal`, "Groups"), in f64: `LayerNorm`
+/// as `(x − mean) / √(var + eps) · gamma + beta` with the variance the mean
+/// of the squared deviations, RMS norm as `x / √(mean(x²) + eps) · gamma`
 /// (`beta` is ignored). `sum` receives x + residual before the norm.
 ///
 /// # Panics
@@ -362,42 +385,48 @@ pub fn norm_residual(
     y: &mut [f32],
     sum: Option<&mut [f32]>,
 ) {
-    let (rows, width) = (shape.rows as usize, shape.width as usize);
+    let (rows, groups, width) = (shape.rows as usize, shape.groups as usize, shape.width as usize);
     let (ldx, ldr, ldy, lds) = (shape.ldx as usize, shape.ldr as usize, shape.ldy as usize, shape.lds as usize);
-    assert!(x.len() >= (rows - 1) * ldx + width, "x is too short for the shape");
-    assert!(y.len() >= (rows - 1) * ldy + width, "y is too short for the shape");
+    let span = groups * width;
+    assert!(x.len() >= (rows - 1) * ldx + span, "x is too short for the shape");
+    assert!(y.len() >= (rows - 1) * ldy + span, "y is too short for the shape");
     assert!(gamma.len() >= width, "gamma is too short for the shape");
     let mut sum = sum;
     let mut row_values = vec![0.0f64; width];
     for row in 0..rows {
-        for (col, value) in row_values.iter_mut().enumerate() {
-            let mut t = f64::from(x[row * ldx + col]);
-            if let Some(residual) = residual {
-                t += f64::from(residual[row * ldr + col]);
-            }
-            // The kernel adds in f32 and writes that sum; the reference does
-            // the same so that `sum` agrees exactly.
-            *value = f64::from(t as f32);
-            if let Some(sum) = sum.as_deref_mut() {
-                sum[row * lds + col] = t as f32;
-            }
-        }
-        let eps = f64::from(shape.eps);
-        match kind {
-            NormKind::LayerNorm => {
-                let beta = beta.expect("LayerNorm takes a beta");
-                let mean = row_values.iter().sum::<f64>() / width as f64;
-                let var = row_values.iter().map(|value| (value - mean) * (value - mean)).sum::<f64>() / width as f64;
-                let inv = 1.0 / (var + eps).sqrt();
-                for (col, value) in row_values.iter().enumerate() {
-                    y[row * ldy + col] = ((value - mean) * inv * f64::from(gamma[col]) + f64::from(beta[col])) as f32;
+        for group in 0..groups {
+            let at = |ld: usize| row * ld + group * width;
+            for (col, value) in row_values.iter_mut().enumerate() {
+                let mut t = f64::from(x[at(ldx) + col]);
+                if let Some(residual) = residual {
+                    t += f64::from(residual[at(ldr) + col]);
+                }
+                // The kernel adds in f32 and writes that sum; the reference does
+                // the same so that `sum` agrees exactly.
+                *value = f64::from(t as f32);
+                if let Some(sum) = sum.as_deref_mut() {
+                    sum[at(lds) + col] = t as f32;
                 }
             }
-            NormKind::RmsNorm => {
-                let mean_square = row_values.iter().map(|value| value * value).sum::<f64>() / width as f64;
-                let inv = 1.0 / (mean_square + eps).sqrt();
-                for (col, value) in row_values.iter().enumerate() {
-                    y[row * ldy + col] = (value * inv * f64::from(gamma[col])) as f32;
+            let eps = f64::from(shape.eps);
+            let out = &mut y[at(ldy)..at(ldy) + width];
+            match kind {
+                NormKind::LayerNorm => {
+                    let beta = beta.expect("LayerNorm takes a beta");
+                    let mean = row_values.iter().sum::<f64>() / width as f64;
+                    let var =
+                        row_values.iter().map(|value| (value - mean) * (value - mean)).sum::<f64>() / width as f64;
+                    let inv = 1.0 / (var + eps).sqrt();
+                    for (col, value) in row_values.iter().enumerate() {
+                        out[col] = ((value - mean) * inv * f64::from(gamma[col]) + f64::from(beta[col])) as f32;
+                    }
+                }
+                NormKind::RmsNorm => {
+                    let mean_square = row_values.iter().map(|value| value * value).sum::<f64>() / width as f64;
+                    let inv = 1.0 / (mean_square + eps).sqrt();
+                    for (col, value) in row_values.iter().enumerate() {
+                        out[col] = (value * inv * f64::from(gamma[col])) as f32;
+                    }
                 }
             }
         }
@@ -415,16 +444,17 @@ pub struct EmbedTables<'a> {
     pub types: Option<&'a [f32]>,
     /// The type id per token; every token is type 0 without them.
     pub type_ids: Option<&'a [u32]>,
-    /// The `LayerNorm` scale.
-    pub gamma: &'a [f32],
+    /// The `LayerNorm` scale; `None` with `beta` leaves the sum unnormalised.
+    pub gamma: Option<&'a [f32]>,
     /// The `LayerNorm` shift.
-    pub beta: &'a [f32],
+    pub beta: Option<&'a [f32]>,
 }
 
 /// The input embedding over a packed batch, in f64:
 /// `y = LayerNorm(word[id] + position[index + offset] + type[t])` for every
 /// token, the sum formed in f32 as the kernel forms it, the position term
-/// left out when the model has no position table. An id beyond its table
+/// left out when the model has no position table, and the sum itself
+/// without the norm when the tables carry no gamma. An id beyond its table
 /// marks the row NaN, as the kernel does.
 ///
 /// # Panics
@@ -433,8 +463,16 @@ pub fn embed_sum_norm(shape: &EmbedShape, extents: &[Extent], ids: &[u32], table
     let (width, ldy) = (shape.width as usize, shape.ldy as usize);
     assert!(ids.len() >= shape.tokens as usize, "ids are too short for the shape");
     assert!(y.len() >= (shape.tokens as usize - 1) * ldy + width, "y is too short for the shape");
-    let norm_shape =
-        NormShape { rows: 1, width: shape.width, ldx: width as u32, ldr: 0, ldy: width as u32, lds: 0, eps: shape.eps };
+    let norm_shape = NormShape {
+        rows: 1,
+        groups: 1,
+        width: shape.width,
+        ldx: width as u32,
+        ldr: 0,
+        ldy: width as u32,
+        lds: 0,
+        eps: shape.eps,
+    };
     let mut row = vec![0.0f32; width];
     for extent in extents {
         for index in 0..extent.length as usize {
@@ -460,7 +498,13 @@ pub fn embed_sum_norm(shape: &EmbedShape, extents: &[Extent], ids: &[u32], table
                 }
                 *value = t;
             }
-            norm_residual(NormKind::LayerNorm, &norm_shape, &row, None, tables.gamma, Some(tables.beta), out, None);
+            match (tables.gamma, tables.beta) {
+                (Some(gamma), Some(beta)) => {
+                    norm_residual(NormKind::LayerNorm, &norm_shape, &row, None, gamma, Some(beta), out, None);
+                }
+                (None, None) => out.copy_from_slice(&row),
+                _ => panic!("gamma and beta are given together or not at all"),
+            }
         }
     }
 }

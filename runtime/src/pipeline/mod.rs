@@ -25,8 +25,9 @@
 //! part that differs: [`tokenise_parallel`] (standard library threads, as
 //! many as the machine has cores and never more than items), [`pack`], the
 //! upload of ids and extents ([`PlanBuffers`]), the GPU passes
-//! ([`run_plan`]: one command buffer per packed batch, at most
-//! [`IN_FLIGHT`] committed ahead of the GPU, the batches sharing one
+//! ([`run_plan`]: one command buffer per packed batch, or one per dispatch
+//! for a batch with a sequence over [`OnePass::SPLIT_LENGTH`] tokens, at
+//! most [`IN_FLIGHT`] committed ahead of the GPU, the batches sharing one
 //! workspace, which is sound because command buffers of one queue run in
 //! the order they are committed), and the return to the caller's order
 //! ([`unsort`]). With [`Timers`] handed in, every CPU stage is timed and
@@ -235,6 +236,12 @@ impl Plan {
     pub fn largest_sequences(&self) -> u32 {
         self.batches.iter().map(|batch| batch.sequences() as u32).max().unwrap_or(0)
     }
+
+    /// The longest sequence of any batch.
+    #[must_use]
+    pub fn largest_max_length(&self) -> u32 {
+        self.batches.iter().map(|batch| batch.max_length).max().unwrap_or(0)
+    }
 }
 
 /// Packs sequences of `lengths` (module header). A sequence has at least
@@ -354,17 +361,18 @@ pub(crate) fn weight_buffers(model: &Model) -> Result<Vec<&Buffer>, Error> {
 }
 
 /// The model's workspace, made or grown to take `tokens` rows in `sequences`
-/// sequences.
+/// sequences, the longest of `max_length` tokens.
 pub(crate) fn workspace_for<'g>(
     guard: &'g mut Option<Workspace>,
     device: &Device,
     path: &ModelPath,
     tokens: u32,
     sequences: u32,
+    max_length: u32,
 ) -> Result<&'g Workspace, Error> {
-    let fits = guard.as_ref().is_some_and(|workspace| workspace.fits(tokens, sequences));
+    let fits = guard.as_ref().is_some_and(|workspace| workspace.fits(tokens, sequences, max_length));
     if !fits {
-        *guard = Some(Workspace::new(device, path, tokens, sequences)?);
+        *guard = Some(Workspace::new(device, path, tokens, sequences, max_length)?);
     }
     Ok(guard.as_ref().expect("a workspace was made"))
 }
@@ -384,7 +392,14 @@ pub(crate) fn run_plan<'o>(
     let device = model.device();
     let buffers = path.buffers(weight_buffers(model)?);
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
-    let workspace = workspace_for(&mut guard, device, path, plan.largest_tokens(), plan.largest_sequences())?;
+    let workspace = workspace_for(
+        &mut guard,
+        device,
+        path,
+        plan.largest_tokens(),
+        plan.largest_sequences(),
+        plan.largest_max_length(),
+    )?;
     let run = Run { pipelines, workspace, buffers: &buffers };
 
     let gpu_started = Instant::now();
@@ -408,9 +423,11 @@ pub(crate) fn run_plan<'o>(
             path.encode(&run, &batch_inputs, &mut sink)?;
             sink.finish(timers)?;
         } else {
-            let mut sink = OnePass::new(device.begin_pass()?);
+            // One command buffer per batch, or one per dispatch for a batch
+            // with a long sequence (`OnePass`).
+            let mut sink = OnePass::new(device, batch.max_length);
             path.encode(&run, &batch_inputs, &mut sink)?;
-            in_flight.push(sink.into_pass()?.commit()?);
+            in_flight.extend(sink.finish()?);
             while in_flight.len() > IN_FLIGHT {
                 in_flight.remove(0).wait()?;
             }
@@ -470,6 +487,7 @@ mod tests {
         assert_eq!(plan.tokens, lengths.iter().sum::<usize>());
         assert_eq!(plan.largest_tokens(), plan.batches[1].tokens);
         assert_eq!(plan.largest_sequences(), 16);
+        assert_eq!(plan.largest_max_length(), 40);
     }
 
     #[test]

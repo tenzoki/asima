@@ -48,6 +48,18 @@
 //! (`Unsupported`), or a directory without a weight file the runtime reads
 //! (`Missing`).
 //!
+//! Qwen3-Embedding-0.6B (step 41) runs through the same embedding call
+//! with the record's query prefix (`Instruct: Given a web search query,
+//! retrieve relevant passages that answer the query\nQuery:`, no space
+//! after the colon) and no passage prefix, and its token limit of 32 768;
+//! the check set holds a text of exactly 32 768 tokens and one over it,
+//! which the record lists as shortened and the test leaves out as the
+//! harness does. A batch with such a sequence runs as one command buffer
+//! per dispatch with its attention split over threadgroups by key chunk
+//! (`OnePass` of `runtime/src/model/encoder_bert.rs`, which carries the
+//! runs of 2026-11-13 in which the system ended the longer command buffers
+//! and threadgroups).
+//!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it runs the model's frozen request set
 //! (`bench/requests/<model>/requests.jsonl`, one call per request, as the

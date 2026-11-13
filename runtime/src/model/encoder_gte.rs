@@ -242,12 +242,18 @@ impl EncoderGte {
             attention: Attention::with_precision(
                 &libraries.attention,
                 shape.head_dim,
-                AttentionOptions { form: Form::MEASURED, rotary: Some(self.rope_base) },
+                AttentionOptions { form: Form::MEASURED, rotary: Some(self.rope_base), causal: false },
                 precision,
             )?,
             embed: Embed::with_precision(
                 &libraries.embed,
-                EmbedOptions { dtype: shape.dtype, position_table: false, type_table: true, type_ids: false },
+                EmbedOptions {
+                    dtype: shape.dtype,
+                    position_table: false,
+                    type_table: true,
+                    type_ids: false,
+                    norm: true,
+                },
                 precision,
             )?,
             norm: Norm::with_precision(
@@ -255,7 +261,9 @@ impl EncoderGte {
                 NormOptions { kind: NormKind::LayerNorm, residual: true, write_sum: false },
                 precision,
             )?,
+            norm_plain: None,
             gate: Some(Gate::with_precision(&libraries.gate, shape.activation, precision)?),
+            gated_mlp: None,
             pool: pooling.map(|options| Pool::with_precision(&libraries.pool, options, precision)).transpose()?,
             head: None,
         })
@@ -266,7 +274,7 @@ impl EncoderGte {
     /// after the last layer lies in the workspace's `x`.
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         let ws = run.workspace;
-        if !ws.fits(batch.tokens, batch.sequences) {
+        if !ws.fits(batch.tokens, batch.sequences, batch.max_length) {
             return Err(Error::argument(format!(
                 "a batch of {} tokens in {} sequences exceeds the workspace",
                 batch.tokens, batch.sequences
@@ -323,8 +331,8 @@ impl EncoderGte {
                 position: None,
                 types: Some(self.types.operand(buffers)),
                 type_ids: None,
-                gamma: self.embed_norm.gamma.operand(buffers),
-                beta: self.embed_norm.beta.operand(buffers),
+                gamma: Some(self.embed_norm.gamma.operand(buffers)),
+                beta: Some(self.embed_norm.beta.operand(buffers)),
                 y: Operand::whole(run.workspace.x()),
             },
         )?;

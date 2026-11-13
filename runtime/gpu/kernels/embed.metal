@@ -1,5 +1,6 @@
 // The embed_sum_norm routine: the input embedding of an encoder over a
-// packed batch, y = LayerNorm(word[id] + position[p] + type[t]), in fp32.
+// packed batch, y = LayerNorm(word[id] + position[p] + type[t]), in fp32,
+// or the plain sum where the model's path takes the lookup unnormalised.
 // The runtime embeds this file behind common.metal and compiles it on the
 // device (runtime/src/gpu/routines/embed.rs is the host side).
 //
@@ -10,8 +11,8 @@
 //   position  positions × width, same type        buffer 3  (bound when has_position_table)
 //   type      types × width, same type            buffer 4  (bound when has_type_table)
 //   type_ids  T              uint                 buffer 5  (bound when has_type_ids; else every token is type 0)
-//   gamma     width          fp32                 buffer 6
-//   beta      width          fp32                 buffer 7
+//   gamma     width          fp32                 buffer 6  (bound when has_norm)
+//   beta      width          fp32                 buffer 7  (bound when has_norm)
 //   y         T × width      AT                   buffer 8
 //   shape                                         buffer 9  (EmbedShape, set inline)
 // The three tables share one element type, the type of the model's weight
@@ -39,6 +40,10 @@
 //   1  has_type_table      whether buffer 4 is bound and added
 //   2  has_type_ids        whether buffer 5 is bound; without it, type 0 is added
 //   3  has_position_table  whether buffer 3 is bound and added
+//   4  has_norm            whether buffers 6 and 7 are bound and the LayerNorm is applied; without it
+//                          the sum is written as it is (the Qwen3 decoder's lookup, whose residual
+//                          stream starts at the raw embedding and whose first norm is a layer's own;
+//                          plan step 41)
 //
 // One SIMD-group per token, eight tokens per threadgroup of 256 threads, the
 // grid's x extent covering the longest sequence's tokens in blocks of eight
@@ -50,6 +55,7 @@ constant uint table_dtype [[function_constant(0)]];
 constant bool has_type_table [[function_constant(1)]];
 constant bool has_type_ids [[function_constant(2)]];
 constant bool has_position_table [[function_constant(3)]];
+constant bool has_norm [[function_constant(4)]];
 
 struct EmbedShape {
     uint tokens;
@@ -70,8 +76,8 @@ template <uint MAXW, typename AT>
                                       device const uchar *position [[buffer(3), function_constant(has_position_table)]],
                                       device const uchar *type_table [[buffer(4), function_constant(has_type_table)]],
                                       device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],
-                                      device const float *gamma [[buffer(6)]],
-                                      device const float *beta [[buffer(7)]],
+                                      device const float *gamma [[buffer(6), function_constant(has_norm)]],
+                                      device const float *beta [[buffer(7), function_constant(has_norm)]],
                                       device AT *y [[buffer(8)]],
                                       constant EmbedShape &shape [[buffer(9)]],
                                       uint2 group [[threadgroup_position_in_grid]],
@@ -124,6 +130,17 @@ template <uint MAXW, typename AT>
         }
         v[i] = t;
     }
+    if (!has_norm) {
+        // The raw sum, rounded once where AT is half.
+#pragma clang loop unroll(full)
+        for (uint i = 0; i < PER_LANE; i++) {
+            uint c = lane + 32 * i;
+            if (c < width) {
+                out[c] = AT(v[i]);
+            }
+        }
+        return;
+    }
     simdgroup_layer_norm<PER_LANE>(v, width, lane, gamma, beta, shape.eps, out);
 }
 
@@ -136,7 +153,8 @@ template <uint MAXW, typename AT>
         device const uchar *position [[buffer(3), function_constant(has_position_table)]],                           \
         device const uchar *type_table [[buffer(4), function_constant(has_type_table)]],                             \
         device const uint *type_ids [[buffer(5), function_constant(has_type_ids)]],                                  \
-        device const float *gamma [[buffer(6)]], device const float *beta [[buffer(7)]], device AT *y [[buffer(8)]],  \
+        device const float *gamma [[buffer(6), function_constant(has_norm)]],                                        \
+        device const float *beta [[buffer(7), function_constant(has_norm)]], device AT *y [[buffer(8)]],              \
         constant EmbedShape &shape [[buffer(9)]], uint2 group [[threadgroup_position_in_grid]],                      \
         uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
 

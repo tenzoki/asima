@@ -25,7 +25,8 @@
 //! budget checked before any GPU buffer exists, the weights wrapped and
 //! bound to the typed path of the architecture, `model::encoder_bert` for
 //! BERT and XLM-RoBERTa with the label head of `model::heads` on top where
-//! the model carries one, `model::encoder_gte` for GTE), and run by
+//! the model carries one, `model::encoder_gte` for GTE,
+//! `model::decoder_qwen3` for the Qwen3 decoder run as an embedder), and run by
 //! `pipeline` (`pipeline::embed`,
 //! `pipeline::label_tokens`, `pipeline::label_pairs`: texts or pairs
 //! tokenised in parallel, sorted, packed, one command buffer per packed

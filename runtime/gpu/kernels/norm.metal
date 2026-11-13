@@ -18,6 +18,15 @@
 // instantiation carries the host-name suffix `_f16`); the row is widened into
 // registers and every reduction runs in fp32.
 //
+// Groups (plan step 41). A row of the operands may hold `groups` groups of
+// `width` columns side by side, each normalised on its own with the same
+// gamma: the per-head RMS norm of the Qwen3 decoder's queries and keys,
+// which lie as 16 heads of 128 (the queries) or 8 of 128 (the keys) inside
+// a token's projection row. The kernel's row r is then token r / groups,
+// group r % groups, at the element offset token · ld + group · width of
+// each operand; with groups at 1 nothing changes. `sum` is written per
+// group the same way, so the residual form works over groups as well.
+//
 // Function constants:
 //   0  norm_kind     0 LayerNorm, 1 RMS norm
 //   1  has_residual  whether buffer 1 is bound and added
@@ -46,8 +55,11 @@ constant uint NORM_LAYER = 0;
 constant uint NORM_RMS = 1;
 constant bool has_beta = norm_kind == NORM_LAYER;
 
+// `rows` counts the token rows and `groups` the groups of `width` per row
+// (header); the kernels run over rows · groups rows.
 struct NormShape {
     uint rows;
+    uint groups;
     uint width;
     uint ldx;
     uint ldr;
@@ -55,6 +67,12 @@ struct NormShape {
     uint lds;
     float eps;
 };
+
+// The element offset of group `g` of token row `t` in an operand of the row
+// stride `ld` (header).
+static inline uint group_offset(uint t, uint g, uint ld, uint width) {
+    return t * ld + g * width;
+}
 
 template <uint MAXW, typename AT>
 [[kernel]] void norm_residual_kernel(device const AT *x [[buffer(0)]],
@@ -68,27 +86,30 @@ template <uint MAXW, typename AT>
                                      uint lane [[thread_index_in_simdgroup]]) {
     constexpr uint PER_LANE = MAXW / 32;
     const uint row = gid / 32;
-    if (row >= shape.rows) {
+    if (row >= shape.rows * shape.groups) {
         return;
     }
     const uint width = shape.width;
+    const uint t_row = row / shape.groups;
+    const uint g = row % shape.groups;
+    device const AT *xr = x + group_offset(t_row, g, shape.ldx, width);
     float v[PER_LANE];
 #pragma clang loop unroll(full)
     for (uint i = 0; i < PER_LANE; i++) {
         uint c = lane + 32 * i;
         float t = 0.0f;
         if (c < width) {
-            t = float(x[row * shape.ldx + c]);
+            t = float(xr[c]);
             if (has_residual) {
-                t += float(residual[row * shape.ldr + c]);
+                t += float(residual[group_offset(t_row, g, shape.ldr, width) + c]);
             }
             if (write_sum) {
-                sum[row * shape.lds + c] = AT(t);
+                sum[group_offset(t_row, g, shape.lds, width) + c] = AT(t);
             }
         }
         v[i] = t;
     }
-    device AT *out = y + row * shape.ldy;
+    device AT *out = y + group_offset(t_row, g, shape.ldy, width);
     if (norm_kind == NORM_LAYER) {
         simdgroup_layer_norm<PER_LANE>(v, width, lane, gamma, beta, shape.eps, out);
         return;
@@ -160,27 +181,30 @@ template <uint MAXW, typename AT>
     threadgroup float partial[WIDE_SIMDGROUPS];
     // The row is the threadgroup's, so the return is uniform and the
     // barriers below are reached by every thread or by none.
-    if (row >= shape.rows) {
+    if (row >= shape.rows * shape.groups) {
         return;
     }
     const uint width = shape.width;
+    const uint t_row = row / shape.groups;
+    const uint g = row % shape.groups;
+    device const AT *xr = x + group_offset(t_row, g, shape.ldx, width);
     float v[PER_THREAD];
 #pragma clang loop unroll(full)
     for (uint i = 0; i < PER_THREAD; i++) {
         uint c = tid + WIDE_THREADS * i;
         float t = 0.0f;
         if (c < width) {
-            t = float(x[row * shape.ldx + c]);
+            t = float(xr[c]);
             if (has_residual) {
-                t += float(residual[row * shape.ldr + c]);
+                t += float(residual[group_offset(t_row, g, shape.ldr, width) + c]);
             }
             if (write_sum) {
-                sum[row * shape.lds + c] = AT(t);
+                sum[group_offset(t_row, g, shape.lds, width) + c] = AT(t);
             }
         }
         v[i] = t;
     }
-    device AT *out = y + row * shape.ldy;
+    device AT *out = y + group_offset(t_row, g, shape.ldy, width);
     if (norm_kind == NORM_LAYER) {
         float total = 0.0f;
 #pragma clang loop unroll(full)

@@ -997,6 +997,7 @@ impl<'lib> Pipelines<'lib> {
                     position_table: true,
                     type_table: shape.type_rows > 0,
                     type_ids: false,
+                    norm: true,
                 },
             )?,
             norm_plain: Norm::new(&libraries.norm, NormOptions { kind, residual: false, write_sum: false })?,
@@ -1136,8 +1137,10 @@ impl<'a> Forward<'a> {
                 position: Some(Operand::whole(&weights.position)),
                 types: weights.types.as_ref().map(Operand::whole),
                 type_ids: None,
-                gamma: Operand::whole(&weights.embed_norm.gamma),
-                beta: Operand::whole(weights.embed_norm.beta.as_ref().expect("the embedding norm is a LayerNorm")),
+                gamma: Some(Operand::whole(&weights.embed_norm.gamma)),
+                beta: Some(Operand::whole(
+                    weights.embed_norm.beta.as_ref().expect("the embedding norm is a LayerNorm"),
+                )),
                 y: Operand::whole(target),
             },
         )

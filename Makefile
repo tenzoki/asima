@@ -158,7 +158,7 @@ closeness:
 # the record's kind and holds a label model to the token-label or pair-label
 # bar of C7 in the same way. PART=encoders takes every encoder model brought
 # up so far, the list below, which the steps that bring up a model extend.
-CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3 sat-3l-sm xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c snowflake-arctic-embed-m-v2.0
+CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3 sat-3l-sm xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c snowflake-arctic-embed-m-v2.0 Qwen3-Embedding-0.6B
 CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
 .PHONY: closeness
 

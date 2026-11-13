@@ -20,11 +20,14 @@
 //! module header), with the label head the class name announces bound on
 //! top where there is one (`heads`, step 37); [`ModelPath::EncoderGte`]
 //! serves `gte` (step 38: rotary positions, the packed projection and the
-//! gated feed-forward block, `encoder_gte`). The pipelines run a path
-//! through the enum's own methods, which delegate to the variant, so a
-//! pipeline names no variant. Every other architecture of the model set
-//! loads its configuration and is then refused as unsupported, naming the
-//! plan step that brings it up.
+//! gated feed-forward block, `encoder_gte`); [`ModelPath::DecoderQwen3`]
+//! serves `qwen3` (step 41: the pre-norm decoder with the causal mask,
+//! grouped keys and the per-head norms, run as an embedder with last-token
+//! pooling, `decoder_qwen3`). The pipelines run a path through the enum's
+//! own methods, which delegate to the variant, so a pipeline names no
+//! variant. Every other architecture of the model set loads its
+//! configuration and is then refused as unsupported, naming the plan step
+//! that brings it up.
 //!
 //! What a model answers follows its head ([`crate::config::Head`]), which
 //! makes the three calls disjoint: an embedder ([`Head::None`], with the
@@ -34,6 +37,7 @@
 //! [`Code::Argument`](crate::error::Code::Argument) naming the call the
 //! model takes.
 
+pub mod decoder_qwen3;
 pub mod encoder_bert;
 pub mod encoder_gte;
 pub mod heads;
@@ -51,7 +55,10 @@ use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult,
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, Need};
-use encoder_bert::{BatchInputs, BertShape, EncoderBert, PathOptions, Pipelines, Run, Sink, Workspace};
+use decoder_qwen3::DecoderQwen3;
+use encoder_bert::{
+    BatchInputs, BertShape, EncoderBert, PathOptions, Pipelines, Run, Sink, Workspace, WorkspaceColumns,
+};
 use encoder_gte::EncoderGte;
 use heads::HeadPath;
 
@@ -160,6 +167,8 @@ pub struct Libraries {
     pub pool: Library,
     /// `gated_activation`.
     pub gate: Library,
+    /// `gated_mlp`.
+    pub mlp: Library,
 }
 
 impl Libraries {
@@ -172,6 +181,7 @@ impl Libraries {
             embed: device.compile(crate::gpu::EMBED_SOURCE)?,
             pool: device.compile(crate::gpu::POOL_SOURCE)?,
             gate: device.compile(crate::gpu::GATE_SOURCE)?,
+            mlp: device.compile(crate::gpu::MLP_SOURCE)?,
         })
     }
 }
@@ -184,6 +194,8 @@ pub enum ModelPath {
     EncoderBert(EncoderBert),
     /// GTE, from step 38.
     EncoderGte(EncoderGte),
+    /// Qwen3 as an embedder, from step 41.
+    DecoderQwen3(DecoderQwen3),
 }
 
 impl ModelPath {
@@ -193,6 +205,7 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.shape(),
             ModelPath::EncoderGte(path) => path.shape(),
+            ModelPath::DecoderQwen3(path) => path.shape(),
         }
     }
 
@@ -202,6 +215,7 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.options(),
             ModelPath::EncoderGte(path) => path.options(),
+            ModelPath::DecoderQwen3(path) => path.options(),
         }
     }
 
@@ -210,7 +224,7 @@ impl ModelPath {
     pub fn head(&self) -> Option<&HeadPath> {
         match self {
             ModelPath::EncoderBert(path) => path.head(),
-            ModelPath::EncoderGte(_) => None,
+            ModelPath::EncoderGte(_) | ModelPath::DecoderQwen3(_) => None,
         }
     }
 
@@ -220,17 +234,27 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.own_weight_bytes(),
             ModelPath::EncoderGte(path) => path.own_weight_bytes(),
+            ModelPath::DecoderQwen3(path) => path.own_weight_bytes(),
         }
     }
 
-    /// The columns of a row of the workspace's feed-forward buffer: the
-    /// intermediate size, or twice it where the up and gate halves lie
-    /// side by side (`encoder_gte`).
+    /// The columns of a row of the workspace's buffers that differ between
+    /// the paths: the projections (`3w` on the encoders), the attention
+    /// output (`w` on the encoders) and the feed-forward rows (the
+    /// intermediate size, or twice it where the up and gate halves lie side
+    /// by side, `encoder_gte`); `decoder_qwen3` states its own.
     #[must_use]
-    pub fn ffn_columns(&self) -> u32 {
+    pub fn columns(&self) -> WorkspaceColumns {
         match self {
-            ModelPath::EncoderBert(path) => path.shape().intermediate,
-            ModelPath::EncoderGte(path) => 2 * path.shape().intermediate,
+            ModelPath::EncoderBert(path) => {
+                let shape = path.shape();
+                WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: shape.intermediate }
+            }
+            ModelPath::EncoderGte(path) => {
+                let shape = path.shape();
+                WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
+            }
+            ModelPath::DecoderQwen3(path) => path.columns(),
         }
     }
 
@@ -241,6 +265,19 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.buffers(files),
             ModelPath::EncoderGte(path) => path.buffers(files),
+            ModelPath::DecoderQwen3(path) => path.buffers(files),
+        }
+    }
+
+    /// The bytes of scratch the path needs for a batch of `sequences`
+    /// sequences, the longest of `max_length` tokens: the partials of the
+    /// split attention of a long batch on the Qwen3 path
+    /// (`decoder_qwen3`), nothing on the encoder paths.
+    #[must_use]
+    pub fn long_batch_scratch_bytes(&self, sequences: u32, max_length: u32) -> usize {
+        match self {
+            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) => 0,
+            ModelPath::DecoderQwen3(path) => path.long_batch_scratch_bytes(sequences, max_length),
         }
     }
 
@@ -253,14 +290,17 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
+            ModelPath::DecoderQwen3(path) => path.pipelines(libraries, pooling),
         }
     }
 
-    /// Encodes the whole path over one batch (`encoder_bert`, `encoder_gte`).
+    /// Encodes the whole path over one batch (`encoder_bert`, `encoder_gte`,
+    /// `decoder_qwen3`).
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         match self {
             ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
             ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
+            ModelPath::DecoderQwen3(path) => path.encode(run, batch, sink),
         }
     }
 }
@@ -294,17 +334,21 @@ impl Model {
         let tokenizer = Tokenizer::load(&dir.join("tokenizer.json"))?;
         let weights = Weights::open(dir)?;
 
-        let (encoder, position_offset) = match &config.architecture {
-            Architecture::Bert(encoder) => (encoder, 0),
+        // The rows of the position table, or the longest position a model
+        // whose positions are rotations was trained for, and the family's
+        // position offset.
+        let (positions, position_offset) = match &config.architecture {
+            Architecture::Bert(encoder) => (encoder.max_position_embeddings, 0),
             // XLM-RoBERTa numbers the positions of the non-padding tokens
             // from padding_idx + 1 on (transformers,
             // create_position_ids_from_input_ids); a packed batch has no
             // padding, so the offset is all that remains of that rule.
-            Architecture::XlmRoberta(encoder) => (encoder, encoder.pad_token_id + 1),
-            // GTE's positions are rotations inside the attention, counted
-            // from 0 in every sequence (`encoder_gte`); no table, no offset.
-            Architecture::Gte(gte) => (&gte.encoder, 0),
-            Architecture::Qwen3(_) => return Err(not_yet(&config, "step 41")),
+            Architecture::XlmRoberta(encoder) => (encoder.max_position_embeddings, encoder.pad_token_id + 1),
+            // GTE's and Qwen3's positions are rotations inside the attention,
+            // counted from 0 in every sequence (`encoder_gte`,
+            // `decoder_qwen3`); no table, no offset.
+            Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
+            Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
             Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
             Architecture::Qwen3_5(_) => return Err(not_yet(&config, "step 52")),
         };
@@ -312,7 +356,6 @@ impl Model {
         // classifier's head stands in its class name and it ships no such
         // files (the three label models of the set, read on 2026-11-13).
         let modules = if config.head == Head::None { Some(SentenceModules::read(dir)?) } else { None };
-        let positions = encoder.max_position_embeddings;
         // The sequences the position table takes: XLM-RoBERTa's offset
         // leaves `pad_token_id + 1` rows unused at its start.
         let usable = positions.saturating_sub(position_offset as usize).max(1);
@@ -329,16 +372,21 @@ impl Model {
         let mut weights = weights;
         weights.wrap(&device)?;
         let libraries = Libraries::compile(&device)?;
-        let path = if let Architecture::Gte(gte) = &config.architecture {
-            ModelPath::EncoderGte(
+        let path = match &config.architecture {
+            Architecture::Gte(gte) => ModelPath::EncoderGte(
                 EncoderGte::new(gte, &weights, &device, options.path).map_err(|error| error.in_file(dir))?,
-            )
-        } else {
-            let prefix = EncoderBert::prefix(&weights).map_err(|error| error.in_file(dir))?;
-            ModelPath::EncoderBert(
-                EncoderBert::new(encoder, position_offset, prefix, &config.head, &weights, &device, options.path)
-                    .map_err(|error| error.in_file(dir))?,
-            )
+            ),
+            Architecture::Qwen3(qwen) => ModelPath::DecoderQwen3(
+                DecoderQwen3::new(qwen, &weights, &device, options.path).map_err(|error| error.in_file(dir))?,
+            ),
+            Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => {
+                let prefix = EncoderBert::prefix(&weights).map_err(|error| error.in_file(dir))?;
+                ModelPath::EncoderBert(
+                    EncoderBert::new(encoder, position_offset, prefix, &config.head, &weights, &device, options.path)
+                        .map_err(|error| error.in_file(dir))?,
+                )
+            }
+            Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => unreachable!("refused above"),
         };
         // Every pipeline is made once here, so that a routine the GPU cannot
         // run fails the load and not the first call.

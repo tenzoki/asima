@@ -94,8 +94,9 @@ MODELS_ROOT = Path("models")
 # `Model::load` (runtime/src/model/mod.rs) binds to a path. The steps that
 # bring up another architecture add it here and there: `bert` from step 30,
 # `xlm-roberta` and `xlm-token` (wtpsplit's name for the same encoder,
-# runtime/src/config.rs) from step 35.
-BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte")
+# runtime/src/config.rs) from step 35, `gte` from step 38, `qwen3` (the
+# decoder as an embedder) from step 41.
+BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3")
 
 # The kinds the runner serves today, with the step that adds the others.
 KINDS_NOT_YET = {"generate": "step 53"}

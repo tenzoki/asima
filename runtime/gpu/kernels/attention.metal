@@ -7,8 +7,18 @@
 // range of T tokens, and the extent table names each sequence's first row and
 // its length. A query attends to the keys of its own sequence and to nothing
 // else; since the batch holds no padding, there is no padding mask, and the
-// extent table is the whole of the mask. (The causal mask of a later step is
-// the function constant 1, reserved below and not read by this version.)
+// extent table is the whole of the mask.
+//
+// The causal mask (function constant 1, plan step 41). With `causal` set, a
+// query at position p inside its sequence attends to the keys at positions
+// 0 to p of that sequence and to nothing after it, the mask of a decoder;
+// the Qwen3 embedder runs its decoder this way and pools the last token. The
+// keys a query block needs end at the block's last row, so the key loop of
+// a block at q0 runs to min(length, q0 + BQ) and the scores of keys after a
+// row's own position are masked to −∞ before the softmax, exactly as keys
+// beyond the sequence are; every row keeps at least key 0, so no row
+// normalises an empty sum. The tiled form masks the same scores in its
+// softmax pass. Without the mask nothing changes.
 //
 // Rotary positions (function constants 2 and 3, plan step 38). With `rotary`
 // set, every query and key row is rotated as it is staged, in the rotate-half
@@ -24,6 +34,22 @@
 // positions at f_0 = 1). The scale 1/√D is applied to the scores afterwards,
 // as without the rotation.
 //
+// Split keys (function constant 4, plan step 41). A threadgroup of the
+// streaming form loops over every key of its sequence, and at 32 768 keys
+// (Qwen3-Embedding's longest text) that loop runs about 20 ms, longer than a
+// display frame: the system then ends the command buffer with
+// kIOGPUCommandBufferCallbackErrorImpactingInteractivity, whatever the
+// buffer's length, which the closeness run of 2026-11-13 met in two of three
+// runs with one command buffer per dispatch. With `split`, the grid's z
+// extent is heads × chunks and each threadgroup takes the keys of one chunk
+// of `key_chunk` keys alone, writing its unnormalised output and its row
+// maximum and row sum to the scratch as a partial; attention_merge then
+// combines the partials of a query block with the usual rescaling by
+// exp(m_c − M) and writes o. A chunk that starts beyond a block's keys
+// writes nothing and the merge skips it by the same arithmetic; a row that
+// saw no key in its chunk (the causal mask) carries m = −∞ and is skipped
+// too. The tiled form does not split.
+//
 // Operands, all row-major with a row stride in elements, one row per token:
 //   q        T × (heads × D)      AT     buffer 0
 //   k        T × (kv_heads × D)   AT     buffer 1
@@ -31,7 +57,7 @@
 //   o        T × (heads × D)      AT     buffer 3
 //   extents  sequences            Extent buffer 4
 //   shape                                buffer 5  (AttentionShape, set inline)
-//   scratch                       fp32   buffer 6  (the tiled form only)
+//   scratch                       fp32   buffer 6  (the tiled form, and the split streaming form's partials)
 // Head h of q and o lies in the columns h·D to h·D + D of a row, and head h
 // reads the key and value head h / (heads / kv_heads), so a q, k or v
 // operand may be a column range of a wider projection output. The
@@ -42,9 +68,10 @@
 //
 // Function constants:
 //   0  tiled        false: the streaming form; true: the tiled form (below)
-//   1  reserved for the causal mask (step 41)
+//   1  causal       whether a query attends to the keys at its own position and before it alone (above)
 //   2  rotary       whether the queries and keys are rotated by their positions (above)
 //   3  rotary_base  the base of the inverse frequencies, read when rotary is set
+//   4  split        whether the keys are split over threadgroups into partials (above); streaming form only
 //
 // The grid. One threadgroup per (query block of BQ = 32 rows, sequence,
 // head), 128 threads in four SIMD-groups, each SIMD-group owning eight query
@@ -102,8 +129,11 @@
 // of this file; the host side names the same set.
 
 constant bool tiled [[function_constant(0)]];
+constant bool causal [[function_constant(1)]];
 constant bool rotary [[function_constant(2)]];
 constant float rotary_base [[function_constant(3)]];
+constant bool split [[function_constant(4)]];
+constant bool scratch_bound = tiled || split;
 
 // Element `c` of a row of D at position `pos`, rotated by its position with
 // the inverse frequency `inv_freq` of its column pair (header): `partner` is
@@ -118,7 +148,9 @@ static inline float rotate_element(float value, float partner, bool lower, uint 
 // The shape of one dispatch. `q_blocks` is the number of query blocks of the
 // longest sequence (the grid's x extent); `scratch_stride` is the row stride
 // of a score block in the scratch, max_length rounded up to the key block,
-// and is read by the tiled form only.
+// and is read by the tiled form only; `key_chunk` and `chunks` are the keys
+// per threadgroup and the chunks of the longest sequence under `split`, and
+// 0 and 1 otherwise.
 struct AttentionShape {
     uint tokens;
     uint sequences;
@@ -130,8 +162,25 @@ struct AttentionShape {
     uint ldo;
     uint q_blocks;
     uint scratch_stride;
+    uint key_chunk;
+    uint chunks;
     float scale;
 };
+
+// The floats one partial of the split form holds: BQ rows of D, then BQ row
+// maxima, then BQ row sums.
+template <uint D>
+constexpr uint partial_floats() {
+    return 32 * (D + 2);
+}
+
+// The partial of (head, sequence, query block, chunk) in the scratch.
+template <uint D>
+static inline device float *partial_at(device float *scratch, constant AttentionShape &shape, uint head, uint seq,
+                                       uint q_block, uint chunk) {
+    return scratch + (((head * shape.sequences + seq) * shape.q_blocks + q_block) * shape.chunks + chunk) *
+                         partial_floats<D>();
+}
 
 template <uint D, typename AT>
 [[kernel]] void attention_kernel(device const AT *q [[buffer(0)]],
@@ -140,7 +189,7 @@ template <uint D, typename AT>
                                  device AT *o [[buffer(3)]],
                                  device const Extent *extents [[buffer(4)]],
                                  constant AttentionShape &shape [[buffer(5)]],
-                                 device float *scratch [[buffer(6), function_constant(tiled)]],
+                                 device float *scratch [[buffer(6), function_constant(scratch_bound)]],
                                  uint3 group [[threadgroup_position_in_grid]],
                                  uint tid [[thread_index_in_threadgroup]],
                                  uint sg [[simdgroup_index_in_threadgroup]],
@@ -185,11 +234,21 @@ template <uint D, typename AT>
     threadgroup uint rescale[SGS];
 
     const uint seq = group.y;
-    const uint head = group.z;
+    const uint head = split ? group.z / shape.chunks : group.z;
+    const uint chunk = split ? group.z % shape.chunks : 0;
     const Extent extent = extents[seq];
     const uint length = extent.length;
     const uint q0 = group.x * BQ;
     if (q0 >= length) {
+        return;
+    }
+    // The keys the block reads: every key of the sequence, or under the
+    // causal mask those up to the block's last row (header), and under
+    // `split` the chunk's share of them.
+    const uint keys = causal ? min(length, q0 + BQ) : length;
+    const uint k_begin = split ? chunk * shape.key_chunk : 0;
+    const uint k_end = split ? min(keys, k_begin + shape.key_chunk) : keys;
+    if (k_begin >= k_end) {
         return;
     }
     const uint kv_head = head / (shape.heads / shape.kv_heads);
@@ -231,9 +290,11 @@ template <uint D, typename AT>
 
     // Lane `lane` of a SIMD-group holds PER_LANE consecutive scores of row
     // `row` of the 8 × BK score block; the four lanes of a row reduce with
-    // xor shuffles over 1 and 2.
+    // xor shuffles over 1 and 2. `q_row` is the row's position in its
+    // sequence, the last key it may see under the causal mask.
     const uint row = lane / 4;
     const uint col0 = (lane % 4) * PER_LANE;
+    const uint q_row = q0 + sg * 8 + row;
     float m_i = -INFINITY;
     float l_i = 0.0f;
     device float *sblock = scratch;
@@ -241,13 +302,13 @@ template <uint D, typename AT>
         sblock += ((head * shape.sequences + seq) * shape.q_blocks + group.x) * (BQ * shape.scratch_stride);
     }
 
-    for (uint kb = 0; kb < length; kb += BK) {
+    for (uint kb = k_begin; kb < k_end; kb += BK) {
         // The previous block's fragments are loaded before the rows change.
         threadgroup_barrier(mem_flags::mem_threadgroup);
         for (uint e = tid; e < BK * D; e += THREADS) {
             uint r = e / D;
             uint c = e % D;
-            bool valid = kb + r < length;
+            bool valid = kb + r < k_end;
             float key = 0.0f;
             if (valid) {
                 device const AT *krow = kb_rows + (kb + r) * shape.ldk;
@@ -301,7 +362,8 @@ template <uint D, typename AT>
 #pragma clang loop unroll(full)
         for (uint t = 0; t < PER_LANE; t++) {
             uint key = kb + col0 + t;
-            s[t] = (key < length) ? sblk[row * BK + col0 + t] * shape.scale : -INFINITY;
+            bool seen = key < k_end && (!causal || key <= q_row);
+            s[t] = seen ? sblk[row * BK + col0 + t] * shape.scale : -INFINITY;
             block_max = max(block_max, s[t]);
         }
         block_max = max(block_max, simd_shuffle_xor(block_max, 1));
@@ -369,20 +431,24 @@ template <uint D, typename AT>
     if (tiled) {
         // The softmax over the stored rows: thread `tid` takes every fourth
         // column of row tid / 4, the four threads of a row reduce by shuffle
-        // (they lie in one SIMD-group). Columns beyond the sequence become
-        // zero, so the P fragments of the last block multiply nothing.
+        // (they lie in one SIMD-group). Columns beyond the sequence, and
+        // under the causal mask beyond the row's own position, become zero,
+        // so the P fragments of the last block multiply nothing.
         threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
         const uint r = tid / 4;
         const uint part = tid % 4;
+        // The row's position in its sequence; a row beyond the sequence
+        // computes garbage that is never written.
+        const uint row_keys = causal ? min(keys, q0 + r + 1) : keys;
         device float *srow = sblock + r * shape.scratch_stride;
         float row_max = -INFINITY;
-        for (uint c = part; c < length; c += 4) {
+        for (uint c = part; c < row_keys; c += 4) {
             row_max = max(row_max, srow[c]);
         }
         row_max = max(row_max, simd_shuffle_xor(row_max, 1));
         row_max = max(row_max, simd_shuffle_xor(row_max, 2));
         float row_sum = 0.0f;
-        for (uint c = part; c < length; c += 4) {
+        for (uint c = part; c < row_keys; c += 4) {
             float p = exp(srow[c] - row_max);
             srow[c] = p;
             row_sum += p;
@@ -391,18 +457,18 @@ template <uint D, typename AT>
         row_sum += simd_shuffle_xor(row_sum, 2);
         const float inv = 1.0f / row_sum;
         for (uint c = part; c < shape.scratch_stride; c += 4) {
-            srow[c] = (c < length) ? srow[c] * inv : 0.0f;
+            srow[c] = (c < row_keys) ? srow[c] * inv : 0.0f;
         }
         threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
 
         // O = P · V, the P fragments straight from the scratch.
         device const float *prow = sblock + sg * 8 * shape.scratch_stride;
-        for (uint kb = 0; kb < length; kb += BK) {
+        for (uint kb = 0; kb < keys; kb += BK) {
             threadgroup_barrier(mem_flags::mem_threadgroup);
             for (uint e = tid; e < BK * D; e += THREADS) {
                 uint vr = e / D;
                 uint c = e % D;
-                vs[e] = (kb + vr < length) ? ST(vb_rows[(kb + vr) * shape.ldv + c]) : ST(0.0f);
+                vs[e] = (kb + vr < keys) ? ST(vb_rows[(kb + vr) * shape.ldv + c]) : ST(0.0f);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma clang loop unroll(full)
@@ -417,6 +483,20 @@ template <uint D, typename AT>
                 }
             }
         }
+    } else if (split) {
+        // The partial: the unnormalised output fragments stored straight
+        // to the scratch, then the row maximum and sum by one lane of each
+        // row's four.
+        device float *partial = partial_at<D>(scratch, shape, head, seq, group.x, chunk);
+#pragma clang loop unroll(full)
+        for (uint j = 0; j < D8; j++) {
+            simdgroup_store(of[j], partial, D, ulong2(j * 8, sg * 8), false);
+        }
+        if (lane % 4 == 0) {
+            partial[BQ * D + sg * 8 + row] = m_i;
+            partial[BQ * D + BQ + sg * 8 + row] = l_i;
+        }
+        return;
     } else {
         // O = diag(1 / l) · O; every row of the block saw at least one key.
         const float inv = 1.0f / l_i;
@@ -455,6 +535,62 @@ template <uint D, typename AT>
     }
 }
 
+// The merge of the split form (header, "Split keys"): one threadgroup per
+// (query block, sequence, head), 128 threads over the BQ × D elements of
+// the block; for its element's row a thread takes the maximum M over the
+// chunks' row maxima, the sum L of exp(m_c − M) · l_c and the same weights
+// over the partial outputs, and writes o = O / L. The chunks of a block are
+// those that start before the block's keys, the arithmetic of the attention
+// kernel; a chunk whose row maximum is −∞ (a row that saw no key in it under
+// the causal mask) weighs nothing.
+template <uint D, typename AT>
+[[kernel]] void attention_merge_kernel(device AT *o [[buffer(3)]],
+                                       device const Extent *extents [[buffer(4)]],
+                                       constant AttentionShape &shape [[buffer(5)]],
+                                       device const float *scratch [[buffer(6)]],
+                                       uint3 group [[threadgroup_position_in_grid]],
+                                       uint tid [[thread_index_in_threadgroup]]) {
+    constexpr uint BQ = 32;
+    constexpr uint THREADS = 128;
+    const uint seq = group.y;
+    const uint head = group.z;
+    const Extent extent = extents[seq];
+    const uint length = extent.length;
+    const uint q0 = group.x * BQ;
+    if (q0 >= length) {
+        return;
+    }
+    const uint keys = causal ? min(length, q0 + BQ) : length;
+    const uint chunks = min(shape.chunks, (keys + shape.key_chunk - 1) / shape.key_chunk);
+    device const float *block =
+        scratch + (((head * shape.sequences + seq) * shape.q_blocks + group.x) * shape.chunks) * partial_floats<D>();
+    device AT *ob = o + extent.start * shape.ldo + head * D;
+    for (uint e = tid; e < BQ * D; e += THREADS) {
+        uint r = e / D;
+        uint c = e % D;
+        if (q0 + r >= length) {
+            continue;
+        }
+        float m_max = -INFINITY;
+        for (uint ch = 0; ch < chunks; ch++) {
+            m_max = max(m_max, block[ch * partial_floats<D>() + BQ * D + r]);
+        }
+        float l_total = 0.0f;
+        float acc = 0.0f;
+        for (uint ch = 0; ch < chunks; ch++) {
+            device const float *partial = block + ch * partial_floats<D>();
+            float m_c = partial[BQ * D + r];
+            if (m_c == -INFINITY) {
+                continue;
+            }
+            float weight = exp(m_c - m_max);
+            l_total += weight * partial[BQ * D + BQ + r];
+            acc += weight * partial[r * D + c];
+        }
+        ob[(q0 + r) * shape.ldo + c] = AT(acc / l_total);
+    }
+}
+
 // The instantiated head dimensions, each for float and for half activations;
 // `Attention::HEAD_DIMS` of runtime/src/gpu/routines/attention.rs lists the
 // same set and `Precision::suffix` the same suffixes.
@@ -462,9 +598,14 @@ template <uint D, typename AT>
     template [[host_name("attention_packed_d" #D SUFFIX)]] [[kernel]] void attention_kernel<D, AT>(                  \
         device const AT *q [[buffer(0)]], device const AT *k [[buffer(1)]], device const AT *v [[buffer(2)]],         \
         device AT *o [[buffer(3)]], device const Extent *extents [[buffer(4)]],                                       \
-        constant AttentionShape &shape [[buffer(5)]], device float *scratch [[buffer(6), function_constant(tiled)]], \
+        constant AttentionShape &shape [[buffer(5)]],                                                                \
+        device float *scratch [[buffer(6), function_constant(scratch_bound)]],                                       \
         uint3 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],                      \
-        uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+        uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);                        \
+    template [[host_name("attention_merge_d" #D SUFFIX)]] [[kernel]] void attention_merge_kernel<D, AT>(             \
+        device AT *o [[buffer(3)]], device const Extent *extents [[buffer(4)]],                                       \
+        constant AttentionShape &shape [[buffer(5)]], device const float *scratch [[buffer(6)]],                      \
+        uint3 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]]);
 #define ATTENTION_HEAD_DIM(D)                                                                                        \
     ATTENTION_HEAD_DIM_AT(D, float, "")                                                                              \
     ATTENTION_HEAD_DIM_AT(D, half, "_f16")

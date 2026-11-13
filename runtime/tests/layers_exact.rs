@@ -117,6 +117,25 @@
 //! kernel in f32 (the angle `p · f_i` rounds to a float as the publisher's
 //! code rounds it), which the per-level figures through layer 8 put below
 //! the summation noise of the products.
+//!
+//! # The Qwen3 decoder path
+//!
+//! Qwen3-Embedding-0.6B (step 41: the pre-norm decoder with the causal
+//! mask, grouped keys, the per-head norms and the fused gated feed-forward
+//! block, `runtime/src/model/decoder_qwen3.rs`) joined on 2026-11-13, its
+//! record made by the publisher's `Qwen3Model` in float32 with the `sdpa`
+//! attention, one text at a time; level 0 of the record is the raw token
+//! lookup and level 28 the state after the model's final norm, which is
+//! what the path reports at those levels. In fp32 (the measured options:
+//! width 1 024) its largest deviation is 6.2e-6 through layer 2 and then
+//! a constant 4.88e-4 on the two short texts and 1.46e-3 on the 127-token
+//! text e-011 from layer 3 to layer 27, and 1.83e-4 after the final norm:
+//! the residual stream of this model carries a few elements of magnitude
+//! in the thousands from layer 3 on, where one float ulp is 2.4e-4 to
+//! 4.9e-4, so a deviation of one to three ulps on those elements is the
+//! whole of it, and the relative term of the tolerance covers it a hundred
+//! times over. The bf16 weights are read bit-exactly as the upper half of
+//! a float, so no rounding of a weight enters.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

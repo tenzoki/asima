@@ -163,7 +163,7 @@ impl LinearShape {
         LinearShape { m, n, k, ldx: k, ldw: k, ldy: n }
     }
 
-    fn check(&self) -> Result<(), Error> {
+    pub(crate) fn check(&self) -> Result<(), Error> {
         if self.m == 0 || self.n == 0 || self.k == 0 {
             return Err(Error::new(format!("an empty product: m {}, n {}, k {}", self.m, self.n, self.k)));
         }
@@ -177,7 +177,7 @@ impl LinearShape {
     }
 
     /// The elements an operand of `rows` rows of `columns` at `stride` spans.
-    fn extent(rows: u32, columns: u32, stride: u32) -> usize {
+    pub(crate) fn extent(rows: u32, columns: u32, stride: u32) -> usize {
         (rows as usize - 1) * stride as usize + columns as usize
     }
 }

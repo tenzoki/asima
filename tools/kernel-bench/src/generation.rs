@@ -266,6 +266,7 @@ impl DecoderShape {
             ldk: self.kv_width(),
             ldv: self.kv_width(),
             ldo: self.attention_width(),
+            key_chunk: 0,
         }
     }
 

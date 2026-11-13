@@ -259,7 +259,7 @@ fn attention_in_half_over_mixed_batches_as_column_ranges() {
         let attention = Attention::with_precision(
             &library,
             head_dim,
-            AttentionOptions { form: Form::MEASURED, rotary },
+            AttentionOptions { form: Form::MEASURED, rotary, causal: false },
             Precision::F16,
         )
         .expect("a half pipeline");
@@ -450,7 +450,7 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
         let gamma_buffer = float_buffer(&device, &gamma);
         let beta_buffer = float_buffer(&device, &beta);
         let y_buffer = half_buffer(&device, &y_init);
-        let options = EmbedOptions { dtype, position_table: true, type_table: true, type_ids: false };
+        let options = EmbedOptions { dtype, position_table: true, type_table: true, type_ids: false, norm: true };
         let embed = Embed::with_precision(&library, options, Precision::F16).expect("a half pipeline");
         assert_eq!(embed.precision(), Precision::F16);
         let mut pass = device.begin_pass().expect("a pass");
@@ -465,8 +465,8 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
                     position: Some(Operand::whole(&position_buffer)),
                     types: Some(Operand::whole(&type_buffer)),
                     type_ids: None,
-                    gamma: Operand::whole(&gamma_buffer),
-                    beta: Operand::whole(&beta_buffer),
+                    gamma: Some(Operand::whole(&gamma_buffer)),
+                    beta: Some(Operand::whole(&beta_buffer)),
                     y: Operand::whole(&y_buffer),
                 },
             )
@@ -482,8 +482,8 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
                 position: Some(&position),
                 types: Some(&type_values),
                 type_ids: None,
-                gamma: &gamma,
-                beta: &beta,
+                gamma: Some(&gamma),
+                beta: Some(&beta),
             },
             &mut expected,
         );

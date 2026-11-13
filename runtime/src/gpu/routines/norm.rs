@@ -57,6 +57,12 @@ pub struct NormOptions {
 pub struct NormShape {
     /// The rows.
     pub rows: u32,
+    /// The groups of `width` columns side by side in a row, each normalised
+    /// on its own with the same gamma (the kernel header, "Groups"): the
+    /// per-head norm of the Qwen3 decoder's queries and keys, 16 or 8
+    /// heads of 128 inside a projection row. 1 for a plain norm, which
+    /// [`NormShape::packed`] sets; a stride then covers `groups · width`.
+    pub groups: u32,
     /// The columns of a row; at most the pipeline's width ([`Norm::MAX_WIDTH`]
     /// or [`Norm::WIDE_WIDTH`]).
     pub width: u32,
@@ -76,12 +82,28 @@ impl NormShape {
     /// The shape of operands that hold their rows back to back.
     #[must_use]
     pub fn packed(rows: u32, width: u32, eps: f32) -> Self {
-        NormShape { rows, width, ldx: width, ldr: width, ldy: width, lds: width, eps }
+        NormShape { rows, groups: 1, width, ldx: width, ldr: width, ldy: width, lds: width, eps }
+    }
+
+    /// The shape of `groups` groups of `width` per row of the operands, the
+    /// rows at the stride `ld` in every operand: the per-head norm over a
+    /// projection whose row holds the heads side by side.
+    #[must_use]
+    pub fn grouped(rows: u32, groups: u32, width: u32, ld: u32, eps: f32) -> Self {
+        NormShape { rows, groups, width, ldx: ld, ldr: ld, ldy: ld, lds: ld, eps }
+    }
+
+    /// The columns of a row the groups span.
+    fn row_columns(&self) -> u32 {
+        self.groups * self.width
     }
 
     fn check(&self, max_width: u32) -> Result<(), Error> {
-        if self.rows == 0 || self.width == 0 {
-            return Err(Error::new(format!("an empty norm: rows {}, width {}", self.rows, self.width)));
+        if self.rows == 0 || self.groups == 0 || self.width == 0 {
+            return Err(Error::new(format!(
+                "an empty norm: rows {}, groups {}, width {}",
+                self.rows, self.groups, self.width
+            )));
         }
         if self.width > max_width {
             return Err(Error::new(format!(
@@ -89,10 +111,11 @@ impl NormShape {
                 self.width
             )));
         }
-        if self.ldx < self.width || self.ldr < self.width || self.ldy < self.width || self.lds < self.width {
+        let span = self.row_columns();
+        if self.ldx < span || self.ldr < span || self.ldy < span || self.lds < span {
             return Err(Error::new(format!(
-                "a stride below the width {}: ldx {}, ldr {}, ldy {}, lds {}",
-                self.width, self.ldx, self.ldr, self.ldy, self.lds
+                "a stride below the {} columns of {} groups of width {}: ldx {}, ldr {}, ldy {}, lds {}",
+                span, self.groups, self.width, self.ldx, self.ldr, self.ldy, self.lds
             )));
         }
         if self.eps.is_nan() || self.eps < 0.0 {
@@ -107,6 +130,7 @@ impl NormShape {
 #[derive(Clone, Copy)]
 struct ShapeArguments {
     rows: u32,
+    groups: u32,
     width: u32,
     ldx: u32,
     ldr: u32,
@@ -227,20 +251,22 @@ impl<'library> Norm<'library> {
         given_exactly("beta", operands.beta.is_some(), needs_beta)?;
         given_exactly("sum", operands.sum.is_some(), self.options.write_sum)?;
         let element = self.precision.size();
-        operands.x.check_aligned("x", extent(shape.rows, shape.width, shape.ldx), element)?;
-        operands.y.check_aligned("y", extent(shape.rows, shape.width, shape.ldy), element)?;
+        let span = shape.row_columns();
+        operands.x.check_aligned("x", extent(shape.rows, span, shape.ldx), element)?;
+        operands.y.check_aligned("y", extent(shape.rows, span, shape.ldy), element)?;
         operands.gamma.check_aligned("gamma", shape.width as usize, 4)?;
         if let Some(residual) = operands.residual {
-            residual.check_aligned("residual", extent(shape.rows, shape.width, shape.ldr), element)?;
+            residual.check_aligned("residual", extent(shape.rows, span, shape.ldr), element)?;
         }
         if let Some(beta) = operands.beta {
             beta.check_aligned("beta", shape.width as usize, 4)?;
         }
         if let Some(sum) = operands.sum {
-            sum.check_aligned("sum", extent(shape.rows, shape.width, shape.lds), element)?;
+            sum.check_aligned("sum", extent(shape.rows, span, shape.lds), element)?;
         }
         let arguments = ShapeArguments {
             rows: shape.rows,
+            groups: shape.groups,
             width: shape.width,
             ldx: shape.ldx,
             ldr: shape.ldr,
@@ -263,13 +289,14 @@ impl<'library> Norm<'library> {
             pass.set_buffer(5, sum.buffer, sum.offset)?;
         }
         pass.set_bytes(6, &arguments)?;
+        let kernel_rows = shape.rows * shape.groups;
         if self.is_wide() {
             // One threadgroup per row, whole, because the kernel synchronises.
-            return pass.dispatch_threads((shape.rows * Self::THREADS, 1, 1), (Self::THREADS, 1, 1));
+            return pass.dispatch_threads((kernel_rows * Self::THREADS, 1, 1), (Self::THREADS, 1, 1));
         }
         // One SIMD-group of 32 threads per row; the kernel has no barrier, so
         // a partial last threadgroup is fine.
-        pass.dispatch_threads((shape.rows * 32, 1, 1), (Self::THREADS, 1, 1))
+        pass.dispatch_threads((kernel_rows * 32, 1, 1), (Self::THREADS, 1, 1))
     }
 }
 
@@ -297,6 +324,11 @@ mod tests {
         assert!(NormShape::packed(0, 4, 1e-5).check(Norm::MAX_WIDTH).is_err());
         assert!(NormShape { ldr: 3, ..NormShape::packed(4, 4, 1e-5) }.check(Norm::MAX_WIDTH).is_err());
         assert!(NormShape::packed(4, 4, f32::NAN).check(Norm::MAX_WIDTH).is_err());
+        let heads = NormShape::grouped(10, 16, 128, 4096, 1e-6);
+        assert_eq!(heads.row_columns(), 2048);
+        assert!(heads.check(Norm::MAX_WIDTH).is_ok());
+        assert!(NormShape { ldx: 2047, ..heads }.check(Norm::MAX_WIDTH).is_err(), "a stride below the groups");
+        assert!(NormShape { groups: 0, ..heads }.check(Norm::MAX_WIDTH).is_err());
         assert!(given_exactly("beta", true, true).is_ok());
         assert!(given_exactly("beta", false, true).is_err());
         assert!(given_exactly("beta", true, false).is_err());
