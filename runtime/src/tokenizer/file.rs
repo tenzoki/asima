@@ -32,9 +32,15 @@
 //! **Where a later step adds a stage.** Each stage kind has one reader
 //! function with a `match` over the type's name; a new type is a new arm
 //! that reads its options through [`Members`] and a new variant of the
-//! stage's enum in [`super`]. A `Sequence` of normalisers (step 33) is an
-//! arm that calls its reader on each element; a `Sequence` of
-//! pre-tokenisers (step 34) takes the same shape. Nothing else moves.
+//! stage's enum in [`super`]. A `Sequence` of normalisers (step 33) and a
+//! `Sequence` of pre-tokenisers (step 34) are arms that call their reader
+//! on each element. Nothing else moves.
+//!
+//! **The two spellings of `Metaspace`.** The pre-tokeniser and the decoder
+//! share one reader, [`read_metaspace`], which applies the reference's
+//! rules for the older spelling (`add_prefix_space`, `str_rep`) beside the
+//! current one (`prepend_scheme`, `split`); [`super::metaspace`] states
+//! them.
 //!
 //! **One stage alone.** [`TokenizerFile::read_normalizer_stage`] reads the
 //! file's `normalizer` member and passes over everything else, so that a
@@ -46,9 +52,11 @@ use std::fs;
 use std::path::Path;
 
 use super::bert_normalizer::BertNormalizer;
+use super::metaspace::{Metaspace, PrependScheme};
 use super::postprocess::{Piece, SequenceId, SpecialToken, TemplateProcessing};
 use super::precompiled::Precompiled;
 use super::replace::{Pattern, Replace};
+use super::unigram::Unigram;
 use super::wordpiece::WordPiece;
 use super::{
     AddedToken, Decoder, Direction, Model, Normalizer, Padding, PaddingStrategy, PostProcessor, PreTokenizer,
@@ -261,6 +269,16 @@ impl<'a> Members<'a> {
         }
     }
 
+    /// A string that may be absent.
+    fn optional_string(&mut self, key: &str) -> Result<Option<String>, Error> {
+        match self.take(key) {
+            None => Ok(None),
+            Some(value) => {
+                value.as_str().map(|text| Some(text.to_owned())).ok_or_else(|| self.wrong_kind(key, "a string", value))
+            }
+        }
+    }
+
     /// Every member taken, or the first one not taken as an unsupported
     /// option.
     fn finish(self) -> Result<(), Error> {
@@ -449,14 +467,71 @@ fn read_pre_tokenizer(value: &Value) -> Result<Option<PreTokenizer>, Error> {
     if value.is_null() {
         return Ok(None);
     }
-    let (kind, members) = stage("pre-tokenizer", value)?;
+    let (kind, mut members) = stage("pre-tokenizer", value)?;
     match kind.as_str() {
         "BertPreTokenizer" => {
             members.finish()?;
             Ok(Some(PreTokenizer::Bert))
         }
+        "WhitespaceSplit" => {
+            members.finish()?;
+            Ok(Some(PreTokenizer::WhitespaceSplit))
+        }
+        "Metaspace" => Ok(Some(PreTokenizer::Metaspace(read_metaspace(members)?))),
+        "Sequence" => {
+            let elements = members.required("pretokenizers")?;
+            let Some(elements) = elements.as_array() else {
+                return Err(Error::format(format!(
+                    "pre-tokenizer `Sequence`: `pretokenizers` must be an array, found {}",
+                    elements.kind()
+                )));
+            };
+            members.finish()?;
+            let pre_tokenizers = elements
+                .iter()
+                .enumerate()
+                .map(|(index, element)| {
+                    read_pre_tokenizer(element)?
+                        .ok_or_else(|| Error::format(format!("pre-tokenizer `Sequence`: element {index} is null")))
+                })
+                .collect::<Result<Vec<PreTokenizer>, Error>>()?;
+            Ok(Some(PreTokenizer::Sequence(pre_tokenizers)))
+        }
         other => Err(unsupported_stage("pre-tokenizer", other)),
     }
+}
+
+/// The members of a `Metaspace` stage, pre-tokeniser or decoder, in either
+/// spelling (the module header).
+fn read_metaspace(mut members: Members<'_>) -> Result<Metaspace, Error> {
+    let stage = members.stage.clone();
+    let replacement = members.string("replacement")?;
+    let mut characters = replacement.chars();
+    let (Some(replacement), None) = (characters.next(), characters.next()) else {
+        return Err(Error::format(format!("{stage}: `replacement` must be one character, found {replacement:?}")));
+    };
+    let add_prefix_space = members.optional_bool("add_prefix_space")?;
+    let mut prepend_scheme = match members.string_or("prepend_scheme", "always")?.as_str() {
+        "always" => PrependScheme::Always,
+        "first" => PrependScheme::First,
+        "never" => PrependScheme::Never,
+        other => {
+            return Err(Error::format(format!(
+                "{stage}: `prepend_scheme` is `always`, `first` or `never`, found `{other}`"
+            )));
+        }
+    };
+    if add_prefix_space == Some(false) {
+        if prepend_scheme != PrependScheme::Never {
+            return Err(Error::format(format!("{stage}: `add_prefix_space` does not match declared `prepend_scheme`")));
+        }
+        prepend_scheme = PrependScheme::Never;
+    }
+    let split = members.optional_bool("split")?.unwrap_or(true);
+    // The reference reads `str_rep` and discards it: the replacement decides.
+    members.optional_string("str_rep")?;
+    members.finish()?;
+    Ok(Metaspace { replacement, prepend_scheme, split })
 }
 
 fn read_post_processor(value: &Value) -> Result<Option<PostProcessor>, Error> {
@@ -569,6 +644,7 @@ fn read_decoder(value: &Value) -> Result<Option<Decoder>, Error> {
             members.finish()?;
             Ok(Some(decoder))
         }
+        "Metaspace" => Ok(Some(Decoder::Metaspace(read_metaspace(members)?))),
         other => Err(unsupported_stage("decoder", other)),
     }
 }
@@ -696,6 +772,38 @@ fn read_model(parser: &mut Parser<'_>) -> Result<Model, Error> {
                 .map_err(|error| Error::new(error.code(), format!("model `WordPiece`: {}", error.reason())))?;
             Ok(Model::WordPiece(model))
         }
+        "Unigram" => {
+            let mut members = Members::new("model `Unigram`".to_owned(), &options)?;
+            // The reference takes a null `unk_id` and fails at the first unknown
+            // character; a model without an unknown token is refused here instead.
+            let unk_id = members.required("unk_id")?;
+            let unk_id = match unk_id {
+                Value::Null => {
+                    return Err(Error::unsupported(
+                        "model `Unigram`: `unk_id` is null, and a model without an unknown token is not supported",
+                    ));
+                }
+                value => value
+                    .as_u64()
+                    .and_then(|number| u32::try_from(number).ok())
+                    .ok_or_else(|| members.wrong_kind("unk_id", "a 32-bit unsigned integer or null", value))?,
+            };
+            let byte_fallback = members.optional_bool("byte_fallback")?.unwrap_or(false);
+            members.finish()?;
+            let vocab = match vocab {
+                Some(Vocab::Scores(vocab)) => vocab,
+                Some(other) => {
+                    return Err(Error::format(format!(
+                        "model `Unigram`: `vocab` must be an array of token and score, found {}",
+                        other.shape()
+                    )));
+                }
+                None => return Err(Error::missing("model `Unigram` lacks `vocab`")),
+            };
+            let model = Unigram::new(vocab, unk_id, byte_fallback)
+                .map_err(|error| Error::new(error.code(), format!("model `Unigram`: {}", error.reason())))?;
+            Ok(Model::Unigram(model))
+        }
         other => Err(unsupported_stage("model", other)),
     }
 }
@@ -732,7 +840,7 @@ mod tests {
         assert!(file.pre_tokenizer.is_none());
         assert!(file.post_processor.is_none());
         assert!(file.decoder.is_none());
-        let Model::WordPiece(model) = &file.model;
+        let Model::WordPiece(model) = &file.model else { panic!("a WordPiece model") };
         assert_eq!(model.vocab_size(), 3);
         assert_eq!(model.token_to_id("##b"), Some(2));
     }
@@ -741,20 +849,170 @@ mod tests {
     fn the_vocabulary_may_come_before_the_type() {
         let text = file(&format!(r#"{{"vocab": {VOCAB}, {WORDPIECE}, "type": "WordPiece"}}"#), "");
         let file = TokenizerFile::parse(text.as_bytes()).expect("parsed");
-        let Model::WordPiece(model) = &file.model;
+        let Model::WordPiece(model) = &file.model else { panic!("a WordPiece model") };
         assert_eq!(model.vocab_size(), 3);
     }
 
     #[test]
     fn a_model_without_a_type_is_named_by_its_keys() {
-        let error = refuse(&file(r#"{"unk_id": 3, "vocab": [["<unk>", 0.0], ["a", -1.5]]}"#, ""));
-        assert_eq!(error.code(), Code::Unsupported);
-        assert!(error.reason().contains("Unigram"), "{error}");
-        let error = refuse(&file(r#"{"unk_id": 3, "vocab": [["<unk>", 0.0]], "byte_fallback": false}"#, ""));
+        // The older serialisation: `unk_id` and `vocab` alone are Unigram.
+        let read =
+            TokenizerFile::parse(file(r#"{"unk_id": 0, "vocab": [["<unk>", 0.0], ["a", -1.5]]}"#, "").as_bytes())
+                .expect("parsed");
+        let Model::Unigram(model) = &read.model else { panic!("a Unigram model") };
+        assert_eq!(model.vocab_size(), 2);
+        assert_eq!(model.unk_id(), 0);
+        assert!(!model.byte_fallback());
+        let error = refuse(&file(r#"{"unk_id": 0, "vocab": [["<unk>", 0.0]], "byte_fallback": false}"#, ""));
         assert_eq!(error.code(), Code::Format);
         assert!(error.reason().contains("byte_fallback, unk_id, vocab"), "{error}");
         let error = refuse(&file(r#"{"vocab": [["<unk>", 0.0], ["a"]]}"#, ""));
         assert!(error.reason().contains("pair of token and score"), "{error}");
+    }
+
+    #[test]
+    fn the_unigram_model_is_read_and_checked() {
+        let vocab = r#"[["<unk>", 0.0], ["▁a", -1.0], ["<0x41>", -2.0]]"#;
+        let read = TokenizerFile::parse(
+            file(&format!(r#"{{"type": "Unigram", "unk_id": 0, "vocab": {vocab}, "byte_fallback": true}}"#), "")
+                .as_bytes(),
+        )
+        .expect("parsed");
+        let Model::Unigram(model) = &read.model else { panic!("a Unigram model") };
+        assert!(model.byte_fallback());
+        assert_eq!(model.token_to_id("▁a"), Some(1));
+        let mut ids = Vec::new();
+        model.tokenize("A", &mut ids);
+        assert_eq!(ids, [2]);
+
+        let error = refuse(&file(&format!(r#"{{"type": "Unigram", "unk_id": null, "vocab": {vocab}}}"#), ""));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("`unk_id` is null"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "Unigram", "unk_id": 7, "vocab": {vocab}}}"#), ""));
+        assert_eq!(error.code(), Code::Format);
+        assert!(error.reason().contains("model `Unigram`: `unk_id` 7"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "Unigram", "unk_id": -1, "vocab": {vocab}}}"#), ""));
+        assert!(error.reason().contains("32-bit unsigned integer or null"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "Unigram", "vocab": {vocab}}}"#), ""));
+        assert_eq!(error.code(), Code::Missing);
+        assert_eq!(error.reason(), "model `Unigram` lacks `unk_id`");
+        let error = refuse(&file(r#"{"type": "Unigram", "unk_id": 0}"#, ""));
+        assert_eq!(error.reason(), "model `Unigram` lacks `vocab`");
+        let error = refuse(&file(r#"{"type": "Unigram", "unk_id": 0, "vocab": []}"#, ""));
+        assert_eq!(error.code(), Code::Missing);
+        assert!(error.reason().contains("vocabulary is empty"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "Unigram", "unk_id": 0, "vocab": {VOCAB}}}"#), ""));
+        assert!(error.reason().contains("object of 3 token-id members"), "{error}");
+        let error =
+            refuse(&file(&format!(r#"{{"type": "Unigram", "unk_id": 0, "vocab": {vocab}, "fuse_unk": true}}"#), ""));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "model `Unigram`: the option `fuse_unk` is not supported");
+    }
+
+    #[test]
+    fn the_metaspace_whitespace_split_and_sequence_pre_tokenisers_are_read() {
+        let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
+        let pre_tokenizer = |read: &TokenizerFile| read.pre_tokenizer.clone().expect("a pre-tokeniser");
+        let always_split =
+            PreTokenizer::Metaspace(Metaspace {
+                replacement: '▁', prepend_scheme: PrependScheme::Always, split: true
+            });
+        // The current spelling.
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always", "split": true},"#).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(pre_tokenizer(&read), always_split);
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "_", "prepend_scheme": "first", "split": false},"#).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(
+            pre_tokenizer(&read),
+            PreTokenizer::Metaspace(Metaspace { replacement: '_', prepend_scheme: PrependScheme::First, split: false })
+        );
+        // `add_prefix_space: false` with the scheme `never` beside it.
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "add_prefix_space": false, "prepend_scheme": "never"},"#).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(
+            pre_tokenizer(&read),
+            PreTokenizer::Metaspace(Metaspace {
+                replacement: '▁', prepend_scheme: PrependScheme::Never, split: true
+            })
+        );
+        // The older spelling, as sat-3l-sm's file and the decoder beside it carry it.
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "str_rep": "▁", "add_prefix_space": true}, "decoder": {"type": "Metaspace", "replacement": "▁", "str_rep": "▁", "add_prefix_space": true},"#).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(pre_tokenizer(&read), always_split);
+        let PreTokenizer::Metaspace(metaspace) = always_split.clone() else { unreachable!() };
+        assert_eq!(read.decoder, Some(Decoder::Metaspace(metaspace)));
+        // `add_prefix_space: true` beside an explicit scheme, and alone.
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "add_prefix_space": true, "prepend_scheme": "always"},"#).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(pre_tokenizer(&read), always_split);
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "add_prefix_space": true},"#)
+                .as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(pre_tokenizer(&read), always_split);
+        // The sequence of the XLM-R files.
+        let read = TokenizerFile::parse(
+            file(&model, r#""pre_tokenizer": {"type": "Sequence", "pretokenizers": [{"type": "WhitespaceSplit"}, {"type": "Metaspace", "replacement": "▁", "add_prefix_space": true}]},"#).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(pre_tokenizer(&read), PreTokenizer::Sequence(vec![PreTokenizer::WhitespaceSplit, always_split]));
+
+        // What the reference refuses, and what the runtime does not read.
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "add_prefix_space": false, "prepend_scheme": "always"},"#,
+        ));
+        assert_eq!(error.code(), Code::Format);
+        assert_eq!(
+            error.reason(),
+            "pre-tokenizer `Metaspace`: `add_prefix_space` does not match declared `prepend_scheme`"
+        );
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "add_prefix_space": false},"#,
+        ));
+        assert_eq!(error.code(), Code::Format);
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁▁"},"#));
+        assert!(error.reason().contains("must be one character"), "{error}");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace"},"#));
+        assert_eq!(error.reason(), "pre-tokenizer `Metaspace` lacks `replacement`");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "sometimes"},"#,
+        ));
+        assert!(error.reason().contains("found `sometimes`"), "{error}");
+        let error =
+            refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "str_rep": 1},"#));
+        assert!(error.reason().contains("`str_rep` must be a string"), "{error}");
+        let error =
+            refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "legacy": true},"#));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "pre-tokenizer `Metaspace`: the option `legacy` is not supported");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "WhitespaceSplit", "extra": 1},"#));
+        assert_eq!(error.reason(), "pre-tokenizer `WhitespaceSplit`: the option `extra` is not supported");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Sequence", "pretokenizers": [null]},"#));
+        assert_eq!(error.reason(), "pre-tokenizer `Sequence`: element 0 is null");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Sequence", "pretokenizers": [{"type": "Punctuation"}]},"#,
+        ));
+        assert_eq!(error.reason(), "pre-tokenizer type `Punctuation` is not supported");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Sequence", "pretokenizers": {}},"#));
+        assert!(error.reason().contains("must be an array"), "{error}");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Sequence"},"#));
+        assert_eq!(error.reason(), "pre-tokenizer `Sequence` lacks `pretokenizers`");
     }
 
     #[test]
@@ -785,12 +1043,12 @@ mod tests {
         let error = refuse(&file(&model, r#""normalizer": {"type": "NFC"},"#));
         assert_eq!(error.code(), Code::Unsupported);
         assert_eq!(error.reason(), "normalizer type `NFC` is not supported");
-        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Metaspace"},"#));
-        assert_eq!(error.reason(), "pre-tokenizer type `Metaspace` is not supported");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "Punctuation"},"#));
+        assert_eq!(error.reason(), "pre-tokenizer type `Punctuation` is not supported");
         let error = refuse(&file(&model, r#""post_processor": {"type": "RobertaProcessing"},"#));
         assert_eq!(error.reason(), "post-processor type `RobertaProcessing` is not supported");
-        let error = refuse(&file(&model, r#""decoder": {"type": "Metaspace"},"#));
-        assert_eq!(error.reason(), "decoder type `Metaspace` is not supported");
+        let error = refuse(&file(&model, r#""decoder": {"type": "Fuse"},"#));
+        assert_eq!(error.reason(), "decoder type `Fuse` is not supported");
         let error = refuse(&file(
             &model,
             r#""normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true, "extra": 1},"#,
@@ -891,11 +1149,11 @@ mod tests {
 
     #[test]
     fn the_normaliser_stage_is_read_alone() {
-        // A Unigram file with a Metaspace pre-tokeniser: the whole file is
-        // refused, its normaliser alone is read.
+        // A file with a pre-tokeniser the runtime does not read: the whole
+        // file is refused, its normaliser alone is read.
         let charsmap = empty_charsmap();
         let text = format!(
-            r#"{{"version": "1.0", "normalizer": {{"type": "Precompiled", "precompiled_charsmap": "{charsmap}"}}, "pre_tokenizer": {{"type": "Metaspace", "replacement": "▁", "add_prefix_space": true}}, "model": {{"type": "Unigram", "unk_id": 0, "vocab": [["<unk>", 0.0]]}}}}"#
+            r#"{{"version": "1.0", "normalizer": {{"type": "Precompiled", "precompiled_charsmap": "{charsmap}"}}, "pre_tokenizer": {{"type": "Punctuation"}}, "model": {{"type": "Unigram", "unk_id": 0, "vocab": [["<unk>", 0.0]]}}}}"#
         );
         assert_eq!(refuse(&text).code(), Code::Unsupported);
         let normalizer = TokenizerFile::parse_normalizer_stage(text.as_bytes()).expect("the stage");

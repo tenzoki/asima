@@ -14,11 +14,13 @@
 //! `tokenizers/src/tokenizer/mod.rs`):
 //!
 //! 1. The added tokens are cut out of the raw text, and the text between
-//!    them is normalised ([`added_tokens`], [`bert_normalizer`]).
-//! 2. Each stretch of normalised text is split into words
-//!    ([`bert_pretokenizer`]); without a pre-tokeniser the stretch is one
-//!    word.
-//! 3. The model turns each word into ids ([`wordpiece`]).
+//!    them is normalised ([`added_tokens`], [`bert_normalizer`],
+//!    [`precompiled`], [`replace`]).
+//! 2. Each stretch of normalised text is split into pieces
+//!    ([`bert_pretokenizer`], [`whitespace_split`], [`metaspace`], or a
+//!    `Sequence` of them, each applied to every piece the one before left);
+//!    without a pre-tokeniser the stretch is one piece.
+//! 3. The model turns each piece into ids ([`wordpiece`], [`unigram`]).
 //! 4. With a limit given, the ids are shortened to the limit less the
 //!    special tokens the template adds, and the flag records it.
 //! 5. The post-processor adds the special tokens and sets the type ids
@@ -27,20 +29,24 @@
 //!
 //! **The stages** are the enums below, one variant per stage type the model
 //! set uses; [`file`] reads them and refuses what it does not know. The
-//! normalisers of the XLM-R family are read since step 33: the precompiled
-//! character map ([`precompiled`]), alone or first in a `Sequence` with the
-//! replace stage ([`replace`]). The plan's later steps add variants:
-//! Unigram with Metaspace and the whitespace split (step 34), NFC (step
-//! 39), byte-level BPE (steps 40 and 46). Decoding is not implemented: an
-//! encoder returns no text.
+//! `WordPiece` family (BERT normaliser and pre-tokeniser) is read since
+//! step 29, the Unigram family (the precompiled character map alone or in
+//! a `Sequence` with the replace stage; `Metaspace`, alone or after
+//! `WhitespaceSplit` in a `Sequence`; the Unigram model) since steps 33
+//! and 34. The plan's later steps add variants: NFC (step 39), byte-level
+//! BPE (steps 40 and 46). Decoding is not implemented: an encoder returns
+//! no text, and the decoder stage is read and kept.
 
 pub mod added_tokens;
 pub mod bert_normalizer;
 pub mod bert_pretokenizer;
 pub mod file;
+pub mod metaspace;
 pub mod postprocess;
 pub mod precompiled;
 pub mod replace;
+pub mod unigram;
+pub mod whitespace_split;
 pub mod wordpiece;
 
 use std::path::Path;
@@ -50,9 +56,11 @@ pub use file::TokenizerFile;
 use crate::error::Error;
 use added_tokens::{AddedVocabulary, Segment};
 use bert_normalizer::BertNormalizer;
+use metaspace::Metaspace;
 use postprocess::TemplateProcessing;
 use precompiled::Precompiled;
 use replace::Replace;
+use unigram::Unigram;
 use wordpiece::WordPiece;
 
 /// The normaliser stage.
@@ -84,20 +92,66 @@ impl Normalizer {
     }
 }
 
+/// One piece a pre-tokeniser leaves for the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    /// The text the model sees, never empty.
+    pub text: String,
+    /// Whether the piece begins where the input begins: no added token and
+    /// no removed white space before it. The reference reads the same fact
+    /// off the piece's alignment to the input; `Metaspace` with the scheme
+    /// `first` is its one reader.
+    pub leading: bool,
+}
+
 /// The pre-tokeniser stage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreTokenizer {
     /// `BertPreTokenizer`.
     Bert,
+    /// `WhitespaceSplit`.
+    WhitespaceSplit,
+    /// `Metaspace`.
+    Metaspace(Metaspace),
+    /// `Sequence`: its pre-tokenisers applied in order, each to every piece
+    /// the one before left.
+    Sequence(Vec<PreTokenizer>),
 }
 
 impl PreTokenizer {
-    /// Appends the words of `text` to `out` as byte ranges.
-    pub fn split(&self, text: &str, out: &mut Vec<(usize, usize)>) {
+    /// Appends the pieces of `text` to `out`; `leading` says whether `text`
+    /// begins where the input begins ([`Piece::leading`]).
+    pub fn split(&self, text: &str, leading: bool, out: &mut Vec<Piece>) {
         match self {
-            PreTokenizer::Bert => bert_pretokenizer::split(text, out),
+            PreTokenizer::Bert => ranges_to_pieces(text, leading, bert_pretokenizer::split, out),
+            PreTokenizer::WhitespaceSplit => ranges_to_pieces(text, leading, whitespace_split::split, out),
+            PreTokenizer::Metaspace(metaspace) => metaspace.split(text, leading, out),
+            PreTokenizer::Sequence(stages) => {
+                let mut current = vec![Piece { text: text.to_owned(), leading }];
+                let mut next = Vec::new();
+                for stage in stages {
+                    next.clear();
+                    for piece in &current {
+                        stage.split(&piece.text, piece.leading, &mut next);
+                    }
+                    std::mem::swap(&mut current, &mut next);
+                }
+                out.append(&mut current);
+            }
         }
     }
+}
+
+/// The pieces of a pre-tokeniser that yields byte ranges of its text: the
+/// range that starts at byte 0, if any, is leading when the text is.
+fn ranges_to_pieces(text: &str, leading: bool, split: fn(&str, &mut Vec<(usize, usize)>), out: &mut Vec<Piece>) {
+    let mut ranges = Vec::new();
+    split(text, &mut ranges);
+    out.extend(
+        ranges
+            .into_iter()
+            .map(|(start, end)| Piece { text: text[start..end].to_owned(), leading: leading && start == 0 }),
+    );
 }
 
 /// The model stage.
@@ -105,13 +159,16 @@ impl PreTokenizer {
 pub enum Model {
     /// `WordPiece`.
     WordPiece(WordPiece),
+    /// `Unigram`.
+    Unigram(Unigram),
 }
 
 impl Model {
-    /// Appends the ids of one word to `ids`.
-    pub fn tokenize(&self, word: &str, ids: &mut Vec<u32>) {
+    /// Appends the ids of one piece to `ids`.
+    pub fn tokenize(&self, piece: &str, ids: &mut Vec<u32>) {
         match self {
-            Model::WordPiece(model) => model.tokenize(word, ids),
+            Model::WordPiece(model) => model.tokenize(piece, ids),
+            Model::Unigram(model) => model.tokenize(piece, ids),
         }
     }
 
@@ -120,6 +177,7 @@ impl Model {
     pub fn token_to_id(&self, token: &str) -> Option<u32> {
         match self {
             Model::WordPiece(model) => model.token_to_id(token),
+            Model::Unigram(model) => model.token_to_id(token),
         }
     }
 
@@ -128,6 +186,7 @@ impl Model {
     pub fn vocab_size(&self) -> usize {
         match self {
             Model::WordPiece(model) => model.vocab_size(),
+            Model::Unigram(model) => model.vocab_size(),
         }
     }
 }
@@ -160,6 +219,8 @@ pub enum Decoder {
         /// Whether the decoder cleans up spaces before punctuation.
         cleanup: bool,
     },
+    /// `Metaspace`, spelled as the pre-tokeniser is.
+    Metaspace(Metaspace),
 }
 
 /// One entry of the file's `added_tokens`.
@@ -392,21 +453,24 @@ impl Tokenizer {
     fn encode_sequence(&self, text: &str, ids: &mut Vec<u32>) {
         let mut segments = Vec::new();
         self.added.extract(text, self.normalizer.as_ref(), &mut segments);
-        let mut words = Vec::new();
+        let mut pieces = Vec::new();
+        // Only the first segment begins where the input begins.
+        let mut leading = true;
         for segment in &segments {
             match segment {
                 Segment::Token(id) => ids.push(*id),
-                Segment::Text(text) => {
-                    words.clear();
-                    match &self.pre_tokenizer {
-                        Some(pre_tokenizer) => pre_tokenizer.split(text, &mut words),
-                        None => words.push((0, text.len())),
+                Segment::Text(text) => match &self.pre_tokenizer {
+                    Some(pre_tokenizer) => {
+                        pieces.clear();
+                        pre_tokenizer.split(text, leading, &mut pieces);
+                        for piece in &pieces {
+                            self.model.tokenize(&piece.text, ids);
+                        }
                     }
-                    for &(start, end) in &words {
-                        self.model.tokenize(&text[start..end], ids);
-                    }
-                }
+                    None => self.model.tokenize(text, ids),
+                },
             }
+            leading = false;
         }
     }
 
@@ -630,5 +694,120 @@ mod tests {
         let error = Tokenizer::load(Path::new("/nonexistent/tokenizer.json")).unwrap_err();
         assert_eq!(error.code(), Code::Io);
         assert_eq!(error.file(), Some(Path::new("/nonexistent/tokenizer.json")));
+    }
+
+    /// A Unigram file in the shape of the XLM-R family's, with a small
+    /// vocabulary and `pre_tokenizer` as given: the `<s> $A </s>` template,
+    /// the `<mask>` token with `lstrip`, no normaliser.
+    fn unigram_file(pre_tokenizer: &str) -> String {
+        format!(
+            r#"{{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [
+    {{"id": 0, "special": true, "content": "<s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false}},
+    {{"id": 2, "special": true, "content": "</s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false}},
+    {{"id": 3, "special": true, "content": "<unk>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false}},
+    {{"id": 12, "special": true, "content": "<mask>", "single_word": false, "lstrip": true, "rstrip": false, "normalized": false}}
+  ],
+  "normalizer": null,
+  "pre_tokenizer": {pre_tokenizer},
+  "post_processor": {{"type": "TemplateProcessing", "single": [{{"SpecialToken": {{"id": "<s>", "type_id": 0}}}}, {{"Sequence": {{"id": "A", "type_id": 0}}}}, {{"SpecialToken": {{"id": "</s>", "type_id": 0}}}}], "pair": [{{"SpecialToken": {{"id": "<s>", "type_id": 0}}}}, {{"Sequence": {{"id": "A", "type_id": 0}}}}, {{"SpecialToken": {{"id": "</s>", "type_id": 0}}}}, {{"SpecialToken": {{"id": "</s>", "type_id": 0}}}}, {{"Sequence": {{"id": "B", "type_id": 0}}}}, {{"SpecialToken": {{"id": "</s>", "type_id": 0}}}}], "special_tokens": {{"</s>": {{"id": "</s>", "ids": [2], "tokens": ["</s>"]}}, "<s>": {{"id": "<s>", "ids": [0], "tokens": ["<s>"]}}}}}},
+  "decoder": {{"type": "Metaspace", "replacement": "▁", "add_prefix_space": true}},
+  "model": {{"unk_id": 3, "vocab": [["<s>", 0.0], ["<pad>", 0.0], ["</s>", 0.0], ["<unk>", 0.0], ["▁", -3.0], ["▁hello", -5.0], ["▁world", -6.0], ["hello", -7.0], ["▁wor", -4.0], ["ld", -4.0], ["!", -2.0], ["▁hello!", -9.0], ["<mask>", 0.0]]}}
+}}"#
+        )
+    }
+
+    const METASPACE: &str = r#"{"type": "Metaspace", "replacement": "▁", "add_prefix_space": true}"#;
+    const WHITESPACE_THEN_METASPACE: &str = r#"{"type": "Sequence", "pretokenizers": [{"type": "WhitespaceSplit"}, {"type": "Metaspace", "replacement": "▁", "str_rep": "▁", "add_prefix_space": true}]}"#;
+
+    fn unigram_tokenizer(pre_tokenizer: &str) -> Tokenizer {
+        Tokenizer::parse(unigram_file(pre_tokenizer).as_bytes()).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_unigram_file_in_the_older_serialisation_encodes() {
+        let tokenizer = unigram_tokenizer(METASPACE);
+        assert!(matches!(tokenizer.model(), Model::Unigram(_)));
+        assert!(matches!(tokenizer.pre_tokenizer(), Some(PreTokenizer::Metaspace(_))));
+        assert!(matches!(tokenizer.decoder(), Some(Decoder::Metaspace(_))));
+        assert_eq!(tokenizer.token_to_id("<mask>"), Some(12));
+        assert_eq!(tokenizer.token_to_id("▁hello"), Some(5));
+        let encoding = tokenizer.encode("hello world", None);
+        assert_eq!(encoding.ids, [0, 5, 6, 2]);
+        assert_eq!(encoding.type_ids, [0, 0, 0, 0]);
+        // "▁world" (-6.0) against "▁wor" + "ld" (-8.0); "▁hello!" (-9.0) against "▁hello" + "!" (-7.0).
+        assert_eq!(tokenizer.encode("hello!", None).ids, [0, 5, 10, 2]);
+        // Two spaces: the second is a piece of its own, as the reference's `multiple_spaces` has it.
+        assert_eq!(tokenizer.encode("hello  world", None).ids, [0, 5, 4, 6, 2]);
+        // A leading space becomes the marker the scheme would have prepended: one piece.
+        assert_eq!(tokenizer.encode(" hello", None).ids, [0, 5, 2]);
+        // An unknown word: the marker is an entry of its own, the rest is one unknown id.
+        assert_eq!(tokenizer.encode("hello xyz", None).ids, [0, 5, 4, 3, 2]);
+        assert_eq!(tokenizer.encode("xyz", None).ids, [0, 4, 3, 2]);
+        let pair = tokenizer.encode_pair("hello", "world", None);
+        assert_eq!(pair.ids, [0, 5, 2, 2, 6, 2]);
+        assert_eq!(pair.type_ids, [0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn an_empty_text_through_a_unigram_tokenizer_gives_the_special_tokens_alone() {
+        for pre_tokenizer in [METASPACE, WHITESPACE_THEN_METASPACE] {
+            let tokenizer = unigram_tokenizer(pre_tokenizer);
+            assert_eq!(tokenizer.encode("", None).ids, [0, 2]);
+            assert!(!tokenizer.encode("", None).shortened);
+            assert_eq!(tokenizer.encode_pair("", "", None).ids, [0, 2, 2, 2]);
+        }
+        // Without a whitespace split a text of spaces is markers; with it, nothing.
+        assert_eq!(unigram_tokenizer(METASPACE).encode("  ", None).ids, [0, 4, 4, 2]);
+        assert_eq!(unigram_tokenizer(WHITESPACE_THEN_METASPACE).encode("  \t", None).ids, [0, 2]);
+    }
+
+    #[test]
+    fn the_whitespace_split_before_metaspace_drops_the_other_white_space() {
+        let tokenizer = unigram_tokenizer(WHITESPACE_THEN_METASPACE);
+        assert_eq!(tokenizer.encode("hello world", None).ids, [0, 5, 6, 2]);
+        // A tab and a no-break space: Metaspace alone keeps them in the piece,
+        // the whitespace split removes them first, and "!" then stands as a
+        // piece of its own with the marker: "▁" + "!".
+        assert_eq!(tokenizer.encode("hello\tworld\u{A0}!", None).ids, [0, 5, 6, 4, 10, 2]);
+        // Metaspace alone: one piece "▁hello\tworld", in which "\twor" is unknown and "ld" an entry.
+        assert_eq!(unigram_tokenizer(METASPACE).encode("hello\tworld", None).ids, [0, 5, 3, 9, 2]);
+        // Several spaces are one split, not marker pieces.
+        assert_eq!(tokenizer.encode("hello   world", None).ids, [0, 5, 6, 2]);
+    }
+
+    #[test]
+    fn the_mask_token_with_lstrip_takes_the_space_before_it_and_the_next_word_keeps_its_marker() {
+        // The reference cuts " <mask>" out as one token, then Metaspace
+        // prepends the marker to the piece after it (`always`), so the
+        // text after the mask tokenises as it would at the start of a text.
+        for pre_tokenizer in [METASPACE, WHITESPACE_THEN_METASPACE] {
+            let tokenizer = unigram_tokenizer(pre_tokenizer);
+            assert_eq!(tokenizer.encode("hello <mask> world", None).ids, [0, 5, 12, 6, 2]);
+            assert_eq!(tokenizer.encode("<mask>hello", None).ids, [0, 12, 5, 2]);
+            assert_eq!(tokenizer.encode("hello<mask>", None).ids, [0, 5, 12, 2]);
+            assert_eq!(tokenizer.encode("<mask>", None).ids, [0, 12, 2]);
+        }
+    }
+
+    #[test]
+    fn the_prepend_scheme_first_marks_the_leading_piece_alone() {
+        let first = r#"{"type": "Metaspace", "replacement": "▁", "prepend_scheme": "first", "split": true}"#;
+        let tokenizer = unigram_tokenizer(first);
+        // "hello" is leading and gets the marker; "world" gets its own from the space.
+        assert_eq!(tokenizer.encode("hello world", None).ids, [0, 5, 6, 2]);
+        // After the mask token the piece is not leading: "hello" without a marker is the entry `hello`;
+        // a space after the mask (`lstrip` draws in the space before it only) becomes the marker.
+        assert_eq!(tokenizer.encode("<mask>hello", None).ids, [0, 12, 7, 2]);
+        assert_eq!(tokenizer.encode("<mask> hello", None).ids, [0, 12, 5, 2]);
+        // With the whitespace split first, a leading space makes the first word not leading.
+        let sequence = r#"{"type": "Sequence", "pretokenizers": [{"type": "WhitespaceSplit"}, {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "first"}]}"#;
+        let tokenizer = unigram_tokenizer(sequence);
+        // "world" without a marker: "wor" is unknown, "ld" an entry.
+        assert_eq!(tokenizer.encode("hello world", None).ids, [0, 5, 3, 9, 2]);
+        assert_eq!(tokenizer.encode(" hello", None).ids, [0, 7, 2]);
     }
 }
