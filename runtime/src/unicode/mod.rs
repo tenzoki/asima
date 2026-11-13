@@ -18,8 +18,16 @@
 //! | `tables_decomposition.rs` | canonical decomposition, combining class | crate `unicode-normalization-alignments` 0.1.12 (`UNICODE_VERSION` in its `tables.rs`) | 9.0.0 |
 //! | `tables_grapheme.rs` | `Grapheme_Cluster_Break`, `Extended_Pictographic`, `Indic_Conjunct_Break` | crate `unicode-segmentation` 1.13.3 (`UNICODE_VERSION` in its `tables.rs`), through which the precompiled character map segments | 17.0.0 |
 //! | `tables_composition.rs` | primary composites, `NFC_Quick_Check` | the same crate as the decomposition, through which the `NFC` normaliser composes | 9.0.0 |
+//! | `tables_category_regex.rs` | general category | the regex engine behind the `Split` pre-tokeniser, crate `onig` 6.5.3 over Oniguruma (`onig_sys` 69.9.3; `regex-syntax` 0.8.11 beside it carries the same version), from which the split pattern's `\p{L}` and `\p{N}` are read | 16.0.0 |
 //!
 //! `data/ucd/<version>/README.md` says how each version was established.
+//! The two category tables serve different components and are read through
+//! different functions: [`general_category`] is the 8.0.0 table of the
+//! BERT normaliser and pre-tokeniser, [`regex_general_category`] the
+//! 16.0.0 table of the split pattern ([`regex_is_letter`],
+//! [`regex_is_number`]); the pattern's `\s` is the `White_Space` property
+//! of [`is_whitespace`], which the reference's engine was probed to agree
+//! with (`tokenizer/split_patterns.rs`).
 //! The grapheme cluster rules over the fourth table are [`grapheme`]; the
 //! NFC normaliser over the third and the fifth is [`nfc`].
 //! The case mapping the normaliser's lowercase step takes is the standard
@@ -47,6 +55,12 @@
 #[rustfmt::skip]
 #[allow(clippy::unreadable_literal)]
 mod tables_category;
+#[rustfmt::skip]
+#[allow(clippy::unreadable_literal)]
+// Its `CATEGORIES` names the order the enum follows and is read by the test
+// that checks the order; the lookups read the runs alone.
+#[cfg_attr(not(test), allow(dead_code))]
+mod tables_category_regex;
 #[rustfmt::skip]
 #[allow(clippy::unreadable_literal)]
 mod tables_composition;
@@ -149,6 +163,25 @@ impl GeneralCategory {
         Self::ALL[usize::from(index)]
     }
 
+    /// Any of the five letter categories, `L*`.
+    #[must_use]
+    pub fn is_letter(self) -> bool {
+        matches!(
+            self,
+            Self::LowercaseLetter
+                | Self::ModifierLetter
+                | Self::OtherLetter
+                | Self::TitlecaseLetter
+                | Self::UppercaseLetter
+        )
+    }
+
+    /// Any of the three number categories, `N*`.
+    #[must_use]
+    pub fn is_number(self) -> bool {
+        matches!(self, Self::DecimalNumber | Self::LetterNumber | Self::OtherNumber)
+    }
+
     /// Any of the seven punctuation categories, `P*`.
     #[must_use]
     pub fn is_punctuation(self) -> bool {
@@ -181,6 +214,31 @@ pub fn general_category(c: char) -> GeneralCategory {
         _ => run_value(&tables_category::CATEGORY_STARTS, &tables_category::CATEGORY_VALUES, code),
     };
     GeneralCategory::from_index(index)
+}
+
+/// The general category of `c` in Unicode 16.0.0, the version of the
+/// regex engine the reference applies a `Split` pre-tokeniser's pattern
+/// with.
+#[must_use]
+pub fn regex_general_category(c: char) -> GeneralCategory {
+    let code = u32::from(c);
+    let index = match usize::try_from(code) {
+        Ok(small) if small < tables_category_regex::LATIN1.len() => tables_category_regex::LATIN1[small],
+        _ => run_value(&tables_category_regex::CATEGORY_STARTS, &tables_category_regex::CATEGORY_VALUES, code),
+    };
+    GeneralCategory::from_index(index)
+}
+
+/// The split pattern's `\p{L}`: any letter category of Unicode 16.0.0.
+#[must_use]
+pub fn regex_is_letter(c: char) -> bool {
+    regex_general_category(c).is_letter()
+}
+
+/// The split pattern's `\p{N}`: any number category of Unicode 16.0.0.
+#[must_use]
+pub fn regex_is_number(c: char) -> bool {
+    regex_general_category(c).is_number()
 }
 
 /// The `White_Space` property of Unicode 17.0.0, what the standard
@@ -410,7 +468,29 @@ mod tests {
             assert_eq!(GeneralCategory::from_index(index as u8).abbreviation(), *name);
             assert_eq!(GeneralCategory::ALL[index] as usize, index);
         }
+        assert_eq!(tables_category_regex::CATEGORIES, tables_category::CATEGORIES);
         assert_eq!(GeneralCategory::Unassigned as u8, 0);
+    }
+
+    #[test]
+    fn the_regex_classes_are_those_of_unicode_16() {
+        // Probed against the reference's `Split` pre-tokeniser on 2026-11-13:
+        // letters of 16.0.0 match `\p{L}`, letters of 17.0.0 do not.
+        for c in ['a', '\u{10D50}', '\u{105C0}', '\u{1C89}', '\u{2EBF0}', '\u{1E900}', '\u{4E2D}', '\u{2B0}'] {
+            assert!(regex_is_letter(c), "U+{:04X}", u32::from(c));
+            assert!(!regex_is_number(c), "U+{:04X}", u32::from(c));
+        }
+        for c in ['\u{10940}', '\u{11DB0}', '\u{16EA0}', '1', ' ', '\u{301}', '!', '\u{378}'] {
+            assert!(!regex_is_letter(c), "U+{:04X}", u32::from(c));
+        }
+        for c in ['1', '\u{966}', '\u{2160}', '\u{BD}', '\u{10D40}', '\u{16D70}'] {
+            assert!(regex_is_number(c), "U+{:04X}", u32::from(c));
+        }
+        // The 8.0.0 table knows none of the later letters.
+        assert_eq!(general_category('\u{10D50}'), GeneralCategory::Unassigned);
+        assert_eq!(regex_general_category('\u{10D50}'), GeneralCategory::UppercaseLetter);
+        assert_eq!(regex_general_category('\u{10940}'), GeneralCategory::Unassigned);
+        assert_eq!(regex_general_category('\u{E9}'), GeneralCategory::LowercaseLetter);
     }
 
     #[test]
@@ -599,6 +679,19 @@ mod tests {
             let Some(c) = char::from_u32(code) else { continue };
             let expected = rows.get(&code).map_or("Cn", |row| row.0.as_str());
             assert_eq!(category(c), expected, "U+{code:04X}");
+            checked += 1;
+        }
+        assert_eq!(checked, 0x11_0000 - 0x800);
+    }
+
+    #[test]
+    fn every_code_point_agrees_with_unicode_data_16() {
+        let rows = unicode_data("16.0.0");
+        let mut checked = 0usize;
+        for code in 0..=0x10_FFFF_u32 {
+            let Some(c) = char::from_u32(code) else { continue };
+            let expected = rows.get(&code).map_or("Cn", |row| row.0.as_str());
+            assert_eq!(regex_general_category(c).abbreviation(), expected, "U+{code:04X}");
             checked += 1;
         }
         assert_eq!(checked, 0x11_0000 - 0x800);

@@ -15,17 +15,24 @@
 //!
 //! 1. The added tokens are cut out of the raw text, and the text between
 //!    them is normalised ([`added_tokens`], [`bert_normalizer`],
-//!    [`precompiled`], [`replace`]).
+//!    [`precompiled`], [`replace`], or the `NFC` form of
+//!    [`crate::unicode::nfc`]).
 //! 2. Each stretch of normalised text is split into pieces
-//!    ([`bert_pretokenizer`], [`whitespace_split`], [`metaspace`], or a
-//!    `Sequence` of them, each applied to every piece the one before left);
-//!    without a pre-tokeniser the stretch is one piece.
-//! 3. The model turns each piece into ids ([`wordpiece`], [`unigram`]).
+//!    ([`bert_pretokenizer`], [`whitespace_split`], [`metaspace`],
+//!    [`split_patterns`], [`byte_level`], or a `Sequence` of them, each
+//!    applied to every piece the one before left); without a pre-tokeniser
+//!    the stretch is one piece.
+//! 3. The model turns each piece into ids ([`wordpiece`], [`unigram`],
+//!    [`bpe`]).
 //! 4. With a limit given, the ids are shortened to the limit less the
 //!    special tokens the template adds, and the flag records it.
 //! 5. The post-processor adds the special tokens and sets the type ids
-//!    ([`postprocess`]); without one, the ids stand as they are with type
-//!    id 0, or 0 and 1 for a pair.
+//!    ([`postprocess`]; the byte-level post-processor adds nothing, and a
+//!    `Sequence` applies its one template); without one, the ids stand as
+//!    they are with type id 0, or 0 and 1 for a pair.
+//!
+//! [`Tokenizer::decode`] ([`decode`]) is the way back: ids to their
+//! strings and through the decoder stage to text.
 //!
 //! **The stages** are the enums below, one variant per stage type the model
 //! set uses; [`file`] reads them and refuses what it does not know. The
@@ -33,19 +40,24 @@
 //! step 29, the Unigram family (the precompiled character map alone or in
 //! a `Sequence` with the replace stage; `Metaspace`, alone or after
 //! `WhitespaceSplit` in a `Sequence`; the Unigram model) since steps 33
-//! and 34, the `NFC` normaliser of the Qwen family since step 39. The
-//! plan's later steps add variants: byte-level BPE (steps 40 and 46).
-//! Decoding is not implemented: an encoder returns no text, and the decoder
-//! stage is read and kept.
+//! and 34, the `NFC` normaliser of the Qwen family since step 39, and the
+//! byte-level BPE family of the Qwen files (the `Split` pre-tokeniser with
+//! a hand-written scanner for its pattern, `ByteLevel` in its three roles,
+//! the `BPE` model, the `Sequence` post-processor) since step 40; step 46
+//! adds the patterns of the generative models.
 
 pub mod added_tokens;
 pub mod bert_normalizer;
 pub mod bert_pretokenizer;
+pub mod bpe;
+pub mod byte_level;
+pub mod decode;
 pub mod file;
 pub mod metaspace;
 pub mod postprocess;
 pub mod precompiled;
 pub mod replace;
+pub mod split_patterns;
 pub mod unigram;
 pub mod whitespace_split;
 pub mod wordpiece;
@@ -57,10 +69,13 @@ pub use file::TokenizerFile;
 use crate::error::Error;
 use added_tokens::{AddedVocabulary, Segment};
 use bert_normalizer::BertNormalizer;
+use bpe::Bpe;
+use byte_level::ByteLevel;
 use metaspace::Metaspace;
 use postprocess::TemplateProcessing;
 use precompiled::Precompiled;
 use replace::Replace;
+use split_patterns::Split;
 use unigram::Unigram;
 use wordpiece::WordPiece;
 
@@ -118,6 +133,10 @@ pub enum PreTokenizer {
     WhitespaceSplit,
     /// `Metaspace`.
     Metaspace(Metaspace),
+    /// `Split`, with a hand-written scanner for its pattern.
+    Split(Split),
+    /// `ByteLevel`.
+    ByteLevel(ByteLevel),
     /// `Sequence`: its pre-tokenisers applied in order, each to every piece
     /// the one before left.
     Sequence(Vec<PreTokenizer>),
@@ -131,6 +150,8 @@ impl PreTokenizer {
             PreTokenizer::Bert => ranges_to_pieces(text, leading, bert_pretokenizer::split, out),
             PreTokenizer::WhitespaceSplit => ranges_to_pieces(text, leading, whitespace_split::split, out),
             PreTokenizer::Metaspace(metaspace) => metaspace.split(text, leading, out),
+            PreTokenizer::Split(split) => split.split(text, leading, out),
+            PreTokenizer::ByteLevel(byte_level) => byte_level.split(text, leading, out),
             PreTokenizer::Sequence(stages) => {
                 let mut current = vec![Piece { text: text.to_owned(), leading }];
                 let mut next = Vec::new();
@@ -166,6 +187,8 @@ pub enum Model {
     WordPiece(WordPiece),
     /// `Unigram`.
     Unigram(Unigram),
+    /// `BPE`.
+    Bpe(Bpe),
 }
 
 impl Model {
@@ -174,6 +197,7 @@ impl Model {
         match self {
             Model::WordPiece(model) => model.tokenize(piece, ids),
             Model::Unigram(model) => model.tokenize(piece, ids),
+            Model::Bpe(model) => model.tokenize(piece, ids),
         }
     }
 
@@ -183,6 +207,17 @@ impl Model {
         match self {
             Model::WordPiece(model) => model.token_to_id(token),
             Model::Unigram(model) => model.token_to_id(token),
+            Model::Bpe(model) => model.token_to_id(token),
+        }
+    }
+
+    /// The vocabulary entry of an id.
+    #[must_use]
+    pub fn id_to_token(&self, id: u32) -> Option<&str> {
+        match self {
+            Model::WordPiece(model) => model.id_to_token(id),
+            Model::Unigram(model) => model.id_to_token(id),
+            Model::Bpe(model) => model.id_to_token(id),
         }
     }
 
@@ -192,6 +227,7 @@ impl Model {
         match self {
             Model::WordPiece(model) => model.vocab_size(),
             Model::Unigram(model) => model.vocab_size(),
+            Model::Bpe(model) => model.vocab_size(),
         }
     }
 }
@@ -201,6 +237,13 @@ impl Model {
 pub enum PostProcessor {
     /// `TemplateProcessing`.
     Template(TemplateProcessing),
+    /// `ByteLevel`: trims offsets, which the runtime does not keep, and
+    /// adds no id.
+    ByteLevel(ByteLevel),
+    /// `Sequence`: its post-processors in order, of which at most one is a
+    /// template ([`file`] refuses more), so the sequence adds what that
+    /// template adds.
+    Sequence(Vec<PostProcessor>),
 }
 
 impl PostProcessor {
@@ -209,12 +252,43 @@ impl PostProcessor {
     pub fn added_tokens(&self, pair: bool) -> usize {
         match self {
             PostProcessor::Template(template) => template.added_tokens(pair),
+            PostProcessor::ByteLevel(_) => 0,
+            PostProcessor::Sequence(stages) => stages.iter().map(|stage| stage.added_tokens(pair)).sum(),
+        }
+    }
+
+    /// The templates in the stage, a sequence searched through.
+    pub(crate) fn templates(&self) -> Vec<&TemplateProcessing> {
+        match self {
+            PostProcessor::Template(template) => vec![template],
+            PostProcessor::ByteLevel(_) => Vec::new(),
+            PostProcessor::Sequence(stages) => stages.iter().flat_map(PostProcessor::templates).collect(),
+        }
+    }
+
+    /// Writes `first`, or `first` and `second`, into `out`: through the
+    /// template where the stage has one, as they are otherwise.
+    pub fn apply(&self, first: &[u32], second: Option<&[u32]>, out: &mut Encoding) {
+        match self.templates().first() {
+            Some(template) => template.apply(first, second, out),
+            None => concatenate(first, second, out),
         }
     }
 }
 
-/// The decoder stage, read and kept; nothing decodes in version 1's encoder
-/// path.
+/// `first` and `second` as they are, with the type ids 0 and 1: what the
+/// reference writes without a template.
+fn concatenate(first: &[u32], second: Option<&[u32]>, out: &mut Encoding) {
+    out.type_ids.extend(std::iter::repeat_n(0, first.len()));
+    out.ids.extend_from_slice(first);
+    if let Some(second) = second {
+        out.type_ids.extend(std::iter::repeat_n(1, second.len()));
+        out.ids.extend_from_slice(second);
+    }
+}
+
+/// The decoder stage. [`Tokenizer::decode`] applies the byte-level one;
+/// the two of the encoder families are read and kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decoder {
     /// `WordPiece`.
@@ -226,6 +300,8 @@ pub enum Decoder {
     },
     /// `Metaspace`, spelled as the pre-tokeniser is.
     Metaspace(Metaspace),
+    /// `ByteLevel`.
+    ByteLevel(ByteLevel),
 }
 
 /// One entry of the file's `added_tokens`.
@@ -490,15 +566,8 @@ impl Tokenizer {
         let mut encoding =
             Encoding { ids: Vec::with_capacity(capacity), type_ids: Vec::with_capacity(capacity), shortened };
         match &self.post_processor {
-            Some(PostProcessor::Template(template)) => template.apply(&first, second.as_deref(), &mut encoding),
-            None => {
-                encoding.type_ids.extend(std::iter::repeat_n(0, first.len()));
-                encoding.ids.extend(first);
-                if let Some(second) = second {
-                    encoding.type_ids.extend(std::iter::repeat_n(1, second.len()));
-                    encoding.ids.extend(second);
-                }
-            }
+            Some(processor) => processor.apply(&first, second.as_deref(), &mut encoding),
+            None => concatenate(&first, second.as_deref(), &mut encoding),
         }
         encoding
     }
@@ -796,6 +865,176 @@ mod tests {
             assert_eq!(tokenizer.encode("hello<mask>", None).ids, [0, 5, 12, 2]);
             assert_eq!(tokenizer.encode("<mask>", None).ids, [0, 12, 2]);
         }
+    }
+
+    /// A byte-level BPE file in the shape of the Qwen files: `NFC`, the
+    /// `Split` scanner before `ByteLevel`, a `Sequence` post-processor of
+    /// `ByteLevel` and the `$A <|endoftext|>` template, the byte-level
+    /// decoder, the special `<|endoftext|>` and the non-special `<think>`
+    /// among the added tokens. The vocabulary holds the byte-level forms
+    /// of the characters the tests use and a few merges.
+    fn bpe_file(post_processor: &str) -> String {
+        let vocab = [
+            "!",
+            "H",
+            "e",
+            "l",
+            "o",
+            "w",
+            "r",
+            "d",
+            "1",
+            "2",
+            "\u{120}",
+            "\u{10A}",
+            "\u{C3}",
+            "\u{A9}",
+            "He",
+            "Hel",
+            "Hell",
+            "Hello",
+            "\u{120}w",
+            "\u{120}wo",
+            "\u{120}wor",
+            "\u{120}worl",
+            "\u{120}world",
+            "\u{120}\u{120}",
+            "'",
+            "s",
+            "'s",
+            "\u{C3}\u{A9}",
+            "\u{120}\u{C3}\u{A9}",
+            "<|endoftext|>",
+        ];
+        let vocab: Vec<String> = vocab.iter().enumerate().map(|(id, token)| format!("\"{token}\": {id}")).collect();
+        let merges = [
+            ["H", "e"],
+            ["He", "l"],
+            ["Hel", "l"],
+            ["Hell", "o"],
+            ["\u{120}", "w"],
+            ["\u{120}w", "o"],
+            ["\u{120}wo", "r"],
+            ["\u{120}wor", "l"],
+            ["\u{120}worl", "d"],
+            ["\u{120}", "\u{120}"],
+            ["'", "s"],
+            ["\u{C3}", "\u{A9}"],
+            ["\u{120}", "\u{C3}\u{A9}"],
+        ];
+        let merges: Vec<String> = merges.iter().map(|[a, b]| format!("[\"{a}\", \"{b}\"]")).collect();
+        format!(
+            r#"{{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [
+    {{"id": 29, "content": "<|endoftext|>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}},
+    {{"id": 30, "content": "<|im_start|>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}},
+    {{"id": 31, "content": "<think>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false}}
+  ],
+  "normalizer": {{"type": "NFC"}},
+  "pre_tokenizer": {{"type": "Sequence", "pretokenizers": [{{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "Isolated", "invert": false}}, {{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}}]}},
+  "post_processor": {post_processor},
+  "decoder": {{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}},
+  "model": {{"type": "BPE", "dropout": null, "unk_token": null, "continuing_subword_prefix": "", "end_of_word_suffix": "", "fuse_unk": false, "byte_fallback": false, "ignore_merges": false, "vocab": {{{}}}, "merges": [{}]}}
+}}"#,
+            vocab.join(", "),
+            merges.join(", "),
+            pattern = split_patterns::QWEN2_PATTERN.replace('\\', "\\\\"),
+        )
+    }
+
+    const QWEN_POST_PROCESSOR: &str = r#"{"type": "Sequence", "processors": [{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}, {"type": "TemplateProcessing", "single": [{"Sequence": {"id": "A", "type_id": 0}}, {"SpecialToken": {"id": "<|endoftext|>", "type_id": 0}}], "pair": [{"Sequence": {"id": "A", "type_id": 0}}, {"Sequence": {"id": "B", "type_id": 0}}, {"SpecialToken": {"id": "<|endoftext|>", "type_id": 0}}], "special_tokens": {"<|endoftext|>": {"id": "<|endoftext|>", "ids": [29], "tokens": ["<|endoftext|>"]}}}]}"#;
+
+    fn bpe_tokenizer(post_processor: &str) -> Tokenizer {
+        Tokenizer::parse(bpe_file(post_processor).as_bytes()).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_byte_level_bpe_file_in_the_qwen_shape_encodes_and_decodes() {
+        let tokenizer = bpe_tokenizer(QWEN_POST_PROCESSOR);
+        assert_eq!(tokenizer.normalizer(), Some(&Normalizer::Nfc));
+        assert!(matches!(tokenizer.pre_tokenizer(), Some(PreTokenizer::Sequence(stages)) if stages.len() == 2));
+        assert!(matches!(tokenizer.model(), Model::Bpe(_)));
+        assert!(matches!(tokenizer.post_processor(), Some(PostProcessor::Sequence(stages)) if stages.len() == 2));
+        assert!(matches!(tokenizer.decoder(), Some(Decoder::ByteLevel(_))));
+        assert_eq!(tokenizer.token_to_id("<|endoftext|>"), Some(29));
+        assert_eq!(tokenizer.token_to_id("\u{120}world"), Some(22));
+        // Words of several merge candidates, the space carried as `Ġ`, a contraction, digits one by one.
+        let encoding = tokenizer.encode("Hello world", None);
+        assert_eq!(encoding.ids, [17, 22, 29]);
+        assert_eq!(encoding.type_ids, [0, 0, 0]);
+        assert_eq!(tokenizer.encode("Hello world's!", None).ids, [17, 22, 26, 0, 29]);
+        assert_eq!(tokenizer.encode("Hello  world 12", None).ids, [17, 10, 22, 10, 8, 9, 29]);
+        assert_eq!(tokenizer.encode("Hello\nworld", None).ids, [17, 11, 5, 4, 6, 3, 7, 29]);
+        // A multi-byte character: NFC composes "e\u{301}" to "\u{E9}", whose two bytes are one merge.
+        assert_eq!(tokenizer.encode(" e\u{301}", None).ids, [28, 29]);
+        assert_eq!(tokenizer.encode("\u{E9}", None).ids, [27, 29]);
+        assert_eq!(tokenizer.normalize("e\u{301}"), "\u{E9}");
+        // A character outside the vocabulary vanishes, as the reference drops it without an unknown token.
+        assert_eq!(tokenizer.encode("H\u{4E2D}e", None).ids, [14, 29]);
+        // Special and non-special added tokens in the text are one id each.
+        assert_eq!(tokenizer.encode("Hello<|im_start|> world<think>", None).ids, [17, 30, 22, 31, 29]);
+        assert_eq!(tokenizer.encode("", None).ids, [29]);
+        // The limit counts the template's token.
+        let short = tokenizer.encode("Hello world", Some(2));
+        assert_eq!(short.ids, [17, 29]);
+        assert!(short.shortened);
+        let pair = tokenizer.encode_pair("Hello", "world", None);
+        assert_eq!(pair.ids, [17, 5, 4, 6, 3, 7, 29]);
+        assert_eq!(pair.type_ids, [0, 0, 0, 0, 0, 0, 0]);
+
+        // Decoding, with the special tokens skipped or kept.
+        let ids = tokenizer.encode("Hello <|im_start|> world's<think>!", None).ids;
+        assert_eq!(ids, [17, 10, 30, 22, 26, 31, 0, 29]);
+        assert_eq!(tokenizer.decode(&ids, true).expect("decoded"), "Hello  world's<think>!");
+        assert_eq!(tokenizer.decode(&ids, false).expect("decoded"), "Hello <|im_start|> world's<think>!<|endoftext|>");
+        assert_eq!(tokenizer.decode(&[28, 11, 12], false).expect("decoded"), " \u{E9}\n\u{FFFD}");
+        // An id nobody knows is passed over, as in the reference.
+        assert_eq!(tokenizer.decode(&[17, 999, 22], true).expect("decoded"), "Hello world");
+        assert_eq!(tokenizer.decode(&[], true).expect("decoded"), "");
+        for text in ["Hello world's!", "Hello  world 12\n\n e\u{301}", ""] {
+            let ids = tokenizer.encode(text, None).ids;
+            assert_eq!(tokenizer.decode(&ids, true).expect("decoded"), tokenizer.normalize(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_byte_level_post_processor_alone_adds_nothing() {
+        // The shape of qwen3.5-9b's file.
+        let alone = r#"{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}"#;
+        let tokenizer = bpe_tokenizer(alone);
+        assert!(matches!(tokenizer.post_processor(), Some(PostProcessor::ByteLevel(_))));
+        assert_eq!(tokenizer.post_processor().expect("a stage").added_tokens(false), 0);
+        let encoding = tokenizer.encode("Hello world", None);
+        assert_eq!(encoding.ids, [17, 22]);
+        assert_eq!(encoding.type_ids, [0, 0]);
+        let pair = tokenizer.encode_pair("Hello", " world", None);
+        assert_eq!(pair.ids, [17, 22]);
+        assert_eq!(pair.type_ids, [0, 1]);
+        let short = tokenizer.encode("Hello world", Some(1));
+        assert_eq!(short.ids, [17]);
+        assert!(short.shortened);
+        assert_eq!(tokenizer.decode(&[17, 22, 29], true).expect("decoded"), "Hello world");
+        assert_eq!(tokenizer.decode(&[17, 22, 29], false).expect("decoded"), "Hello world<|endoftext|>");
+    }
+
+    #[test]
+    fn decoding_through_an_encoder_decoder_is_refused() {
+        let error = tokenizer().decode(&[5, 6], true).unwrap_err();
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("`WordPiece`"), "{error}");
+        let error = unigram_tokenizer(METASPACE).decode(&[5], true).unwrap_err();
+        assert!(error.reason().contains("`Metaspace`"), "{error}");
+        // Without a decoder the strings are joined with a space.
+        let text = bpe_file(QWEN_POST_PROCESSOR).replace(
+            r#""decoder": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}"#,
+            r#""decoder": null"#,
+        );
+        let tokenizer = Tokenizer::parse(text.as_bytes()).expect("parsed");
+        assert_eq!(tokenizer.decoder(), None);
+        assert_eq!(tokenizer.decode(&[17, 22, 29], false).expect("decoded"), "Hello \u{120}world <|endoftext|>");
     }
 
     #[test]

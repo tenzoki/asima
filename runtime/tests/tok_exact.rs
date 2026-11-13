@@ -15,12 +15,18 @@
 //! here. The test prints, per model, how many texts it compared and how
 //! many differ, and fails naming the first differing text with both id
 //! sequences and both normalised forms.
+//!
+//! For a tokenizer with a byte-level decoder the test also decodes the
+//! record's ids with the special tokens skipped and compares the text with
+//! the record's `normalized`: the reference gives that equality for every
+//! text of both Qwen check sets (measured 2026-11-13 in `bench/.venv`), and
+//! it is what generation relies on.
 
 use std::path::{Path, PathBuf};
 
 use asima::error::Code;
 use asima::json::Value;
-use asima::tokenizer::Tokenizer;
+use asima::tokenizer::{Decoder, Tokenizer};
 
 /// The workspace root, where `make` runs and the relative paths start.
 fn workspace_root() -> PathBuf {
@@ -122,8 +128,10 @@ fn the_ids_and_normalised_forms_equal_the_reference_record() {
             Err(error) => panic!("{error}"),
         };
         let texts = read_record(&reference.join(dir).join("tokenizer.json"));
+        let byte_level = matches!(tokenizer.decoder(), Some(Decoder::ByteLevel(_)));
         let mut ids_differing = 0usize;
         let mut normalized_differing = 0usize;
+        let mut decoded_differing = 0usize;
         let mut first = None;
         for text in &texts {
             let encoding = tokenizer.encode(&text.text, None);
@@ -135,9 +143,23 @@ fn the_ids_and_normalised_forms_equal_the_reference_record() {
             if (ids_differ || normalized_differs) && first.is_none() {
                 first = Some(describe(text, &encoding.ids, &normalized));
             }
+            if byte_level {
+                let decoded = tokenizer.decode(&text.ids, true).unwrap_or_else(|error| panic!("{error}"));
+                if decoded != text.normalized {
+                    decoded_differing += 1;
+                    if first.is_none() {
+                        first = Some(format!(
+                            "text {} decodes differently:\n  asima     {decoded:?}\n  reference {:?}",
+                            text.id, text.normalized
+                        ));
+                    }
+                }
+            }
         }
+        let decoded_report =
+            if byte_level { format!(", {decoded_differing} differing in decoded text") } else { String::new() };
         println!(
-            "tok-check {dir}: {} texts compared, {ids_differing} differing in ids, {normalized_differing} differing in normalised form",
+            "tok-check {dir}: {} texts compared, {ids_differing} differing in ids, {normalized_differing} differing in normalised form{decoded_report}",
             texts.len()
         );
         compared_models += 1;

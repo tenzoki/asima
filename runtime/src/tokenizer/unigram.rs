@@ -161,6 +161,12 @@ impl Unigram {
         self.index.find(&self.tokens, token)
     }
 
+    /// The vocabulary entry of an id.
+    #[must_use]
+    pub fn id_to_token(&self, id: u32) -> Option<&str> {
+        self.tokens.get(id as usize).map(String::as_str)
+    }
+
     /// The id of the unknown token.
     #[must_use]
     pub fn unk_id(&self) -> u32 {
@@ -312,6 +318,8 @@ mod tests {
         assert_eq!(model.token_to_id("abcdabcd"), Some(8));
         assert_eq!(model.token_to_id("abcdabc"), None);
         assert_eq!(model.token_to_id(""), None);
+        assert_eq!(model.id_to_token(8), Some("abcdabcd"));
+        assert_eq!(model.id_to_token(12), None);
         assert!((model.min_score() - (-0.5)).abs() < f64::EPSILON);
     }
 

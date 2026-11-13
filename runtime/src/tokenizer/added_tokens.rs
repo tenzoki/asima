@@ -23,7 +23,7 @@
 //! the model set sets the flag.
 
 use std::cmp;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{AddedToken, Normalizer};
 use crate::error::Error;
@@ -123,6 +123,12 @@ pub struct AddedVocabulary {
     normalized: Matcher,
     /// Every token's id by its content as the file states it.
     by_content: HashMap<String, u32>,
+    /// Every token's string for decoding by its id: the content, or for a
+    /// token matched after normalisation its normalised content, as the
+    /// reference's `simple_id_to_token` returns it.
+    by_id: HashMap<u32, String>,
+    /// The contents of the tokens marked `special`, which decoding may skip.
+    special: HashSet<String>,
 }
 
 impl AddedVocabulary {
@@ -132,6 +138,8 @@ impl AddedVocabulary {
         let mut raw = Vec::new();
         let mut after_normalisation = Vec::new();
         let mut by_content = HashMap::new();
+        let mut by_id = HashMap::new();
+        let mut special = HashSet::new();
         for token in tokens {
             // The reference ignores an added token without content.
             if token.content.is_empty() {
@@ -146,17 +154,46 @@ impl AddedVocabulary {
             if by_content.insert(token.content.clone(), token.id).is_some() {
                 return Err(Error::format(format!("added token `{}` appears twice", token.content)));
             }
+            if token.special {
+                special.insert(token.content.clone());
+            }
             let entry = |content: String| Entry { content, id: token.id, lstrip: token.lstrip, rstrip: token.rstrip };
-            if token.normalized {
+            let decoded = if token.normalized {
                 let content = normalizer.map_or_else(|| token.content.clone(), |n| n.normalize(&token.content));
                 if !content.is_empty() {
-                    after_normalisation.push(entry(content));
+                    after_normalisation.push(entry(content.clone()));
                 }
+                content
             } else {
                 raw.push(entry(token.content.clone()));
+                token.content.clone()
+            };
+            if let Some(other) = by_id.insert(token.id, decoded) {
+                return Err(Error::format(format!(
+                    "added tokens `{other}` and `{}` share the id {}",
+                    token.content, token.id
+                )));
             }
         }
-        Ok(AddedVocabulary { raw: Matcher::new(raw), normalized: Matcher::new(after_normalisation), by_content })
+        Ok(AddedVocabulary {
+            raw: Matcher::new(raw),
+            normalized: Matcher::new(after_normalisation),
+            by_content,
+            by_id,
+            special,
+        })
+    }
+
+    /// The string an id decodes to, for an id of an added token.
+    #[must_use]
+    pub fn id_to_token(&self, id: u32) -> Option<&str> {
+        self.by_id.get(&id).map(String::as_str)
+    }
+
+    /// Whether `content` is a special token's content.
+    #[must_use]
+    pub fn is_special(&self, content: &str) -> bool {
+        self.special.contains(content)
     }
 
     /// Whether any token is matched.
@@ -314,6 +351,26 @@ mod tests {
         let error = AddedVocabulary::new(&[token(1, "x"), token(2, "x")], None).unwrap_err();
         assert_eq!(error.code(), crate::error::Code::Format);
         assert!(error.reason().contains("twice"));
+        let error = AddedVocabulary::new(&[token(1, "x"), token(1, "y")], None).unwrap_err();
+        assert!(error.reason().contains("share the id 1"));
         assert!(AddedVocabulary::new(&[token(1, "")], None).expect("built").is_empty());
+    }
+
+    #[test]
+    fn ids_decode_to_the_content_and_special_tokens_are_known() {
+        let mut plain = token(7, "<think>");
+        plain.special = false;
+        let mut day = token(8, "[DAY]");
+        day.normalized = true;
+        let vocabulary = AddedVocabulary::new(&[token(2, "</s>"), plain, day], Some(&bert())).expect("built");
+        assert_eq!(vocabulary.id_to_token(2), Some("</s>"));
+        assert_eq!(vocabulary.id_to_token(7), Some("<think>"));
+        // A token matched after normalisation decodes to its normalised content.
+        assert_eq!(vocabulary.id_to_token(8), Some("[day]"));
+        assert_eq!(vocabulary.id_to_token(9), None);
+        assert!(vocabulary.is_special("</s>"));
+        assert!(vocabulary.is_special("[DAY]"));
+        assert!(!vocabulary.is_special("<think>"));
+        assert!(!vocabulary.is_special("x"));
     }
 }

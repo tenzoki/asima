@@ -114,12 +114,14 @@ unicode-tables:
 	cargo run --release --offline -p unicode-gen -- decomposition --ucd data/ucd/9.0.0 --out runtime/src/unicode/tables_decomposition.rs
 	cargo run --release --offline -p unicode-gen -- grapheme --ucd data/ucd/17.0.0 --out runtime/src/unicode/tables_grapheme.rs
 	cargo run --release --offline -p unicode-gen -- composition --ucd data/ucd/9.0.0 --out runtime/src/unicode/tables_composition.rs
+	cargo run --release --offline -p unicode-gen -- category --ucd data/ucd/16.0.0 --out runtime/src/unicode/tables_category_regex.rs
 # One table per Unicode version its reference component uses (plan steps 28,
-# 33 and 39; the header of runtime/src/unicode/mod.rs says how each version
+# 33, 39 and 40; the header of runtime/src/unicode/mod.rs says how each version
 # was established): the general category from 8.0.0, the White_Space property
 # from 17.0.0, the canonical decompositions and combining classes from 9.0.0,
 # the grapheme cluster properties from 17.0.0, the primary composites and the
-# NFC quick check from 9.0.0. The inputs lie under
+# NFC quick check from 9.0.0, and the general category again from 16.0.0 for
+# the character classes of the split pattern. The inputs lie under
 # data/ucd/<version>/ with a README each; the generated files are committed,
 # and `git diff --exit-code runtime/src/unicode` after this target proves
 # they match the inputs.

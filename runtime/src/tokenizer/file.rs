@@ -32,9 +32,21 @@
 //! **Where a later step adds a stage.** Each stage kind has one reader
 //! function with a `match` over the type's name; a new type is a new arm
 //! that reads its options through [`Members`] and a new variant of the
-//! stage's enum in [`super`]. A `Sequence` of normalisers (step 33) and a
-//! `Sequence` of pre-tokenisers (step 34) are arms that call their reader
-//! on each element. Nothing else moves.
+//! stage's enum in [`super`]. A `Sequence` of normalisers (step 33), of
+//! pre-tokenisers (step 34) and of post-processors (step 40) are arms that
+//! call their reader on each element. Nothing else moves.
+//!
+//! **The byte-level BPE family** (step 40). The `Split` pre-tokeniser's
+//! pattern is matched against the scanners of [`super::split_patterns`] by
+//! its exact string, and a pattern none reproduces is refused naming it; a
+//! `String` pattern, `invert`, and the three merging behaviours are refused
+//! the same way. `ByteLevel` is read by one function for its three roles,
+//! and `use_regex: true` is refused for the pre-tokeniser alone, where it
+//! would split. A `Sequence` post-processor may hold one template at most.
+//! The `BPE` model's `merges` are as large as its vocabulary and are
+//! streamed like it, in either spelling the reference reads: a pair
+//! `["a", "b"]`, or the older `"a b"` with exactly one space; `dropout`
+//! must be `null` or zero.
 //!
 //! **The two spellings of `Metaspace`.** The pre-tokeniser and the decoder
 //! share one reader, [`read_metaspace`], which applies the reference's
@@ -52,10 +64,13 @@ use std::fs;
 use std::path::Path;
 
 use super::bert_normalizer::BertNormalizer;
+use super::bpe::{Bpe, BpeOptions};
+use super::byte_level::ByteLevel;
 use super::metaspace::{Metaspace, PrependScheme};
 use super::postprocess::{Piece, SequenceId, SpecialToken, TemplateProcessing};
 use super::precompiled::Precompiled;
 use super::replace::{Pattern, Replace};
+use super::split_patterns::{Scanner, Split, SplitBehavior};
 use super::unigram::Unigram;
 use super::wordpiece::WordPiece;
 use super::{
@@ -279,6 +294,17 @@ impl<'a> Members<'a> {
         }
     }
 
+    /// A string that may be `null` or absent.
+    fn nullable_string(&mut self, key: &str) -> Result<Option<String>, Error> {
+        match self.take(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_str()
+                .map(|text| Some(text.to_owned()))
+                .ok_or_else(|| self.wrong_kind(key, "a string or null", value)),
+        }
+    }
+
     /// Every member taken, or the first one not taken as an unsupported
     /// option.
     fn finish(self) -> Result<(), Error> {
@@ -482,6 +508,16 @@ fn read_pre_tokenizer(value: &Value) -> Result<Option<PreTokenizer>, Error> {
             Ok(Some(PreTokenizer::WhitespaceSplit))
         }
         "Metaspace" => Ok(Some(PreTokenizer::Metaspace(read_metaspace(members)?))),
+        "Split" => Ok(Some(PreTokenizer::Split(read_split(members)?))),
+        "ByteLevel" => {
+            let byte_level = read_byte_level(members)?;
+            if byte_level.use_regex {
+                return Err(Error::unsupported(
+                    "pre-tokenizer `ByteLevel`: `use_regex` is true, and the GPT-2 pattern it splits with has no scanner",
+                ));
+            }
+            Ok(Some(PreTokenizer::ByteLevel(byte_level)))
+        }
         "Sequence" => {
             let elements = members.required("pretokenizers")?;
             let Some(elements) = elements.as_array() else {
@@ -538,12 +574,101 @@ fn read_metaspace(mut members: Members<'_>) -> Result<Metaspace, Error> {
     Ok(Metaspace { replacement, prepend_scheme, split })
 }
 
+/// The members of a `Split` stage: the pattern, which one scanner must
+/// reproduce exactly, the behaviour and `invert`.
+fn read_split(mut members: Members<'_>) -> Result<Split, Error> {
+    let stage = members.stage.clone();
+    let pattern = members.required("pattern")?;
+    let scanner = match pattern.as_object() {
+        Some([(kind, text)]) => match (kind.as_str(), text.as_str()) {
+            ("Regex", Some(text)) => Scanner::for_pattern(text)
+                .ok_or_else(|| Error::unsupported(format!("{stage}: no scanner reproduces the pattern {text:?}")))?,
+            ("String", Some(text)) => {
+                return Err(Error::unsupported(format!("{stage}: the string pattern {text:?} has no scanner")));
+            }
+            (_, None) => {
+                return Err(Error::format(format!(
+                    "{stage}: the pattern `{kind}` must carry a string, found {}",
+                    text.kind()
+                )));
+            }
+            (other, Some(_)) => {
+                return Err(Error::format(format!("{stage}: the pattern is `String` or `Regex`, found `{other}`")));
+            }
+        },
+        _ => {
+            return Err(Error::format(format!(
+                "{stage}: `pattern` must be an object with one member, found {}",
+                pattern.kind()
+            )));
+        }
+    };
+    let behavior = match members.string("behavior")?.as_str() {
+        "Isolated" => SplitBehavior::Isolated,
+        "Removed" => SplitBehavior::Removed,
+        other @ ("MergedWithPrevious" | "MergedWithNext" | "Contiguous") => {
+            return Err(Error::unsupported(format!("{stage}: the behavior `{other}` is not supported")));
+        }
+        other => return Err(Error::format(format!("{stage}: unknown behavior `{other}`"))),
+    };
+    if members.bool("invert")? {
+        return Err(Error::unsupported(format!("{stage}: `invert` is not supported")));
+    }
+    members.finish()?;
+    Ok(Split { scanner, behavior })
+}
+
+/// The members of a `ByteLevel` stage in any of its three roles.
+/// `use_regex` absent is `true`, the reference's default.
+fn read_byte_level(mut members: Members<'_>) -> Result<ByteLevel, Error> {
+    let byte_level = ByteLevel {
+        add_prefix_space: members.bool("add_prefix_space")?,
+        trim_offsets: members.bool("trim_offsets")?,
+        use_regex: members.optional_bool("use_regex")?.unwrap_or(true),
+    };
+    members.finish()?;
+    Ok(byte_level)
+}
+
 fn read_post_processor(value: &Value) -> Result<Option<PostProcessor>, Error> {
+    let processor = read_post_processor_stage(value)?;
+    if let Some(processor) = &processor {
+        let templates = processor.templates().len();
+        if templates > 1 {
+            return Err(Error::unsupported(format!(
+                "post-processor `Sequence`: {templates} templates, and the runtime applies one"
+            )));
+        }
+    }
+    Ok(processor)
+}
+
+fn read_post_processor_stage(value: &Value) -> Result<Option<PostProcessor>, Error> {
     if value.is_null() {
         return Ok(None);
     }
     let (kind, mut members) = stage("post-processor", value)?;
     match kind.as_str() {
+        "ByteLevel" => Ok(Some(PostProcessor::ByteLevel(read_byte_level(members)?))),
+        "Sequence" => {
+            let elements = members.required("processors")?;
+            let Some(elements) = elements.as_array() else {
+                return Err(Error::format(format!(
+                    "post-processor `Sequence`: `processors` must be an array, found {}",
+                    elements.kind()
+                )));
+            };
+            members.finish()?;
+            let processors = elements
+                .iter()
+                .enumerate()
+                .map(|(index, element)| {
+                    read_post_processor_stage(element)?
+                        .ok_or_else(|| Error::format(format!("post-processor `Sequence`: element {index} is null")))
+                })
+                .collect::<Result<Vec<PostProcessor>, Error>>()?;
+            Ok(Some(PostProcessor::Sequence(processors)))
+        }
         "TemplateProcessing" => {
             // The reference's defaults: `$A` for a text, `$A $B:1` for a pair.
             let single = match members.take("single") {
@@ -649,6 +774,7 @@ fn read_decoder(value: &Value) -> Result<Option<Decoder>, Error> {
             Ok(Some(decoder))
         }
         "Metaspace" => Ok(Some(Decoder::Metaspace(read_metaspace(members)?))),
+        "ByteLevel" => Ok(Some(Decoder::ByteLevel(read_byte_level(members)?))),
         other => Err(unsupported_stage("decoder", other)),
     }
 }
@@ -732,22 +858,111 @@ fn model_without_type(options: &[(String, Value)], has_vocab: bool) -> Result<St
     }
 }
 
-/// Reads the `model` object that stands next. The vocabulary is streamed,
-/// the other members are collected, and the model is named afterwards (the
-/// module header says why).
+/// Reads the merges that stand next, in either spelling (the module
+/// header), without a tree.
+fn read_merges(parser: &mut Parser<'_>) -> Result<Vec<(String, String)>, Error> {
+    parser.begin_array()?;
+    let mut merges = Vec::new();
+    while parser.array_continues()? {
+        let rank = merges.len();
+        match parser.next_event()? {
+            Some(Event::String(line)) => {
+                let mut parts = line.split(' ');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (Some(a), Some(b), None) => merges.push((a.to_owned(), b.to_owned())),
+                    _ => {
+                        return Err(Error::format(format!(
+                            "merge {rank} is {line:?}, not two strings separated by one space"
+                        )));
+                    }
+                }
+            }
+            Some(Event::BeginArray) => {
+                let not_a_pair = || Error::format(format!("merge {rank} is not a pair of strings"));
+                if !parser.array_continues()? {
+                    return Err(not_a_pair());
+                }
+                let a = parser.read_string()?.into_owned();
+                if !parser.array_continues()? {
+                    return Err(not_a_pair());
+                }
+                let b = parser.read_string()?.into_owned();
+                if parser.array_continues()? {
+                    return Err(not_a_pair());
+                }
+                merges.push((a, b));
+            }
+            Some(Event::Null | Event::Bool(_) | Event::Number(_) | Event::BeginObject) => {
+                return Err(Error::format(format!("merge {rank} must be a string or a pair of strings")));
+            }
+            Some(Event::Key(_) | Event::EndObject | Event::EndArray) | None => {
+                return Err(Error::format(format!("merge {rank} is missing its value")));
+            }
+        }
+    }
+    Ok(merges)
+}
+
+/// The `BPE` model from its options, its vocabulary and its merges, the
+/// last two already streamed.
+fn read_bpe(options: &Value, vocab: Option<Vocab>, merges: Option<Vec<(String, String)>>) -> Result<Model, Error> {
+    let mut members = Members::new("model `BPE`".to_owned(), options)?;
+    match members.take("dropout") {
+        None | Some(Value::Null) => {}
+        Some(value) => match value.as_f64() {
+            Some(0.0) => {}
+            Some(dropout) => {
+                return Err(Error::unsupported(format!(
+                    "model `BPE`: `dropout` {dropout} is not supported; a model with dropout is random"
+                )));
+            }
+            None => return Err(members.wrong_kind("dropout", "a number or null", value)),
+        },
+    }
+    let bpe_options = BpeOptions {
+        unk_token: members.nullable_string("unk_token")?,
+        continuing_subword_prefix: members.nullable_string("continuing_subword_prefix")?,
+        end_of_word_suffix: members.nullable_string("end_of_word_suffix")?,
+        fuse_unk: members.optional_bool("fuse_unk")?.unwrap_or(false),
+        byte_fallback: members.optional_bool("byte_fallback")?.unwrap_or(false),
+        ignore_merges: members.optional_bool("ignore_merges")?.unwrap_or(false),
+    };
+    // The merges were streamed by `read_model`; the placeholder is accounted for here.
+    members.take("merges");
+    members.finish()?;
+    let vocab = match vocab {
+        Some(Vocab::Ids(vocab)) => vocab,
+        Some(other) => {
+            return Err(Error::format(format!(
+                "model `BPE`: `vocab` must be an object of token and id, found {}",
+                other.shape()
+            )));
+        }
+        None => return Err(Error::missing("model `BPE` lacks `vocab`")),
+    };
+    let merges = merges.ok_or_else(|| Error::missing("model `BPE` lacks `merges`"))?;
+    let model = Bpe::new(vocab, &merges, bpe_options)
+        .map_err(|error| Error::new(error.code(), format!("model `BPE`: {}", error.reason())))?;
+    Ok(Model::Bpe(model))
+}
+
+/// Reads the `model` object that stands next. The vocabulary and the
+/// merges are streamed, the other members are collected, and the model is
+/// named afterwards (the module header says why).
 fn read_model(parser: &mut Parser<'_>) -> Result<Model, Error> {
     parser.begin_object()?;
     let mut kind: Option<String> = None;
     let mut vocab: Option<Vocab> = None;
+    let mut merges: Option<Vec<(String, String)>> = None;
     let mut options: Vec<(String, Value)> = Vec::new();
     while let Some(key) = parser.next_key()? {
         match &*key {
             "type" => set(&mut kind, "model.type", parser.read_string()?.into_owned())?,
             "vocab" => set(&mut vocab, "model.vocab", read_vocab(parser)?)?,
-            // The merges of a BPE model are as large as its vocabulary; they are
-            // passed over here and named by the model's resolution below.
+            // The merges are read here and taken by the BPE arm below; for any
+            // other model the member stands as an option the model does not read.
             "merges" => {
-                parser.skip_value()?;
+                set(&mut merges, "model.merges", read_merges(parser)?)?;
                 options.push((key.into_owned(), Value::Null));
             }
             _ => options.push((key.into_owned(), parser.read_value()?)),
@@ -756,6 +971,7 @@ fn read_model(parser: &mut Parser<'_>) -> Result<Model, Error> {
     let kind = if let Some(kind) = kind { kind } else { model_without_type(&options, vocab.is_some())? };
     let options = Value::Object(options);
     match kind.as_str() {
+        "BPE" => read_bpe(&options, vocab, merges),
         "WordPiece" => {
             let mut members = Members::new("model `WordPiece`".to_owned(), &options)?;
             let unk_token = members.string("unk_token")?;
@@ -913,6 +1129,208 @@ mod tests {
         assert_eq!(error.reason(), "model `Unigram`: the option `fuse_unk` is not supported");
     }
 
+    const BPE_VOCAB: &str = r#"{"a": 0, "b": 1, "ab": 2, "<unk>": 3, "Ġ": 4}"#;
+    const BPE_OPTIONS: &str = r#""dropout": null, "unk_token": null, "continuing_subword_prefix": "", "end_of_word_suffix": "", "fuse_unk": false, "byte_fallback": false, "ignore_merges": false"#;
+
+    #[test]
+    fn the_bpe_model_is_read_in_both_merge_spellings() {
+        let pairs = format!(r#"{{"type": "BPE", {BPE_OPTIONS}, "vocab": {BPE_VOCAB}, "merges": [["a", "b"]]}}"#);
+        let read = TokenizerFile::parse(file(&pairs, "").as_bytes()).expect("parsed");
+        let Model::Bpe(model) = &read.model else { panic!("a BPE model") };
+        assert_eq!(model.vocab_size(), 5);
+        assert_eq!(model.merges_len(), 1);
+        assert_eq!(model.options().unk_token, None);
+        assert_eq!(model.options().continuing_subword_prefix, None);
+        assert!(!model.options().ignore_merges);
+        let mut ids = Vec::new();
+        model.tokenize("ab", &mut ids);
+        assert_eq!(ids, [2]);
+        // The older spelling, as qwen3.5-9b's file carries it, and the members before the vocabulary.
+        let lines = format!(r#"{{"merges": ["a b"], "vocab": {BPE_VOCAB}, {BPE_OPTIONS}, "type": "BPE"}}"#);
+        let read = TokenizerFile::parse(file(&lines, "").as_bytes()).expect("parsed");
+        let Model::Bpe(model) = &read.model else { panic!("a BPE model") };
+        assert_eq!(model.merges_len(), 1);
+        // The options as the reference reads them when they are absent, and set.
+        let set = format!(
+            r#"{{"type": "BPE", "dropout": 0.0, "unk_token": "<unk>", "continuing_subword_prefix": null, "end_of_word_suffix": null, "fuse_unk": true, "byte_fallback": true, "ignore_merges": true, "vocab": {BPE_VOCAB}, "merges": []}}"#
+        );
+        let read = TokenizerFile::parse(file(&set, "").as_bytes()).expect("parsed");
+        let Model::Bpe(model) = &read.model else { panic!("a BPE model") };
+        assert_eq!(model.options().unk_token.as_deref(), Some("<unk>"));
+        assert!(model.options().fuse_unk);
+        assert!(model.options().byte_fallback);
+        assert!(model.options().ignore_merges);
+        let absent = format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": []}}"#);
+        let read = TokenizerFile::parse(file(&absent, "").as_bytes()).expect("parsed");
+        let Model::Bpe(model) = &read.model else { panic!("a BPE model") };
+        assert_eq!(model.options(), &BpeOptions::default());
+
+        let error =
+            refuse(&file(&format!(r#"{{"type": "BPE", "dropout": 0.1, "vocab": {BPE_VOCAB}, "merges": []}}"#), ""));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("`dropout` 0.1"), "{error}");
+        let error =
+            refuse(&file(&format!(r#"{{"type": "BPE", "dropout": "x", "vocab": {BPE_VOCAB}, "merges": []}}"#), ""));
+        assert!(error.reason().contains("`dropout` must be a number or null"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}}}"#), ""));
+        assert_eq!(error.code(), Code::Missing);
+        assert_eq!(error.reason(), "model `BPE` lacks `merges`");
+        let error = refuse(&file(r#"{"type": "BPE", "merges": []}"#, ""));
+        assert_eq!(error.reason(), "model `BPE` lacks `vocab`");
+        let error = refuse(&file(r#"{"type": "BPE", "vocab": [["a", 0.0]], "merges": []}"#, ""));
+        assert!(error.reason().contains("array of 1 token-score pairs"), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": ["a b c"]}}"#), ""));
+        assert_eq!(error.code(), Code::Format);
+        assert!(error.reason().contains("merge 0 is \"a b c\""), "{error}");
+        let error = refuse(&file(&format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": [["a"]]}}"#), ""));
+        assert_eq!(error.reason(), "merge 0 is not a pair of strings");
+        let error =
+            refuse(&file(&format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": [["a", "b", "c"]]}}"#), ""));
+        assert_eq!(error.reason(), "merge 0 is not a pair of strings");
+        let error =
+            refuse(&file(&format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": [["a", "b"], 1]}}"#), ""));
+        assert_eq!(error.reason(), "merge 1 must be a string or a pair of strings");
+        let error = refuse(&file(&format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": [["a", "x"]]}}"#), ""));
+        assert!(error.reason().starts_with("model `BPE`: merge 0: the vocabulary lacks `x`"), "{error}");
+        let error = refuse(&file(
+            &format!(r#"{{"type": "BPE", "unk_token": "<nope>", "vocab": {BPE_VOCAB}, "merges": []}}"#),
+            "",
+        ));
+        assert_eq!(error.code(), Code::Missing);
+        assert!(error.reason().contains("<nope>"), "{error}");
+        let error = refuse(&file(
+            &format!(r#"{{"type": "BPE", "vocab": {BPE_VOCAB}, "merges": [], "cache_capacity": 10}}"#),
+            "",
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "model `BPE`: the option `cache_capacity` is not supported");
+    }
+
+    #[test]
+    fn the_split_and_byte_level_stages_are_read() {
+        let model = format!(r#"{{"type": "BPE", {BPE_OPTIONS}, "vocab": {BPE_VOCAB}, "merges": []}}"#);
+        let pattern = super::super::split_patterns::QWEN2_PATTERN.replace('\\', "\\\\");
+        let plain = ByteLevel { add_prefix_space: false, trim_offsets: false, use_regex: false };
+        // The shape of the Qwen files: all three roles of `ByteLevel`, the scanner, the sequence of post-processors.
+        let stages = format!(
+            r#""pre_tokenizer": {{"type": "Sequence", "pretokenizers": [{{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "Isolated", "invert": false}}, {{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}}]}}, "post_processor": {{"type": "Sequence", "processors": [{{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false}}, {{"type": "TemplateProcessing", "single": [{{"Sequence": {{"id": "A", "type_id": 0}}}}], "pair": [{{"Sequence": {{"id": "A", "type_id": 0}}}}, {{"Sequence": {{"id": "B", "type_id": 0}}}}]}}]}}, "decoder": {{"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true}},"#
+        );
+        let read = TokenizerFile::parse(file(&model, &stages).as_bytes()).expect("parsed");
+        let split = Split { scanner: Scanner::Qwen2, behavior: SplitBehavior::Isolated };
+        assert_eq!(
+            read.pre_tokenizer,
+            Some(PreTokenizer::Sequence(vec![PreTokenizer::Split(split), PreTokenizer::ByteLevel(plain)]))
+        );
+        let Some(PostProcessor::Sequence(processors)) = &read.post_processor else { panic!("a sequence") };
+        assert_eq!(processors[0], PostProcessor::ByteLevel(plain));
+        assert!(matches!(processors[1], PostProcessor::Template(_)));
+        assert_eq!(read.post_processor.as_ref().expect("a stage").added_tokens(true), 0);
+        let decoder = ByteLevel { add_prefix_space: true, trim_offsets: true, use_regex: true };
+        assert_eq!(read.decoder, Some(Decoder::ByteLevel(decoder)));
+        // `use_regex` absent is true, and `Removed` is read.
+        let read = TokenizerFile::parse(
+            file(&model, &format!(r#""pre_tokenizer": {{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "Removed", "invert": false}}, "post_processor": {{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true}},"#)).as_bytes(),
+        )
+        .expect("parsed");
+        assert_eq!(
+            read.pre_tokenizer,
+            Some(PreTokenizer::Split(Split { scanner: Scanner::Qwen2, behavior: SplitBehavior::Removed }))
+        );
+        assert_eq!(
+            read.post_processor,
+            Some(PostProcessor::ByteLevel(ByteLevel { add_prefix_space: false, trim_offsets: true, use_regex: true }))
+        );
+    }
+
+    #[test]
+    fn the_split_and_byte_level_stages_refuse_by_name() {
+        let model = format!(r#"{{"type": "BPE", {BPE_OPTIONS}, "vocab": {BPE_VOCAB}, "merges": []}}"#);
+        let pattern = super::super::split_patterns::QWEN2_PATTERN.replace('\\', "\\\\");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Split", "pattern": {"Regex": "\\s+"}, "behavior": "Isolated", "invert": false},"#,
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "pre-tokenizer `Split`: no scanner reproduces the pattern \"\\\\s+\"");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Split", "pattern": {"String": " "}, "behavior": "Isolated", "invert": false},"#,
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("string pattern \" \""), "{error}");
+        let error = refuse(&file(
+            &model,
+            &format!(
+                r#""pre_tokenizer": {{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "MergedWithNext", "invert": false}},"#
+            ),
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "pre-tokenizer `Split`: the behavior `MergedWithNext` is not supported");
+        let error = refuse(&file(
+            &model,
+            &format!(
+                r#""pre_tokenizer": {{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "Sideways", "invert": false}},"#
+            ),
+        ));
+        assert_eq!(error.code(), Code::Format);
+        assert!(error.reason().contains("unknown behavior `Sideways`"), "{error}");
+        let error = refuse(&file(
+            &model,
+            &format!(
+                r#""pre_tokenizer": {{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "Isolated", "invert": true}},"#
+            ),
+        ));
+        assert_eq!(error.reason(), "pre-tokenizer `Split`: `invert` is not supported");
+        let error = refuse(&file(
+            &model,
+            &format!(
+                r#""pre_tokenizer": {{"type": "Split", "pattern": {{"Regex": "{pattern}"}}, "behavior": "Isolated"}},"#
+            ),
+        ));
+        assert_eq!(error.reason(), "pre-tokenizer `Split` lacks `invert`");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Split", "pattern": "x", "behavior": "Isolated", "invert": false},"#,
+        ));
+        assert!(error.reason().contains("object with one member"), "{error}");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "Split", "pattern": {"Glob": "x"}, "behavior": "Isolated", "invert": false},"#,
+        ));
+        assert!(error.reason().contains("found `Glob`"), "{error}");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": true},"#,
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("`use_regex` is true"), "{error}");
+        let error = refuse(&file(
+            &model,
+            r#""pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false},"#,
+        ));
+        assert!(error.reason().contains("`use_regex` is true"), "{error}");
+        let error = refuse(&file(&model, r#""pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false},"#));
+        assert_eq!(error.reason(), "pre-tokenizer `ByteLevel` lacks `trim_offsets`");
+        let error = refuse(&file(
+            &model,
+            r#""decoder": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": false, "use_regex": false, "extra": 1},"#,
+        ));
+        assert_eq!(error.reason(), "decoder `ByteLevel`: the option `extra` is not supported");
+        let template = r#"{"type": "TemplateProcessing", "single": [{"Sequence": {"id": "A", "type_id": 0}}], "pair": [{"Sequence": {"id": "A", "type_id": 0}}, {"Sequence": {"id": "B", "type_id": 0}}]}"#;
+        let error = refuse(&file(
+            &model,
+            &format!(r#""post_processor": {{"type": "Sequence", "processors": [{template}, {template}]}},"#),
+        ));
+        assert_eq!(error.code(), Code::Unsupported);
+        assert_eq!(error.reason(), "post-processor `Sequence`: 2 templates, and the runtime applies one");
+        let error = refuse(&file(&model, r#""post_processor": {"type": "Sequence", "processors": [null]},"#));
+        assert_eq!(error.reason(), "post-processor `Sequence`: element 0 is null");
+        let error = refuse(&file(&model, r#""post_processor": {"type": "Sequence", "processors": {}},"#));
+        assert!(error.reason().contains("must be an array"), "{error}");
+        let error = refuse(&file(&model, r#""post_processor": {"type": "Sequence"},"#));
+        assert_eq!(error.reason(), "post-processor `Sequence` lacks `processors`");
+    }
+
     #[test]
     fn the_metaspace_whitespace_split_and_sequence_pre_tokenisers_are_read() {
         let model = format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": {VOCAB}}}"#);
@@ -1021,9 +1439,9 @@ mod tests {
 
     #[test]
     fn an_unknown_model_type_and_a_wrong_vocabulary_shape_are_refused() {
-        let error = refuse(&file(r#"{"type": "BPE", "vocab": {}, "merges": [["a", "b"]], "dropout": null}"#, ""));
+        let error = refuse(&file(r#"{"type": "WordLevel", "vocab": {}, "unk_token": "[UNK]"}"#, ""));
         assert_eq!(error.code(), Code::Unsupported);
-        assert!(error.reason().contains("model type `BPE`"), "{error}");
+        assert!(error.reason().contains("model type `WordLevel`"), "{error}");
         let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}, "vocab": [["a", 0.0]]}}"#), ""));
         assert!(error.reason().contains("array of 1 token-score pairs"), "{error}");
         let error = refuse(&file(&format!(r#"{{"type": "WordPiece", {WORDPIECE}}}"#), ""));

@@ -15,6 +15,7 @@ use crate::error::Error;
 #[derive(Debug, Clone)]
 pub struct WordPiece {
     vocab: HashMap<String, u32>,
+    by_id: HashMap<u32, String>,
     unk_token: String,
     unk_id: u32,
     continuing_subword_prefix: String,
@@ -37,7 +38,9 @@ impl WordPiece {
         let Some(&unk_id) = vocab.get(&unk_token) else {
             return Err(Error::missing(format!("the vocabulary lacks the unknown token `{unk_token}`")));
         };
-        Ok(WordPiece { vocab, unk_token, unk_id, continuing_subword_prefix, max_input_chars_per_word })
+        // Two entries with one id: the reference keeps one of them for decoding, unspecified which.
+        let by_id = vocab.iter().map(|(token, &id)| (id, token.clone())).collect();
+        Ok(WordPiece { vocab, by_id, unk_token, unk_id, continuing_subword_prefix, max_input_chars_per_word })
     }
 
     /// The number of entries of the vocabulary.
@@ -50,6 +53,12 @@ impl WordPiece {
     #[must_use]
     pub fn token_to_id(&self, token: &str) -> Option<u32> {
         self.vocab.get(token).copied()
+    }
+
+    /// The vocabulary entry of an id.
+    #[must_use]
+    pub fn id_to_token(&self, id: u32) -> Option<&str> {
+        self.by_id.get(&id).map(String::as_str)
     }
 
     /// The unknown token as the file names it.
@@ -186,5 +195,7 @@ mod tests {
         assert_eq!(model.vocab_size(), 10);
         assert_eq!(model.token_to_id("##s"), Some(5));
         assert_eq!(model.token_to_id("s"), None);
+        assert_eq!(model.id_to_token(5), Some("##s"));
+        assert_eq!(model.id_to_token(10), None);
     }
 }
