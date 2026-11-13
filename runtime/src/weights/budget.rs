@@ -34,17 +34,22 @@
 //!   for 151 669 byte-level BPE entries, of which 9 to 16 MB are the small
 //!   heap that does not grow with the vocabulary.
 //! - **The activations of the largest batch the pipeline packs**:
-//!   `activations`, the workspace of [`crate::pipeline::BATCH_SEQUENCES`]
-//!   sequences of `max_length` tokens each, in fp32, the precision every
-//!   path starts in and twice what the fp16 paths allocate, plus the ids of
-//!   that batch and, on the Qwen3 path, the partials of the split attention
-//!   over a sequence longer than
-//!   [`crate::model::encoder_bert::OnePass::SPLIT_LENGTH`]. The workspace is
-//!   made at the first call and grown to the largest batch seen
-//!   (`crate::pipeline::workspace_for`), so the bound is what a call of
-//!   `BATCH_SEQUENCES` texts at the model's limit allocates; a call of
-//!   shorter texts allocates less, which is why the measured reading over a
-//!   request set lies under the estimate by the batch's headroom.
+//!   `activations`, the workspace of the largest batch `pack` can form
+//!   (`crate::pipeline`, `# The packed batch`): at most
+//!   [`crate::pipeline::BATCH_TOKENS`] tokens, unless one sequence of
+//!   `max_length` tokens is longer and stands alone, so `R = max(T, L)`
+//!   rows in fp32, the precision every path starts in and twice what the
+//!   fp16 paths allocate, plus the ids of that batch and, on the Qwen3
+//!   path, the partials of the split attention of a batch with a sequence
+//!   longer than [`crate::model::encoder_bert::OnePass::SPLIT_LENGTH`]. The
+//!   workspace is made at the first call and grown to the largest batch
+//!   seen (`crate::pipeline::workspace_for`), so the bound is what a call
+//!   that fills a batch to the bound allocates, and a call of shorter texts
+//!   allocates less, which is why the measured reading over a request set
+//!   lies under the estimate by the batch's headroom. Until step 44 the
+//!   batch had no token bound and the estimate held `S` sequences of `L`
+//!   tokens, 28 GiB on Qwen3-Embedding-0.6B, which refused the model on a
+//!   16 GB Mac for a call nobody makes (decision `261113-1751-…`, option 1).
 //!
 //! The label scores of a token-label call (one value per token and label,
 //! 13 labels at most in the model set) and the pooled rows of a call lie
@@ -55,16 +60,17 @@
 //!
 //! `need = weights + copies + tables + activations`, with `max_length` the
 //! longest sequence the caller may send (the position table; `Model::load`
-//! passes it), `S` = [`crate::pipeline::BATCH_SEQUENCES`], `H` the hidden
-//! width, `I` the feed-forward width, `A` the query heads, `KV` the
-//! key-value heads, `d` the head width, `V` the vocabulary, `L` the maximum
-//! length and `N` the layers:
+//! passes it), `S` = [`crate::pipeline::BATCH_SEQUENCES`], `T` =
+//! [`crate::pipeline::BATCH_TOKENS`], `L` the maximum length, `R = max(T,
+//! L)` the rows of the largest batch, `H` the hidden width, `I` the
+//! feed-forward width, `A` the query heads, `KV` the key-value heads, `d`
+//! the head width, `V` the vocabulary and `N` the layers:
 //!
 //! | Family | Copies (2 bytes each) | Activations (4 bytes each) |
 //! |---|---|---|
-//! | BERT, XLM-RoBERTa | `N (4 H² + 2 H I)` | `S L (8 H + I + 1)`: four hidden-state rows, the packed query-key-value rows (`3 H`), the attention rows, the feed-forward rows, and one word of ids per token; the streaming attention stores no scores |
-//! | GTE | `N (4 H² + 3 H I)` | `S L (8 H + 2 I + 1)`: the gated feed-forward block holds `2 I` rows |
-//! | Qwen3 (embedder) | `N (2 H A d + 2 H KV d + 3 H I)` | `S L (4 H + 2 A d + 2 KV d + I + 1)`, plus the partials of the split attention of a batch of `S` sequences at `L` tokens when `L` is over the split length |
+//! | BERT, XLM-RoBERTa | `N (4 H² + 2 H I)` | `R (8 H + I + 1)`: four hidden-state rows, the packed query-key-value rows (`3 H`), the attention rows, the feed-forward rows, and one word of ids per token; the streaming attention stores no scores |
+//! | GTE | `N (4 H² + 3 H I)` | `R (8 H + 2 I + 1)`: the gated feed-forward block holds `2 I` rows |
+//! | Qwen3 (embedder) | `N (2 H A d + 2 H KV d + 3 H I)` | `R (4 H + 2 A d + 2 KV d + I + 1)`, plus the larger of the partials of the split attention of a batch of `S` sequences the longest of `min(T, L)` tokens and of a batch of the one sequence of `L` tokens, each nothing at or under the split length: the two shapes a batch under the bound can take |
 //! | Mistral | none yet (step 50 refines) | the prompt pass of one sequence, `L (4 H + A d + 2 KV d + 2 I)`, plus the key-value cache `N · 2 · L · KV · d`, plus the logits of one token `V`; the starting estimate until the path exists |
 //! | Qwen3.5 | none yet (step 52 refines) | the prompt pass of one sequence with the wider of the attention and the linear-attention projections, plus the cache of the full-attention layers, plus the recurrent and convolution states of the linear-attention layers, plus `V`; the starting estimate until the path exists |
 //!
@@ -91,7 +97,7 @@ use crate::config::{Architecture, DecoderConfig, EncoderConfig, LayerType, Model
 use crate::error::Error;
 use crate::gpu::routines::attention::{Attention, AttentionShape};
 use crate::model::encoder_bert::OnePass;
-use crate::pipeline::BATCH_SEQUENCES;
+use crate::pipeline::{BATCH_SEQUENCES, BATCH_TOKENS};
 
 /// The bytes of one activation value: every path starts in fp32.
 pub const ACTIVATION_BYTES: u64 = 4;
@@ -154,13 +160,18 @@ pub struct Need {
     pub copies: u64,
     /// The bytes of the runtime's tables and objects beside the buffers.
     pub tables: u64,
-    /// The bytes the path allocates for a batch of `sequences` sequences
-    /// of `max_length` tokens.
+    /// The bytes the path allocates for the largest batch: up to
+    /// `batch_tokens` rows in up to `sequences` sequences, the longest of
+    /// `max_length` tokens.
     pub activations: u64,
     /// The maximum length the activations were estimated for, in tokens.
     pub max_length: usize,
     /// The sequences of the batch the activations were estimated for.
     pub sequences: usize,
+    /// The rows of the batch the activations were estimated for: `R` of
+    /// the module header on the encoders, the one sequence's length on
+    /// the decoders.
+    pub batch_tokens: usize,
 }
 
 impl Need {
@@ -169,26 +180,29 @@ impl Need {
     #[must_use]
     pub fn estimate(config: &ModelConfig, weights: u64, max_length: usize) -> Need {
         let length = max_length as u64;
-        let batch = BATCH_SEQUENCES as u64;
-        let (copies, activations, sequences, vocab) = match &config.architecture {
+        let rows = BATCH_TOKENS.max(max_length) as u64;
+        let (copies, activations, sequences, batch_tokens, vocab) = match &config.architecture {
             Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => (
                 encoder_copies(encoder, 2),
-                batch * length * (encoder_columns(encoder, 1) + 1) * ACTIVATION_BYTES,
+                rows * (encoder_columns(encoder, 1) + 1) * ACTIVATION_BYTES,
                 BATCH_SEQUENCES,
+                rows as usize,
                 encoder.vocab_size,
             ),
             Architecture::Gte(gte) => (
                 encoder_copies(&gte.encoder, 3),
-                batch * length * (encoder_columns(&gte.encoder, 2) + 1) * ACTIVATION_BYTES,
+                rows * (encoder_columns(&gte.encoder, 2) + 1) * ACTIVATION_BYTES,
                 BATCH_SEQUENCES,
+                rows as usize,
                 gte.encoder.vocab_size,
             ),
             Architecture::Qwen3(qwen) => {
                 let decoder = &qwen.decoder;
                 (
                     qwen3_copies(decoder),
-                    batch * length * (qwen3_columns(decoder) + 1) * ACTIVATION_BYTES + qwen3_scratch(decoder, length),
+                    rows * (qwen3_columns(decoder) + 1) * ACTIVATION_BYTES + qwen3_scratch(decoder, length),
                     BATCH_SEQUENCES,
+                    rows as usize,
                     decoder.vocab_size,
                 )
             }
@@ -200,13 +214,14 @@ impl Need {
                         + kv_cache(decoder, decoder.num_hidden_layers as u64, length)
                         + logits(decoder),
                     1,
+                    max_length,
                     decoder.vocab_size,
                 )
             }
-            Architecture::Qwen3_5(qwen) => (0, qwen3_5_pass(qwen, length), 1, qwen.decoder.vocab_size),
+            Architecture::Qwen3_5(qwen) => (0, qwen3_5_pass(qwen, length), 1, max_length, qwen.decoder.vocab_size),
         };
         let tables = vocab as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES;
-        Need { weights, copies, tables, activations, max_length, sequences }
+        Need { weights, copies, tables, activations, max_length, sequences, batch_tokens }
     }
 
     /// Every term together.
@@ -258,18 +273,32 @@ fn qwen3_columns(decoder: &DecoderConfig) -> u64 {
     4 * decoder.hidden_size as u64 + attention_width(decoder) + heads * head_dim + decoder.intermediate_size as u64
 }
 
-/// The partials of the split attention of a batch of
-/// [`BATCH_SEQUENCES`] sequences at `length` tokens on the Qwen3 path,
-/// one head per dispatch (`crate::model::decoder_qwen3`,
-/// `long_attention_shape`); nothing at or under the split length.
+/// The partials of the split attention the largest batch of the Qwen3
+/// path can need at `length` tokens (module header, `# The formula`): the
+/// larger of a batch of [`BATCH_SEQUENCES`] sequences the longest of
+/// `min(T, L)` tokens and a batch of the one sequence of `L` tokens, as
+/// the pipeline allocates them batch by batch
+/// (`crate::pipeline::Plan::needs`, `crate::model::decoder_qwen3`,
+/// `long_batch_scratch_bytes`); nothing at or under the split length.
 fn qwen3_scratch(decoder: &DecoderConfig, length: u64) -> u64 {
-    let Ok(max_length) = u32::try_from(length) else { return u64::MAX / 4 };
+    let full = split_scratch(decoder, BATCH_SEQUENCES as u64, length.min(BATCH_TOKENS as u64));
+    let alone = split_scratch(decoder, 1, length);
+    full.max(alone)
+}
+
+/// The partials of one batch of `sequences` sequences, the longest of
+/// `max_length` tokens, one head per dispatch (`crate::model::decoder_qwen3`,
+/// `long_attention_shape`).
+fn split_scratch(decoder: &DecoderConfig, sequences: u64, max_length: u64) -> u64 {
+    let (Ok(max_length), Ok(sequences)) = (u32::try_from(max_length), u32::try_from(sequences)) else {
+        return u64::MAX / 4;
+    };
     if !OnePass::splits_long_sequences(max_length) {
         return 0;
     }
     let shape = AttentionShape {
         key_chunk: AttentionShape::LONG_KEY_CHUNK,
-        ..AttentionShape::packed(max_length, BATCH_SEQUENCES as u32, max_length, 1, decoder.head_dim as u32)
+        ..AttentionShape::packed(max_length, sequences, max_length, 1, decoder.head_dim as u32)
     };
     Attention::split_scratch_bytes(&shape) as u64
 }
@@ -366,12 +395,13 @@ impl Budget {
             _ => format!("{} on the machine", gib(available)),
         };
         Err(Error::memory(format!(
-            "the model needs {} ({} of weight files, {} of weight copies, {} of tables and {} of activations for a batch of {} sequence{} at {} tokens) and {provided} is available",
+            "the model needs {} ({} of weight files, {} of weight copies, {} of tables and {} of activations for a batch of up to {} tokens in up to {} sequence{}, the longest of {} tokens) and {provided} is available",
             gib(need.total()),
             gib(need.weights),
             gib(need.copies),
             gib(need.tables),
             gib(need.activations),
+            need.batch_tokens,
             need.sequences,
             if need.sequences == 1 { "" } else { "s" },
             need.max_length
@@ -430,31 +460,43 @@ mod tests {
 
     #[test]
     fn the_estimate_follows_the_formula_of_the_header() {
-        // BERT: the four attention and two feed-forward products copied, a
-        // batch of sixteen sequences of 512 tokens with one word of ids each.
+        assert_eq!(BATCH_TOKENS, 8192, "the figures below are written for this bound");
+        // BERT: the four attention and two feed-forward products copied; a
+        // batch of 512-token sequences fills the token bound, 8 192 rows
+        // with one word of ids each.
         let need = Need::estimate(&config(BERT), 1000, 512);
         assert_eq!(need.weights, 1000);
         assert_eq!(need.copies, 6 * (4 * 384 * 384 + 2 * 384 * 1536) * 2);
         assert_eq!(need.tables, 30522 * 1024 + (32 << 20));
-        assert_eq!(need.activations, 16 * 512 * (8 * 384 + 1536 + 1) * 4);
+        assert_eq!(need.activations, 8192 * (8 * 384 + 1536 + 1) * 4);
         assert_eq!(need.total(), 1000 + need.copies + need.tables + need.activations);
-        assert_eq!((need.max_length, need.sequences), (512, 16));
+        assert_eq!((need.max_length, need.sequences, need.batch_tokens), (512, 16, 8192));
 
-        // GTE: three feed-forward products, two intermediate rows per token.
+        // GTE: three feed-forward products, two intermediate rows per token;
+        // 8 192 positions fill the bound exactly.
         let need = Need::estimate(&config(GTE), 0, 8192);
         assert_eq!(need.copies, 12 * (4 * 768 * 768 + 3 * 768 * 3072) * 2);
-        assert_eq!(need.activations, 16 * 8192 * (8 * 768 + 2 * 3072 + 1) * 4);
+        assert_eq!(need.activations, 8192 * (8 * 768 + 2 * 3072 + 1) * 4);
 
         // Qwen3: the projections of the grouped-query attention, the gated
-        // feed-forward products; the split attention's partials above the
-        // split length, none at it.
+        // feed-forward products; a sequence of 32 768 tokens stands alone
+        // above the bound, and the split attention's partials are the
+        // larger of that one sequence's and of sixteen sequences of 8 192
+        // (both split, both over the split length), none at the split
+        // length.
         let need = Need::estimate(&config(QWEN3), 0, 32_768);
         assert_eq!(need.copies, 28 * (1024 * 4096 + 1024 * 2048 + 3 * 1024 * 3072) * 2);
-        let rows = 16 * 32_768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4;
-        let scratch = 16 * (32_768 / 32) * (32_768 / 4096) * 32 * (128 + 2) * 4;
-        assert_eq!(need.activations, rows + scratch);
+        let rows = 32_768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4;
+        let alone = (32_768 / 32) * (32_768 / 4096) * 32 * (128 + 2) * 4;
+        let full = 16 * (8192 / 32) * (8192 / 4096) * 32 * (128 + 2) * 4;
+        assert_eq!(alone, full, "the two shapes meet at this bound");
+        assert_eq!(need.activations, rows + alone);
+        assert_eq!(need.batch_tokens, 32_768);
         let short = Need::estimate(&config(QWEN3), 0, 4096);
-        assert_eq!(short.activations, 16 * 4096 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4);
+        assert_eq!(short.activations, 8192 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4);
+        let middle = Need::estimate(&config(QWEN3), 0, 6000);
+        let middle_scratch = 16 * 6000u64.div_ceil(32) * 6000u64.div_ceil(4096) * 32 * (128 + 2) * 4;
+        assert_eq!(middle.activations, 8192 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4 + middle_scratch);
 
         // Mistral: the starting estimate of one sequence, no copies yet.
         let need = Need::estimate(&config(MISTRAL), 0, 32_768);
@@ -463,7 +505,7 @@ mod tests {
         assert_eq!(need.activations, pass + cache + 4 * 131_072);
         assert_eq!(need.copies, 0);
         assert_eq!(need.tables, 131_072 * 1024 + (32 << 20));
-        assert_eq!(need.sequences, 1);
+        assert_eq!((need.sequences, need.batch_tokens), (1, 32_768));
     }
 
     #[test]
@@ -480,7 +522,12 @@ mod tests {
         assert_eq!(error.code(), Code::Memory);
         assert!(error.reason().starts_with(&format!("the model needs {}", gib(need.total()))), "{error}");
         assert!(error.reason().contains("26.00 GiB of weight files"), "{error}");
-        assert!(error.reason().contains("for a batch of 1 sequence at 32768 tokens"), "{error}");
+        assert!(
+            error
+                .reason()
+                .contains("for a batch of up to 32768 tokens in up to 1 sequence, the longest of 32768 tokens"),
+            "{error}"
+        );
         assert!(
             error
                 .reason()
@@ -493,7 +540,12 @@ mod tests {
 
         let batch = Need::estimate(&config(BERT), GIB, 512);
         let error = Budget::over(GIB).admit(&batch).unwrap_err();
-        assert!(error.reason().contains("for a batch of 16 sequences at 512 tokens"), "{error}");
+        assert!(
+            error
+                .reason()
+                .contains("for a batch of up to 8192 tokens in up to 16 sequences, the longest of 512 tokens"),
+            "{error}"
+        );
         assert_eq!(gib(GIB / 2), "0.50 GiB");
     }
 }

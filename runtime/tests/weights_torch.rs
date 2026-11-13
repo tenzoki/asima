@@ -742,18 +742,21 @@ fn the_two_archives_of_the_model_set_are_read_against_their_configuration() {
         let need = Need::estimate(&config, weights.file_bytes(), encoder.max_position_embeddings);
         assert_eq!(need.weights, fs::metadata(dir.join(TORCH_FILE)).expect("the archive").len());
         machine.admit(&need).unwrap_or_else(|error| panic!("{model}: {error}"));
-        // The 8 GiB cap admits or refuses by the figure: bge-m3's batch of
-        // sixteen sequences of 8 194 tokens is over it, the named-entity
-        // model's of 514 tokens under it (plan step 43).
+        // The 8 GiB cap admits or refuses by the figure: both archives are
+        // under it since plan step 44, when the batch gained its token bound
+        // (step 43's unbounded batch of sixteen sequences of 8 194 tokens put
+        // bge-m3 over it).
         let at_8_gib = machine.cap(8 * GIB).admit(&need);
         assert_eq!(at_8_gib.is_ok(), need.total() <= 8 * GIB, "{model}: {at_8_gib:?}");
+        assert!(at_8_gib.is_ok(), "{model}: admitted at 8 GiB");
         println!(
-            "  need {} = {} of the archive + {} of copies + {} of tables + {} of activations for {} sequences at {} tokens; {} at 8 GiB",
+            "  need {} = {} of the archive + {} of copies + {} of tables + {} of activations for a batch of up to {} tokens in up to {} sequences, the longest of {} tokens; {} at 8 GiB",
             gib(need.total()),
             gib(need.weights),
             gib(need.copies),
             gib(need.tables),
             gib(need.activations),
+            need.batch_tokens,
             need.sequences,
             need.max_length,
             if at_8_gib.is_ok() { "admitted" } else { "refused" }

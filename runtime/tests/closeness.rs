@@ -634,9 +634,20 @@ fn every_text_of_the_check_set_reaches_the_bar() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The kernel bound and the fastest baseline of a model, from
+/// What the kernel-bound record holds for a model, for the line beside the
+/// wall time: the fp32 bound, the measured path's bound where the record
+/// carries one (plan step 44), and the fastest competitor, the interim
+/// session's where recorded and the baseline's otherwise.
+struct Beside {
+    bound: f64,
+    bound_measured: Option<f64>,
+    competitor: String,
+    competitor_median: f64,
+}
+
+/// The bounds and the fastest competitor of a model, from
 /// `bench/results/kernel-bounds/encoders.json`.
-fn bound_and_baseline(root: &Path, dir: &str) -> Option<(f64, String, f64)> {
+fn bound_and_baseline(root: &Path, dir: &str) -> Option<Beside> {
     let path = root.join("bench").join("results").join("kernel-bounds").join("encoders.json");
     let record = Value::read_file(&path).ok()?;
     let entry = record
@@ -645,8 +656,18 @@ fn bound_and_baseline(root: &Path, dir: &str) -> Option<(f64, String, f64)> {
         .iter()
         .find(|entry| entry.get("model").and_then(Value::as_str) == Some(dir))?;
     let bound = entry.get("bound")?.get("median_seconds")?.as_f64()?;
-    let baseline = entry.get("baseline_fastest")?;
-    Some((bound, baseline.get("project")?.as_str()?.to_owned(), baseline.get("median_seconds")?.as_f64()?))
+    let bound_measured =
+        entry.get("bound_measured").and_then(|bound| bound.get("median_seconds")).and_then(Value::as_f64);
+    let (competitor, source) = match entry.get("interim_fastest").filter(|value| value.as_str().is_none()) {
+        Some(interim) if interim.get("project").is_some() => (interim, "interim"),
+        _ => (entry.get("baseline_fastest")?, "baseline"),
+    };
+    Some(Beside {
+        bound,
+        bound_measured,
+        competitor: format!("{} ({source})", competitor.get("project")?.as_str()?),
+        competitor_median: competitor.get("median_seconds")?.as_f64()?,
+    })
 }
 
 #[test]
@@ -672,11 +693,14 @@ fn the_wall_time_over_the_frozen_request_set() {
         let median = passes[2];
         let spread = passes[4] - passes[0];
         let beside = match bound_and_baseline(&root, dir) {
-            Some((bound, project, baseline)) => {
+            Some(Beside { bound, bound_measured, competitor, competitor_median }) => {
+                let measured = bound_measured.map_or(String::new(), |measured| {
+                    format!(", measured-path bound {measured:.3} s ({:.2} × it)", median / measured)
+                });
                 format!(
-                    "kernel bound {bound:.3} s ({:.2} × the bound), fastest baseline {project} {baseline:.3} s ({:.2} × the baseline)",
+                    "fp32 kernel bound {bound:.3} s ({:.2} × the bound){measured}, fastest competitor {competitor} {competitor_median:.3} s ({:.2} × the competitor)",
                     median / bound,
-                    median / baseline
+                    median / competitor_median
                 )
             }
             None => "no kernel bound recorded".to_string(),
@@ -685,13 +709,31 @@ fn the_wall_time_over_the_frozen_request_set() {
             "wall time {dir}: {} requests, {items} texts or pairs, {tokens} tokens; warm-up {warm_up:.3} s, timed passes {passes:?}; median {median:.3} s, spread {spread:.3} s; {beside}",
             requests.len()
         );
-        if std::env::var_os("ASIMA_TIMERS").is_some() && reference.kind == "embed" {
+        if std::env::var_os("ASIMA_TIMERS").is_some() {
             let mut timers = Timers::new();
             for request in &requests {
-                let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
-                model
-                    .embed_timed(&texts, &embed_options_for(&reference, &request.role, None), &mut timers)
-                    .unwrap_or_else(|error| panic!("{error}"));
+                match reference.kind.as_str() {
+                    "embed" => {
+                        let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
+                        model
+                            .embed_timed(&texts, &embed_options_for(&reference, &request.role, None), &mut timers)
+                            .unwrap_or_else(|error| panic!("{error}"));
+                    }
+                    "label_tokens" => {
+                        let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
+                        model
+                            .label_tokens_timed(&texts, &label_options_for(&reference), &mut timers)
+                            .unwrap_or_else(|error| panic!("{error}"));
+                    }
+                    "label_pairs" => {
+                        let pairs: Vec<(&str, &str)> =
+                            request.pairs.iter().map(|(first, second)| (first.as_str(), second.as_str())).collect();
+                        model
+                            .label_pairs_timed(&pairs, &label_options_for(&reference), &mut timers)
+                            .unwrap_or_else(|error| panic!("{error}"));
+                    }
+                    other => panic!("a record of kind {other}"),
+                }
             }
             println!("stage {dir}: one pass with a command buffer per dispatch\n{timers}");
         }

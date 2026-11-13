@@ -62,7 +62,12 @@ encoder families the part holds (BERT, XLM-RoBERTa, GTE, the Qwen3 embedder)
 from the same fields of `config.json`, and refuses any other `model_type`
 (step 55 extends it for the generative models). `test_memory.py` pins the
 transcription to the figures of `budget.rs`'s own tests; a change to the
-formula is a change to both files.
+formula is a change to both files. Since plan step 44 the activations are
+those of the largest batch the pipeline packs under its token bound
+(`BATCH_TOKENS`), and the estimate carries that batch's rows as
+`batch_tokens`; a record written at step 43 holds the earlier formula's
+figure for the unbounded batch of sixteen sequences and no such field, and
+`--check` reads a record's own numbers, so those records stay as written.
 
 The record
 ----------
@@ -81,7 +86,7 @@ overwritten (the plan's `## Data Structures`, "Memory record"):
       "file_term": {"rule", "files": [{"path", "bytes"}], "bytes"},
       "reading": {"rule", "bytes"},
       "budgets": [{"tier", "budget_bytes", "verdict": "within" | "over"}, ...],
-      "estimate": {"source", "max_length", "sequences", "weight_bytes", "copy_bytes",
+      "estimate": {"source", "max_length", "sequences", "batch_tokens", "weight_bytes", "copy_bytes",
                    "table_bytes", "activation_bytes", "bytes", "difference_bytes", "above_reading"}
     }
 
@@ -200,17 +205,18 @@ def file_term(model_dir: Path, recorded: Sequence[Mapping[str, str]]) -> dict:
 # The constants of `budget.rs`, by their names there: the bytes of one
 # activation value (fp32, the precision every path starts in), of one copied
 # product weight (fp16), of the runtime's tables per vocabulary entry and
-# beside them; the sequences of one packed batch
-# (`runtime/src/pipeline/mod.rs`, `BATCH_SEQUENCES`); the length over which
-# the Qwen3 path splits a sequence's attention into key chunks and the
-# chunk, with the query block of the kernel
-# (`runtime/src/model/encoder_bert.rs` `OnePass::SPLIT_LENGTH`,
+# beside them; the sequences and the tokens of one packed batch at most
+# (`runtime/src/pipeline/mod.rs`, `BATCH_SEQUENCES` and `BATCH_TOKENS`, the
+# token bound of plan step 44); the length over which the Qwen3 path splits
+# a sequence's attention into key chunks and the chunk, with the query block
+# of the kernel (`runtime/src/model/encoder_bert.rs` `OnePass::SPLIT_LENGTH`,
 # `runtime/src/gpu/routines/attention.rs` `AttentionShape`).
 ACTIVATION_BYTES = 4
 COPY_BYTES = 2
 TABLE_BYTES_PER_ENTRY = 1024
 RUNTIME_BYTES = 32 << 20
 BATCH_SEQUENCES = 16
+BATCH_TOKENS = 8192
 SPLIT_LENGTH = 4096
 LONG_KEY_CHUNK = 4096
 QUERY_BLOCK = 32
@@ -241,19 +247,32 @@ def _field(config: Mapping[str, Any], key: str, default: int | None = None) -> i
     return value
 
 
+def _split_scratch(sequences: int, max_length: int, head_dim: int) -> int:
+    """The partials of the split attention of one batch of `sequences`
+    sequences, the longest of `max_length` tokens, one head per dispatch:
+    per sequence, query block and key chunk a block of `QUERY_BLOCK` rows of
+    `head_dim + 2` floats; nothing at or under the split length (`budget.rs`,
+    `split_scratch`)."""
+    if max_length <= SPLIT_LENGTH:
+        return 0
+    blocks = sequences * -(-max_length // QUERY_BLOCK) * -(-max_length // LONG_KEY_CHUNK)
+    return blocks * QUERY_BLOCK * (head_dim + 2) * ACTIVATION_BYTES
+
+
 def estimate(config: Mapping[str, Any], weight_bytes: int) -> dict:
     """`Need::estimate` of `budget.rs` for the model of `config` with
     `weight_bytes` of weight files, at the length `Model::load` configures,
-    the position table, and the batch of `BATCH_SEQUENCES` sequences the
-    pipeline packs (module header, "The estimate"; the table of `budget.rs`
-    `# The formula`)."""
+    the position table, and the largest batch the pipeline packs: at most
+    `BATCH_TOKENS` tokens, unless one sequence of the position table's
+    length is longer and stands alone (module header, "The estimate"; the
+    table of `budget.rs` `# The formula`)."""
     model_type = config.get("model_type")
     hidden = _field(config, "hidden_size")
     intermediate = _field(config, "intermediate_size")
     layers = _field(config, "num_hidden_layers")
     vocab = _field(config, "vocab_size")
     max_length = _field(config, "max_position_embeddings")
-    rows = BATCH_SEQUENCES * max_length
+    rows = max(BATCH_TOKENS, max_length)
     if model_type in ENCODER_TYPES:
         # Two feed-forward products and `I` intermediate rows on the BERT
         # paths; three products and `2 I` rows on the GTE path with its gate.
@@ -267,12 +286,14 @@ def estimate(config: Mapping[str, Any], weight_bytes: int) -> dict:
         qkv = heads * head_dim + 2 * kv_heads * head_dim
         copies = layers * (hidden * qkv + hidden * heads * head_dim + 3 * hidden * intermediate) * COPY_BYTES
         activations = rows * (4 * hidden + qkv + heads * head_dim + intermediate + 1) * ACTIVATION_BYTES
-        if max_length > SPLIT_LENGTH:
-            # The partials of the split attention, one head per dispatch:
-            # per sequence, query block and key chunk a block of
-            # `QUERY_BLOCK` rows of `head_dim + 2` floats.
-            blocks = BATCH_SEQUENCES * -(-max_length // QUERY_BLOCK) * -(-max_length // LONG_KEY_CHUNK)
-            activations += blocks * QUERY_BLOCK * (head_dim + 2) * ACTIVATION_BYTES
+        # The larger of the partials of a batch of `BATCH_SEQUENCES`
+        # sequences the longest of min(BATCH_TOKENS, L) tokens and of a
+        # batch of the one sequence of L tokens, the two shapes a batch
+        # under the bound can take.
+        activations += max(
+            _split_scratch(BATCH_SEQUENCES, min(BATCH_TOKENS, max_length), head_dim),
+            _split_scratch(1, max_length, head_dim),
+        )
     else:
         raise MemoryRunError(
             f"no transcription of the budget estimate for the model_type {model_type!r}; "
@@ -283,6 +304,7 @@ def estimate(config: Mapping[str, Any], weight_bytes: int) -> dict:
         "source": ESTIMATE_SOURCE,
         "max_length": max_length,
         "sequences": BATCH_SEQUENCES,
+        "batch_tokens": rows,
         "weight_bytes": weight_bytes,
         "copy_bytes": copies,
         "table_bytes": tables,
@@ -526,6 +548,10 @@ def problems(record: Any) -> list[str]:
         inner.text("source")
         inner.count("max_length", minimum=1)
         inner.count("sequences", minimum=1)
+        # The rows of the largest batch, written since plan step 44; a
+        # record of step 43 carries the unbounded batch and no such field.
+        if "batch_tokens" in estimate_:
+            inner.count("batch_tokens", minimum=1)
         terms = ("weight_bytes", "copy_bytes", "table_bytes", "activation_bytes")
         for key in terms:
             inner.count(key, minimum=1)

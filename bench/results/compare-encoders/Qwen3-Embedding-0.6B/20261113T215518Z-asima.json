@@ -1,0 +1,288 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "asima",
+  "configuration": "default",
+  "date": "2026-11-13T21:55:18Z",
+  "session": {
+    "id": "20261113T215518Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asima",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 186795592,
+    "warmup_memory_sum_bytes": 33536070096
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 0.853515625,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.176566708018072,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.580078125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.853515625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.853515625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 32768,
+    "memory_limit": "the machine's own figure",
+    "normalise": "unit length where a Normalize module follows the pooling",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "as the model's sentence-transformers modules prescribe",
+    "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+      "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config.json",
+      "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+      "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer_config.json",
+      "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/1_Pooling/config.json",
+      "sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config_sentence_transformers.json",
+      "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+    }
+  ],
+  "project_details": {
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "go_version": "go1.26.0",
+    "model_dir": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B",
+    "program": "bench/asima-go",
+    "version": "0.1.0+cb783f2f7f2c.dirty"
+  },
+  "loading_seconds": 0.089057875,
+  "warmup": {
+    "seconds": 31.493996917,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "repeat": false,
+      "seconds": 31.720618125,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 3,
+      "repeat": false,
+      "seconds": 32.342652375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 2,
+      "repeat": false,
+      "seconds": 32.059479792,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 1,
+      "repeat": false,
+      "seconds": 31.980799542,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 3,
+      "repeat": false,
+      "seconds": 31.92163925,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 2,
+      "repeat": false,
+      "seconds": 32.001425375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 1,
+      "repeat": false,
+      "seconds": 32.218403542,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 3,
+      "repeat": false,
+      "seconds": 31.90999425,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 2,
+      "repeat": false,
+      "seconds": 31.994079292,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 1,
+      "repeat": false,
+      "seconds": 32.059976667,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    31.720618125,
+    32.342652375,
+    32.059479792,
+    31.980799542,
+    31.92163925,
+    32.001425375,
+    32.218403542,
+    31.90999425,
+    31.994079292,
+    32.059976667
+  ],
+  "median_seconds": 31.997752333499996,
+  "spread_seconds": 0.6220342499999987,
+  "single_text_seconds": {
+    "median": 0.027487645499999998,
+    "per_request": [
+      0.366515166,
+      0.045541416,
+      0.04153025,
+      0.0429435,
+      0.041899459,
+      0.046838375,
+      0.044359291,
+      0.047556208,
+      0.04677175,
+      0.042873708,
+      0.046837791,
+      0.0561095,
+      0.059331458,
+      0.05400225,
+      0.056121375,
+      0.060745917,
+      0.026329166,
+      0.02585025,
+      0.026573625,
+      0.030204875,
+      0.025734333,
+      0.029517042,
+      0.026850458,
+      0.0286995,
+      0.026870708,
+      0.027104125,
+      0.026571958,
+      0.027635125,
+      0.026344375,
+      0.026919958,
+      0.026033833,
+      0.026509833,
+      0.025956083,
+      0.026571625,
+      0.026435916,
+      0.026782958,
+      0.026643834,
+      0.027340166,
+      0.026392209,
+      0.027115334
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 316493414292,
+    "wall_seconds": 320.20906821,
+    "ratio": 0.9883961627358936,
+    "system_utilisation_mean_percent": 99.43333333333334,
+    "system_utilisation_max_percent": 100.0,
+    "system_samples": 30
+  },
+  "memory": {
+    "peak_footprint_bytes": 235259608,
+    "peak_resident_bytes": 89538560,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

@@ -9,7 +9,7 @@ A call runs these stages in this order (`runtime/src/pipeline/mod.rs`, `# What t
 | Stage | What it does | Where |
 |---|---|---|
 | tokenise | every text through the model's tokenizer, in parallel on standard library threads, as many as the machine has cores | CPU |
-| pack | sort the sequences by length and cut them into batches of 16, with the extent table of every batch and the permutation back to the caller's order | CPU |
+| pack | sort the sequences by length and cut them into batches of at most 16 sequences and at most 8 192 tokens (a longer sequence stands alone; plan step 44), with the extent table of every batch and the permutation back to the caller's order | CPU |
 | upload | write the ids and the extents into two GPU buffers | CPU |
 | gpu section | encode one command buffer per batch (one per dispatch over a sequence longer than 4 096 tokens), at most eight committed ahead, wait for the last | CPU encodes, GPU computes |
 | download | read the pooled rows, the token scores or the pair scores out of the output buffer | CPU |

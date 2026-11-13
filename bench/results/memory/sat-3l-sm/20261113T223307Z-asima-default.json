@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "project": "asima",
+  "configuration": "default",
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "date": "2026-11-13T22:33:07Z",
+  "session": {
+    "id": "20261113T223307Z"
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67",
+    "kind": "label_tokens",
+    "requests": 24
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.21533203125,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1816125420155004,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.21533203125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.21533203125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.21533203125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "full",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "drop",
+    "stride": 256,
+    "threshold": 0.25,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/model.safetensors",
+      "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/config.json",
+      "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "run": {
+    "loading_seconds": 0.1546035,
+    "warmup_seconds": 1.889830541,
+    "timed_seconds": 1.7364452080000001
+  },
+  "readings": {
+    "peak_footprint_bytes": 249300096,
+    "peak_resident_bytes": 187301888,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "the weight files asima maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin",
+    "files": [
+      {
+        "path": "models/sat-3l-sm/model.safetensors",
+        "bytes": 854658420
+      }
+    ],
+    "bytes": 854658420
+  },
+  "reading": {
+    "rule": "the peak footprint of the asima process plus the bytes of the weight files it mapped and wrapped as GPU buffers (ruling 4.6 of 2026-11-12)",
+    "bytes": 1103958516
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)",
+    "max_length": 514,
+    "sequences": 16,
+    "batch_tokens": 8192,
+    "weight_bytes": 854658420,
+    "copy_bytes": 42467328,
+    "table_bytes": 289556480,
+    "activation_bytes": 302022656,
+    "bytes": 1488704884,
+    "difference_bytes": 384746368,
+    "above_reading": true
+  }
+}

@@ -520,6 +520,28 @@ impl Model {
         crate::pipeline::label_tokens::label_tokens(self, texts, options)
     }
 
+    /// [`Model::label_tokens`] with every stage timed into `timers`, as
+    /// [`Model::embed_timed`] times the embedding call (plan step 44).
+    pub fn label_tokens_timed(
+        &self,
+        texts: &[&str],
+        options: &LabelOptions,
+        timers: &mut Timers,
+    ) -> Result<LabelTokensResult, Error> {
+        crate::pipeline::label_tokens::label_tokens_timed(self, texts, options, timers)
+    }
+
+    /// [`Model::label_pairs`] with every stage timed into `timers`, as
+    /// [`Model::embed_timed`] times the embedding call (plan step 44).
+    pub fn label_pairs_timed(
+        &self,
+        pairs: &[(&str, &str)],
+        options: &LabelOptions,
+        timers: &mut Timers,
+    ) -> Result<LabelPairsResult, Error> {
+        crate::pipeline::label_pairs::label_pairs_timed(self, pairs, options, timers)
+    }
+
     /// Labels every pair of `pairs`: the pipeline of
     /// [`crate::pipeline::label_pairs`].
     pub fn label_pairs(&self, pairs: &[(&str, &str)], options: &LabelOptions) -> Result<LabelPairsResult, Error> {

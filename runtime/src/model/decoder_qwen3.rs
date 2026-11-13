@@ -109,8 +109,9 @@
 //! widen a bf16 value by placing its bits in the upper half of a float,
 //! which is exact, and the norm weights are widened the same way into the
 //! copy buffer at load. [`PathOptions`] apply with one reading of their
-//! own ([`DecoderQwen3::measured`]): the activations follow the width rule
-//! of [`PathOptions::measured`] (1 024, so fp32); the fp16 weight copy is
+//! own ([`DecoderQwen3::measured`]): the activations are those of
+//! [`PathOptions::measured`] (fp32 under the width rule of steps 36 to 43,
+//! fp16 since step 44); the fp16 weight copy is
 //! not made, because on a bf16 file it halves nothing (both hold two bytes
 //! per weight) and is not exact (a bf16 value below 6.1e-5 in magnitude
 //! loses bits as a half subnormal, one below 6e-8 becomes zero, one at
@@ -142,7 +143,7 @@ use crate::weights::Weights;
 use super::Libraries;
 use super::encoder_bert::{
     BatchInputs, BatchOutput, BertShape, Binder, Bound, OnePass, PathOptions, Pipelines, Run, Sink, WeightCopy,
-    WorkspaceColumns, activation_of,
+    WorkspaceColumns, WorkspaceNeeds, activation_of, batch_exceeds,
 };
 
 /// The query, key and value weights of a layer: three, or one over the
@@ -204,9 +205,9 @@ impl DecoderQwen3 {
     const WORD_TABLE: &str = "embed_tokens.weight";
 
     /// The choices of step 32 as this path reads them (module header,
-    /// `# Binding and the options of step 32`): the activations by the
-    /// width rule of [`PathOptions::measured`], no weight copy, the three
-    /// projections where they lie. Measured on 2026-11-13 on the reference
+    /// `# Binding and the options of step 32`): the activations of
+    /// [`PathOptions::measured`], no weight copy, the three projections
+    /// where they lie. Measured on 2026-11-13 on the reference
     /// machine over the frozen request set of Qwen3-Embedding-0.6B (40
     /// requests, 1 456 texts, 180 683 tokens), median wall time of five
     /// passes (`runtime/tests/closeness.rs`, `wall_time`), beside the
@@ -223,10 +224,15 @@ impl DecoderQwen3 {
     ///   440 401 920 product weights, the ones below the half's normal
     ///   range (the smallest is 1.5e-11; counted over the file on
     ///   2026-11-13), where every other bf16 value converts exactly;
-    /// - fp16 activations, for information only (the width rule keeps
-    ///   1 024 in fp32): 31.854 s, 0.90 × the bound, 1.34 × MLX, with a
-    ///   closeness minimum cosine of 0.999997187 against 1.000000000 in
-    ///   fp32 over the 257 compared texts of the check set.
+    /// - fp16 activations, the bf16 weights still where they lie: 31.854 s
+    ///   at step 41 and 32.277 s (spread 0.243 s) at step 44, 0.91 × the
+    ///   fp32 bound, 1.36 × MLX, with a closeness minimum cosine of
+    ///   0.999997187 against 1.000000000 in fp32 over the 257 compared
+    ///   texts of the check set. Under the width rule of steps 36 to 43
+    ///   the figure was for information only; **since step 44 this is the
+    ///   path that ships**, as the closeness bar alone decides (decision
+    ///   `261113-1030-…`, option 2), and the layer test holds the fp32
+    ///   path to its record.
     ///
     /// The stage timers of the fp32 run (`ASIMA_TIMERS=1`, one command
     /// buffer per dispatch, 35.9 s of GPU time) put the products at 83.2
@@ -528,11 +534,14 @@ impl DecoderQwen3 {
     /// for at the end (module header, `# The stages`).
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         let ws = run.workspace;
-        if !ws.fits(batch.tokens, batch.sequences, batch.max_length) {
-            return Err(Error::argument(format!(
-                "a batch of {} tokens in {} sequences, the longest of {}, exceeds the workspace",
-                batch.tokens, batch.sequences, batch.max_length
-            )));
+        let needs = WorkspaceNeeds {
+            tokens: batch.tokens,
+            sequences: batch.sequences,
+            max_length: batch.max_length,
+            scratch_bytes: self.long_batch_scratch_bytes(batch.sequences, batch.max_length),
+        };
+        if !ws.fits(&needs) {
+            return Err(batch_exceeds(&needs, ws));
         }
         let lb = ws.layer_buffers();
         let shape = &self.shape;

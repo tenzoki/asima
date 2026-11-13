@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "multilingual-e5-base",
+  "project": "ollama",
+  "date": "2026-11-13T21:23:06Z",
+  "session": {
+    "id": "20261113T212306Z"
+  },
+  "request_set": {
+    "path": "bench/requests/multilingual-e5-base/requests.jsonl",
+    "sha256": "6b0e011328c91cf46e1230a50e63f589e86d4020c73a28ac529001030cf0d782",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 runs multilingual-e5-base not through Ollama"
+}

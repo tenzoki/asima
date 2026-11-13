@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "asima",
+  "kind": "label_tokens",
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "date": "2026-11-13T22:12:48Z",
+  "session": {
+    "id": "20261113T221248Z"
+  },
+  "request_set": {
+    "path": "bench/requests/xlm-roberta-base-mapa_coarse-ner/requests.jsonl",
+    "sha256": "d9f9ac1aa1be924aaeead51683cd032d3c33fa390b228c6ce5a11c6408859f81"
+  },
+  "machine": null,
+  "candidates": [
+    {
+      "name": "default",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one LabelTokens call per request",
+        "kind": "label_tokens",
+        "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+        "last_window": "remainder",
+        "memory_limit": "the machine's own figure",
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "special_positions": "keep",
+        "stride": 128,
+        "threshold": 0,
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "window": 512,
+        "configuration": "default"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/config.json",
+          "sha256": "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer_config.json",
+          "sha256": "b0768eacd4da1ea8d4e4c029214ce9922fce88ee355f5a66bf6aacdc671193ce"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/special_tokens_map.json",
+          "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261113T221248Z-asima-default.json",
+        "sha256": "b3ae548f19ca9f90987933b88522119818b164d1b825d9eab1408575bd135ac5",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "default"
+  ],
+  "reason": null
+}

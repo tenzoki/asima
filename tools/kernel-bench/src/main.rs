@@ -16,9 +16,13 @@
 //! entry for the shape, the step-10 record `bench/reference/<dir>/request-lengths.json`
 //! (encoders) or the request set's facts file and request file (generation)
 //! for the token counts of the frozen set, and the fastest timed records
-//! under `bench/results/baseline/<dir>/` for the headroom. It writes nothing
-//! but the result file. Exit 0 when every model of the part got its bound,
-//! 1 on a failure, 2 on a usage error.
+//! under `bench/results/baseline/<dir>/` and, for the encoders, of the
+//! newest interim session under `bench/results/interim/<dir>/` for the
+//! headroom. The encoder part times two paths per model since plan step 44:
+//! the fp32 path of step 23 and the path the runtime ships (`encoders.rs`,
+//! `# The two paths`). It writes nothing but the result file. Exit 0 when
+//! every model of the part got its bound, 1 on a failure, 2 on a usage
+//! error.
 
 mod encoders;
 mod generation;
@@ -33,7 +37,8 @@ use asima::gpu::Device;
 
 use encoders::{
     AttentionRule, BatchBuffers, BatchNeeds, Failure, Forward, Layout, Libraries, Mode, ModelShape, PassTiming,
-    Pipelines, Random, RequestSet, Stage, Weights, Workspace, median, pack, rule_from_sweep, spread, sweep_attention,
+    PathChoice, Pipelines, Random, RequestSet, Stage, Weights, Workspace, median, pack, rule_from_sweep, spread,
+    sweep_attention,
 };
 use json::Json;
 
@@ -235,6 +240,60 @@ fn fastest_baseline(root: &Path, dir: &str) -> Result<Option<Json>, Failure> {
     Ok(best.map(|(_, record)| record))
 }
 
+/// The fastest comparison project of the newest interim session of a model
+/// (`bench/results/interim/<dir>/<session>-<project>.json`, plan step 32):
+/// the timed record of the smallest median among the projects other than
+/// asima, with its session; `None` without a session or a timed competitor.
+fn fastest_interim(root: &Path, dir: &str) -> Result<Option<Json>, Failure> {
+    let directory = root.join("bench/results/interim").join(dir);
+    let Ok(entries) = std::fs::read_dir(&directory) else { return Ok(None) };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .collect();
+    paths.sort();
+    let session_of = |path: &Path| -> Option<String> {
+        let name = path.file_stem()?.to_str()?;
+        name.split_once('-').map(|(session, _)| session.to_string())
+    };
+    let Some(newest) = paths.iter().filter_map(|path| session_of(path)).max() else { return Ok(None) };
+    let mut best: Option<(f64, Json)> = None;
+    for path in paths.iter().filter(|path| session_of(path).as_deref() == Some(newest.as_str())) {
+        let (record, _) = read_json(path)?;
+        if record.get("status").and_then(Json::as_str) != Some("timed") {
+            continue;
+        }
+        let project = record.string("project")?;
+        if project == "asima" {
+            continue;
+        }
+        let median_seconds = record.number("median_seconds")?;
+        if best.as_ref().is_some_and(|(fastest, _)| median_seconds >= *fastest) {
+            continue;
+        }
+        let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
+        best = Some((
+            median_seconds,
+            Json::object([
+                ("project", Json::from(project)),
+                ("configuration", Json::from(record.string("configuration")?)),
+                ("median_seconds", Json::from(median_seconds)),
+                ("spread_seconds", Json::from(record.number("spread_seconds")?)),
+                ("runs", Json::from(record.array("run_seconds")?.len())),
+                ("session", Json::from(newest.as_str())),
+                ("record", Json::from(relative)),
+            ]),
+        ));
+    }
+    Ok(best.map(|(_, record)| record))
+}
+
+/// The ratio of a bound to a record's median, where the record exists.
+fn ratio_to(record: Option<&Json>, bound: f64) -> Option<f64> {
+    record.and_then(|record| record.get("median_seconds")).and_then(Json::as_f64).map(|median| bound / median)
+}
+
 // --- The encoder part -------------------------------------------------------------------
 
 /// One layout's timing over the set.
@@ -288,9 +347,10 @@ fn time_layout(
     options: &Options,
 ) -> Result<(LayoutResult, Vec<f64>), Failure> {
     let ModelRun { shape, weights, pipelines, set, rule } = *run;
+    let path = pipelines.path();
     let batches = pack(set, layout);
     let needs = BatchNeeds::of(pipelines, shape, &batches, rule);
-    let workspace = Workspace::new(device, shape, needs.tokens, needs.sequences, needs.scratch_bytes)?;
+    let workspace = Workspace::new(device, shape, path, needs.tokens, needs.sequences, needs.scratch_bytes)?;
     let mut random = Random::new(0x5eed_01d5);
     let buffers = batches
         .iter()
@@ -305,7 +365,7 @@ fn time_layout(
         if pass == 0 {
             output_finite = forward.output_finite(batches.last().expect("a set has a batch"));
             if !output_finite {
-                eprintln!("  {} {}: the last batch's output is not finite", shape.name, layout.name());
+                eprintln!("  {} {} {}: the last batch's output is not finite", shape.name, path.name, layout.name());
             }
         }
         if pass >= options.warm_up {
@@ -313,8 +373,9 @@ fn time_layout(
             gpus.push(timing.gpu_total());
         }
         eprintln!(
-            "  {} {}: pass {} {:.4} s wall, {:.4} s GPU{}",
+            "  {} {} {}: pass {} {:.4} s wall, {:.4} s GPU{}",
             shape.name,
+            path.name,
             layout.name(),
             pass + 1,
             timing.wall_seconds,
@@ -364,9 +425,13 @@ fn bound_model(
         set.tokens(),
         set.longest()
     );
-    let pipelines = Pipelines::new(libraries, &shape)?;
-    let weights = Weights::random(device, &shape)?;
+    let fp32 = PathChoice::fp32(&shape);
+    let measured = PathChoice::measured(&shape);
+    let pipelines = Pipelines::new(libraries, &shape, fp32)?;
+    let weights = Weights::random(device, &shape, fp32.weights)?;
 
+    // The sweep runs once, on the fp32 pipelines; the rule it gives serves
+    // both paths, which differ in the activation type and not in the form.
     let sweep = sweep_attention(device, &pipelines, &shape, SCRATCH_CAP_BYTES, SWEEP_TIMED)?;
     let rule = rule_from_sweep(&sweep, SCRATCH_CAP_BYTES);
     for point in &sweep {
@@ -380,35 +445,37 @@ fn bound_model(
     }
     eprintln!("  attention rule: tiled up to {:?}", rule.tiled_up_to);
 
-    let mut layouts = Vec::new();
-    let mut splits = Vec::new();
-    let run = ModelRun { shape: &shape, weights: &weights, pipelines: &pipelines, set: &set, rule };
-    for layout in LAYOUTS {
-        let (result, split) = time_layout(device, &run, layout, options)?;
-        layouts.push(result);
-        splits.push(split);
-    }
-    let best = (0..layouts.len())
-        .min_by(|&a, &b| layouts[a].median().total_cmp(&layouts[b].median()))
-        .expect("at least one layout");
-    let bound = &layouts[best];
     let baseline = fastest_baseline(root, &entry.dir)?;
-    let ratio = baseline
-        .as_ref()
-        .and_then(|record| record.get("median_seconds"))
-        .and_then(Json::as_f64)
-        .map(|median| bound.median() / median);
+    let interim = fastest_interim(root, &entry.dir)?;
+    let competitor = |record: Option<&Json>| {
+        record.map_or("none".to_string(), |record| {
+            format!(
+                "{} {:.4} s",
+                record.get("project").and_then(Json::as_str).unwrap_or("?"),
+                record.get("median_seconds").and_then(Json::as_f64).unwrap_or(f64::NAN)
+            )
+        })
+    };
+
+    let fp32_run = ModelRun { shape: &shape, weights: &weights, pipelines: &pipelines, set: &set, rule };
+    let fp32_bound = bound_path(device, &fp32_run, options)?;
+    let measured_pipelines = Pipelines::new(libraries, &shape, measured)?;
+    let measured_weights = Weights::random(device, &shape, measured.weights)?;
+    let measured_run =
+        ModelRun { shape: &shape, weights: &measured_weights, pipelines: &measured_pipelines, set: &set, rule };
+    let measured_bound = bound_path(device, &measured_run, options)?;
     eprintln!(
-        "  bound: {} {:.4} s (spread {:.4}), baseline {}",
-        bound.layout.name(),
-        bound.median(),
-        spread(&bound.walls),
-        baseline.as_ref().map_or("none".to_string(), |record| format!(
-            "{} {:.4} s, bound/baseline {:.3}",
-            record.get("project").and_then(Json::as_str).unwrap_or("?"),
-            record.get("median_seconds").and_then(Json::as_f64).unwrap_or(f64::NAN),
-            ratio.unwrap_or(f64::NAN)
-        ))
+        "  bound fp32: {} {:.4} s (spread {:.4}); measured path ({}): {} {:.4} s (spread {:.4}); baseline {}, interim {}; measured bound over interim {:.3}",
+        fp32_bound.bound().layout.name(),
+        fp32_bound.bound().median(),
+        spread(&fp32_bound.bound().walls),
+        measured.name,
+        measured_bound.bound().layout.name(),
+        measured_bound.bound().median(),
+        spread(&measured_bound.bound().walls),
+        competitor(baseline.as_ref()),
+        competitor(interim.as_ref()),
+        ratio_to(interim.as_ref(), measured_bound.bound().median()).unwrap_or(f64::NAN)
     );
 
     Ok(Json::object([
@@ -431,22 +498,61 @@ fn bound_model(
         ),
         ("attention_sweep", Json::from(sweep.iter().map(encoders::SweepPoint::to_json).collect::<Vec<_>>())),
         ("attention_rule", rule.to_json()),
-        ("layouts", Json::from(layouts.iter().map(LayoutResult::to_json).collect::<Vec<_>>())),
-        (
-            "bound",
-            Json::object([
-                ("layout", Json::from(bound.layout.name())),
-                ("median_seconds", Json::from(bound.median())),
-                ("spread_seconds", Json::from(spread(&bound.walls))),
-                ("passes", Json::from(bound.walls.len())),
-                ("gpu_seconds_median", Json::from(median(&bound.gpus))),
-            ]),
-        ),
-        ("stages", stage_record(&splits[best])),
+        ("path", fp32.to_json()),
+        ("layouts", Json::from(fp32_bound.layouts.iter().map(LayoutResult::to_json).collect::<Vec<_>>())),
+        ("bound", fp32_bound.bound_record()),
+        ("stages", stage_record(&fp32_bound.splits[fp32_bound.best])),
+        ("measured_path", measured.to_json()),
+        ("measured_weights_bytes", Json::from(measured_weights.bytes())),
+        ("layouts_measured", Json::from(measured_bound.layouts.iter().map(LayoutResult::to_json).collect::<Vec<_>>())),
+        ("bound_measured", measured_bound.bound_record()),
+        ("stages_measured", stage_record(&measured_bound.splits[measured_bound.best])),
+        ("bound_over_baseline", Json::from(ratio_to(baseline.as_ref(), fp32_bound.bound().median()))),
         ("baseline_fastest", Json::from(baseline)),
-        ("bound_over_baseline", Json::from(ratio)),
+        ("bound_over_interim", Json::from(ratio_to(interim.as_ref(), fp32_bound.bound().median()))),
+        ("bound_measured_over_interim", Json::from(ratio_to(interim.as_ref(), measured_bound.bound().median()))),
+        ("interim_fastest", Json::from(interim)),
         ("leaves_out", Json::from(shape.leaves_out())),
     ]))
+}
+
+/// The layouts of one path timed, and the one the bound takes.
+struct PathBound {
+    layouts: Vec<LayoutResult>,
+    splits: Vec<Vec<f64>>,
+    best: usize,
+}
+
+impl PathBound {
+    fn bound(&self) -> &LayoutResult {
+        &self.layouts[self.best]
+    }
+
+    fn bound_record(&self) -> Json {
+        let bound = self.bound();
+        Json::object([
+            ("layout", Json::from(bound.layout.name())),
+            ("median_seconds", Json::from(bound.median())),
+            ("spread_seconds", Json::from(spread(&bound.walls))),
+            ("passes", Json::from(bound.walls.len())),
+            ("gpu_seconds_median", Json::from(median(&bound.gpus))),
+        ])
+    }
+}
+
+/// Times every layout on one path and takes the fastest.
+fn bound_path(device: &Device, run: &ModelRun<'_>, options: &Options) -> Result<PathBound, Failure> {
+    let mut layouts = Vec::new();
+    let mut splits = Vec::new();
+    for layout in LAYOUTS {
+        let (result, split) = time_layout(device, run, layout, options)?;
+        layouts.push(result);
+        splits.push(split);
+    }
+    let best = (0..layouts.len())
+        .min_by(|&a, &b| layouts[a].median().total_cmp(&layouts[b].median()))
+        .expect("at least one layout");
+    Ok(PathBound { layouts, splits, best })
 }
 
 fn run_encoders(options: &Options) -> Result<(), Failure> {
@@ -479,7 +585,7 @@ fn run_encoders(options: &Options) -> Result<(), Failure> {
         (
             "reading",
             Json::from(
-                "asima cannot be faster than this with these kernels: each bound is the median wall time of a synthetic forward pass with random weights over the token lengths of the model's frozen request set, without tokenisation or any other CPU stage; baseline_fastest is the fastest project's median under the full protocol and bound_over_baseline the ratio of the two",
+                "asima cannot be faster than this with these kernels: each bound is the median wall time of a synthetic forward pass with random weights over the token lengths of the model's frozen request set, without tokenisation or any other CPU stage; bound is the fp32 path's (fp32 activations, the weights at the published precision) and bound_measured the path the runtime ships for the model (measured_path: the activation type and the weight type the runtime's own rule chooses, plan step 44); baseline_fastest is the fastest project's median under the full protocol of the baseline and interim_fastest the fastest comparison project of the newest interim session; bound_over_baseline, bound_over_interim and bound_measured_over_interim are the ratios",
             ),
         ),
         ("runtime_commit", Json::from(commit)),

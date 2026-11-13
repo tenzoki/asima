@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "asima",
+  "configuration": "default",
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "date": "2026-11-13T22:33:30Z",
+  "session": {
+    "id": "20261113T223330Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2",
+    "kind": "label_pairs",
+    "requests": 16
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.42333984375,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.174782625050284,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.37353515625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.42333984375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.42333984375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one LabelPairs call per request",
+    "kind": "label_pairs",
+    "label_rule": "argmax over the scores; probabilities are the softmax",
+    "limit": 512,
+    "memory_limit": "the machine's own figure",
+    "over_limit": "shortened to the limit, the longer text giving first, special tokens kept",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+      "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/config.json",
+      "sha256": "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer_config.json",
+      "sha256": "f90024142df07163e5e6c5b9a6ad7c8c68b22a9112af11e3db4559a9ff90f737"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    }
+  ],
+  "run": {
+    "loading_seconds": 0.181305583,
+    "warmup_seconds": 6.061631833,
+    "timed_seconds": 6.108708333
+  },
+  "readings": {
+    "peak_footprint_bytes": 700417872,
+    "peak_resident_bytes": 1278492672,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "the weight files asima maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin",
+    "files": [
+      {
+        "path": "models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+        "bytes": 1135561748
+      }
+    ],
+    "bytes": 1135561748
+  },
+  "reading": {
+    "rule": "the peak footprint of the asima process plus the bytes of the weight files it mapped and wrapped as GPU buffers (ruling 4.6 of 2026-11-12)",
+    "bytes": 1835979620
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)",
+    "max_length": 8194,
+    "sequences": 16,
+    "batch_tokens": 8194,
+    "weight_bytes": 1135561748,
+    "copy_bytes": 603979776,
+    "table_bytes": 289556480,
+    "activation_bytes": 402784264,
+    "bytes": 2431882268,
+    "difference_bytes": 595902648,
+    "above_reading": true
+  }
+}

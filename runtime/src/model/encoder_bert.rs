@@ -52,7 +52,20 @@
 //!   copy of every product weight converted to fp16, which halves what the
 //!   products read. The copy breaks "weights where they lie" for those
 //!   tensors only; the tables, biases and norm parameters are never copied.
-//!   [`EncoderBert::own_weight_bytes`] is what the copy costs.
+//!   [`EncoderBert::own_weight_bytes`] is what the copy costs. **The fp16
+//!   copy is lossless on bge-m3, bge-small-en-v1.5 and
+//!   multilingual-e5-base**, whose product weights are all fp16-exact
+//!   (303 038 464 of 303 038 464 elements on bge-m3, max |w − f16(w)| =
+//!   0.0, counted on 2026-11-13; discussion `261113-1110-…`, C7 and C12),
+//!   which is why the fp32 path's hidden states are bit-identical with and
+//!   without the copy on those models (issue `261113-1030-the-fp16-weight-copy-…`):
+//!   the kernel reads the same values from the copy as from the file, in
+//!   half the bytes, and the wall-time gain of the copy on the fp32 path
+//!   (24.855 s to 24.161 s on bge-m3) is that halving. On all-MiniLM-L6-v2
+//!   (1.4 percent of the product weights fp16-exact) the copy rounds, and
+//!   the model's closeness run passes with it; on the bf16 file of the
+//!   Qwen3 embedder it would lose 896 704 weights below the half's normal
+//!   range, so that path makes no copy (`super::decoder_qwen3`).
 //! - **The fused projection** ([`PathOptions::fuse_qkv`]): the query, key
 //!   and value weights of a layer concatenated into one `3w × w` weight with
 //!   one `3w` bias in the copy, so a layer dispatches one product instead of
@@ -249,24 +262,29 @@ impl PathOptions {
     /// over its frozen request set fell from 8.187 s to 6.129 s.
     ///
     /// **bge-m3 (step 36, XLM-RoBERTa large: 24 layers of width 1 024)
-    /// keeps its activations in fp32**, with the fp16 weight copy and the
-    /// fused projection, and so does every model of that width, which is
-    /// the rule's test. Measured on 2026-11-13 over its frozen request set
-    /// (40 requests, 1 456 texts, 176 085 tokens): fp32 where the weights
-    /// lie 25.297 s, fp32 with the fused projection 24.855 s, fp32 with the
-    /// fp16 copy and the fusion 24.161 s, fp16 with both 20.053 s. The fp16
-    /// path passes the closeness bar (minimum cosine 0.999957673 against
-    /// 0.999999996 in fp32, both at the full 1 024 dimensions) but fails the
-    /// layer test: on the 127-token text of the hidden-states record its
-    /// deviation grows from layer 12 on to 8.5e-1 after layer 20 against a
-    /// tolerance of 1e-1 + 1e-2 · |reference|, where the fp32 path deviates
-    /// by 9.9e-4 and the recorded float32 reference itself lies 1.4e-3 from
-    /// a float64 run (`runtime/tests/layers_exact.rs`, `# bge-m3`): the
+    /// runs fp16 as well since step 44**, on the user's ruling of decision
+    /// `261113-1030-…` (option 2 in the discussion's second variant): the
+    /// closeness bar alone decides a path, and the layer test gates on the
+    /// fp32 path for every model (`runtime/tests/layers_exact.rs`, `# The
+    /// two paths since step 44`). Measured on 2026-11-13 over its frozen
+    /// request set (40 requests, 1 456 texts, 176 085 tokens): fp32 where
+    /// the weights lie 25.297 s, fp32 with the fused projection 24.855 s,
+    /// fp32 with the fp16 copy and the fusion 24.161 s, fp16 with both
+    /// 20.053 s at step 36 and 20.062 s (spread 0.562 s) at step 44. The
+    /// fp16 path passes the closeness bar (minimum cosine 0.999957673
+    /// against 0.999999996 in fp32, both at the full 1 024 dimensions) and
+    /// fails the layer test's fp16 tolerance: on the 127-token text of the
+    /// hidden-states record its deviation grows from layer 12 on to 8.5e-1
+    /// after layer 20 against 1e-1 + 1e-2 · |reference|, where the fp32
+    /// path deviates by 9.9e-4 and the recorded float32 reference itself
+    /// lies 1.4e-3 from a float64 run (`layers_exact.rs`, `# bge-m3`): the
     /// text's deep layers amplify every rounding a hundredfold, and the
     /// half's rounding becomes a deviation of the order of a wrong weight,
-    /// which the layer test cannot tell apart. fp16 stays available through
-    /// `ASIMA_PATH`; whether the closeness bar alone should decide for this
-    /// model is put to the user with the step's report.
+    /// which the layer test cannot tell apart; the CLS vector that leaves
+    /// the model stays two orders inside the bar. Between step 36 and step
+    /// 44 a width rule (`F32_WIDTH` = 1 024) kept this model and the
+    /// zero-shot classifier in fp32; the rule is gone, and no model of the
+    /// set falls back today.
     ///
     /// snowflake-arctic-embed-m-v2.0 (step 38, the GTE path of
     /// `super::encoder_gte`: width 768, so fp16) measured on 2026-11-13 over
@@ -285,9 +303,18 @@ impl PathOptions {
     /// with 28 467 of 28 468 labels identical and the named-entity model
     /// (width 768, bf16 weights, fp16 activations) with 27 953 of 27 953,
     /// against a bar of 99.9 percent; the zero-shot classifier (width
-    /// 1 024, fp32 activations) passes its pair-label bar with 1 000 of
-    /// 1 000 labels identical and a mean absolute probability difference
-    /// below 1e-6 against a bar of 0.01.
+    /// 1 024) passes its pair-label bar in fp32 with 1 000 of 1 000 labels
+    /// identical and a mean absolute probability difference below 1e-6,
+    /// and in fp16 (step 44, the path that ships) with 1 000 of 1 000 and
+    /// a mean absolute difference of 0.000252 (largest 0.008829) against a
+    /// bar of 0.01, at 6.525 s (spread 0.072 s) over its frozen request set
+    /// against 7.175 s in fp32.
+    ///
+    /// The Qwen3 embedder (`super::decoder_qwen3`, width 1 024, bf16
+    /// weights where they lie) ships fp16 activations since step 44 too:
+    /// its closeness run passes with a minimum cosine of 0.999997187 over
+    /// the 257 compared texts (1.000000000 in fp32), at 32.277 s (spread
+    /// 0.243 s) over its frozen request set against 36.780 s in fp32.
     ///
     /// Measured on 2026-11-13 on the reference machine, median wall time
     /// over the frozen request set (`runtime/tests/closeness.rs`,
@@ -315,15 +342,16 @@ impl PathOptions {
     ///   every product on the 64 × 64 tile 0.871 s / 1.711 s, every product
     ///   on the 32 × 32 tile 0.960 s / 2.036 s, the measured threshold
     ///   0.855 s / 1.667 s stands.
+    ///
+    /// The function reads the shape and no model name so that a model a
+    /// later step brings up starts on this path; `shape` is where a
+    /// per-model fallback would read its criterion, and none is needed
+    /// today, since every model of the set passes its closeness bar here.
     #[must_use]
     pub fn measured(shape: &BertShape) -> PathOptions {
-        let activations = if shape.width >= Self::F32_WIDTH { Precision::F32 } else { Precision::F16 };
-        PathOptions { activations, weights: WeightCopy::F16, fuse_qkv: true }
+        let _ = shape;
+        PathOptions { activations: Precision::F16, weights: WeightCopy::F16, fuse_qkv: true }
     }
-
-    /// The hidden size from which the activations stay in fp32
-    /// ([`PathOptions::measured`], bge-m3).
-    pub const F32_WIDTH: u32 = 1024;
 
     /// Options from a specification of comma-separated words, the form the
     /// tests take from `ASIMA_PATH`: `step30` (the whole of
@@ -425,11 +453,45 @@ struct Layer {
     output_norm: NormWeights,
 }
 
-/// The bytes of the path's own copy buffer while it is being filled: every
+/// The path's own copy buffer as it is laid out before it exists: every
 /// tensor starts at a multiple of 16 bytes, so that `linear` takes its
 /// vector-load path, and is converted on the way where the caller asks.
-struct Copy {
-    bytes: Vec<u8>,
+/// The layout is settled first and the bytes are written straight into the
+/// GPU buffer once its length is known ([`Copy::write`]), so that no copy
+/// of the copy is staged on the heap: until plan step 44 the bytes were
+/// gathered in a `Vec` and then copied into the buffer, and the two
+/// together put a transient of the copy's size (604 MB on bge-m3) into the
+/// process's peak footprint, 0.16 GiB above what the budget of
+/// `crate::weights::budget` estimates at steady state.
+struct Copy<'w> {
+    pending: Vec<Pending<'w>>,
+    len: usize,
+}
+
+/// One tensor of the copy: its input bytes in `from`, written in `to` at
+/// `offset`.
+struct Pending<'w> {
+    parts: Vec<Part<'w>>,
+    from: WeightDtype,
+    to: WeightDtype,
+    offset: usize,
+    len: usize,
+}
+
+/// A run of input bytes: a tensor where it lies in a mapped file, or bytes
+/// the binder made (a fused bias widened to fp32).
+enum Part<'w> {
+    Mapped(&'w [u8]),
+    Owned(Vec<u8>),
+}
+
+impl Part<'_> {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Part::Mapped(bytes) => bytes,
+            Part::Owned(bytes) => bytes,
+        }
+    }
 }
 
 /// One element of `from` widened to f32, which is exact for every weight
@@ -444,44 +506,73 @@ fn element_to_f32(chunk: &[u8], from: WeightDtype) -> f32 {
 
 /// `bytes`, elements of `from`, as fp32 bytes.
 fn widened_to_f32(bytes: &[u8], from: WeightDtype) -> Vec<u8> {
-    if from == WeightDtype::F32 {
-        return bytes.to_vec();
-    }
-    let mut out = Vec::with_capacity(bytes.len() / from.size() * 4);
-    for chunk in bytes.chunks_exact(from.size()) {
-        out.extend_from_slice(&element_to_f32(chunk, from).to_ne_bytes());
-    }
+    let mut out = vec![0u8; bytes.len() / from.size() * 4];
+    convert_into(&mut out, bytes, from, WeightDtype::F32);
     out
 }
 
-impl Copy {
+/// Writes `bytes`, elements of `from`, converted to `to`, into `out`,
+/// which holds exactly the converted length. Two conversions exist: a
+/// product weight to fp16, every element widened to f32 exactly and
+/// rounded to the nearest half, and a bias or norm parameter the file
+/// holds in 16 bits to fp32, which is exact.
+fn convert_into(out: &mut [u8], bytes: &[u8], from: WeightDtype, to: WeightDtype) {
+    debug_assert_eq!(out.len(), bytes.len() / from.size() * to.size());
+    if from == to {
+        out.copy_from_slice(bytes);
+        return;
+    }
+    let elements = bytes.chunks_exact(from.size());
+    match to {
+        WeightDtype::F16 => {
+            for (chunk, slot) in elements.zip(out.chunks_exact_mut(2)) {
+                let half = crate::gpu::reference::f32_to_f16(element_to_f32(chunk, from));
+                slot.copy_from_slice(&half.to_ne_bytes());
+            }
+        }
+        WeightDtype::F32 => {
+            for (chunk, slot) in elements.zip(out.chunks_exact_mut(4)) {
+                slot.copy_from_slice(&element_to_f32(chunk, from).to_ne_bytes());
+            }
+        }
+        WeightDtype::Bf16 => unreachable!("nothing is converted to bf16"),
+    }
+}
+
+impl<'w> Copy<'w> {
     const ALIGNMENT: usize = 16;
 
-    /// Appends `bytes`, elements of `from`, converted to `to`, and returns
-    /// the offset of the first. Two conversions exist: a product weight to
-    /// fp16 where the options ask for it, every element widened to f32
-    /// exactly and rounded to the nearest half, and a bias or norm
-    /// parameter the file holds in 16 bits to fp32, which is exact.
-    fn push(&mut self, bytes: &[u8], from: WeightDtype, to: WeightDtype) -> usize {
-        let pad = (Self::ALIGNMENT - self.bytes.len() % Self::ALIGNMENT) % Self::ALIGNMENT;
-        self.bytes.extend(std::iter::repeat_n(0u8, pad));
-        let offset = self.bytes.len();
-        if from == to {
-            self.bytes.extend_from_slice(bytes);
-            return offset;
-        }
-        match to {
-            WeightDtype::F16 => {
-                self.bytes.reserve(bytes.len() / from.size() * 2);
-                for chunk in bytes.chunks_exact(from.size()) {
-                    let half = crate::gpu::reference::f32_to_f16(element_to_f32(chunk, from));
-                    self.bytes.extend_from_slice(&half.to_ne_bytes());
-                }
-            }
-            WeightDtype::F32 => self.bytes.extend(widened_to_f32(bytes, from)),
-            WeightDtype::Bf16 => unreachable!("nothing is converted to bf16"),
-        }
+    fn new() -> Self {
+        Copy { pending: Vec::new(), len: 0 }
+    }
+
+    /// Lays out one tensor of `parts` back to back, elements of `from`
+    /// converted to `to`, and returns the offset of its first byte.
+    fn push(&mut self, parts: Vec<Part<'w>>, from: WeightDtype, to: WeightDtype) -> usize {
+        let pad = (Self::ALIGNMENT - self.len % Self::ALIGNMENT) % Self::ALIGNMENT;
+        let offset = self.len + pad;
+        let input: usize = parts.iter().map(|part| part.bytes().len()).sum();
+        let len = input / from.size() * to.size();
+        self.pending.push(Pending { parts, from, to, offset, len });
+        self.len = offset + len;
         offset
+    }
+
+    /// Writes every tensor into `out`, which holds at least `len` bytes,
+    /// part by part at its offset; the padding between tensors is left as
+    /// it is, since nothing reads it.
+    fn write(&self, out: &mut [u8]) {
+        assert!(out.len() >= self.len, "the copy buffer holds the layout");
+        for tensor in &self.pending {
+            let mut at = tensor.offset;
+            for part in &tensor.parts {
+                let bytes = part.bytes();
+                let len = bytes.len() / tensor.from.size() * tensor.to.size();
+                convert_into(&mut out[at..at + len], bytes, tensor.from, tensor.to);
+                at += len;
+            }
+            debug_assert_eq!(at, tensor.offset + tensor.len);
+        }
     }
 }
 
@@ -491,9 +582,9 @@ pub(super) struct Binder<'w> {
     files: Vec<&'w std::path::Path>,
     dtype: WeightDtype,
     options: PathOptions,
-    /// The copy buffer being filled; its index among the buffers is
+    /// The layout of the copy buffer; its index among the buffers is
     /// `files.len()`, and no buffer is made when nothing was copied.
-    copy: Copy,
+    copy: Copy<'w>,
     /// The dtype the product weights take in the copy.
     copy_dtype: WeightDtype,
 }
@@ -507,20 +598,20 @@ impl<'w> Binder<'w> {
             files: weights.files().collect(),
             dtype,
             options,
-            copy: Copy { bytes: Vec::new() },
+            copy: Copy::new(),
             copy_dtype: options.product_dtype(dtype),
         }
     }
 
-    /// The copy buffer on `device` once every tensor is bound: `None` when
-    /// nothing was copied.
+    /// The copy buffer on `device` once every tensor is bound, written
+    /// straight from the mapped files: `None` when nothing was copied.
     pub(super) fn into_own_buffer(self, device: &Device) -> Result<Option<Buffer>, Error> {
-        if self.copy.bytes.is_empty() {
+        if self.copy.len == 0 {
             return Ok(None);
         }
-        let mut buffer = device.new_buffer(self.copy.bytes.len())?;
+        let mut buffer = device.new_buffer(self.copy.len)?;
         // SAFETY: a fresh buffer; no pass uses it yet.
-        unsafe { buffer.bytes_mut() }.copy_from_slice(&self.copy.bytes);
+        self.copy.write(unsafe { buffer.bytes_mut() });
         Ok(Some(buffer))
     }
 
@@ -570,7 +661,7 @@ impl<'w> Binder<'w> {
         if tensor.weight_dtype() == WeightDtype::F32 {
             return self.in_place(&tensor);
         }
-        Ok(self.copied(tensor.bytes(), tensor.weight_dtype(), WeightDtype::F32))
+        Ok(self.copied(vec![Part::Mapped(tensor.bytes())], tensor.weight_dtype(), WeightDtype::F32))
     }
 
     /// Binds a product weight under the options: in the copy when the
@@ -587,11 +678,11 @@ impl<'w> Binder<'w> {
         }
         let from = tensor.weight_dtype();
         let to = self.copy_dtype;
-        Ok(self.copied(tensor.bytes(), from, to))
+        Ok(self.copied(vec![Part::Mapped(tensor.bytes())], from, to))
     }
 
-    fn copied(&mut self, bytes: &[u8], from: WeightDtype, to: WeightDtype) -> Bound {
-        Bound { buffer: self.files.len(), offset: self.copy.push(bytes, from, to) }
+    fn copied(&mut self, parts: Vec<Part<'w>>, from: WeightDtype, to: WeightDtype) -> Bound {
+        Bound { buffer: self.files.len(), offset: self.copy.push(parts, from, to) }
     }
 
     /// A linear map `prefix.weight` of `n` rows of `k` with its bias
@@ -607,15 +698,15 @@ impl<'w> Binder<'w> {
     /// weights as one `3w × w` tensor, the biases as one `3w` vector in
     /// fp32.
     fn fused(&mut self, prefixes: [&str; 3], width: usize) -> Result<Map, Error> {
-        let mut weight_bytes = Vec::with_capacity(3 * width * width * self.dtype.size());
+        let mut weight_parts = Vec::with_capacity(3);
         let mut bias_bytes = Vec::with_capacity(3 * width * 4);
         for prefix in prefixes {
-            weight_bytes.extend_from_slice(self.tensor(&format!("{prefix}.weight"), &[width, width], false)?.bytes());
+            weight_parts.push(Part::Mapped(self.tensor(&format!("{prefix}.weight"), &[width, width], false)?.bytes()));
             let bias = self.tensor(&format!("{prefix}.bias"), &[width], true)?;
             bias_bytes.extend(widened_to_f32(bias.bytes(), bias.weight_dtype()));
         }
-        let weight = self.copied(&weight_bytes, self.dtype, self.copy_dtype);
-        let bias = self.copied(&bias_bytes, WeightDtype::F32, WeightDtype::F32);
+        let weight = self.copied(weight_parts, self.dtype, self.copy_dtype);
+        let bias = self.copied(vec![Part::Owned(bias_bytes)], WeightDtype::F32, WeightDtype::F32);
         Ok(Map { weight, bias })
     }
 
@@ -624,12 +715,11 @@ impl<'w> Binder<'w> {
     /// query, key and value projections, which carry no bias
     /// (`super::decoder_qwen3`).
     pub(super) fn fused_weight(&mut self, parts: &[(&str, usize)], k: usize) -> Result<Bound, Error> {
-        let rows: usize = parts.iter().map(|(_, n)| n).sum();
-        let mut weight_bytes = Vec::with_capacity(rows * k * self.dtype.size());
+        let mut weight_parts = Vec::with_capacity(parts.len());
         for (name, n) in parts {
-            weight_bytes.extend_from_slice(self.tensor(name, &[*n, k], false)?.bytes());
+            weight_parts.push(Part::Mapped(self.tensor(name, &[*n, k], false)?.bytes()));
         }
-        Ok(self.copied(&weight_bytes, self.dtype, self.copy_dtype))
+        Ok(self.copied(weight_parts, self.dtype, self.copy_dtype))
     }
 
     /// A `LayerNorm`'s `prefix.weight` and `prefix.bias` of `width`.
@@ -829,11 +919,14 @@ impl EncoderBert {
     /// the last layer lies in the workspace's `x`.
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         let ws = run.workspace;
-        if !ws.fits(batch.tokens, batch.sequences, batch.max_length) {
-            return Err(Error::argument(format!(
-                "a batch of {} tokens in {} sequences, the longest of {}, exceeds the workspace of {} tokens, {} sequences and {}",
-                batch.tokens, batch.sequences, batch.max_length, ws.tokens, ws.sequences, ws.max_length
-            )));
+        let needs = WorkspaceNeeds {
+            tokens: batch.tokens,
+            sequences: batch.sequences,
+            max_length: batch.max_length,
+            scratch_bytes: 0,
+        };
+        if !ws.fits(&needs) {
+            return Err(batch_exceeds(&needs, ws));
         }
         self.encode_embedding(run, batch, sink)?;
         sink.level_done(0, &ws.x, batch.tokens)?;
@@ -1014,24 +1107,47 @@ pub struct WorkspaceColumns {
     pub ffn: u32,
 }
 
+/// What a workspace has to hold: the rows, sequences and longest sequence
+/// of the largest batch, and the scratch the split attention of a long
+/// batch needs ([`ModelPath::long_batch_scratch_bytes`]), each the maximum
+/// over the batches of a plan (`crate::pipeline::Plan::needs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceNeeds {
+    /// The most rows in one batch.
+    pub tokens: u32,
+    /// The most sequences in one batch.
+    pub sequences: u32,
+    /// The longest sequence of any batch.
+    pub max_length: u32,
+    /// The largest scratch any one batch needs.
+    pub scratch_bytes: usize,
+}
+
+impl WorkspaceNeeds {
+    /// The needs of one batch of `path`.
+    #[must_use]
+    pub fn of_batch(path: &ModelPath, tokens: u32, sequences: u32, max_length: u32) -> WorkspaceNeeds {
+        WorkspaceNeeds {
+            tokens,
+            sequences,
+            max_length,
+            scratch_bytes: path.long_batch_scratch_bytes(sequences, max_length),
+        }
+    }
+}
+
 impl Workspace {
-    /// Buffers for at most `tokens` rows and `sequences` sequences of
-    /// `path`, the longest of `max_length` tokens.
-    pub fn new(
-        device: &Device,
-        path: &ModelPath,
-        tokens: u32,
-        sequences: u32,
-        max_length: u32,
-    ) -> Result<Workspace, Error> {
+    /// Buffers of `path` that hold `needs`.
+    pub fn new(device: &Device, path: &ModelPath, needs: &WorkspaceNeeds) -> Result<Workspace, Error> {
         let shape = path.shape();
         let columns = path.columns();
         let element = path.options().activations.size();
+        let tokens = needs.tokens;
         let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * element).max(4));
-        let scratch_bytes = path.long_batch_scratch_bytes(sequences, max_length);
+        let scratch_bytes = needs.scratch_bytes;
         Ok(Workspace {
             tokens,
-            sequences,
+            sequences: needs.sequences,
             width: shape.width,
             x: rows(shape.width)?,
             x1: rows(shape.width)?,
@@ -1040,16 +1156,29 @@ impl Workspace {
             o: rows(shape.width)?,
             ffn: rows(columns.ffn)?,
             down: rows(shape.width)?,
-            max_length,
+            max_length: needs.max_length,
             attention_scratch: (scratch_bytes > 0).then(|| device.new_buffer(scratch_bytes)).transpose()?,
         })
     }
 
-    /// Whether a batch of `tokens` rows in `sequences` sequences, the
-    /// longest of `max_length` tokens, fits.
+    /// Whether the workspace holds `needs`.
     #[must_use]
-    pub fn fits(&self, tokens: u32, sequences: u32, max_length: u32) -> bool {
-        tokens <= self.tokens && sequences <= self.sequences && max_length <= self.max_length
+    pub fn fits(&self, needs: &WorkspaceNeeds) -> bool {
+        needs.tokens <= self.tokens
+            && needs.sequences <= self.sequences
+            && needs.max_length <= self.max_length
+            && needs.scratch_bytes <= self.attention_scratch.as_ref().map_or(0, Buffer::len)
+    }
+
+    /// What the workspace holds.
+    #[must_use]
+    pub fn needs(&self) -> WorkspaceNeeds {
+        WorkspaceNeeds {
+            tokens: self.tokens,
+            sequences: self.sequences,
+            max_length: self.max_length,
+            scratch_bytes: self.attention_scratch.as_ref().map_or(0, Buffer::len),
+        }
     }
 
     /// The partials of the split attention, when a batch needs them.
@@ -1097,6 +1226,23 @@ impl Workspace {
             .sum::<usize>()
             + scratch
     }
+}
+
+/// The error of a batch the workspace does not hold, for every path's
+/// `encode`.
+pub(super) fn batch_exceeds(needs: &WorkspaceNeeds, workspace: &Workspace) -> Error {
+    let held = workspace.needs();
+    Error::argument(format!(
+        "a batch of {} tokens in {} sequences, the longest of {}, with {} bytes of attention partials, exceeds the workspace of {} tokens, {} sequences, {} and {} bytes",
+        needs.tokens,
+        needs.sequences,
+        needs.max_length,
+        needs.scratch_bytes,
+        held.tokens,
+        held.sequences,
+        held.max_length,
+        held.scratch_bytes
+    ))
 }
 
 /// The workspace's buffers by their role in a layer ([`Workspace::layer_buffers`]).
@@ -1482,48 +1628,45 @@ mod tests {
 
     #[test]
     fn the_copy_aligns_every_tensor_and_converts_to_half() {
-        let mut copy = Copy { bytes: Vec::new() };
+        let mut copy = Copy::new();
         let floats = [1.0f32, -2.5, 0.1].iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>();
-        let first = copy.push(&floats, WeightDtype::F32, WeightDtype::F16);
-        assert_eq!(first, 0);
-        assert_eq!(copy.bytes.len(), 6, "three halves");
-        let halves: Vec<f32> = copy.bytes[..6]
-            .chunks_exact(2)
-            .map(|chunk| crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])))
-            .collect();
-        assert_eq!(halves[0].to_bits(), 1.0f32.to_bits());
-        assert_eq!(halves[1].to_bits(), (-2.5f32).to_bits());
-        assert!((halves[2] - 0.1).abs() < 1e-4);
-        let second = copy.push(&[0u8; 4], WeightDtype::F16, WeightDtype::F16);
-        assert_eq!(second, 16, "the next tensor starts on the next 16-byte boundary");
-        assert_eq!(copy.bytes.len(), 20);
+        let zeros = [0u8; 4];
         let bf16 = crate::gpu::reference::f32_to_bf16(3.0).to_ne_bytes();
-        let third = copy.push(&bf16, WeightDtype::Bf16, WeightDtype::F16);
-        assert_eq!(third, 32);
-        let widened = crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([copy.bytes[32], copy.bytes[33]]));
-        assert_eq!(widened.to_bits(), 3.0f32.to_bits());
-        // A bias stays fp32 in a copy that converts the weights to fp16.
-        let bias = copy.push(&floats, WeightDtype::F32, WeightDtype::F32);
-        assert_eq!(bias, 48);
-        assert_eq!(&copy.bytes[48..60], &floats[..]);
-        // A 16-bit bias or norm parameter is widened to fp32 exactly.
         let halves: Vec<u8> =
             [1.5f32, -0.25].iter().flat_map(|v| crate::gpu::reference::f32_to_f16(*v).to_ne_bytes()).collect();
-        let wide = copy.push(&halves, WeightDtype::F16, WeightDtype::F32);
+        let first = copy.push(vec![Part::Mapped(&floats)], WeightDtype::F32, WeightDtype::F16);
+        assert_eq!(first, 0);
+        assert_eq!(copy.len, 6, "three halves");
+        let second = copy.push(vec![Part::Mapped(&zeros)], WeightDtype::F16, WeightDtype::F16);
+        assert_eq!(second, 16, "the next tensor starts on the next 16-byte boundary");
+        assert_eq!(copy.len, 20);
+        // Two parts of one tensor lie back to back.
+        let third = copy.push(vec![Part::Mapped(&bf16), Part::Mapped(&bf16)], WeightDtype::Bf16, WeightDtype::F16);
+        assert_eq!(third, 32);
+        // A bias stays fp32 in a copy that converts the weights to fp16.
+        let bias = copy.push(vec![Part::Owned(floats.clone())], WeightDtype::F32, WeightDtype::F32);
+        assert_eq!(bias, 48);
+        // A 16-bit bias or norm parameter is widened to fp32 exactly.
+        let wide = copy.push(vec![Part::Mapped(&halves)], WeightDtype::F16, WeightDtype::F32);
         assert_eq!(wide, 64);
-        assert_eq!(
-            f32::from_ne_bytes([copy.bytes[64], copy.bytes[65], copy.bytes[66], copy.bytes[67]]).to_bits(),
-            1.5f32.to_bits()
-        );
-        assert_eq!(
-            f32::from_ne_bytes([copy.bytes[68], copy.bytes[69], copy.bytes[70], copy.bytes[71]]).to_bits(),
-            (-0.25f32).to_bits()
-        );
-        assert_eq!(widened_to_f32(&bf16, WeightDtype::Bf16), 3.0f32.to_ne_bytes().to_vec());
+        assert_eq!(copy.len, 72);
 
-        let mut same = Copy { bytes: vec![0; 3] };
-        assert_eq!(same.push(&[7u8; 8], WeightDtype::F32, WeightDtype::F32), 16);
-        assert_eq!(&same.bytes[16..], &[7u8; 8]);
+        let mut out = vec![0xaau8; copy.len];
+        copy.write(&mut out);
+        let half_at = |at: usize| crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([out[at], out[at + 1]]));
+        let float_at = |at: usize| f32::from_ne_bytes([out[at], out[at + 1], out[at + 2], out[at + 3]]);
+        assert_eq!(half_at(0).to_bits(), 1.0f32.to_bits());
+        assert_eq!(half_at(2).to_bits(), (-2.5f32).to_bits());
+        assert!((half_at(4) - 0.1).abs() < 1e-4);
+        assert_eq!(&out[6..16], &[0xaa; 10], "the padding is not written");
+        assert_eq!(&out[16..20], &zeros);
+        assert_eq!(half_at(32).to_bits(), 3.0f32.to_bits());
+        assert_eq!(half_at(34).to_bits(), 3.0f32.to_bits());
+        assert_eq!(&out[48..60], &floats[..]);
+        assert_eq!(float_at(64).to_bits(), 1.5f32.to_bits());
+        assert_eq!(float_at(68).to_bits(), (-0.25f32).to_bits());
+        assert_eq!(widened_to_f32(&bf16, WeightDtype::Bf16), 3.0f32.to_ne_bytes().to_vec());
+        assert_eq!(Copy::new().len, 0);
     }
 
     #[test]

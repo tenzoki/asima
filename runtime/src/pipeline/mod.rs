@@ -8,16 +8,28 @@
 //! # The packed batch
 //!
 //! A call's texts are tokenised in parallel, sorted by length and cut into
-//! batches of [`BATCH_SEQUENCES`] sequences ([`pack`]): the layout
-//! `sorted-s16` the kernel bound of step 23 found faster than the whole
-//! request as one batch on both first models
-//! (`bench/results/kernel-bounds/encoders.json`, 0.932 s against 0.978 s on
-//! all-MiniLM-L6-v2 and 2.022 s against 2.033 s on bge-small-en-v1.5), and
-//! the layout the selection records of llama.cpp and MLX found best for the
-//! encoders. Inside a batch the sequences lie back to back from row 0 with
-//! an extent table and no padding; the ids of every batch lie back to back
-//! in one buffer, so a batch's ids are an offset into it. The permutation
-//! back to the caller's order is kept with the plan.
+//! batches of at most [`BATCH_SEQUENCES`] sequences and at most
+//! [`BATCH_TOKENS`] tokens ([`pack`]): the layout `sorted-s16` the kernel
+//! bound of step 23 found faster than the whole request as one batch on
+//! both first models (`bench/results/kernel-bounds/encoders.json`, 0.932 s
+//! against 0.978 s on all-MiniLM-L6-v2 and 2.022 s against 2.033 s on
+//! bge-small-en-v1.5), and the layout the selection records of llama.cpp
+//! and MLX found best for the encoders. Inside a batch the sequences lie
+//! back to back from row 0 with an extent table and no padding; the ids of
+//! every batch lie back to back in one buffer, so a batch's ids are an
+//! offset into it. The permutation back to the caller's order is kept with
+//! the plan.
+//!
+//! The token bound (plan step 44, on the user's ruling of decision
+//! `261113-1751-…`, option 1) closes a batch before a sequence that would
+//! take it over [`BATCH_TOKENS`] tokens; a single sequence longer than the
+//! bound stands alone in its batch. It exists so that the workspace a call
+//! allocates has a maximum the budget can state (`crate::weights::budget`,
+//! `# The formula`): without it sixteen sequences at the position table's
+//! length could form, 28 GiB of activations on Qwen3-Embedding-0.6B, which
+//! no call of this project's request sets ever packs and which refused the
+//! model on a 16 GB Mac. The bound was chosen by measurement, in the doc
+//! comment of the constant.
 //!
 //! # What the three pipelines share
 //!
@@ -46,13 +58,45 @@ use std::time::Instant;
 use crate::error::Error;
 use crate::gpu::routines::{Extent, Operand, Precision};
 use crate::gpu::{Buffer, Device, SubmittedPass};
-use crate::model::encoder_bert::{BatchInputs, BatchOutput, OnePass, Pipelines, Run, Timed, Workspace};
+use crate::model::encoder_bert::{BatchInputs, BatchOutput, OnePass, Pipelines, Run, Timed, Workspace, WorkspaceNeeds};
 use crate::model::{Model, ModelPath};
 use crate::tokenizer::Encoding;
 use timers::{CpuStage, Timers};
 
-/// The sequences of one packed batch (module header).
+/// The sequences of one packed batch at most (module header).
 pub const BATCH_SEQUENCES: usize = 16;
+
+/// The tokens of one packed batch at most, unless a single sequence is
+/// longer and stands alone (module header, `# The packed batch`).
+///
+/// Measured on 2026-11-13 in plan step 44 on the reference machine, the
+/// median wall time of five passes over the frozen request set
+/// (`runtime/tests/closeness.rs`, `wall_time`) under three bounds, on the
+/// two embedders with the deepest and the shallowest stack and on the two
+/// token-label models, whose 512-token windows pack the largest batches
+/// of any set (16 × 512 = 8 192 tokens):
+///
+/// | Bound | bge-m3 | xlm-roberta-base-mapa_coarse-ner | sat-3l-sm | all-MiniLM-L6-v2 |
+/// |---|---|---|---|---|
+/// | 2 048 | 20.396 s (spread 0.568) | 6.112 s (0.156) | 1.947 s (0.248) | 0.941 s (0.013) |
+/// | 4 096 | 20.054 s (0.239) | 5.874 s (0.117) | 1.856 s (0.100) | 0.887 s (0.007) |
+/// | 8 192 | 19.820 s (0.082) | 5.803 s (0.031) | 1.873 s (0.104) | 0.885 s (0.022) |
+///
+/// 8 192 leaves every batch of every frozen encoder request set as the
+/// sixteen-sequence rule packed it (the largest is 8 069 tokens), so it
+/// costs nothing against the measurements of steps 32 to 43; 4 096 splits
+/// the token-label batches and costs 1 to 2 percent there, 2 048 splits
+/// every set's batches and costs 3 to 6 percent. A bound above 8 192 buys
+/// nothing on the request sets (the kernel bound of step 23 timed whole
+/// requests of up to 28 012 tokens as one batch and found them no faster
+/// than batches of sixteen on seven of nine models, and within 0.3 percent
+/// on the other two) and raises the budget's figure in proportion: at
+/// 8 192 the activation rows of a full batch are 0.38 GiB on bge-m3 and
+/// those of the one 32 768-token sequence that stands alone 1.63 GiB on
+/// Qwen3-Embedding-0.6B, against 6.0 and 26.0 GiB for sixteen sequences at
+/// the position table's length (`crate::weights::budget`, `# The formula`,
+/// the rows term in fp32).
+pub const BATCH_TOKENS: usize = 8192;
 
 /// The command buffers committed ahead of the GPU before the oldest is
 /// waited for: the CPU encodes ahead without running away.
@@ -255,27 +299,67 @@ impl Plan {
     pub fn largest_max_length(&self) -> u32 {
         self.batches.iter().map(|batch| batch.max_length).max().unwrap_or(0)
     }
+
+    /// What a workspace has to hold to run every batch of the plan on
+    /// `path`: the three maxima above and the largest scratch any one
+    /// batch needs, taken batch by batch, so that a batch of many short
+    /// sequences and a batch of one long one do not combine into a scratch
+    /// no batch needs ([`WorkspaceNeeds`]).
+    #[must_use]
+    pub fn needs(&self, path: &ModelPath) -> WorkspaceNeeds {
+        WorkspaceNeeds {
+            tokens: self.largest_tokens(),
+            sequences: self.largest_sequences(),
+            max_length: self.largest_max_length(),
+            scratch_bytes: self
+                .batches
+                .iter()
+                .map(|batch| path.long_batch_scratch_bytes(batch.sequences() as u32, batch.max_length))
+                .max()
+                .unwrap_or(0),
+        }
+    }
 }
 
-/// Packs sequences of `lengths` (module header). A sequence has at least
-/// one token; the sort is stable, so equal lengths keep the caller's order.
+/// Packs sequences of `lengths` (module header): sorted by length, cut
+/// before the sequence that would make a batch the seventeenth
+/// ([`BATCH_SEQUENCES`]) or take it over [`BATCH_TOKENS`] tokens. A
+/// sequence has at least one token; the sort is stable, so equal lengths
+/// keep the caller's order.
 #[must_use]
 pub fn pack(lengths: &[usize]) -> Plan {
+    pack_bounded(lengths, BATCH_SEQUENCES, BATCH_TOKENS)
+}
+
+/// [`pack`] under explicit bounds, for its tests.
+fn pack_bounded(lengths: &[usize], batch_sequences: usize, batch_tokens: usize) -> Plan {
     let mut order: Vec<usize> = (0..lengths.len()).collect();
     order.sort_by_key(|&index| lengths[index]);
-    let mut batches = Vec::with_capacity(order.len().div_ceil(BATCH_SEQUENCES));
+    let mut batches = Vec::with_capacity(order.len().div_ceil(batch_sequences));
     let mut token_start = 0usize;
-    for (number, chunk) in order.chunks(BATCH_SEQUENCES).enumerate() {
-        let chunk_lengths: Vec<u32> = chunk.iter().map(|&index| lengths[index] as u32).collect();
-        let tokens: u32 = chunk_lengths.iter().sum();
+    let mut first = 0usize;
+    while first < order.len() {
+        // The batch takes sequences while it stays within both bounds; the
+        // first sequence is taken whatever its length.
+        let mut end = first;
+        let mut tokens = 0usize;
+        while end < order.len()
+            && end - first < batch_sequences
+            && (end == first || tokens + lengths[order[end]] <= batch_tokens)
+        {
+            tokens += lengths[order[end]];
+            end += 1;
+        }
+        let chunk_lengths: Vec<u32> = order[first..end].iter().map(|&index| lengths[index] as u32).collect();
         batches.push(PackedBatch {
-            first: number * BATCH_SEQUENCES,
+            first,
             extents: Extent::packed(&chunk_lengths),
-            tokens,
+            tokens: tokens as u32,
             max_length: chunk_lengths.iter().copied().max().unwrap_or(0),
             token_start,
         });
-        token_start += tokens as usize;
+        token_start += tokens;
+        first = end;
     }
     Plan { order, batches, tokens: token_start }
 }
@@ -381,19 +465,16 @@ pub(crate) fn weight_buffers(model: &Model) -> Result<Vec<&Buffer>, Error> {
         .collect()
 }
 
-/// The model's workspace, made or grown to take `tokens` rows in `sequences`
-/// sequences, the longest of `max_length` tokens.
+/// The model's workspace, made or grown to hold `needs`.
 pub(crate) fn workspace_for<'g>(
     guard: &'g mut Option<Workspace>,
     device: &Device,
     path: &ModelPath,
-    tokens: u32,
-    sequences: u32,
-    max_length: u32,
+    needs: &WorkspaceNeeds,
 ) -> Result<&'g Workspace, Error> {
-    let fits = guard.as_ref().is_some_and(|workspace| workspace.fits(tokens, sequences, max_length));
+    let fits = guard.as_ref().is_some_and(|workspace| workspace.fits(needs));
     if !fits {
-        *guard = Some(Workspace::new(device, path, tokens, sequences, max_length)?);
+        *guard = Some(Workspace::new(device, path, needs)?);
     }
     Ok(guard.as_ref().expect("a workspace was made"))
 }
@@ -413,14 +494,7 @@ pub(crate) fn run_plan<'o>(
     let device = model.device();
     let buffers = path.buffers(weight_buffers(model)?);
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
-    let workspace = workspace_for(
-        &mut guard,
-        device,
-        path,
-        plan.largest_tokens(),
-        plan.largest_sequences(),
-        plan.largest_max_length(),
-    )?;
+    let workspace = workspace_for(&mut guard, device, path, &plan.needs(path))?;
     let run = Run { pipelines, workspace, buffers: &buffers };
 
     let gpu_started = Instant::now();
@@ -519,6 +593,31 @@ mod tests {
         let empty = pack(&[]);
         assert!(empty.batches.is_empty());
         assert_eq!(empty.largest_tokens(), 0);
+    }
+
+    #[test]
+    fn a_batch_closes_at_the_token_bound_and_a_longer_sequence_stands_alone() {
+        // Sorted: 2, 3, 5, 7, 20, 21; a bound of 10 tokens and 16 sequences.
+        let plan = pack_bounded(&[21, 7, 2, 20, 3, 5], 16, 10);
+        let batches: Vec<Vec<u32>> =
+            plan.batches.iter().map(|batch| batch.extents.iter().map(|extent| extent.length).collect()).collect();
+        assert_eq!(batches, [vec![2, 3, 5], vec![7], vec![20], vec![21]], "{batches:?}");
+        assert_eq!(plan.batches[1].first, 3);
+        assert_eq!(plan.batches[1].token_start, 10);
+        assert_eq!(plan.batches[2].tokens, 20, "a sequence over the bound stands alone");
+        assert_eq!(plan.largest_tokens(), 21);
+        assert_eq!(plan.tokens, 58);
+        // The sequence bound still holds under a wide token bound.
+        let plan = pack_bounded(&[1; 20], 16, 1000);
+        assert_eq!(plan.batches.iter().map(PackedBatch::sequences).collect::<Vec<_>>(), [16, 4]);
+        // A batch at exactly the bound closes at the next sequence.
+        let plan = pack_bounded(&[4, 4, 2], 16, 8);
+        assert_eq!(plan.batches.iter().map(|batch| batch.tokens).collect::<Vec<_>>(), [6, 4]);
+        // The shipped bounds hold the sixteen longest sequences of every
+        // frozen encoder request set (512 tokens at most) in one batch.
+        let plan = pack(&[512; 16]);
+        assert_eq!(plan.batches.len(), 1);
+        assert_eq!(plan.batches[0].tokens as usize, BATCH_TOKENS);
     }
 
     #[test]

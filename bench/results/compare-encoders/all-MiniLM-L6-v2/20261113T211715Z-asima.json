@@ -1,0 +1,297 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "all-MiniLM-L6-v2",
+  "project": "asima",
+  "configuration": "default",
+  "date": "2026-11-13T21:17:15Z",
+  "session": {
+    "id": "20261113T211715Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asima",
+      "ort",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 90752056,
+    "warmup_memory_sum_bytes": 9784396632
+  },
+  "request_set": {
+    "path": "bench/requests/all-MiniLM-L6-v2/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 0.587890625,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1868019169196486,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.587890625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.587890625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.587890625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "dimension": 384,
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 256,
+    "memory_limit": "the machine's own figure",
+    "normalise": "unit length where a Normalize module follows the pooling",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "as the model's sentence-transformers modules prescribe",
+    "query_prefix": "",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/model.safetensors",
+      "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/config.json",
+      "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+      "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/tokenizer_config.json",
+      "sha256": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/special_tokens_map.json",
+      "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/1_Pooling/config.json",
+      "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/sentence_bert_config.json",
+      "sha256": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2/config_sentence_transformers.json",
+      "sha256": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3"
+    }
+  ],
+  "project_details": {
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "go_version": "go1.26.0",
+    "model_dir": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/all-MiniLM-L6-v2",
+    "program": "bench/asima-go",
+    "version": "0.1.0+cb783f2f7f2c.dirty"
+  },
+  "loading_seconds": 0.058994625,
+  "warmup": {
+    "seconds": 0.917400208,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "repeat": false,
+      "seconds": 0.867661208,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 4,
+      "repeat": false,
+      "seconds": 0.866743125,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 3,
+      "repeat": false,
+      "seconds": 0.864779292,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 2,
+      "repeat": false,
+      "seconds": 0.867272916,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 1,
+      "repeat": false,
+      "seconds": 0.8773725,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 4,
+      "repeat": false,
+      "seconds": 0.866140291,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 3,
+      "repeat": false,
+      "seconds": 0.868082334,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 2,
+      "repeat": false,
+      "seconds": 0.863651125,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 1,
+      "repeat": false,
+      "seconds": 0.875161334,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 4,
+      "repeat": false,
+      "seconds": 0.86791475,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    0.867661208,
+    0.866743125,
+    0.864779292,
+    0.867272916,
+    0.8773725,
+    0.866140291,
+    0.868082334,
+    0.863651125,
+    0.875161334,
+    0.86791475
+  ],
+  "median_seconds": 0.867467062,
+  "spread_seconds": 0.013721375000000036,
+  "single_text_seconds": {
+    "median": 0.001779937,
+    "per_request": [
+      0.003131458,
+      0.002512875,
+      0.002531625,
+      0.0025055,
+      0.002058583,
+      0.002180542,
+      0.002177917,
+      0.002394917,
+      0.002330083,
+      0.002454792,
+      0.002486459,
+      0.002478834,
+      0.00252075,
+      0.002489125,
+      0.002550167,
+      0.002482041,
+      0.001686541,
+      0.0016885,
+      0.001814958,
+      0.00181625,
+      0.001862916,
+      0.001744916,
+      0.001699833,
+      0.001819875,
+      0.001605625,
+      0.001642958,
+      0.001610334,
+      0.001614333,
+      0.001554416,
+      0.001621333,
+      0.00162375,
+      0.00162625,
+      0.001570708,
+      0.001615958,
+      0.001576125,
+      0.001657542,
+      0.001627875,
+      0.001664417,
+      0.001563125,
+      0.001592083
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 8335632583,
+    "wall_seconds": 8.684778875000001,
+    "ratio": 0.9597979065414028,
+    "system_utilisation_mean_percent": null,
+    "system_utilisation_max_percent": null,
+    "system_samples": 0
+  },
+  "memory": {
+    "peak_footprint_bytes": 150635624,
+    "peak_resident_bytes": 100401152,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

@@ -2,15 +2,15 @@
   "schema": 1,
   "kind": "kernel_bound",
   "part": "encoders",
-  "date": "2026-11-12T08:22:49Z",
-  "reading": "asima cannot be faster than this with these kernels: each bound is the median wall time of a synthetic forward pass with random weights over the token lengths of the model's frozen request set, without tokenisation or any other CPU stage; baseline_fastest is the fastest project's median under the full protocol and bound_over_baseline the ratio of the two",
-  "runtime_commit": "b9a31bd96eab3900c19a18b6ecfa2a1f6d3c0a8f",
+  "date": "2026-11-13T20:36:45Z",
+  "reading": "asima cannot be faster than this with these kernels: each bound is the median wall time of a synthetic forward pass with random weights over the token lengths of the model's frozen request set, without tokenisation or any other CPU stage; bound is the fp32 path's (fp32 activations, the weights at the published precision) and bound_measured the path the runtime ships for the model (measured_path: the activation type and the weight type the runtime's own rule chooses, plan step 44); baseline_fastest is the fastest project's median under the full protocol of the baseline and interim_fastest the fastest comparison project of the newest interim session; bound_over_baseline, bound_over_interim and bound_measured_over_interim are the ratios",
+  "runtime_commit": "cb783f2f7f2c7079b82acf119e324094168d2407",
   "machine": {
     "chip": "Apple M2 Max",
     "memory_bytes": 68719476736,
     "os_version": "27.2",
     "power_source": "AC Power",
-    "load_average_1m": 1.470703125,
+    "load_average_1m": 1.60888671875,
     "gpu": "Apple M2 Max",
     "gpu_family": 8
   },
@@ -81,32 +81,32 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.07499998901039362,
-          "tiled_ms": 0.09804160799831152,
+          "streaming_ms": 0.07358333095908165,
+          "tiled_ms": 0.09662506636232138,
           "tiled_scratch_bytes": 786432,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.1639999682083726,
-          "tiled_ms": 0.2448749728500843,
+          "streaming_ms": 0.16320834401994944,
+          "tiled_ms": 0.24112500250339508,
           "tiled_scratch_bytes": 3145728,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.4996249917894602,
-          "tiled_ms": 0.8140833815559745,
+          "streaming_ms": 0.49895839765667915,
+          "tiled_ms": 0.8090416667982936,
           "tiled_scratch_bytes": 12582912,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 0.5634583067148924,
-          "tiled_ms": 1.0006249649450183,
+          "streaming_ms": 1.5662499936297536,
+          "tiled_ms": 2.938291640020907,
           "tiled_scratch_bytes": 50331648,
           "faster": "streaming"
         }
@@ -115,6 +115,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f32",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -127,22 +133,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            0.932096292,
-            0.932237416,
-            0.931649791,
-            0.931628041,
-            0.934742084
+            0.960572334,
+            1.120461875,
+            1.066145791,
+            1.062517542,
+            1.045956583
           ],
-          "median_seconds": 0.932096292,
-          "spread_seconds": 0.0031140430000000663,
+          "median_seconds": 1.062517542,
+          "spread_seconds": 0.15988954099999997,
           "gpu_seconds": [
-            0.9317400010768324,
-            0.9319174585398287,
-            0.9313807915896177,
-            0.9313234589062631,
-            0.9343805415555835
+            0.9602187917334959,
+            1.1201101252809167,
+            1.0657910825684667,
+            1.0621972501976416,
+            1.0456559997983277
           ],
-          "gpu_seconds_median": 0.9317400010768324
+          "gpu_seconds_median": 1.0621972501976416
         },
         {
           "layout": "whole",
@@ -154,40 +160,120 @@
           "largest_batch_sequences": 132,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            0.867682416,
-            0.935191875,
-            0.979560583,
-            0.978004584,
-            0.988116791
+            1.018494458,
+            1.04317475,
+            1.024450208,
+            1.049593625,
+            1.008936625
           ],
-          "median_seconds": 0.978004584,
-          "spread_seconds": 0.1204343750000001,
+          "median_seconds": 1.024450208,
+          "spread_seconds": 0.04065699999999994,
           "gpu_seconds": [
-            0.8674322497099638,
-            0.9349257501307875,
-            0.979097583447583,
-            0.9773926247144118,
-            0.9870027079014108
+            1.0181840412551537,
+            1.042861166759394,
+            1.0241265000076964,
+            1.0492644166806713,
+            1.0086154581513256
           ],
-          "gpu_seconds_median": 0.9773926247144118
+          "gpu_seconds_median": 1.0241265000076964
         }
       ],
       "bound": {
-        "layout": "sorted-s16",
-        "median_seconds": 0.932096292,
-        "spread_seconds": 0.0031140430000000663,
+        "layout": "whole",
+        "median_seconds": 1.024450208,
+        "spread_seconds": 0.04065699999999994,
         "passes": 5,
-        "gpu_seconds_median": 0.9317400010768324
+        "gpu_seconds_median": 1.0241265000076964
       },
       "stages": {
-        "embedding": 0.006458499818108976,
-        "linear": 0.7243855394190177,
-        "attention": 0.13900929118972272,
-        "norm": 0.06512104289140552,
-        "pooling_head": 0.00838316697627306,
-        "total": 0.943357540294528,
+        "embedding": 0.005195374833419919,
+        "linear": 0.8123648344771937,
+        "attention": 0.16239266679622233,
+        "norm": 0.06105758354533464,
+        "pooling_head": 0.003683458431623876,
+        "total": 1.0446939180837944,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 68987904,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 99,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 99,
+          "largest_batch_tokens": 3948,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            0.907611375,
+            0.860500834,
+            0.871575792,
+            0.866620916,
+            0.875363709
+          ],
+          "median_seconds": 0.871575792,
+          "spread_seconds": 0.047110541000000006,
+          "gpu_seconds": [
+            0.9073035003384575,
+            0.8601040826179087,
+            0.8712479178793728,
+            0.8662701667053625,
+            0.8750549997203052
+          ],
+          "gpu_seconds_median": 0.8712479178793728
+        },
+        {
+          "layout": "whole",
+          "batches": 40,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 40,
+          "largest_batch_tokens": 27671,
+          "largest_batch_sequences": 132,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            0.829731292,
+            0.830023375,
+            0.83696825,
+            0.844045666,
+            0.825248458
+          ],
+          "median_seconds": 0.830023375,
+          "spread_seconds": 0.018797207999999954,
+          "gpu_seconds": [
+            0.829449042212218,
+            0.8297247081063688,
+            0.83668770827353,
+            0.8437560837483034,
+            0.8248706670710817
+          ],
+          "gpu_seconds_median": 0.8297247081063688
+        }
+      ],
+      "bound_measured": {
+        "layout": "whole",
+        "median_seconds": 0.830023375,
+        "spread_seconds": 0.018797207999999954,
+        "passes": 5,
+        "gpu_seconds_median": 0.8297247081063688
+      },
+      "stages_measured": {
+        "embedding": 0.004510541446506977,
+        "linear": 0.6597212500637397,
+        "attention": 0.10779887426178902,
+        "norm": 0.05185408389661461,
+        "pooling_head": 0.003225207910872996,
+        "total": 0.8271099575795233,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.006075228923789,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-sorted-s16",
@@ -196,7 +282,17 @@
         "runs": 10,
         "record": "bench/results/baseline/all-MiniLM-L6-v2/20261111T124522Z-mlx.json"
       },
-      "bound_over_baseline": 0.9153778124401678,
+      "bound_over_interim": 1.0325811828222842,
+      "bound_measured_over_interim": 0.8366112004612374,
+      "interim_fastest": {
+        "project": "mlx",
+        "configuration": "f16-sorted-s16",
+        "median_seconds": 0.9921255829976872,
+        "spread_seconds": 0.011525459005497396,
+        "runs": 10,
+        "session": "20261113T000552Z",
+        "record": "bench/results/interim/all-MiniLM-L6-v2/20261113T000552Z-mlx.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's"
@@ -250,40 +346,40 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.036624958738684654,
-          "tiled_ms": 0.047874986194074154,
+          "streaming_ms": 0.0338749960064888,
+          "tiled_ms": 0.04112499300390482,
           "tiled_scratch_bytes": 786432,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.06500002928078175,
-          "tiled_ms": 0.08495827205479145,
+          "streaming_ms": 0.06274995394051075,
+          "tiled_ms": 0.08891662582755089,
           "tiled_scratch_bytes": 3145728,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.17862499225884676,
-          "tiled_ms": 0.27362501714378595,
+          "streaming_ms": 0.16887497622519732,
+          "tiled_ms": 0.27433340437710285,
           "tiled_scratch_bytes": 12582912,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 0.5666665965691209,
-          "tiled_ms": 1.0013750288635492,
+          "streaming_ms": 0.5635833367705345,
+          "tiled_ms": 1.0022083297371864,
           "tiled_scratch_bytes": 50331648,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 2.074124990031123,
-          "tiled_ms": 4.495333298109472,
+          "streaming_ms": 2.0961250411346555,
+          "tiled_ms": 4.513583378866315,
           "tiled_scratch_bytes": 201326592,
           "faster": "streaming"
         }
@@ -292,6 +388,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f32",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -304,22 +406,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            2.024652458,
-            2.003382084,
-            1.9984994999999999,
-            2.022957791,
-            2.021898125
+            2.059027208,
+            2.05726725,
+            2.05125075,
+            2.0618035,
+            2.059215667
           ],
-          "median_seconds": 2.021898125,
-          "spread_seconds": 0.02615295799999995,
+          "median_seconds": 2.059027208,
+          "spread_seconds": 0.01055275,
           "gpu_seconds": [
-            2.023410333087668,
-            2.0022570417495444,
-            1.9978954159887508,
-            2.022618541610427,
-            2.0215826249914244
+            2.0586767497006804,
+            2.056867833947763,
+            2.050913125509396,
+            2.06145512429066,
+            2.058892332483083
           ],
-          "gpu_seconds_median": 2.0215826249914244
+          "gpu_seconds_median": 2.0586767497006804
         },
         {
           "layout": "whole",
@@ -331,40 +433,120 @@
           "largest_batch_sequences": 132,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            2.023361916,
-            2.023653042,
-            2.035448875,
-            2.032659708,
-            2.041989875
+            2.047918583,
+            2.037325208,
+            2.071117625,
+            2.036272042,
+            2.035293625
           ],
-          "median_seconds": 2.032659708,
-          "spread_seconds": 0.01862795900000025,
+          "median_seconds": 2.037325208,
+          "spread_seconds": 0.035823999999999856,
           "gpu_seconds": [
-            2.0230097910389304,
-            2.0233405417529866,
-            2.035114791477099,
-            2.0324017914244905,
-            2.041667125420645
+            2.04755266639404,
+            2.0369834995362908,
+            2.070823082816787,
+            2.0359164584660903,
+            2.034949416294694
           ],
-          "gpu_seconds_median": 2.0324017914244905
+          "gpu_seconds_median": 2.0369834995362908
         }
       ],
       "bound": {
-        "layout": "sorted-s16",
-        "median_seconds": 2.021898125,
-        "spread_seconds": 0.02615295799999995,
+        "layout": "whole",
+        "median_seconds": 2.037325208,
+        "spread_seconds": 0.035823999999999856,
         "passes": 5,
-        "gpu_seconds_median": 2.0215826249914244
+        "gpu_seconds_median": 2.0369834995362908
       },
       "stages": {
-        "embedding": 0.007019916665740311,
-        "linear": 1.5948010392021388,
-        "attention": 0.3049580034567043,
-        "norm": 0.13727950071915984,
-        "pooling_head": 0.0005057915113866329,
-        "total": 2.04456425155513,
+        "embedding": 0.0050435003358870745,
+        "linear": 1.583132166764699,
+        "attention": 0.32225200033281,
+        "norm": 0.12074783479329199,
+        "pooling_head": 0.00021895836107432842,
+        "total": 2.0313944605877623,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 90304512,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 99,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 99,
+          "largest_batch_tokens": 3948,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            1.7243507500000002,
+            1.723143375,
+            1.701690625,
+            1.71084225,
+            1.71228175
+          ],
+          "median_seconds": 1.71228175,
+          "spread_seconds": 0.022660125000000253,
+          "gpu_seconds": [
+            1.724022290436551,
+            1.7227387081366032,
+            1.701324166962877,
+            1.7104640830075368,
+            1.7119163337629288
+          ],
+          "gpu_seconds_median": 1.7119163337629288
+        },
+        {
+          "layout": "whole",
+          "batches": 40,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 40,
+          "largest_batch_tokens": 27671,
+          "largest_batch_sequences": 132,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            1.661871209,
+            1.6586014580000001,
+            1.6496075000000001,
+            1.653214875,
+            1.649179416
+          ],
+          "median_seconds": 1.653214875,
+          "spread_seconds": 0.012691793000000118,
+          "gpu_seconds": [
+            1.6615113748703152,
+            1.6581660835072398,
+            1.6492651250446215,
+            1.6529099163599312,
+            1.6488348327111453
+          ],
+          "gpu_seconds_median": 1.6529099163599312
+        }
+      ],
+      "bound_measured": {
+        "layout": "whole",
+        "median_seconds": 1.653214875,
+        "spread_seconds": 0.012691793000000118,
+        "passes": 5,
+        "gpu_seconds_median": 1.6529099163599312
+      },
+      "stages_measured": {
+        "embedding": 0.0047255418030545115,
+        "linear": 1.3383688749745488,
+        "attention": 0.21723799931351095,
+        "norm": 0.10547270893584937,
+        "pooling_head": 0.00018991657998412848,
+        "total": 1.6659950416069478,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.1387936497652824,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-sorted-s16",
@@ -373,7 +555,17 @@
         "runs": 10,
         "record": "bench/results/baseline/bge-small-en-v1.5/20261111T113142Z-mlx.json"
       },
-      "bound_over_baseline": 1.1301704490677127,
+      "bound_over_interim": 1.1995173306105074,
+      "bound_measured_over_interim": 0.9733644319515942,
+      "interim_fastest": {
+        "project": "mlx",
+        "configuration": "f16-sorted-s16",
+        "median_seconds": 1.6984541665297002,
+        "spread_seconds": 0.04361024999525398,
+        "runs": 10,
+        "session": "20261113T000806Z",
+        "record": "bench/results/interim/bge-small-en-v1.5/20261113T000806Z-mlx.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's"
@@ -427,40 +619,40 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.1687499461695552,
-          "tiled_ms": 0.20666676573455334,
+          "streaming_ms": 0.16950001008808613,
+          "tiled_ms": 0.20533334463834763,
           "tiled_scratch_bytes": 786432,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.4723749589174986,
-          "tiled_ms": 0.6359166000038385,
+          "streaming_ms": 0.4681249847635627,
+          "tiled_ms": 0.6305000279098749,
           "tiled_scratch_bytes": 3145728,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.4774582339450717,
-          "tiled_ms": 0.6951666437089443,
+          "streaming_ms": 0.4813749110326171,
+          "tiled_ms": 0.6888334173709154,
           "tiled_scratch_bytes": 12582912,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 1.7509165918454528,
-          "tiled_ms": 2.673458307981491,
+          "streaming_ms": 2.107250038534403,
+          "tiled_ms": 2.693708403967321,
           "tiled_scratch_bytes": 50331648,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 6.909874966368079,
-          "tiled_ms": 11.776166618801653,
+          "streaming_ms": 6.922375061549246,
+          "tiled_ms": 11.835166602395475,
           "tiled_scratch_bytes": 201326592,
           "faster": "streaming"
         }
@@ -469,6 +661,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f32",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -481,22 +679,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.187506791,
-            7.1733895,
-            7.183934083,
-            7.23297275,
-            7.23269825
+            7.102060291,
+            7.091951625,
+            7.096228542,
+            7.066791875,
+            7.064839875
           ],
-          "median_seconds": 7.187506791,
-          "spread_seconds": 0.0595832500000002,
+          "median_seconds": 7.091951625,
+          "spread_seconds": 0.037220416000000256,
           "gpu_seconds": [
-            7.187146665761247,
-            7.1729938759235665,
-            7.183524666703306,
-            7.232551082968712,
-            7.232298458577134
+            7.101669499767013,
+            7.091556207858957,
+            7.09581254189834,
+            7.066025290871039,
+            7.063430541893467
           ],
-          "gpu_seconds_median": 7.187146665761247
+          "gpu_seconds_median": 7.091556207858957
         },
         {
           "layout": "whole",
@@ -508,40 +706,120 @@
           "largest_batch_sequences": 132,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.417920209,
-            7.46149275,
-            7.434053416,
-            7.44558175,
-            7.4569335
+            7.236704167,
+            7.174922375,
+            7.163955709,
+            7.218993083,
+            7.213926042
           ],
-          "median_seconds": 7.44558175,
-          "spread_seconds": 0.04357254099999963,
+          "median_seconds": 7.213926042,
+          "spread_seconds": 0.0727484580000004,
           "gpu_seconds": [
-            7.417501791729592,
-            7.461074416292831,
-            7.433695500250906,
-            7.445219791610725,
-            7.456576916389167
+            7.235232083126903,
+            7.1735378744779155,
+            7.1625712915556505,
+            7.218670708243735,
+            7.213563000084832
           ],
-          "gpu_seconds_median": 7.445219791610725
+          "gpu_seconds_median": 7.213563000084832
         }
       ],
       "bound": {
         "layout": "sorted-s16",
-        "median_seconds": 7.187506791,
-        "spread_seconds": 0.0595832500000002,
+        "median_seconds": 7.091951625,
+        "spread_seconds": 0.037220416000000256,
         "passes": 5,
-        "gpu_seconds_median": 7.187146665761247
+        "gpu_seconds_median": 7.091556207858957
       },
       "stages": {
-        "embedding": 0.008545791963115335,
-        "linear": 6.090685542323627,
-        "attention": 0.9611745813162997,
-        "norm": 0.18366812157910317,
-        "pooling_head": 0.012902625720016658,
-        "total": 7.2569766629021615,
+        "embedding": 0.008289666497148573,
+        "linear": 5.940890123718418,
+        "attention": 0.9398755405563861,
+        "norm": 0.17755504103843123,
+        "pooling_head": 0.012772582937031984,
+        "total": 7.079382954747416,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 939789312,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 99,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 99,
+          "largest_batch_tokens": 3935,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.771182458,
+            5.70854675,
+            5.718331583,
+            5.7477995,
+            5.694448292
+          ],
+          "median_seconds": 5.718331583,
+          "spread_seconds": 0.07673416600000049,
+          "gpu_seconds": [
+            5.770714334328659,
+            5.708101332769729,
+            5.717937874607742,
+            5.747400832711719,
+            5.694071875419468
+          ],
+          "gpu_seconds_median": 5.717937874607742
+        },
+        {
+          "layout": "whole",
+          "batches": 40,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 40,
+          "largest_batch_tokens": 27295,
+          "largest_batch_sequences": 132,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.863135458,
+            5.714057541,
+            5.70344525,
+            5.6843325,
+            5.695356958
+          ],
+          "median_seconds": 5.70344525,
+          "spread_seconds": 0.17880295800000034,
+          "gpu_seconds": [
+            5.86186675040517,
+            5.7128639166476205,
+            5.702171292621642,
+            5.682990417117253,
+            5.69480945833493
+          ],
+          "gpu_seconds_median": 5.702171292621642
+        }
+      ],
+      "bound_measured": {
+        "layout": "whole",
+        "median_seconds": 5.70344525,
+        "spread_seconds": 0.17880295800000034,
+        "passes": 5,
+        "gpu_seconds_median": 5.702171292621642
+      },
+      "stages_measured": {
+        "embedding": 0.005897875176742673,
+        "linear": 5.02689404389821,
+        "attention": 0.5016729587223381,
+        "norm": 0.12444533291272819,
+        "pooling_head": 0.0044185417937114835,
+        "total": 5.66332875250373,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.375528929528967,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-sorted-s16",
@@ -550,7 +828,17 @@
         "runs": 10,
         "record": "bench/results/baseline/multilingual-e5-base/20261111T113600Z-mlx.json"
       },
-      "bound_over_baseline": 1.3940624591057345,
+      "bound_over_interim": 1.338422649918321,
+      "bound_measured_over_interim": 1.076377943450659,
+      "interim_fastest": {
+        "project": "mlx",
+        "configuration": "f16-sorted-s16",
+        "median_seconds": 5.2987385004526,
+        "spread_seconds": 0.49512362491805106,
+        "runs": 10,
+        "session": "20261113T082940Z",
+        "record": "bench/results/interim/multilingual-e5-base/20261113T082940Z-mlx.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's"
@@ -604,63 +892,63 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.2177082933485508,
-          "tiled_ms": 0.2692498965188861,
+          "streaming_ms": 0.21666660904884338,
+          "tiled_ms": 0.26587501633912325,
           "tiled_scratch_bytes": 1048576,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.3585832891985774,
-          "tiled_ms": 0.4771249368786812,
+          "streaming_ms": 0.3691667225211859,
+          "tiled_ms": 0.4592499462887645,
           "tiled_scratch_bytes": 4194304,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.6390833295881748,
-          "tiled_ms": 0.9521250613033772,
+          "streaming_ms": 0.6373749347403646,
+          "tiled_ms": 0.953458365984261,
           "tiled_scratch_bytes": 16777216,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 2.9008749406784773,
-          "tiled_ms": 3.611000021919608,
+          "streaming_ms": 3.268333268351853,
+          "tiled_ms": 3.645541612058878,
           "tiled_scratch_bytes": 67108864,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 9.189625037834048,
-          "tiled_ms": 15.693875029683113,
+          "streaming_ms": 9.228999959304929,
+          "tiled_ms": 15.66179166547954,
           "tiled_scratch_bytes": 268435456,
           "faster": "streaming"
         },
         {
           "length": 1024,
           "sequences": 8,
-          "streaming_ms": 18.020624993368983,
-          "tiled_ms": 32.05687506124377,
+          "streaming_ms": 18.006999976933002,
+          "tiled_ms": 32.409833394922316,
           "tiled_scratch_bytes": 536870912,
           "faster": "streaming"
         },
         {
           "length": 2048,
           "sequences": 4,
-          "streaming_ms": 36.88012494239956,
-          "tiled_ms": 69.50949993915856,
+          "streaming_ms": 37.11108339484781,
+          "tiled_ms": 69.3606249988079,
           "tiled_scratch_bytes": 1073741824,
           "faster": "streaming"
         },
         {
           "length": 4096,
           "sequences": 2,
-          "streaming_ms": 76.27900002989918,
+          "streaming_ms": 76.4856250025332,
           "tiled_ms": null,
           "tiled_scratch_bytes": 2147483648,
           "faster": "streaming"
@@ -668,7 +956,7 @@
         {
           "length": 8192,
           "sequences": 1,
-          "streaming_ms": 151.04949998203665,
+          "streaming_ms": 150.84866667166352,
           "tiled_ms": null,
           "tiled_scratch_bytes": 4294967296,
           "faster": "streaming"
@@ -678,6 +966,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f32",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -690,22 +984,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            24.904619625,
-            24.724021416,
-            24.666620875,
-            24.512533875,
-            24.397787708
+            24.055474041,
+            24.012896084,
+            24.125138709,
+            24.034781459,
+            24.152350875
           ],
-          "median_seconds": 24.666620875,
-          "spread_seconds": 0.5068319169999995,
+          "median_seconds": 24.055474041,
+          "spread_seconds": 0.13945479099999858,
           "gpu_seconds": [
-            24.904127708636224,
-            24.723560333135538,
-            24.666196666657925,
-            24.512098458595574,
-            24.397355708642863
+            24.053408000036143,
+            24.010929667041637,
+            24.12473645841237,
+            24.034373916569166,
+            24.151912918197922
           ],
-          "gpu_seconds_median": 24.666196666657925
+          "gpu_seconds_median": 24.053408000036143
         },
         {
           "layout": "whole",
@@ -717,40 +1011,120 @@
           "largest_batch_sequences": 132,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            24.656613666,
-            24.608372833,
-            24.587122334,
-            24.598936709,
-            24.54878225
+            24.436124625,
+            24.465643667,
+            24.502019667,
+            24.87474275,
+            24.563578375
           ],
-          "median_seconds": 24.598936709,
-          "spread_seconds": 0.10783141599999979,
+          "median_seconds": 24.502019667,
+          "spread_seconds": 0.43861812499999786,
           "gpu_seconds": [
-            24.65624191670213,
-            24.60796691698488,
-            24.586700708256103,
-            24.5985015835613,
-            24.548389457981102
+            24.434254041989334,
+            24.463751083007082,
+            24.500205792021006,
+            24.874345750082284,
+            24.56312237516977
           ],
-          "gpu_seconds_median": 24.5985015835613
+          "gpu_seconds_median": 24.500205792021006
         }
       ],
       "bound": {
-        "layout": "whole",
-        "median_seconds": 24.598936709,
-        "spread_seconds": 0.10783141599999979,
+        "layout": "sorted-s16",
+        "median_seconds": 24.055474041,
+        "spread_seconds": 0.13945479099999858,
         "passes": 5,
-        "gpu_seconds_median": 24.5985015835613
+        "gpu_seconds_median": 24.053408000036143
       },
       "stages": {
-        "embedding": 0.007713416474871337,
-        "linear": 21.35508053970989,
-        "attention": 2.6547610844718292,
-        "norm": 0.40940982557367533,
-        "pooling_head": 0.00026124983560293913,
-        "total": 24.427226116065867,
+        "embedding": 0.009961375268176198,
+        "linear": 21.119320869329385,
+        "attention": 2.579994126339443,
+        "norm": 0.4385345824994147,
+        "pooling_head": 0.0005640832241624594,
+        "total": 24.148375036660582,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 1662439424,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 99,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 99,
+          "largest_batch_tokens": 3958,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            19.368615416,
+            19.405348625,
+            19.387162375,
+            19.369436083,
+            19.396105041
+          ],
+          "median_seconds": 19.387162375,
+          "spread_seconds": 0.03673320899999766,
+          "gpu_seconds": [
+            19.366849041893147,
+            19.40357399964705,
+            19.38536520896014,
+            19.367637916700915,
+            19.394392166635953
+          ],
+          "gpu_seconds_median": 19.38536520896014
+        },
+        {
+          "layout": "whole",
+          "batches": 40,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 40,
+          "largest_batch_tokens": 27621,
+          "largest_batch_sequences": 132,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            19.757846167,
+            19.668511166000002,
+            19.682591375,
+            19.676701875,
+            19.712018375
+          ],
+          "median_seconds": 19.682591375,
+          "spread_seconds": 0.08933500099999847,
+          "gpu_seconds": [
+            19.75738970807288,
+            19.666668708319776,
+            19.680699583375826,
+            19.67491408321075,
+            19.709118999773636
+          ],
+          "gpu_seconds_median": 19.680699583375826
+        }
+      ],
+      "bound_measured": {
+        "layout": "sorted-s16",
+        "median_seconds": 19.387162375,
+        "spread_seconds": 0.03673320899999766,
+        "passes": 5,
+        "gpu_seconds_median": 19.38536520896014
+      },
+      "stages_measured": {
+        "embedding": 0.009414666797965765,
+        "linear": 17.75490975077264,
+        "attention": 1.294873455655761,
+        "norm": 0.3458295790478587,
+        "pooling_head": 0.0005182501627132297,
+        "total": 19.40554570243694,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.4676707133915412,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-sorted-s16",
@@ -759,7 +1133,17 @@
         "runs": 10,
         "record": "bench/results/baseline/bge-m3/20261111T114516Z-mlx.json"
       },
-      "bound_over_baseline": 1.5008284154715652,
+      "bound_over_interim": 1.2374896104004223,
+      "bound_measured_over_interim": 0.9973369044117634,
+      "interim_fastest": {
+        "project": "llamacpp",
+        "configuration": "f16-sorted-s16",
+        "median_seconds": 19.438930104,
+        "spread_seconds": 1.1392165829999996,
+        "runs": 10,
+        "session": "20261113T093059Z",
+        "record": "bench/results/interim/bge-m3/20261113T093059Z-llamacpp.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's"
@@ -813,63 +1197,63 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.16970827709883451,
-          "tiled_ms": 0.2075833035632968,
+          "streaming_ms": 0.16795843839645386,
+          "tiled_ms": 0.20537490490823984,
           "tiled_scratch_bytes": 786432,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.47312502283602953,
-          "tiled_ms": 0.22050004918128252,
+          "streaming_ms": 0.4670416237786412,
+          "tiled_ms": 0.3683749819174409,
           "tiled_scratch_bytes": 3145728,
           "faster": "tiled"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.48016675282269716,
-          "tiled_ms": 0.6878332933411002,
+          "streaming_ms": 0.48666668590158224,
+          "tiled_ms": 0.6986249936744571,
           "tiled_scratch_bytes": 12582912,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 2.103875041939318,
-          "tiled_ms": 2.685791696421802,
+          "streaming_ms": 1.7458749935030937,
+          "tiled_ms": 2.692208276130259,
           "tiled_scratch_bytes": 50331648,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 6.921499967575073,
-          "tiled_ms": 11.785666574724019,
+          "streaming_ms": 6.90483336802572,
+          "tiled_ms": 11.822083266451955,
           "tiled_scratch_bytes": 201326592,
           "faster": "streaming"
         },
         {
           "length": 1024,
           "sequences": 8,
-          "streaming_ms": 13.642624951899052,
-          "tiled_ms": 24.181750020943582,
+          "streaming_ms": 13.560291612520814,
+          "tiled_ms": 24.269375018775463,
           "tiled_scratch_bytes": 402653184,
           "faster": "streaming"
         },
         {
           "length": 2048,
           "sequences": 4,
-          "streaming_ms": 27.674833312630653,
-          "tiled_ms": 52.05275001935661,
+          "streaming_ms": 27.508624945767224,
+          "tiled_ms": 52.478333353064954,
           "tiled_scratch_bytes": 805306368,
           "faster": "streaming"
         },
         {
           "length": 4096,
           "sequences": 2,
-          "streaming_ms": 56.596375070512295,
+          "streaming_ms": 56.20879167690873,
           "tiled_ms": null,
           "tiled_scratch_bytes": 1610612736,
           "faster": "streaming"
@@ -877,7 +1261,7 @@
         {
           "length": 8192,
           "sequences": 1,
-          "streaming_ms": 114.02545834425837,
+          "streaming_ms": 111.7840416263789,
           "tiled_ms": null,
           "tiled_scratch_bytes": 3221225472,
           "faster": "streaming"
@@ -887,6 +1271,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f32",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -899,22 +1289,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.080037708,
-            7.08576925,
-            7.095914292,
-            7.056865041,
-            7.087984625
+            7.065462917,
+            7.097106709,
+            7.085460875,
+            7.081290125,
+            7.093961
           ],
-          "median_seconds": 7.08576925,
-          "spread_seconds": 0.039049250999999785,
+          "median_seconds": 7.085460875,
+          "spread_seconds": 0.03164379200000056,
           "gpu_seconds": [
-            7.079659000271931,
-            7.085426082601771,
-            7.095576500170864,
-            7.056500582839362,
-            7.087563500506803
+            7.065055374754593,
+            7.096616208087653,
+            7.085082417121157,
+            7.080926708877087,
+            7.093555249739438
           ],
-          "gpu_seconds_median": 7.085426082601771
+          "gpu_seconds_median": 7.085082417121157
         },
         {
           "layout": "whole",
@@ -926,40 +1316,120 @@
           "largest_batch_sequences": 132,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.190052125,
-            7.269579667,
-            7.2218225,
-            7.248725208,
-            7.2361165
+            7.196231541,
+            7.183616959,
+            7.190360459,
+            7.159921083,
+            7.144739833
           ],
-          "median_seconds": 7.2361165,
-          "spread_seconds": 0.07952754200000012,
+          "median_seconds": 7.183616959,
+          "spread_seconds": 0.05149170800000036,
           "gpu_seconds": [
-            7.189701208495535,
-            7.269225459545851,
-            7.2214323746738955,
-            7.248340083169751,
-            7.235804000054486
+            7.194945082999766,
+            7.182236291817389,
+            7.189007458277047,
+            7.15857887477614,
+            7.143356958054937
           ],
-          "gpu_seconds_median": 7.235804000054486
+          "gpu_seconds_median": 7.182236291817389
         }
       ],
       "bound": {
         "layout": "sorted-s16",
-        "median_seconds": 7.08576925,
-        "spread_seconds": 0.039049250999999785,
+        "median_seconds": 7.085460875,
+        "spread_seconds": 0.03164379200000056,
         "passes": 5,
-        "gpu_seconds_median": 7.085426082601771
+        "gpu_seconds_median": 7.085082417121157
       },
       "stages": {
-        "embedding": 0.008579292218200862,
-        "linear": 5.941348665161058,
-        "attention": 0.9457065432798117,
-        "norm": 0.17748295958153903,
-        "pooling_head": 0.0005627917125821114,
-        "total": 7.073680251953192,
+        "embedding": 0.008418917772360146,
+        "linear": 5.93558616109658,
+        "attention": 0.9432475824141875,
+        "norm": 0.1777803364675492,
+        "pooling_head": 0.0005370404105633497,
+        "total": 7.0655700381612405,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 963517440,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 99,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 99,
+          "largest_batch_tokens": 3958,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.7556365,
+            5.7181475840000004,
+            5.71079725,
+            5.721378083,
+            5.816209708
+          ],
+          "median_seconds": 5.721378083,
+          "spread_seconds": 0.10541245799999999,
+          "gpu_seconds": [
+            5.755232000024989,
+            5.717769458540715,
+            5.710398833500221,
+            5.720984874176793,
+            5.815768708474934
+          ],
+          "gpu_seconds_median": 5.720984874176793
+        },
+        {
+          "layout": "whole",
+          "batches": 40,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 40,
+          "largest_batch_tokens": 27621,
+          "largest_batch_sequences": 132,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.736374666,
+            5.807078542,
+            5.759537,
+            5.734457708,
+            5.7399010409999995
+          ],
+          "median_seconds": 5.7399010409999995,
+          "spread_seconds": 0.0726208340000003,
+          "gpu_seconds": [
+            5.735998166492209,
+            5.806758749997243,
+            5.759065666119568,
+            5.734091792139225,
+            5.739572833525017
+          ],
+          "gpu_seconds_median": 5.739572833525017
+        }
+      ],
+      "bound_measured": {
+        "layout": "sorted-s16",
+        "median_seconds": 5.721378083,
+        "spread_seconds": 0.10541245799999999,
+        "passes": 5,
+        "gpu_seconds_median": 5.720984874176793
+      },
+      "stages_measured": {
+        "embedding": 0.008366499096155167,
+        "linear": 5.062582999933511,
+        "attention": 0.4906216253293678,
+        "norm": 0.14389762317296118,
+        "pooling_head": 0.0005040830001235008,
+        "total": 5.705972830532119,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 0.21505450350391694,
       "baseline_fastest": {
         "project": "ort",
         "configuration": "default",
@@ -968,7 +1438,17 @@
         "runs": 10,
         "record": "bench/results/baseline/snowflake-arctic-embed-m-v2.0/20261111T115642Z-ort.json"
       },
-      "bound_over_baseline": 0.21506386315372492,
+      "bound_over_interim": 0.2159512937168102,
+      "bound_measured_over_interim": 0.17437665956582588,
+      "interim_fastest": {
+        "project": "ort",
+        "configuration": "default",
+        "median_seconds": 32.810458104,
+        "spread_seconds": 1.6091099579999977,
+        "runs": 10,
+        "session": "20261113T155421Z",
+        "record": "bench/results/interim/snowflake-arctic-embed-m-v2.0/20261113T155421Z-ort.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's",
@@ -1023,63 +1503,63 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.3377082757651806,
-          "tiled_ms": 0.36450009793043137,
+          "streaming_ms": 0.33587496727705,
+          "tiled_ms": 0.360458274371922,
           "tiled_scratch_bytes": 1048576,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.31337502878159285,
-          "tiled_ms": 0.37254171911627054,
+          "streaming_ms": 0.3418333362787962,
+          "tiled_ms": 0.4036249592900276,
           "tiled_scratch_bytes": 4194304,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 1.2860000133514404,
-          "tiled_ms": 1.3156667118892074,
+          "streaming_ms": 1.1087500024586916,
+          "tiled_ms": 1.3090416323393583,
           "tiled_scratch_bytes": 16777216,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 4.457041737623513,
-          "tiled_ms": 4.692125017754734,
+          "streaming_ms": 4.412541748024523,
+          "tiled_ms": 4.715124960057437,
           "tiled_scratch_bytes": 67108864,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 12.107125017791986,
-          "tiled_ms": 18.854749971069396,
+          "streaming_ms": 12.099500047042966,
+          "tiled_ms": 18.920875038020313,
           "tiled_scratch_bytes": 268435456,
           "faster": "streaming"
         },
         {
           "length": 1024,
           "sequences": 8,
-          "streaming_ms": 23.557750042527914,
-          "tiled_ms": 38.47324999514967,
+          "streaming_ms": 23.694791714660823,
+          "tiled_ms": 38.73416665010154,
           "tiled_scratch_bytes": 536870912,
           "faster": "streaming"
         },
         {
           "length": 2048,
           "sequences": 4,
-          "streaming_ms": 49.1877916501835,
-          "tiled_ms": 89.79550004005432,
+          "streaming_ms": 49.402333330363035,
+          "tiled_ms": 90.45499993953854,
           "tiled_scratch_bytes": 1073741824,
           "faster": "streaming"
         },
         {
           "length": 4096,
           "sequences": 2,
-          "streaming_ms": 98.04025001358241,
+          "streaming_ms": 98.60979160293937,
           "tiled_ms": null,
           "tiled_scratch_bytes": 2147483648,
           "faster": "streaming"
@@ -1087,7 +1567,7 @@
         {
           "length": 8192,
           "sequences": 1,
-          "streaming_ms": 201.93595835007727,
+          "streaming_ms": 203.65599996875972,
           "tiled_ms": null,
           "tiled_scratch_bytes": 4294967296,
           "faster": "streaming"
@@ -1097,6 +1577,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "bf16",
+        "projections": "three"
       },
       "layouts": [
         {
@@ -1109,22 +1595,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            35.568898167,
-            35.571266667,
-            35.653886916,
-            35.64994475,
-            35.536379417
+            35.424472541,
+            35.477268333,
+            35.632906,
+            35.39349175,
+            35.433525583
           ],
-          "median_seconds": 35.571266667,
-          "spread_seconds": 0.11750749899999846,
+          "median_seconds": 35.433525583,
+          "spread_seconds": 0.23941424999999583,
           "gpu_seconds": [
-            35.5682716248557,
-            35.57066100020893,
-            35.65329333324917,
-            35.64932833274361,
-            35.53579262515996
+            35.422034832881764,
+            35.47484837495722,
+            35.63214695744682,
+            35.39110495778732,
+            35.43105774919968
           ],
-          "gpu_seconds_median": 35.57066100020893
+          "gpu_seconds_median": 35.43105774919968
         },
         {
           "layout": "whole",
@@ -1136,40 +1622,120 @@
           "largest_batch_sequences": 132,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            36.519685583,
-            36.401164291,
-            36.544975625,
-            36.446258875,
-            36.412093541
+            36.424067875,
+            36.440050125,
+            36.300370375,
+            36.371091333,
+            36.329719959
           ],
-          "median_seconds": 36.446258875,
-          "spread_seconds": 0.14381133399999868,
+          "median_seconds": 36.371091333,
+          "spread_seconds": 0.1396797499999991,
           "gpu_seconds": [
-            36.51919424976222,
-            36.400541582959704,
-            36.544444125145674,
-            36.44570458261296,
-            36.411607624264434
+            36.42355304211378,
+            36.439409499871545,
+            36.29788970865775,
+            36.37049454159569,
+            36.32911187503487
           ],
-          "gpu_seconds_median": 36.44570458261296
+          "gpu_seconds_median": 36.37049454159569
         }
       ],
       "bound": {
         "layout": "sorted-s16",
-        "median_seconds": 35.571266667,
-        "spread_seconds": 0.11750749899999846,
+        "median_seconds": 35.433525583,
+        "spread_seconds": 0.23941424999999583,
         "passes": 5,
-        "gpu_seconds_median": 35.57066100020893
+        "gpu_seconds_median": 35.43105774919968
       },
       "stages": {
-        "embedding": 0.008858624612912536,
-        "linear": 30.438662747037597,
-        "attention": 3.73079129261896,
-        "norm": 1.2561362558044493,
-        "pooling_head": 0.0027515841647982597,
-        "total": 35.43720050423872,
+        "embedding": 0.008821416646242142,
+        "linear": 30.46582204324659,
+        "attention": 3.7290416279574856,
+        "norm": 1.2797514606500044,
+        "pooling_head": 0.002605083747766912,
+        "total": 35.48604163224809,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "bf16",
+        "projections": "three"
+      },
+      "measured_weights_bytes": 1258530816,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 99,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 99,
+          "largest_batch_tokens": 3941,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            30.417693458,
+            30.352359875,
+            30.444812917,
+            30.380416041,
+            30.469438666
+          ],
+          "median_seconds": 30.417693458,
+          "spread_seconds": 0.1170787909999973,
+          "gpu_seconds": [
+            30.417134082876146,
+            30.349964626599103,
+            30.44237091683317,
+            30.377921042614616,
+            30.468842666014098
+          ],
+          "gpu_seconds_median": 30.417134082876146
+        },
+        {
+          "layout": "whole",
+          "batches": 40,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 40,
+          "largest_batch_tokens": 28012,
+          "largest_batch_sequences": 132,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            30.834909625,
+            30.960784834000002,
+            30.897781291,
+            30.9083815,
+            30.851862375
+          ],
+          "median_seconds": 30.897781291,
+          "spread_seconds": 0.12587520900000015,
+          "gpu_seconds": [
+            30.834381375228986,
+            30.960251833312213,
+            30.89723445812706,
+            30.907595416298136,
+            30.84980379138142
+          ],
+          "gpu_seconds_median": 30.89723445812706
+        }
+      ],
+      "bound_measured": {
+        "layout": "sorted-s16",
+        "median_seconds": 30.417693458,
+        "spread_seconds": 0.1170787909999973,
+        "passes": 5,
+        "gpu_seconds_median": 30.417134082876146
+      },
+      "stages_measured": {
+        "embedding": 0.008542999741621315,
+        "linear": 26.19798370974604,
+        "attention": 3.295686294673942,
+        "norm": 1.0256274638231844,
+        "pooling_head": 0.0007886254461482167,
+        "total": 30.528629093430936,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.4949275383206486,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-sorted-s16",
@@ -1178,7 +1744,17 @@
         "runs": 10,
         "record": "bench/results/baseline/Qwen3-Embedding-0.6B/20261111T120253Z-mlx.json"
       },
-      "bound_over_baseline": 1.5007387844848896,
+      "bound_over_interim": 1.4809312795048508,
+      "bound_measured_over_interim": 1.2712964050620554,
+      "interim_fastest": {
+        "project": "llamacpp",
+        "configuration": "f16-sorted-s16",
+        "median_seconds": 23.9265157495,
+        "spread_seconds": 1.0793704999999996,
+        "runs": 10,
+        "session": "20261113T145230Z",
+        "record": "bench/results/interim/Qwen3-Embedding-0.6B/20261113T145230Z-llamacpp.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's",
@@ -1236,40 +1812,40 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.16799999866634607,
-          "tiled_ms": 0.20683335606008768,
+          "streaming_ms": 0.16908335965126753,
+          "tiled_ms": 0.26208325289189816,
           "tiled_scratch_bytes": 786432,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.35654171369969845,
-          "tiled_ms": 0.4728749627247453,
+          "streaming_ms": 0.4681666614487767,
+          "tiled_ms": 0.6090416572988033,
           "tiled_scratch_bytes": 3145728,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.4805000498890877,
-          "tiled_ms": 0.6963749183341861,
+          "streaming_ms": 0.47850003466010094,
+          "tiled_ms": 0.6909166695550084,
           "tiled_scratch_bytes": 12582912,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 2.4195832666009665,
-          "tiled_ms": 2.6581248966977,
+          "streaming_ms": 1.7532083438709378,
+          "tiled_ms": 2.687250031158328,
           "tiled_scratch_bytes": 50331648,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 6.899875006638467,
-          "tiled_ms": 11.792375007644296,
+          "streaming_ms": 6.9122499553486705,
+          "tiled_ms": 11.86062500346452,
           "tiled_scratch_bytes": 201326592,
           "faster": "streaming"
         }
@@ -1278,6 +1854,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f32",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -1290,22 +1872,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            2.049491292,
-            2.328440666,
-            2.224549791,
-            2.19252125,
-            2.19056825
+            2.102954959,
+            2.17071275,
+            2.180874,
+            2.20963,
+            2.198117083
           ],
-          "median_seconds": 2.19252125,
-          "spread_seconds": 0.2789493740000002,
+          "median_seconds": 2.180874,
+          "spread_seconds": 0.10667504100000036,
           "gpu_seconds": [
-            2.0490952911786735,
-            2.328032707911916,
-            2.2241933334153146,
-            2.1921695836354047,
-            2.190248166793026
+            2.101821499876678,
+            2.169635333120823,
+            2.179778582882136,
+            2.2091885413974524,
+            2.1977519171778113
           ],
-          "gpu_seconds_median": 2.1921695836354047
+          "gpu_seconds_median": 2.179778582882136
         },
         {
           "layout": "whole",
@@ -1317,40 +1899,120 @@
           "largest_batch_sequences": 32,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            2.213700041,
-            2.228001708,
-            2.221002458,
-            2.217979667,
-            2.2197085420000002
+            2.223099333,
+            2.232632125,
+            2.223039042,
+            2.219055417,
+            2.229171541
           ],
-          "median_seconds": 2.2197085420000002,
-          "spread_seconds": 0.014301666999999796,
+          "median_seconds": 2.223099333,
+          "spread_seconds": 0.013576707999999993,
           "gpu_seconds": [
-            2.2133185839047655,
-            2.2276242504594848,
-            2.2206877497956157,
-            2.217627332895063,
-            2.219302458339371
+            2.2227136668516323,
+            2.2321412918390706,
+            2.2226802085060626,
+            2.2185972502920777,
+            2.22793308342807
           ],
-          "gpu_seconds_median": 2.219302458339371
+          "gpu_seconds_median": 2.2227136668516323
         }
       ],
       "bound": {
         "layout": "sorted-s16",
-        "median_seconds": 2.19252125,
-        "spread_seconds": 0.2789493740000002,
+        "median_seconds": 2.180874,
+        "spread_seconds": 0.10667504100000036,
         "passes": 5,
-        "gpu_seconds_median": 2.1921695836354047
+        "gpu_seconds_median": 2.179778582882136
       },
       "stages": {
-        "embedding": 0.007043291116133332,
-        "linear": 1.5874441643245518,
-        "attention": 0.529252041131258,
-        "norm": 0.04371433379128575,
-        "pooling_head": 0.0041434160666540265,
-        "total": 2.171597246429883,
+        "embedding": 0.007081541582010686,
+        "linear": 1.5936822909861803,
+        "attention": 0.531002959003672,
+        "norm": 0.04404445784166455,
+        "pooling_head": 0.0041543744737282395,
+        "total": 2.179965623887256,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 812140036,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 48,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 48,
+          "largest_batch_tokens": 8069,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            1.701650833,
+            1.731602084,
+            1.7202006669999999,
+            1.724865959,
+            1.7057352909999999
+          ],
+          "median_seconds": 1.7202006669999999,
+          "spread_seconds": 0.029951250999999957,
+          "gpu_seconds": [
+            1.7005054167238995,
+            1.7310405001044273,
+            1.7196079170098528,
+            1.7242055417736992,
+            1.7052143744658679
+          ],
+          "gpu_seconds_median": 1.7196079170098528
+        },
+        {
+          "layout": "whole",
+          "batches": 24,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 24,
+          "largest_batch_tokens": 12159,
+          "largest_batch_sequences": 32,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            1.701490416,
+            1.702675875,
+            1.705330416,
+            1.707192333,
+            1.706046084
+          ],
+          "median_seconds": 1.705330416,
+          "spread_seconds": 0.005701917000000112,
+          "gpu_seconds": [
+            1.701147541636601,
+            1.7023487918777391,
+            1.7049906664760783,
+            1.7068908334476873,
+            1.7056675837375224
+          ],
+          "gpu_seconds_median": 1.7049906664760783
+        }
+      ],
+      "bound_measured": {
+        "layout": "whole",
+        "median_seconds": 1.705330416,
+        "spread_seconds": 0.005701917000000112,
+        "passes": 5,
+        "gpu_seconds_median": 1.7049906664760783
+      },
+      "stages_measured": {
+        "embedding": 0.0059225831646472216,
+        "linear": 1.3819728748640046,
+        "attention": 0.28067954222206026,
+        "norm": 0.031977541744709015,
+        "pooling_head": 0.0027281249640509486,
+        "total": 1.703280666959472,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.312613914155233,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-whole",
@@ -1359,7 +2021,17 @@
         "runs": 10,
         "record": "bench/results/baseline/sat-3l-sm/20261111T121341Z-mlx.json"
       },
-      "bound_over_baseline": 1.3196241047538848,
+      "bound_over_interim": 1.3206111617412635,
+      "bound_measured_over_interim": 1.0326494707289242,
+      "interim_fastest": {
+        "project": "mlx",
+        "configuration": "f16-whole",
+        "median_seconds": 1.651412666484248,
+        "spread_seconds": 0.07308387500233948,
+        "runs": 10,
+        "session": "20261113T104101Z",
+        "record": "bench/results/interim/sat-3l-sm/20261113T104101Z-mlx.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's",
@@ -1414,40 +2086,40 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.16929174307733774,
-          "tiled_ms": 0.20654161926358938,
+          "streaming_ms": 0.16820826567709446,
+          "tiled_ms": 0.20545837469398975,
           "tiled_scratch_bytes": 786432,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.47379161696881056,
-          "tiled_ms": 0.26637502014636993,
+          "streaming_ms": 0.3547499654814601,
+          "tiled_ms": 0.4690417554229498,
           "tiled_scratch_bytes": 3145728,
-          "faster": "tiled"
+          "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 0.4905416863039136,
-          "tiled_ms": 0.6949999369680882,
+          "streaming_ms": 0.48212497495114803,
+          "tiled_ms": 0.6934583652764559,
           "tiled_scratch_bytes": 12582912,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 1.917666639201343,
-          "tiled_ms": 2.6645833859220147,
+          "streaming_ms": 1.7528750468045473,
+          "tiled_ms": 2.6867917040362954,
           "tiled_scratch_bytes": 50331648,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 6.9335832959041,
-          "tiled_ms": 11.861375067383051,
+          "streaming_ms": 6.962041603401303,
+          "tiled_ms": 11.76645839586854,
           "tiled_scratch_bytes": 201326592,
           "faster": "streaming"
         }
@@ -1456,6 +2128,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "bf16",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -1468,22 +2146,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.203912417,
-            7.1966655,
-            7.184043917,
-            7.188363041,
-            7.189460042
+            7.200972166,
+            7.186702875,
+            7.190941083,
+            7.176919958,
+            7.199210833
           ],
-          "median_seconds": 7.189460042,
-          "spread_seconds": 0.0198684999999994,
+          "median_seconds": 7.190941083,
+          "spread_seconds": 0.02405220799999963,
           "gpu_seconds": [
-            7.203472082852386,
-            7.196180208120495,
-            7.183624042081647,
-            7.187975832843222,
-            7.188980499631725
+            7.200504999840632,
+            7.186257666558959,
+            7.189524999354035,
+            7.175495999981649,
+            7.197716416791081
           ],
-          "gpu_seconds_median": 7.188980499631725
+          "gpu_seconds_median": 7.189524999354035
         },
         {
           "layout": "whole",
@@ -1495,40 +2173,120 @@
           "largest_batch_sequences": 22,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.3259785,
-            7.3336665,
-            7.327903084,
-            7.332055833,
-            7.3337207079999995
+            7.37519525,
+            7.375905958,
+            7.376701,
+            7.355390291,
+            7.382032208
           ],
-          "median_seconds": 7.332055833,
-          "spread_seconds": 0.007742207999999806,
+          "median_seconds": 7.375905958,
+          "spread_seconds": 0.02664191700000007,
           "gpu_seconds": [
-            7.32502800039947,
-            7.33325204171706,
-            7.327496333396994,
-            7.331667208462022,
-            7.333335583331063
+            7.374775041826069,
+            7.37553316669073,
+            7.3762957501458,
+            7.355017749941908,
+            7.3816157502587885
           ],
-          "gpu_seconds_median": 7.331667208462022
+          "gpu_seconds_median": 7.37553316669073
         }
       ],
       "bound": {
         "layout": "sorted-s16",
-        "median_seconds": 7.189460042,
-        "spread_seconds": 0.0198684999999994,
+        "median_seconds": 7.190941083,
+        "spread_seconds": 0.02405220799999963,
         "passes": 5,
-        "gpu_seconds_median": 7.188980499631725
+        "gpu_seconds_median": 7.189524999354035
       },
       "stages": {
-        "embedding": 0.005818542093038559,
-        "linear": 5.1729096688795835,
-        "attention": 1.7872186668682843,
-        "norm": 0.13392483338247985,
-        "pooling_head": 0.002937166253104806,
-        "total": 7.102808877476491,
+        "embedding": 0.005851416499353945,
+        "linear": 5.266172624193132,
+        "attention": 1.823685375507921,
+        "norm": 0.1353107086615637,
+        "pooling_head": 0.002988208085298538,
+        "total": 7.234008332947269,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 555015220,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 32,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 32,
+          "largest_batch_tokens": 8067,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.756696166,
+            5.714401208,
+            5.740695,
+            5.717925333,
+            5.713531959
+          ],
+          "median_seconds": 5.717925333,
+          "spread_seconds": 0.04316420700000023,
+          "gpu_seconds": [
+            5.756221458781511,
+            5.713869666797109,
+            5.74025991698727,
+            5.717500250204466,
+            5.713073416263796
+          ],
+          "gpu_seconds_median": 5.717500250204466
+        },
+        {
+          "layout": "whole",
+          "batches": 16,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 16,
+          "largest_batch_tokens": 11133,
+          "largest_batch_sequences": 22,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.73295175,
+            5.746761,
+            5.734705458,
+            5.71730875,
+            5.713195375
+          ],
+          "median_seconds": 5.73295175,
+          "spread_seconds": 0.03356562500000049,
+          "gpu_seconds": [
+            5.7325189168332145,
+            5.746316083124839,
+            5.734282541554421,
+            5.716813250561245,
+            5.711622458533384
+          ],
+          "gpu_seconds_median": 5.7325189168332145
+        }
+      ],
+      "bound_measured": {
+        "layout": "sorted-s16",
+        "median_seconds": 5.717925333,
+        "spread_seconds": 0.04316420700000023,
+        "passes": 5,
+        "gpu_seconds_median": 5.717500250204466
+      },
+      "stages_measured": {
+        "embedding": 0.005924624623730779,
+        "linear": 4.6204850828507915,
+        "attention": 0.9481615411350504,
+        "norm": 0.10773120971862227,
+        "pooling_head": 0.0028967917896807194,
+        "total": 5.685199250117876,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.4187665090460089,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-whole",
@@ -1537,7 +2295,17 @@
         "runs": 10,
         "record": "bench/results/baseline/xlm-roberta-base-mapa_coarse-ner/20261111T121541Z-mlx.json"
       },
-      "bound_over_baseline": 1.4184743009267835,
+      "bound_over_interim": 1.3992287274477408,
+      "bound_measured_over_interim": 1.112606165867371,
+      "interim_fastest": {
+        "project": "mlx",
+        "configuration": "f16-whole",
+        "median_seconds": 5.139217728981748,
+        "spread_seconds": 0.47719733405392617,
+        "runs": 10,
+        "session": "20261113T105229Z",
+        "record": "bench/results/interim/xlm-roberta-base-mapa_coarse-ner/20261113T105229Z-mlx.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's",
@@ -1592,40 +2360,40 @@
         {
           "length": 32,
           "sequences": 16,
-          "streaming_ms": 0.21550001110881567,
-          "tiled_ms": 0.26712496764957905,
+          "streaming_ms": 0.2157499548047781,
+          "tiled_ms": 0.26595836970955133,
           "tiled_scratch_bytes": 1048576,
           "faster": "streaming"
         },
         {
           "length": 64,
           "sequences": 16,
-          "streaming_ms": 0.6026666378602386,
-          "tiled_ms": 0.8273333078250289,
+          "streaming_ms": 0.4544999683275819,
+          "tiled_ms": 0.5902500124648213,
           "tiled_scratch_bytes": 4194304,
           "faster": "streaming"
         },
         {
           "length": 128,
           "sequences": 16,
-          "streaming_ms": 1.0768750216811895,
-          "tiled_ms": 1.2889166828244925,
+          "streaming_ms": 0.7696249522268772,
+          "tiled_ms": 1.0331249795854092,
           "tiled_scratch_bytes": 16777216,
           "faster": "streaming"
         },
         {
           "length": 256,
           "sequences": 16,
-          "streaming_ms": 3.4322499996051192,
-          "tiled_ms": 4.993375041522086,
+          "streaming_ms": 3.311333362944424,
+          "tiled_ms": 3.6445000441744924,
           "tiled_scratch_bytes": 67108864,
           "faster": "streaming"
         },
         {
           "length": 512,
           "sequences": 16,
-          "streaming_ms": 9.253124939277768,
-          "tiled_ms": 15.624208375811577,
+          "streaming_ms": 9.204625035636127,
+          "tiled_ms": 15.726166660897434,
           "tiled_scratch_bytes": 268435456,
           "faster": "streaming"
         }
@@ -1634,6 +2402,12 @@
         "tiled_up_to": null,
         "scratch_cap_bytes": 1073741824,
         "statement": "the streaming form always"
+      },
+      "path": {
+        "name": "fp32",
+        "activations": "f32",
+        "weights": "f16",
+        "projections": "fused"
       },
       "layouts": [
         {
@@ -1646,22 +2420,22 @@
           "largest_batch_sequences": 16,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            7.134961333,
-            7.114141125,
-            7.100191333,
-            7.116331,
-            7.123407625
+            7.093794417,
+            7.106857708,
+            7.088555791,
+            7.088287416,
+            7.07968175
           ],
-          "median_seconds": 7.116331,
-          "spread_seconds": 0.03476999999999997,
+          "median_seconds": 7.088555791,
+          "spread_seconds": 0.027175957999999945,
           "gpu_seconds": [
-            7.134438999346457,
-            7.113621875294484,
-            7.0996927911182866,
-            7.115747250034474,
-            7.122833374305628
+            7.0932742496952415,
+            7.106345499982126,
+            7.087756999768317,
+            7.086283541517332,
+            7.077846541884355
           ],
-          "gpu_seconds_median": 7.115747250034474
+          "gpu_seconds_median": 7.087756999768317
         },
         {
           "layout": "whole",
@@ -1673,40 +2447,120 @@
           "largest_batch_sequences": 64,
           "tiled_scratch_bytes": 0,
           "pass_seconds": [
-            6.946012292,
-            6.959890375,
-            6.932569917,
-            6.956184083,
-            6.950588125
+            6.989696542,
+            6.9151926249999995,
+            6.922896333,
+            6.922027083,
+            6.923514208
           ],
-          "median_seconds": 6.950588125,
-          "spread_seconds": 0.02732045799999927,
+          "median_seconds": 6.922896333,
+          "spread_seconds": 0.07450391700000036,
           "gpu_seconds": [
-            6.945454875356518,
-            6.959392041433603,
-            6.932072083232924,
-            6.955639916704968,
-            6.9500745417317376
+            6.989187291939743,
+            6.914646083372645,
+            6.922316791606136,
+            6.921539083239622,
+            6.92308129183948
           ],
-          "gpu_seconds_median": 6.9500745417317376
+          "gpu_seconds_median": 6.922316791606136
         }
       ],
       "bound": {
         "layout": "whole",
-        "median_seconds": 6.950588125,
-        "spread_seconds": 0.02732045799999927,
+        "median_seconds": 6.922896333,
+        "spread_seconds": 0.07450391700000036,
         "passes": 5,
-        "gpu_seconds_median": 6.9500745417317376
+        "gpu_seconds_median": 6.922316791606136
       },
       "stages": {
-        "embedding": 0.0023775416193529963,
-        "linear": 6.380714500206523,
-        "attention": 0.40463745780289173,
-        "norm": 0.1191107917111367,
-        "pooling_head": 0.0028901250334456563,
-        "total": 6.90973041637335,
+        "embedding": 0.002328666392713785,
+        "linear": 6.356957997428253,
+        "attention": 0.40814920782577246,
+        "norm": 0.12005862279329449,
+        "pooling_head": 0.002865916700102389,
+        "total": 6.890360411140136,
         "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
       },
+      "measured_path": {
+        "name": "measured",
+        "activations": "f16",
+        "weights": "f16",
+        "projections": "fused"
+      },
+      "measured_weights_bytes": 1135757320,
+      "layouts_measured": [
+        {
+          "layout": "sorted-s16",
+          "batches": 64,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 64,
+          "largest_batch_tokens": 1232,
+          "largest_batch_sequences": 16,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            6.182568917,
+            6.223499417,
+            6.244445625,
+            6.221915917,
+            6.211969417
+          ],
+          "median_seconds": 6.221915917,
+          "spread_seconds": 0.06187670799999978,
+          "gpu_seconds": [
+            6.18209608271718,
+            6.223024333477952,
+            6.243943958659656,
+            6.220531041268259,
+            6.20998925017193
+          ],
+          "gpu_seconds_median": 6.220531041268259
+        },
+        {
+          "layout": "whole",
+          "batches": 16,
+          "output_finite": true,
+          "batches_tiled": 0,
+          "batches_streaming": 16,
+          "largest_batch_tokens": 3786,
+          "largest_batch_sequences": 64,
+          "tiled_scratch_bytes": 0,
+          "pass_seconds": [
+            5.807835958,
+            5.813772,
+            5.811535083,
+            5.812549542,
+            5.81043
+          ],
+          "median_seconds": 5.811535083,
+          "spread_seconds": 0.005936042000000086,
+          "gpu_seconds": [
+            5.807274291524664,
+            5.813269458594732,
+            5.811039166757837,
+            5.812024458311498,
+            5.809962583472952
+          ],
+          "gpu_seconds_median": 5.811039166757837
+        }
+      ],
+      "bound_measured": {
+        "layout": "whole",
+        "median_seconds": 5.811535083,
+        "spread_seconds": 0.005936042000000086,
+        "passes": 5,
+        "gpu_seconds_median": 5.811039166757837
+      },
+      "stages_measured": {
+        "embedding": 0.0023361665662378073,
+        "linear": 5.465317211346701,
+        "attention": 0.2105897517176345,
+        "norm": 0.09280787874013186,
+        "pooling_head": 0.0028197498759254813,
+        "total": 5.77387075824663,
+        "how": "GPU seconds of a separate pass over the set with one command buffer per run of one stage, so the shares hold and the total carries that pass's extra command buffers"
+      },
+      "bound_over_baseline": 1.3485263418991655,
       "baseline_fastest": {
         "project": "mlx",
         "configuration": "f16-sorted-s16",
@@ -1715,7 +2569,17 @@
         "runs": 10,
         "record": "bench/results/baseline/bge-m3-zeroshot-v2.0-c/20261111T122217Z-mlx.json"
       },
-      "bound_over_baseline": 1.3539204875240807,
+      "bound_over_interim": 1.355741962866866,
+      "bound_measured_over_interim": 1.1380990847918386,
+      "interim_fastest": {
+        "project": "mlx",
+        "configuration": "f16-sorted-s16",
+        "median_seconds": 5.106352479022462,
+        "spread_seconds": 0.4024984159041196,
+        "runs": 10,
+        "session": "20261113T104400Z",
+        "record": "bench/results/interim/bge-m3-zeroshot-v2.0-c/20261113T104400Z-mlx.json"
+      },
       "leaves_out": [
         "tokenisation and every other CPU stage: sorting, packing, reading the result back",
         "the weights are random at the published precision, not the model's",

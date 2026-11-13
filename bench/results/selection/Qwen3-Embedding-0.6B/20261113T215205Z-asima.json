@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "asima",
+  "kind": "embed",
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "date": "2026-11-13T21:52:05Z",
+  "session": {
+    "id": "20261113T215205Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c"
+  },
+  "machine": null,
+  "candidates": [
+    {
+      "name": "default",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+        "device": "the default Metal device",
+        "dimension": 1024,
+        "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 32768,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "default"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config.json",
+          "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer_config.json",
+          "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/modules.json",
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/1_Pooling/config.json",
+          "sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config_sentence_transformers.json",
+          "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261113T215205Z-asima-default.json",
+        "sha256": "7e405c7aee61dc3fcc1938cbb7a8431d8f98d9750ea983d776d24aae2523f55e",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "default"
+  ],
+  "reason": null
+}

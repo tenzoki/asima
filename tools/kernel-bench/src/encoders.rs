@@ -35,17 +35,34 @@
 //! attention form of a batch follows the rule [`AttentionRule`] derived from
 //! the sweep [`sweep_attention`] runs first: the tiled form up to a length,
 //! the streaming form above and wherever the tiled scratch would exceed a cap.
+//!
+//! # The two paths (plan step 44)
+//!
+//! Step 23 bounded the fp32 path: fp32 activations, the weights at the
+//! published precision. Since step 32 the runtime ships a measured path per
+//! model (`PathOptions::measured` of `runtime/src/model/encoder_bert.rs`,
+//! `DecoderQwen3::measured` for the Qwen3 embedder): fp16 activations with
+//! the slices staged in half inside the products and the attention, and
+//! the product weights copied to fp16 where the path copies them. The tool
+//! asks the runtime which options the measured path takes for a shape
+//! ([`PathChoice::measured`]) and times both paths with the same random
+//! weights' values rounded to the path's weight type, so that the record
+//! carries the bound of the path that ships beside the fp32 bound. The
+//! routines' fp16 instantiations are the runtime's own, so the bound stays a
+//! bound of asima's kernels and of nothing else.
 
 use std::time::Instant;
 
-use asima::gpu::reference::{f32_to_bf16, f32_to_f16};
+use asima::gpu::reference::{f16_to_f32, f32_to_bf16, f32_to_f16};
 use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
 use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
 use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
 use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use asima::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
-use asima::gpu::routines::{Extent, Operand};
+use asima::gpu::routines::{Extent, Operand, Precision};
 use asima::gpu::{Buffer, Device, Error, Library, Pass, SubmittedPass};
+use asima::model::decoder_qwen3::DecoderQwen3;
+use asima::model::encoder_bert::{BertShape, PathOptions, WeightCopy};
 
 use crate::json::Json;
 use crate::manifest::ModelEntry;
@@ -294,6 +311,87 @@ impl ModelShape {
     }
 }
 
+// --- The two paths -------------------------------------------------------------------
+
+/// One path the tool times (module header, `# The two paths`): the
+/// activation type, the type the product weights take, and the name the
+/// record carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathChoice {
+    /// `fp32` or `measured`.
+    pub name: &'static str,
+    /// The type of every activation buffer.
+    pub precision: Precision,
+    /// The type of the product weights: the published one, or fp16 where
+    /// the measured path copies them.
+    pub weights: WeightDtype,
+    /// Whether the three projections of a layer are one product (always,
+    /// on the BERT family: the file's three tensors are fused by the copy
+    /// the runtime makes; the Qwen3 path dispatches three).
+    pub fused_projection: bool,
+}
+
+impl PathChoice {
+    /// Step 23's path: fp32 activations, the weights at the published
+    /// precision.
+    pub fn fp32(shape: &ModelShape) -> PathChoice {
+        PathChoice {
+            name: "fp32",
+            precision: Precision::F32,
+            weights: shape.dtype,
+            fused_projection: shape.family == Family::Bert,
+        }
+    }
+
+    /// The path the runtime ships for `shape`, read from the runtime's own
+    /// rule, so that the two never drift apart.
+    pub fn measured(shape: &ModelShape) -> PathChoice {
+        let bert = BertShape {
+            width: shape.width,
+            heads: shape.heads,
+            head_dim: shape.head_dim,
+            intermediate: shape.intermediate,
+            layers: shape.layers,
+            vocab: shape.vocab,
+            positions: shape.positions,
+            types: shape.type_rows.max(1),
+            position_offset: shape.position_offset,
+            eps: shape.eps as f32,
+            activation: shape.activation(),
+            dtype: shape.dtype,
+        };
+        let options = match shape.family {
+            Family::Bert => PathOptions::measured(&bert),
+            Family::Qwen3 => DecoderQwen3::measured(&bert),
+        };
+        let weights = match options.weights {
+            WeightCopy::F16 => WeightDtype::F16,
+            WeightCopy::None | WeightCopy::Aligned => shape.dtype,
+        };
+        PathChoice {
+            name: "measured",
+            precision: options.activations,
+            weights,
+            fused_projection: shape.family == Family::Bert,
+        }
+    }
+
+    /// The bytes of one activation.
+    fn element(self) -> usize {
+        self.precision.size()
+    }
+
+    /// The path as the record carries it.
+    pub fn to_json(self) -> Json {
+        Json::object([
+            ("name", Json::from(self.name)),
+            ("activations", Json::from(format!("{:?}", self.precision).to_lowercase())),
+            ("weights", Json::from(format!("{:?}", self.weights).to_lowercase())),
+            ("projections", Json::from(if self.fused_projection { "fused" } else { "three" })),
+        ])
+    }
+}
+
 // --- The request set ----------------------------------------------------------------
 
 /// The token lengths of one request set: one list of sequence lengths per
@@ -499,7 +597,7 @@ pub(crate) fn constant_floats(device: &Device, count: usize, value: f32) -> Resu
 
 // --- The weights -------------------------------------------------------------------
 
-/// A linear map's weight at the model's precision and, for the BERT family,
+/// A linear map's weight at the path's weight type and, for the BERT family,
 /// its f32 bias. The weight is uniform with the variance 1/k, so that the
 /// product keeps the activations of order one.
 struct Map {
@@ -508,9 +606,16 @@ struct Map {
 }
 
 impl Map {
-    fn new(device: &Device, random: &mut Random, shape: &ModelShape, n: u32, k: u32) -> Result<Map, Error> {
+    fn new(
+        device: &Device,
+        random: &mut Random,
+        shape: &ModelShape,
+        dtype: WeightDtype,
+        n: u32,
+        k: u32,
+    ) -> Result<Map, Error> {
         let scale = (3.0 / k as f32).sqrt();
-        let weight = random_table(device, random, shape.dtype, n as usize * k as usize, scale)?;
+        let weight = random_table(device, random, dtype, n as usize * k as usize, scale)?;
         let bias =
             shape.has_bias().then(|| random_table(device, random, WeightDtype::F32, n as usize, 0.02)).transpose()?;
         Ok(Map { weight, bias })
@@ -569,38 +674,41 @@ pub struct Weights {
 }
 
 impl Weights {
-    /// Random weights at the model's shape, on the device.
-    pub fn random(device: &Device, shape: &ModelShape) -> Result<Weights, Error> {
+    /// Random weights at the model's shape, on the device: the tables at the
+    /// published precision, every product weight at `dtype`, the type the
+    /// path reads them in ([`PathChoice::weights`]).
+    pub fn random(device: &Device, shape: &ModelShape, dtype: WeightDtype) -> Result<Weights, Error> {
         let mut random = Random::new(0x5eed_0023);
         let width = shape.width;
         let norm = shape.norm_kind();
         let mut layers = Vec::with_capacity(shape.layers as usize);
         for _ in 0..shape.layers {
             let qwen = shape.family == Family::Qwen3;
+            let map = |random: &mut Random, n, k| Map::new(device, random, shape, dtype, n, k);
             layers.push(LayerWeights {
                 q: if qwen {
-                    Map::new(device, &mut random, shape, shape.q_width(), width)?
+                    map(&mut random, shape.q_width(), width)?
                 } else {
-                    Map::new(device, &mut random, shape, shape.q_width() + 2 * shape.kv_width(), width)?
+                    map(&mut random, shape.q_width() + 2 * shape.kv_width(), width)?
                 },
-                k: qwen.then(|| Map::new(device, &mut random, shape, shape.kv_width(), width)).transpose()?,
-                v: qwen.then(|| Map::new(device, &mut random, shape, shape.kv_width(), width)).transpose()?,
+                k: qwen.then(|| map(&mut random, shape.kv_width(), width)).transpose()?,
+                v: qwen.then(|| map(&mut random, shape.kv_width(), width)).transpose()?,
                 q_norm: qwen.then(|| NormWeights::new(device, shape.head_dim, norm)).transpose()?,
                 k_norm: qwen.then(|| NormWeights::new(device, shape.head_dim, norm)).transpose()?,
-                o: Map::new(device, &mut random, shape, width, shape.q_width())?,
+                o: map(&mut random, width, shape.q_width())?,
                 norm1: NormWeights::new(device, width, norm)?,
-                up: Map::new(device, &mut random, shape, shape.intermediate, width)?,
-                gate: qwen.then(|| Map::new(device, &mut random, shape, shape.intermediate, width)).transpose()?,
-                down: Map::new(device, &mut random, shape, width, shape.intermediate)?,
+                up: map(&mut random, shape.intermediate, width)?,
+                gate: qwen.then(|| map(&mut random, shape.intermediate, width)).transpose()?,
+                down: map(&mut random, width, shape.intermediate)?,
                 norm2: NormWeights::new(device, width, norm)?,
             });
         }
         let (head, head_out) = match shape.kind {
             Kind::Embed => (None, None),
-            Kind::LabelTokens => (Some(Map::new(device, &mut random, shape, shape.labels, width)?), None),
+            Kind::LabelTokens => (Some(Map::new(device, &mut random, shape, dtype, shape.labels, width)?), None),
             Kind::LabelPairs => (
-                Some(Map::new(device, &mut random, shape, width, width)?),
-                Some(Map::new(device, &mut random, shape, shape.labels, width)?),
+                Some(Map::new(device, &mut random, shape, dtype, width, width)?),
+                Some(Map::new(device, &mut random, shape, dtype, shape.labels, width)?),
             ),
         };
         Ok(Weights {
@@ -643,7 +751,9 @@ impl Weights {
 
 // --- The activations ----------------------------------------------------------------
 
-/// The activation buffers of one model, sized for the largest batch.
+/// The activation buffers of one model, sized for the largest batch, in the
+/// path's activation type; `pooled`, `dense` and the pair head's scores are
+/// fp32, as the runtime's are (`runtime/src/model/heads.rs`).
 pub struct Workspace {
     tokens: u32,
     sequences: u32,
@@ -659,21 +769,26 @@ pub struct Workspace {
     down: Buffer,
     stream: [Buffer; 2],
     pooled: Buffer,
+    /// The pair head's dense rows, fp32.
+    dense: Buffer,
     head: Buffer,
     scratch: Option<Buffer>,
 }
 
 impl Workspace {
-    /// Buffers for at most `tokens` rows and `sequences` sequences, with a
-    /// tiled-attention scratch of `scratch_bytes` when that is not zero.
+    /// Buffers for at most `tokens` rows and `sequences` sequences on
+    /// `path`, with a tiled-attention scratch of `scratch_bytes` when that
+    /// is not zero.
     pub fn new(
         device: &Device,
         shape: &ModelShape,
+        path: PathChoice,
         tokens: u32,
         sequences: u32,
         scratch_bytes: usize,
     ) -> Result<Workspace, Error> {
-        let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * 4).max(4));
+        let element = path.element();
+        let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * element).max(4));
         let qwen = shape.family == Family::Qwen3;
         let qkv_width = if qwen { shape.q_width() } else { shape.q_width() + 2 * shape.kv_width() };
         let head_rows = match shape.kind {
@@ -695,6 +810,7 @@ impl Workspace {
             down: rows(shape.width)?,
             stream: [rows(if qwen { shape.width } else { 1 })?, rows(if qwen { shape.width } else { 1 })?],
             pooled: device.new_buffer((sequences as usize * shape.width as usize * 4).max(4))?,
+            dense: device.new_buffer((sequences as usize * shape.width as usize * 4).max(4))?,
             head: device.new_buffer((head_rows * shape.labels.max(1) as usize * 4).max(4))?,
             scratch: (scratch_bytes > 0).then(|| device.new_buffer(scratch_bytes)).transpose()?,
         })
@@ -955,42 +1071,63 @@ impl BatchNeeds {
     }
 }
 
-/// The pipelines of one model, bound to the libraries.
+/// The pipelines of one model on one path, bound to the libraries.
 pub struct Pipelines<'lib> {
     /// Indexed by [tile filling, activation fused].
     linear: [[Linear<'lib>; 2]; 2],
+    /// The head's products: the token head in the path's activation type,
+    /// the pair head's two dense products in fp32 over the pooled rows, as
+    /// the runtime makes them.
     head_linear: Option<Linear<'lib>>,
     attention: [Attention<'lib>; 2],
     embed: Embed<'lib>,
     norm_plain: Norm<'lib>,
     norm_residual: Norm<'lib>,
     pool: Option<Pool<'lib>>,
+    path: PathChoice,
 }
 
 impl<'lib> Pipelines<'lib> {
-    /// Every pipeline the model's pass dispatches.
-    pub fn new(libraries: &'lib Libraries, shape: &ModelShape) -> Result<Pipelines<'lib>, Error> {
-        let linear = |activation, tile| Linear::new(&libraries.linear, shape.dtype, shape.has_bias(), activation, tile);
+    /// Every pipeline the model's pass dispatches on `path`.
+    pub fn new(libraries: &'lib Libraries, shape: &ModelShape, path: PathChoice) -> Result<Pipelines<'lib>, Error> {
+        let precision = path.precision;
+        let linear = |activation, tile, precision| {
+            Linear::with_precision(&libraries.linear, path.weights, shape.has_bias(), activation, tile, precision)
+        };
+        let head_precision = match shape.kind {
+            Kind::LabelTokens => precision,
+            Kind::Embed | Kind::LabelPairs => Precision::F32,
+        };
         let kind = shape.norm_kind();
         Ok(Pipelines {
             linear: [
-                [linear(Activation::None, Tile::T32X32)?, linear(shape.activation(), Tile::T32X32)?],
-                [linear(Activation::None, Tile::DEFAULT)?, linear(shape.activation(), Tile::DEFAULT)?],
+                [
+                    linear(Activation::None, Tile::T32X32, precision)?,
+                    linear(shape.activation(), Tile::T32X32, precision)?,
+                ],
+                [
+                    linear(Activation::None, Tile::DEFAULT, precision)?,
+                    linear(shape.activation(), Tile::DEFAULT, precision)?,
+                ],
             ],
-            head_linear: (shape.kind != Kind::Embed).then(|| linear(Activation::None, Tile::T32X32)).transpose()?,
+            head_linear: (shape.kind != Kind::Embed)
+                .then(|| linear(Activation::None, Tile::T32X32, head_precision))
+                .transpose()?,
             attention: [
-                Attention::new(
+                Attention::with_precision(
                     &libraries.attention,
                     shape.head_dim,
                     AttentionOptions { form: Form::Streaming, ..AttentionOptions::default() },
+                    precision,
                 )?,
-                Attention::new(
+                Attention::with_precision(
                     &libraries.attention,
                     shape.head_dim,
                     AttentionOptions { form: Form::Tiled, ..AttentionOptions::default() },
+                    precision,
                 )?,
             ],
-            embed: Embed::new(
+            embed: Embed::with_precision(
                 &libraries.embed,
                 EmbedOptions {
                     dtype: shape.dtype,
@@ -999,19 +1136,35 @@ impl<'lib> Pipelines<'lib> {
                     type_ids: false,
                     norm: true,
                 },
+                precision,
             )?,
-            norm_plain: Norm::new(&libraries.norm, NormOptions { kind, residual: false, write_sum: false })?,
-            norm_residual: Norm::new(
+            norm_plain: Norm::with_precision(
+                &libraries.norm,
+                NormOptions { kind, residual: false, write_sum: false },
+                precision,
+            )?,
+            norm_residual: Norm::with_precision(
                 &libraries.norm,
                 NormOptions { kind, residual: true, write_sum: shape.family == Family::Qwen3 },
+                precision,
             )?,
             pool: shape
                 .pooling
                 .map(|pooling| {
-                    Pool::new(&libraries.pool, PoolOptions { pooling, normalise: shape.kind == Kind::Embed })
+                    Pool::with_precision(
+                        &libraries.pool,
+                        PoolOptions { pooling, normalise: shape.kind == Kind::Embed },
+                        precision,
+                    )
                 })
                 .transpose()?,
+            path,
         })
+    }
+
+    /// The path the pipelines run.
+    pub fn path(&self) -> PathChoice {
+        self.path
     }
 
     fn linear_for(&self, m: u32, n: u32, activation: bool) -> &Linear<'lib> {
@@ -1187,6 +1340,7 @@ impl<'a> Forward<'a> {
         let t = batch.tokens;
         let (qw, kw) = (shape.q_width(), shape.kv_width());
         let fused = qw + 2 * kw;
+        let element = self.pipelines.path.element();
         let norm_shape = NormShape::packed(t, shape.width, shape.eps as f32);
         let residual = &self.pipelines.norm_residual;
         let product = |encoder: &mut Encoder<'_>, n, k, io| {
@@ -1199,8 +1353,8 @@ impl<'a> Forward<'a> {
             buffers,
             [
                 Operand::whole(&ws.qkv),
-                Operand { buffer: &ws.qkv, offset: qw as usize * 4 },
-                Operand { buffer: &ws.qkv, offset: (qw + kw) as usize * 4 },
+                Operand { buffer: &ws.qkv, offset: qw as usize * element },
+                Operand { buffer: &ws.qkv, offset: (qw + kw) as usize * element },
             ],
         )?;
         product(encoder, shape.width, qw, ProductIo::plain(&ws.attention, &layer.o, &ws.o))?;
@@ -1291,9 +1445,9 @@ impl<'a> Forward<'a> {
                 let dense = self.weights.head.as_ref().expect("a dense map");
                 let out = self.weights.head_out.as_ref().expect("a label map");
                 let dense_shape = LinearShape::packed(sequences, shape.width, shape.width);
-                self.product(encoder, Stage::Pool, dense_shape, ProductIo::plain(&ws.pooled, dense, &ws.x1))?;
+                self.product(encoder, Stage::Pool, dense_shape, ProductIo::plain(&ws.pooled, dense, &ws.dense))?;
                 let labels = LinearShape::packed(sequences, shape.labels, shape.width);
-                self.product(encoder, Stage::Pool, labels, ProductIo::plain(&ws.x1, out, &ws.head))
+                self.product(encoder, Stage::Pool, labels, ProductIo::plain(&ws.dense, out, &ws.head))
             }
         }
     }
@@ -1304,17 +1458,27 @@ impl<'a> Forward<'a> {
     /// pass that wrote the batch has completed.
     pub fn output_finite(&self, batch: &PackedBatch) -> bool {
         let ws = self.workspace;
-        let (buffer, count) = match self.shape.kind {
-            Kind::Embed => (&ws.pooled, batch.lengths.len() * self.shape.out_width as usize),
-            Kind::LabelTokens => (&ws.head, batch.tokens as usize * self.shape.labels as usize),
-            Kind::LabelPairs => (&ws.head, batch.lengths.len() * self.shape.labels as usize),
+        // The pooled rows and the pair head's scores are fp32 on every
+        // path; the token head's scores take the path's activation type.
+        let (buffer, count, precision) = match self.shape.kind {
+            Kind::Embed => (&ws.pooled, batch.lengths.len() * self.shape.out_width as usize, Precision::F32),
+            Kind::LabelTokens => {
+                (&ws.head, batch.tokens as usize * self.shape.labels as usize, self.pipelines.path.precision)
+            }
+            Kind::LabelPairs => (&ws.head, batch.lengths.len() * self.shape.labels as usize, Precision::F32),
         };
         // SAFETY: the caller waited for the pass that wrote the buffer.
         let bytes = unsafe { buffer.bytes() };
-        bytes[..count * 4]
-            .chunks_exact(4)
-            .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-            .all(f32::is_finite)
+        match precision {
+            Precision::F32 => bytes[..count * 4]
+                .chunks_exact(4)
+                .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+                .all(f32::is_finite),
+            Precision::F16 => bytes[..count * 2]
+                .chunks_exact(2)
+                .map(|chunk| f16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])))
+                .all(f32::is_finite),
+        }
     }
 }
 

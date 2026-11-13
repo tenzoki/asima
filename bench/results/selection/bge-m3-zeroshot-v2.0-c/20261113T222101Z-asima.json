@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "asima",
+  "kind": "label_pairs",
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "date": "2026-11-13T22:21:01Z",
+  "session": {
+    "id": "20261113T222101Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2"
+  },
+  "machine": null,
+  "candidates": [
+    {
+      "name": "default",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one LabelPairs call per request",
+        "kind": "label_pairs",
+        "label_rule": "argmax over the scores; probabilities are the softmax",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "over_limit": "shortened to the limit, the longer text giving first, special tokens kept",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "default"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/config.json",
+          "sha256": "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer_config.json",
+          "sha256": "f90024142df07163e5e6c5b9a6ad7c8c68b22a9112af11e3db4559a9ff90f737"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261113T222101Z-asima-default.json",
+        "sha256": "61205f46e53119a0d6629a75f8789a89cf3118edbfc0a709f5541bc5ef88104d",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "default"
+  ],
+  "reason": null
+}

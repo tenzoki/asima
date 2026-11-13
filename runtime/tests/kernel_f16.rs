@@ -507,9 +507,15 @@ fn pooling_in_half_writes_unit_vectors_in_float() {
     let device = device();
     let library = compile(&device, POOL_SOURCE);
     for pooling in Pooling::ALL {
-        for (lengths, width, out_width) in
-            [(&[1u32][..], 384u32, 384u32), (&[1, 5, 37, 64, 100][..], 384, 384), (&[7, 300][..], 768, 256)]
-        {
+        // The last row is the half pool at width 1 024, the one half
+        // instantiation of bge-m3's fp16 path no kernel test exercised
+        // before plan step 44 (discussion 261113-1110, C16 and C19).
+        for (lengths, width, out_width) in [
+            (&[1u32][..], 384u32, 384u32),
+            (&[1, 5, 37, 64, 100][..], 384, 384),
+            (&[7, 300][..], 768, 256),
+            (&[1, 5, 127][..], 1024, 1024),
+        ] {
             let options = PoolOptions { pooling, normalise: true };
             let tokens: u32 = lengths.iter().sum();
             let extents = Extent::packed(lengths);

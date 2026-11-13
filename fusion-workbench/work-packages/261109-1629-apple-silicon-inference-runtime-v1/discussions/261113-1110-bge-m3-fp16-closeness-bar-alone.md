@@ -5,7 +5,7 @@
 **Partners:** orchestrator and consultant
 **Rounds:** 4
 **Ceiling:** 8
-**Outcome:** still running
+**Outcome:** converged
 **Cross-references:** `261113-1030-does-bge-m3-run-with-fp16-activations-on-the-closeness-bar-alone-or-in-fp32-where-the-layer-test-passes.md`, `261113-1030-the-fp16-weight-copy-leaves-the-fp32-paths-hidden-states-bit-identical-to-the-uncopied-path.md`, `261112-1144-is-a-lead-reachable.md`, `261109-1521-spec-apple-silicon-inference-runtime-v1.md`
 
 ---
@@ -182,3 +182,11 @@ The consultant ran every check on a clean extraction of `f997e4d` under `~/.fusi
 ## What could not be decided
 
 ## Recommendation
+
+This recommendation is the discussion's reading of its register and binds nothing: the decision it bears on is the user's, recorded in `261113-1030-does-bge-m3-run-with-fp16-activations-on-the-closeness-bar-alone-or-in-fp32-where-the-layer-test-passes.md`, and a later discussion may take the subject up again by citing this one.
+
+The register converged after four rounds under condition A, with sixteen claims checked, six refuted and none undecidable. What the checked claims establish, taken together: the spec's criterion for a result's correctness is C7, the cosine bar on the check set, which bge-m3 passes under fp16 activations with a wide margin (C1, C6); the 0.85 deviation of the layer test after layer 20 is the model's own numerical sensitivity concentrated in one token of one text, on the same elements the fp32 path deviates on, and not a kernel defect (C2, C8, C13); the layer test's fp16 rule as written is not a criterion for fp16 paths at width 1024 (C3, refuted as a criterion), while the fp32 path's layer test already answers the bring-up question for the fp16 path, because both read the identical weight bytes (C14, C20); and the fp16 weight copy is lossless on bge-m3, bge-small-en-v1.5 and multilingual-e5-base, so the issue beside this decision describes no defect (C7, C15, with C12 and C5 refining what the copy is and which path reads it).
+
+On that reading the recommendation is option 2 of the decision in its second variant: bge-m3's measured path runs fp16 on the closeness bar alone; `runtime/tests/layers_exact.rs` gates on the `f32,fuse` path for every model, where the fp32 rule passes on every brought-up encoder (C17, C18, C20), and reports the measured path's maxima under the fp16 tolerance as a non-gating line, so the bring-up instrument keeps its meaning without deciding a path it was not built to judge; `kernel_f16.rs`'s pool test gains the width-1024 row (C19); and issue `261113-1030-the-fp16-weight-copy-…` closes with the fp16-exactness note in the encoder's header. What this does not do is produce a lead: under fp16 bge-m3 runs at about 20.05 s against 19.44 s, so the decision changes no verdict of the encoder comparison (C4), and the throughput work on the width-1024 products remains where the time is. The per-level distribution criterion for fp16 paths (C9a, C9b, C10) was explored and found separable from some faults and not from others (C9c); it is not recommended as a gate, and the fp32-path gate is preferred because it needs no new criterion.
+
+The user ruled on this decision on 2026-11-13, after the discussion converged and before it closed, in the sense of this recommendation ("2:2", work item `## The user's words`); the ruling rests on the decision record and not on this text.

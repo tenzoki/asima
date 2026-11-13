@@ -112,12 +112,13 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
             opened.as_secs_f64() * 1000.0
         );
         println!(
-            "  need {} = {} of files + {} of copies + {} of tables + {} of activations for {} sequences at {} tokens ({} bytes: {} + {} + {} + {})",
+            "  need {} = {} of files + {} of copies + {} of tables + {} of activations for a batch of up to {} tokens in up to {} sequences, the longest of {} tokens ({} bytes: {} + {} + {} + {})",
             gib(need.total()),
             gib(need.weights),
             gib(need.copies),
             gib(need.tables),
             gib(need.activations),
+            need.batch_tokens,
             need.sequences,
             need.max_length,
             need.total(),
@@ -130,10 +131,12 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
 
         machine.admit(&need).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
         // The cap of 8 GiB refuses the two generative models at bf16 by
-        // their weights alone; an encoder model is admitted or refused by
-        // its figure, and since plan step 43 the figure holds a batch of
-        // sixteen sequences at the position table's length, which puts the
-        // models with 8 192 positions and more over the cap.
+        // their weights alone. Since plan step 44 the figure of an encoder
+        // model holds the largest batch the pipeline packs, bounded by
+        // BATCH_TOKENS tokens unless one sequence is longer, and every
+        // encoder model of the set is under the cap by that figure
+        // (Qwen3-Embedding-0.6B and bge-m3 among them, which the unbounded
+        // batch of step 43 put over it); the assertion is by the figure.
         let verdict = capped.admit(&need);
         if is_generative(&config) {
             let error = verdict.expect_err("a generative model at bf16 exceeds 8 GiB");
@@ -141,6 +144,7 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
             println!("  8 GiB: refused, {}", error.reason());
         } else {
             assert_eq!(verdict.is_ok(), need.total() <= 8 * GIB, "{}: {verdict:?}", dir.display());
+            assert!(need.total() <= 8 * GIB, "{}: an encoder model is under the 8 GiB cap", dir.display());
             match verdict {
                 Ok(()) => println!("  8 GiB: admitted"),
                 Err(error) => println!("  8 GiB: refused, {}", error.reason()),

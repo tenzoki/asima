@@ -16,6 +16,25 @@
 //! a weight file the runtime reads (`Missing`; since step 36 the reader
 //! takes `pytorch_model.bin` as well, so bge-m3 is no longer skipped).
 //!
+//! # The two paths since step 44
+//!
+//! The test asks whether the weights, offsets and stage order are right,
+//! and the fp32 path answers that to 1e-3 on every brought-up model, while
+//! an fp16 path answers it only where the model's deep layers do not
+//! amplify the half's rounding (`# bge-m3` below). So since plan step 44,
+//! on the user's ruling of decision `261113-1030-…` (option 2 in the
+//! discussion's second variant), the test **gates on the fp32 path with
+//! the fused projection** (`f32,fuse`: the weights where they lie, the
+//! three projections copied into one tensor, so that the copy mechanism is
+//! exercised too) for every model under the fp32 tolerance, and then loads
+//! the model once more under the options the runtime ships
+//! (`PathOptions::measured`) and **prints** the measured path's maxima per
+//! level and whether they lie inside the tolerance of its activation type,
+//! a reported line that gates nothing: the measured path is held to the
+//! closeness bar of C7 by `closeness.rs`. `ASIMA_PATH` still overrides
+//! both: with it set, the test gates on that path alone under the tolerance
+//! of its activation type and prints no second line.
+//!
 //! # Tolerance
 //!
 //! |Δ| ≤ 3e-3 + 1e-4 · |reference| per element. The relative term and,
@@ -86,8 +105,11 @@
 //! orders below what a wrong weight, offset or stage order produces. In
 //! fp16 the same amplification turns the half's rounding into deviations
 //! of up to 8.5e-1 after layer 20 on that text, far outside the fp16
-//! tolerance, which is why `PathOptions::measured` keeps the activations of
-//! this width in fp32 (`encoder_bert.rs`).
+//! tolerance, while the CLS vector that leaves the model stays within
+//! 4.2e-5 of the reference in cosine; until step 44 that kept the
+//! activations of this width in fp32, and since step 44 the model ships
+//! fp16 on the closeness bar alone and the test reports its fp16 maxima
+//! without gating on them (`# The two paths since step 44`).
 //!
 //! # The three label models
 //!
@@ -294,6 +316,81 @@ fn compare(
     (largest, first_outside)
 }
 
+/// The path the test gates on for every model (module header, `# The two
+/// paths since step 44`).
+const GATING_PATH: &str = "f32,fuse";
+
+/// Loads `dir` under `options` and compares every level of the three texts
+/// with the record: the per-level maxima over the texts and the first
+/// deviation outside the tolerance of the loaded path's activation type.
+/// `None` when the model is skipped (an architecture without a path, a
+/// directory without a readable weight file) and no model was selected.
+fn compare_model(
+    models: &Path,
+    reference: &Path,
+    dir: &str,
+    options: Option<PathOptions>,
+    selected: bool,
+    role: &str,
+) -> Option<(Vec<f32>, Option<String>)> {
+    let device = Device::open().expect("a Metal device");
+    let load_options = LoadOptions { path: options, ..LoadOptions::default() };
+    let model = match Model::load(&models.join(dir), device, &load_options) {
+        Ok(model) => model,
+        Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
+            println!("layers {dir}: skipped, {error}");
+            return None;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let path = model.path();
+    let (absolute, relative) = tolerance(path.options().activations);
+    let record = read_record(&reference.join(dir));
+    println!(
+        "layers {dir}: {role} loaded in {:.3} s with {}, {} texts; tolerance {absolute:e} + {relative:e} · |reference|",
+        model.load_seconds(),
+        path.options().describe(),
+        record.texts.len()
+    );
+    let mut first_failure: Option<String> = None;
+    let mut per_level_max = vec![0.0f32; 0];
+    for text in &record.texts {
+        let [levels, tokens, width] = text.shape;
+        assert_eq!(tokens, text.ids.len(), "{dir}: the shape of {} {} agrees with its ids", text.request, text.index);
+        assert_eq!(width, model.width(), "{dir}: the record's width is the model's");
+        let states = model.hidden_states(&text.ids).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(states.len(), levels, "{dir}: the path has as many levels as the record");
+        per_level_max.resize(levels, 0.0);
+        let mut line =
+            format!("layers {dir}: {role} {} index {} ({tokens} tokens), max |Δ| per level:", text.request, text.index);
+        for (level, got) in states.iter().enumerate() {
+            let want = reference_level(&record, text, level);
+            let (largest, outside) = compare(got, &want, width, (absolute, relative));
+            per_level_max[level] = per_level_max[level].max(largest.magnitude);
+            write!(line, " {level}:{:.2e}", largest.magnitude).expect("a string takes the write");
+            if let (Some(deviation), None) = (outside, &first_failure) {
+                let name = if level == 0 { "the embedding".to_string() } else { format!("layer {level}") };
+                let at = deviation.token * width + deviation.dimension;
+                first_failure = Some(format!(
+                    "{dir}: {role} {} index {}: the first deviating level is {name}, at token {} dimension {}: asima {} against the reference {} (|Δ| = {:.3e}, tolerance {absolute:e} + {relative:e} · |reference|)",
+                    text.request,
+                    text.index,
+                    deviation.token,
+                    deviation.dimension,
+                    got[at],
+                    want[at],
+                    deviation.magnitude
+                ));
+            }
+        }
+        println!("{line}");
+    }
+    let summary: Vec<String> =
+        per_level_max.iter().enumerate().map(|(level, max)| format!("{level}:{max:.2e}")).collect();
+    println!("layers {dir}: {role} max |Δ| over the three texts per level: {}", summary.join(" "));
+    Some((per_level_max, first_failure))
+}
+
 #[test]
 #[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --release --test layers_exact -- --ignored"]
 fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
@@ -303,71 +400,34 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     assert!(!dirs.is_empty(), "no hidden-states record under {}", reference.display());
     let mut failures = Vec::new();
     let mut compared_models = 0usize;
+    let overridden = path_from_env();
     for dir in &dirs {
-        let device = Device::open().expect("a Metal device");
-        let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
-        let model = match Model::load(&models.join(dir), device, &options) {
-            Ok(model) => model,
-            Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
-                println!("layers {dir}: skipped, {error}");
-                continue;
-            }
-            Err(error) => panic!("{error}"),
+        // The gating path: `ASIMA_PATH` where set, `f32,fuse` otherwise.
+        let gating = overridden.or_else(|| Some(PathOptions::parse(GATING_PATH).expect("the gating path parses")));
+        let Some((_, first_failure)) = compare_model(&models, &reference, dir, gating, selected, "gating path:") else {
+            continue;
         };
-        let path = model.path();
-        let (absolute, relative) = tolerance(path.options().activations);
-        let record = read_record(&reference.join(dir));
-        println!(
-            "layers {dir}: loaded in {:.3} s with {}, {} texts; tolerance {absolute:e} + {relative:e} · |reference|",
-            model.load_seconds(),
-            path.options().describe(),
-            record.texts.len()
-        );
-        let mut first_failure: Option<String> = None;
-        let mut per_level_max = vec![0.0f32; 0];
-        for text in &record.texts {
-            let [levels, tokens, width] = text.shape;
-            assert_eq!(
-                tokens,
-                text.ids.len(),
-                "{dir}: the shape of {} {} agrees with its ids",
-                text.request,
-                text.index
-            );
-            assert_eq!(width, model.width(), "{dir}: the record's width is the model's");
-            let states = model.hidden_states(&text.ids).unwrap_or_else(|error| panic!("{error}"));
-            assert_eq!(states.len(), levels, "{dir}: the path has as many levels as the record");
-            per_level_max.resize(levels, 0.0);
-            let mut line =
-                format!("layers {dir}: {} index {} ({tokens} tokens), max |Δ| per level:", text.request, text.index);
-            for (level, got) in states.iter().enumerate() {
-                let want = reference_level(&record, text, level);
-                let (largest, outside) = compare(got, &want, width, (absolute, relative));
-                per_level_max[level] = per_level_max[level].max(largest.magnitude);
-                write!(line, " {level}:{:.2e}", largest.magnitude).expect("a string takes the write");
-                if let (Some(deviation), None) = (outside, &first_failure) {
-                    let name = if level == 0 { "the embedding".to_string() } else { format!("layer {level}") };
-                    let at = deviation.token * width + deviation.dimension;
-                    first_failure = Some(format!(
-                        "{dir}: {} index {}: the first deviating level is {name}, at token {} dimension {}: asima {} against the reference {} (|Δ| = {:.3e}, tolerance {absolute:e} + {relative:e} · |reference|)",
-                        text.request,
-                        text.index,
-                        deviation.token,
-                        deviation.dimension,
-                        got[at],
-                        want[at],
-                        deviation.magnitude
-                    ));
-                }
-            }
-            println!("{line}");
-        }
-        let summary: Vec<String> =
-            per_level_max.iter().enumerate().map(|(level, max)| format!("{level}:{max:.2e}")).collect();
-        println!("layers {dir}: max |Δ| over the three texts per level: {}", summary.join(" "));
         compared_models += 1;
         if let Some(failure) = first_failure {
             failures.push(failure);
+        }
+        if overridden.is_some() {
+            continue;
+        }
+        // The measured path, reported and not gating: the options the
+        // runtime ships for the model, under the tolerance of its
+        // activation type.
+        let Some((maxima, outside)) = compare_model(&models, &reference, dir, None, selected, "measured path:") else {
+            continue;
+        };
+        let largest = maxima.iter().copied().fold(0.0f32, f32::max);
+        match outside {
+            None => println!(
+                "layers {dir}: measured path: largest deviation {largest:.2e} over every level, inside its tolerance (reported, not gating)"
+            ),
+            Some(deviation) => println!(
+                "layers {dir}: measured path: largest deviation {largest:.2e} over every level, OUTSIDE its tolerance (reported, not gating): {deviation}"
+            ),
         }
     }
     assert!(compared_models > 0, "no model could be loaded");

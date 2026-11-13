@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "ort",
+  "date": "2026-11-13T21:55:18Z",
+  "session": {
+    "id": "20261113T215518Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 configures no ONNX file for Qwen3-Embedding-0.6B"
+}

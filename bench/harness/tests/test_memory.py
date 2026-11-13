@@ -40,7 +40,9 @@ BERT = {
 }
 BERT_COPIES = 6 * (4 * 384 * 384 + 2 * 384 * 1536) * 2
 BERT_TABLES = 30522 * 1024 + (32 << 20)
-BERT_ACTIVATIONS = 16 * 512 * (8 * 384 + 1536 + 1) * 4
+# The largest batch the pipeline packs: BATCH_TOKENS rows (plan step 44),
+# which sixteen sequences of 512 tokens fill exactly.
+BERT_ACTIVATIONS = 8192 * (8 * 384 + 1536 + 1) * 4
 GTE = {**BERT, "model_type": "gte", "hidden_size": 768, "num_hidden_layers": 12, "intermediate_size": 3072,
        "vocab_size": 250048, "max_position_embeddings": 8192}
 QWEN3 = {
@@ -73,26 +75,36 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual(need["table_bytes"], BERT_TABLES)
         self.assertEqual(need["activation_bytes"], BERT_ACTIVATIONS)
         self.assertEqual(need["bytes"], WEIGHT_BYTES + BERT_COPIES + BERT_TABLES + BERT_ACTIVATIONS)
-        self.assertEqual((need["max_length"], need["sequences"]), (512, 16))
+        self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (512, 16, 8192))
 
         need = memory.estimate(GTE, 0)
         self.assertEqual(need["copy_bytes"], 12 * (4 * 768 * 768 + 3 * 768 * 3072) * 2)
-        self.assertEqual(need["activation_bytes"], 16 * 8192 * (8 * 768 + 2 * 3072 + 1) * 4)
+        self.assertEqual(need["activation_bytes"], 8192 * (8 * 768 + 2 * 3072 + 1) * 4)
 
+        # Qwen3: a sequence of 32 768 tokens stands alone above the bound;
+        # the split attention's partials are the larger of that sequence's
+        # and of sixteen sequences of 8 192 tokens, which meet at this bound.
         need = memory.estimate(QWEN3, 0)
         self.assertEqual(need["copy_bytes"], 28 * (1024 * 4096 + 1024 * 2048 + 3 * 1024 * 3072) * 2)
-        rows = 16 * 32768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4
-        scratch = 16 * (32768 // 32) * (32768 // 4096) * 32 * (128 + 2) * 4
-        self.assertEqual(need["activation_bytes"], rows + scratch)
+        rows = 32768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4
+        alone = (32768 // 32) * (32768 // 4096) * 32 * (128 + 2) * 4
+        self.assertEqual(alone, 16 * (8192 // 32) * (8192 // 4096) * 32 * (128 + 2) * 4)
+        self.assertEqual(need["activation_bytes"], rows + alone)
+        self.assertEqual(need["batch_tokens"], 32768)
         short = memory.estimate({**QWEN3, "max_position_embeddings": 4096}, 0)
-        self.assertEqual(short["activation_bytes"], 16 * 4096 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4)
+        self.assertEqual(short["activation_bytes"], 8192 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4)
+        middle = memory.estimate({**QWEN3, "max_position_embeddings": 6000}, 0)
+        middle_scratch = 16 * -(-6000 // 32) * -(-6000 // 4096) * 32 * (128 + 2) * 4
+        self.assertEqual(middle["activation_bytes"], 8192 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4 + middle_scratch)
 
     def test_the_reference_models_figures_as_the_runtime_printed_them(self):
         # `runtime/tests/weights_models.rs` on 2026-11-13: all-MiniLM-L6-v2 and
-        # Qwen3-Embedding-0.6B, bytes of the files and the total.
+        # Qwen3-Embedding-0.6B, bytes of the files and the total; the second
+        # figure is the step-44 estimate under the token bound (3.86 GiB,
+        # against 30.14 GiB for the unbounded batch of step 43).
         minilm = {**BERT, "vocab_size": 30522}
         self.assertEqual(memory.estimate(minilm, 90868376)["bytes"], 327938712)
-        self.assertEqual(memory.estimate(QWEN3, 1191586416)["bytes"], 32361676400)
+        self.assertEqual(memory.estimate(QWEN3, 1191586416)["bytes"], 4142530160)
 
     def test_a_family_without_a_transcription_is_refused_by_name(self):
         with self.assertRaises(memory.MemoryRunError) as caught:

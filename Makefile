@@ -378,8 +378,11 @@ baseline-check:
 kernel-bench:
 	@test -n "$(PART)" || { echo "PART is required: encoders or generation" >&2; exit 2; }
 	cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES)) $(if $(PROMPT_PASSES),--prompt-passes $(PROMPT_PASSES))
-# Writes bench/results/kernel-bounds/<PART>.json, one bound per model of the
-# part beside the fastest baseline median (plan step 23; tools/kernel-bench).
+# Writes bench/results/kernel-bounds/<PART>.json (plan step 23;
+# tools/kernel-bench). PART=encoders writes two bounds per model, the fp32
+# path's and the measured path's (the activation and weight types the
+# runtime ships for the model, plan step 44), beside the fastest baseline
+# median and the fastest comparison project of the newest interim session.
 # The figure is a lower bound on asima's time per request set, not a
 # comparison: random weights, no tokenisation. PART=generation (step 24)
 # times the two generative models at bf16, 8 and 4 bits: the decoding step

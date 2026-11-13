@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "asima",
+  "configuration": "default",
+  "measured_through": {
+    "project": "asima",
+    "candidate": "default"
+  },
+  "kind": "embed",
+  "date": "2026-11-13T21:44:22Z",
+  "session": {
+    "id": "20261113T214422Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/snowflake-arctic-embed-m-v2.0.jsonl",
+    "sha256": "142241489b37796efc5a010f7d765de528fcf0a59374d5fa1563b346433dd93c"
+  },
+  "reason": null,
+  "project_version": "0.1.0+cb783f2f7f2c.dirty",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit cb783f2f7f2c7079b82acf119e324094168d2407; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "dimension": 768,
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 8192,
+    "memory_limit": "the machine's own figure",
+    "normalise": "unit length where a Normalize module follows the pooling",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "as the model's sentence-transformers modules prescribe",
+    "query_prefix": "query: ",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/model.safetensors",
+      "sha256": "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/config.json",
+      "sha256": "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer_config.json",
+      "sha256": "6f00514620aff01ba8b7291b2394e98daca5be264cb743805232d9ae27494b2a"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/modules.json",
+      "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/1_Pooling/config.json",
+      "sha256": "2b1d283d4e7e9a64eef827933051d26478d271766eb234c76012f9012cd97907"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/config_sentence_transformers.json",
+      "sha256": "e4037d7ad09d5c33b4c8b132e485f2fc0866707688ce46d2c642f066be1d3bd4"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/configuration_hf_alibaba_nlp_gte.py",
+      "sha256": "d31622918ecf738d1bb082bb27fe8141c3189238cef51d464c7f68e32bbe3d54"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/modeling_hf_alibaba_nlp_gte.py",
+      "sha256": "f8dff057e7c91790771f24ac8b8c172ab5c863835194872539c74fa5f538ed4c"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/snowflake-arctic-embed-m-v2.0/closeness.json",
+    "sha256": "550acec471e8e9f67ba840cc417d9631d5eb9fecefbcda9efceee0f5f9d7031a"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/snowflake-arctic-embed-m-v2.0/20261113T214422Z-asima-default.json",
+    "sha256": "3ea4af2853796c6a9ed1a406a8f14029b93680a10f364869dd8d6639e08f4b7b"
+  },
+  "figures": {
+    "texts_compared": 254,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999994493780645,
+    "cosine_first_percentile": 0.9999995355760292,
+    "cosine_mean": 0.999999706811259,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-046",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "over the limit of 8192; asima shortened the text to its first 8192 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}

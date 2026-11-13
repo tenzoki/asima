@@ -102,6 +102,7 @@ use crate::weights::Weights;
 use super::Libraries;
 use super::encoder_bert::{
     BatchInputs, BatchOutput, BertShape, Binder, Bound, Map, NormWeights, PathOptions, Pipelines, Run, Sink,
+    WorkspaceNeeds, batch_exceeds,
 };
 
 /// The tensors of one layer, in the file's names (module header).
@@ -274,11 +275,14 @@ impl EncoderGte {
     /// after the last layer lies in the workspace's `x`.
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         let ws = run.workspace;
-        if !ws.fits(batch.tokens, batch.sequences, batch.max_length) {
-            return Err(Error::argument(format!(
-                "a batch of {} tokens in {} sequences exceeds the workspace",
-                batch.tokens, batch.sequences
-            )));
+        let needs = WorkspaceNeeds {
+            tokens: batch.tokens,
+            sequences: batch.sequences,
+            max_length: batch.max_length,
+            scratch_bytes: 0,
+        };
+        if !ws.fits(&needs) {
+            return Err(batch_exceeds(&needs, ws));
         }
         self.encode_embedding(run, batch, sink)?;
         sink.level_done(0, ws.x(), batch.tokens)?;
