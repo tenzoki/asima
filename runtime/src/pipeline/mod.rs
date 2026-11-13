@@ -73,6 +73,11 @@ pub struct EmbedOptions {
     /// Shorten every text to this many tokens, special tokens included;
     /// the model's own limit without it ([`crate::model::Model::token_limit`]).
     pub token_limit: Option<usize>,
+    /// Refuse a text over the token limit with
+    /// [`Code::Argument`](crate::error::Code::Argument) naming it, instead
+    /// of shortening it with the flag (the spec's C2: shortening is the
+    /// default, the error is asked for).
+    pub refuse_over_limit: bool,
 }
 
 /// One text's embedding.
@@ -124,6 +129,11 @@ pub struct LabelOptions {
     /// above which the label is 1; 0.5 without it. wtpsplit's threshold for
     /// its `sm` models is 0.25.
     pub threshold: Option<f32>,
+    /// Refuse a text or pair over the token limit with
+    /// [`Code::Argument`](crate::error::Code::Argument) naming it, instead
+    /// of shortening it with the flag; a token-label call with a stride
+    /// shortens nothing, so there it refuses nothing.
+    pub refuse_over_limit: bool,
 }
 
 impl LabelOptions {
@@ -159,7 +169,10 @@ pub struct LabelledText {
 /// order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LabelTokensResult {
-    /// The head's label names, in id order.
+    /// The label names, in id order, one per label the call decides: the
+    /// head's names for a head with several scores; for a head with one
+    /// score the empty string for 0 and the head's one name for 1
+    /// (`label_tokens::label_names_for`).
     pub names: Vec<String>,
     /// The texts.
     pub texts: Vec<LabelledText>,
@@ -298,6 +311,14 @@ pub(crate) fn limit_for(model: &Model, requested: Option<usize>) -> Result<usize
             model.positions()
         ))),
     }
+}
+
+/// The error of a call that refuses shortening: entry `index` of `what`
+/// (`texts`, `pairs`) has `tokens` tokens over `limit`.
+pub(crate) fn over_limit(what: &str, index: usize, tokens: usize, limit: usize) -> Error {
+    Error::argument(format!(
+        "{what}[{index}] has {tokens} tokens, special tokens included, over the limit of {limit}; the call refuses shortening"
+    ))
 }
 
 /// `encode` over every item, in parallel on standard library threads, the

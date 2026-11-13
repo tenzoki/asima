@@ -13,9 +13,11 @@ import (
 )
 
 // LabelOptions is what a caller may set for a label call. The zero value
-// sets nothing. The window settings are those of wtpsplit and of ax-k2-1's
-// token-label packages; the header and runtime/src/pipeline/label_tokens.rs
-// state the windows exactly. A pair call reads TokenLimit alone.
+// sets nothing. The window settings are the caller's policy over a long
+// text, as wtpsplit's extract and ax-k2-1's token-label packages set them
+// in their own code; the header and runtime/src/pipeline/label_tokens.rs
+// state the windows exactly. A pair call reads TokenLimit and
+// RefuseOverLimit alone.
 type LabelOptions struct {
 	// TokenLimit is the longest sequence the model sees, special tokens
 	// included: the window of a token-label call, the limit of a pair. 0:
@@ -35,6 +37,11 @@ type LabelOptions struct {
 	// Threshold, for a head with one score per token, is the probability
 	// above which the label is 1. 0: 0.5.
 	Threshold float32
+	// RefuseOverLimit makes a text or pair over the token limit fail the
+	// call with CodeArgument naming it; unset, it is shortened to the limit
+	// and its entry says so. A token-label call with a Stride shortens
+	// nothing, so there it refuses nothing.
+	RefuseOverLimit bool
 }
 
 // Pair is a premise and a hypothesis for LabelPairs.
@@ -61,7 +68,10 @@ type LabelledText struct {
 // LabelTokensResult is what LabelTokens returns: one entry per text, in the
 // caller's order.
 type LabelTokensResult struct {
-	// Names are the head's label names, in id order.
+	// Names are the label names, in id order, one per label the call
+	// decides: the head's names for a head with several scores; for a head
+	// with one score (sat-3l-sm) the empty string for 0 and the head's one
+	// name for 1, because the model's files name the scored class alone.
 	Names []string
 	// Texts holds one entry per text.
 	Texts []LabelledText
@@ -110,6 +120,9 @@ func (o *LabelOptions) checked() (C.asima_label_options, error) {
 		c.drop_special_positions = 1
 	}
 	c.threshold = C.float(o.Threshold)
+	if o.RefuseOverLimit {
+		c.refuse_over_limit = 1
+	}
 	return c, nil
 }
 
@@ -178,10 +191,11 @@ func (m *Model) LabelTokens(texts []string, options *LabelOptions) (*LabelTokens
 }
 
 // LabelPairs labels pairs, in the caller's order: per pair the label and the
-// class probabilities. options may be nil; only its TokenLimit is read, and
-// a pair over it is shortened with the flag. The result is copied out of
-// the runtime before the call returns, so it needs no release. A model
-// without a sequence-label head returns an error of CodeArgument.
+// class probabilities. options may be nil; only its TokenLimit and
+// RefuseOverLimit are read, and a pair over the limit is shortened with the
+// flag or refused. The result is copied out of the runtime before the call
+// returns, so it needs no release. A model without a sequence-label head
+// returns an error of CodeArgument.
 func (m *Model) LabelPairs(pairs []Pair, options *LabelOptions) (*LabelPairsResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

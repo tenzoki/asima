@@ -10,7 +10,8 @@
 //! A text is the sequence of its own tokens, the template's special tokens
 //! around it. The model sees at most `token_limit` tokens at once, special
 //! tokens included, so a longer text is either shortened to that window
-//! with the flag (no [`LabelOptions::stride`]), or run in windows as the
+//! with the flag (no [`LabelOptions::stride`]; with
+//! `refuse_over_limit` set it fails the call instead), or run in windows as the
 //! reference code of sat-3l-sm (wtpsplit's `extract`, read in
 //! `bench/.venv` on 2026-11-13) and ax-k2-1's two token-label packages do
 //! it: windows of `token_limit − added` tokens starting at multiples of
@@ -41,8 +42,8 @@ use crate::tokenizer::{Encoding, PostProcessor, Tokenizer};
 
 use super::timers::{CpuStage, Timers};
 use super::{
-    LabelOptions, LabelTokensResult, LabelledText, PlanBuffers, limit_for, pack, read_values, run_plan, timed,
-    tokenise_parallel,
+    LabelOptions, LabelTokensResult, LabelledText, PlanBuffers, limit_for, over_limit, pack, read_values, run_plan,
+    timed, tokenise_parallel,
 };
 
 /// Labels every token of `texts` with `model` (module header).
@@ -133,8 +134,23 @@ struct Window {
 /// A text's own ids and its windows.
 struct TextPlan {
     ids: Vec<u32>,
+    /// The text's own tokens before any shortening.
+    full_tokens: usize,
     shortened: bool,
     windows: Vec<(usize, usize)>,
+}
+
+/// The label names a result carries, one per label the call can decide,
+/// so that every label indexes a name. A head with several scores names
+/// them as `config.json` does. A head with one score decides 0 or 1
+/// ([`token_label`]), and its file names the scored class alone, so label
+/// 1 takes that name and label 0 the empty string: the complement has no
+/// name in the model's files, and the runtime invents none.
+pub(crate) fn label_names_for(names: &[String]) -> Vec<String> {
+    match names {
+        [one] => vec![String::new(), one.clone()],
+        several => several.to_vec(),
+    }
 }
 
 /// The windows over `tokens` tokens (module header, `# Windows`): one over
@@ -175,6 +191,7 @@ impl TextPlan {
     ) -> TextPlan {
         let full = tokenizer.encode(text, None);
         let mut ids = template.inner(&full).to_vec();
+        let full_tokens = ids.len();
         let shortened = options.stride.is_none() && ids.len() > body;
         if shortened {
             // The text is cut to the one window, as the reference library
@@ -182,7 +199,7 @@ impl TextPlan {
             ids.truncate(body);
         }
         let windows = windows_over(ids.len(), body, options.stride, options.last_window_remainder);
-        TextPlan { ids, shortened, windows }
+        TextPlan { ids, full_tokens, shortened, windows }
     }
 }
 
@@ -203,7 +220,7 @@ fn label_tokens_with(
         )));
     };
     let labels = path.head().map_or(0, HeadPath::labels) as usize;
-    let names = model.label_names().to_vec();
+    let names = label_names_for(model.label_names());
     let limit = limit_for(model, options.token_limit)?;
     let tokenizer = model.tokenizer();
     let template = Template::of(tokenizer)?;
@@ -228,6 +245,11 @@ fn label_tokens_with(
     let plans: Vec<TextPlan> = timed(&mut timers, CpuStage::Tokenise, || {
         tokenise_parallel(texts, |text| TextPlan::new(tokenizer, template, text, body, options))
     });
+    if options.refuse_over_limit
+        && let Some((index, plan)) = plans.iter().enumerate().find(|(_, plan)| plan.shortened)
+    {
+        return Err(over_limit("texts", index, plan.full_tokens + template.added(), limit));
+    }
     let (windows, plan) = timed(&mut timers, CpuStage::Pack, || {
         let windows: Vec<Window> = plans
             .iter()
@@ -368,5 +390,13 @@ mod tests {
         // A text exactly one body long is one window; one token more is two.
         assert_eq!(windows_over(510, 510, Some(256), false), [(0, 510)]);
         assert_eq!(windows_over(511, 510, Some(256), false), [(0, 510), (1, 511)]);
+    }
+
+    #[test]
+    fn a_one_score_head_names_both_of_its_labels() {
+        assert_eq!(label_names_for(&["LABEL_0".to_owned()]), ["", "LABEL_0"]);
+        let several = ["O".to_owned(), "B-X".to_owned()];
+        assert_eq!(label_names_for(&several), several);
+        assert!(label_names_for(&[]).is_empty());
     }
 }

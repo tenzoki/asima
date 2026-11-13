@@ -1,7 +1,7 @@
-//! `asima_label_tokens` and `asima_label_pairs` with their options, the
-//! first cut of plan step 37, over [`crate::pipeline::label_tokens`] and
+//! `asima_label_tokens` and `asima_label_pairs` with their options (plan
+//! steps 37 and 42), over [`crate::pipeline::label_tokens`] and
 //! [`crate::pipeline::label_pairs`]; the result they hand out is
-//! `asima_result` of [`super::result`]. Step 42 completes the entry points.
+//! `asima_result` of [`super::result`].
 
 use std::ffi::c_char;
 
@@ -30,6 +30,9 @@ pub struct asima_label_options {
     /// Token labels of a head with one score: the probability above which
     /// the label is 1; 0 for 0.5.
     pub threshold: f32,
+    /// 1 to fail on a text or pair over the limit; 0 to shorten it with
+    /// the flag.
+    pub refuse_over_limit: i32,
 }
 
 impl Default for asima_label_options {
@@ -40,6 +43,7 @@ impl Default for asima_label_options {
             last_window_remainder: 0,
             drop_special_positions: 0,
             threshold: 0.0,
+            refuse_over_limit: 0,
         }
     }
 }
@@ -55,6 +59,7 @@ impl asima_label_options {
             last_window_remainder: self.last_window_remainder != 0,
             drop_special_positions: self.drop_special_positions != 0,
             threshold: (self.threshold > 0.0).then_some(self.threshold),
+            refuse_over_limit: self.refuse_over_limit != 0,
         })
     }
 }
@@ -168,6 +173,7 @@ mod tests {
             last_window_remainder: 0,
             drop_special_positions: 1,
             threshold: 0.25,
+            refuse_over_limit: 1,
         };
         assert_eq!(
             raw.to_options().unwrap(),
@@ -177,6 +183,7 @@ mod tests {
                 last_window_remainder: false,
                 drop_special_positions: true,
                 threshold: Some(0.25),
+                refuse_over_limit: true,
             }
         );
         let error = asima_label_options { threshold: 1.5, ..asima_label_options::default() }.to_options().unwrap_err();

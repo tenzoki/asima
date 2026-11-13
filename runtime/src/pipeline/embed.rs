@@ -3,7 +3,8 @@
 //! 1. **Tokenisation**, on the CPU, in parallel over the texts
 //!    ([`super::tokenise_parallel`]); the prefix of [`EmbedOptions`] goes in
 //!    front of every text, and every text is shortened to the token limit
-//!    with its flag.
+//!    with its flag, or, with `refuse_over_limit` set, the first text over
+//!    the limit fails the call as an argument error naming it.
 //! 2. **Sorting and packing** ([`super::pack`]): length order, batches of
 //!    [`super::BATCH_SEQUENCES`], the ids of every batch in one buffer and
 //!    the extents of every batch in one table, so that nothing on the CPU
@@ -39,8 +40,8 @@ use crate::tokenizer::Encoding;
 
 use super::timers::{CpuStage, Timers};
 use super::{
-    EmbedOptions, EmbedResult, Embedding, PlanBuffers, limit_for, pack, run_plan, timed, tokenise_parallel, unsort,
-    weight_buffers, workspace_for,
+    EmbedOptions, EmbedResult, Embedding, PlanBuffers, limit_for, over_limit, pack, run_plan, timed, tokenise_parallel,
+    unsort, weight_buffers, workspace_for,
 };
 
 /// Embeds `texts` with `model` (module header).
@@ -86,12 +87,22 @@ fn embed_with(
 
     let tokenizer = model.tokenizer();
     let prefix = options.prefix.as_deref();
+    let with_prefix = |text: &str| match prefix {
+        Some(prefix) => format!("{prefix}{text}"),
+        None => text.to_owned(),
+    };
     let encodings = timed(&mut timers, CpuStage::Tokenise, || {
-        tokenise_parallel(texts, |text| match prefix {
-            Some(prefix) => tokenizer.encode(&format!("{prefix}{text}"), Some(limit)),
-            None => tokenizer.encode(text, Some(limit)),
-        })
+        tokenise_parallel(texts, |text| tokenizer.encode(&with_prefix(text), Some(limit)))
     });
+    if options.refuse_over_limit
+        && let Some(index) = encodings.iter().position(|encoding| encoding.shortened)
+    {
+        // The count is taken on the error path alone: the text is encoded
+        // once more without a limit, which costs one text when the call
+        // fails and nothing when it succeeds.
+        let tokens = tokenizer.encode(&with_prefix(texts[index]), None).len();
+        return Err(over_limit("texts", index, tokens, limit));
+    }
     let plan = timed(&mut timers, CpuStage::Pack, || {
         let lengths: Vec<usize> = encodings.iter().map(Encoding::len).collect();
         pack(&lengths)

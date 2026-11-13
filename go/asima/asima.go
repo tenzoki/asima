@@ -1,7 +1,7 @@
 // Package asima is the Go interface of the asima inference runtime for
 // Apple Silicon Macs: a loaded model takes texts and returns embeddings
 // (Embed), token labels (LabelTokens) or pair labels (LabelPairs), the one
-// of the three its head answers.
+// of the three its head answers, which Kind names.
 //
 // The package wraps the C interface of runtime/include/asima.h through cgo
 // and nothing else; docs/interface.md describes both. It requires no other
@@ -11,13 +11,22 @@
 // sets CGO_CFLAGS and CGO_LDFLAGS to its copies of the header and the
 // archive.
 //
+// A text over the token limit is shortened to it by default and its entry
+// says so (Shortened); with RefuseOverLimit set in the options the call
+// returns an error of CodeArgument naming the first entry over the limit
+// instead. A model with a query instruction (multilingual-e5-base,
+// snowflake-arctic-embed-m-v2.0, Qwen3-Embedding-0.6B in the model set)
+// takes it as EmbedOptions.Prefix for a query and the passage prefix, or
+// none, for a document; the runtime adds no prefix of its own.
+//
 // Every failure is an *Error carrying the Code of the C interface and the
 // reason in words. A panic inside the runtime arrives as CodeInternal and
 // never as a crash. A Model may be used from several goroutines at once:
 // tokenisation runs outside any lock, and the GPU passes of one model run
-// one after another behind the model's own lock. Close releases the GPU
-// resources; the garbage collector does not, so every Load is paired with a
-// Close.
+// one after another behind the model's own lock; the same texts give the
+// same bytes from sixteen goroutines as from one (asima_test.go holds it
+// to that). Close releases the GPU resources; the garbage collector does
+// not, so every Load is paired with a Close.
 package asima
 
 /*
@@ -79,6 +88,35 @@ func (c Code) String() string {
 		return name
 	}
 	return fmt.Sprintf("code %d", int32(c))
+}
+
+// Kind is which call a model answers, the integer of the C interface's
+// ASIMA_KIND_* constants.
+type Kind int32
+
+// The kinds of the C interface, by number.
+const (
+	// KindEmbed: an embedder, which answers Embed.
+	KindEmbed Kind = 1
+	// KindLabelTokens: a token classifier, which answers LabelTokens.
+	KindLabelTokens Kind = 2
+	// KindLabelPairs: a sequence classifier, which answers LabelPairs.
+	KindLabelPairs Kind = 3
+)
+
+var kindNames = map[Kind]string{
+	KindEmbed:       "embed",
+	KindLabelTokens: "label_tokens",
+	KindLabelPairs:  "label_pairs",
+}
+
+// String names the kind as the request sets of the harness name it
+// (embed, label_tokens, label_pairs); an unknown number is printed as such.
+func (k Kind) String() string {
+	if name, ok := kindNames[k]; ok {
+		return name
+	}
+	return fmt.Sprintf("kind %d", int32(k))
 }
 
 // Error is what a failing call returns: the code and the reason, with the
@@ -180,6 +218,16 @@ func (m *Model) Close() error {
 // errClosed is the error of a call on a closed model.
 var errClosed = &Error{Code: CodeArgument, Message: "the model is closed"}
 
+// Kind returns which call the model answers, 0 after Close.
+func (m *Model) Kind() Kind {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0
+	}
+	return Kind(C.asima_model_kind(m.handle))
+}
+
 // Dimension returns the width of an uncut embedding, 0 after Close.
 func (m *Model) Dimension() int {
 	m.mu.RLock()
@@ -216,15 +264,20 @@ func (m *Model) LoadSeconds() float64 {
 // value sets nothing.
 type EmbedOptions struct {
 	// Prefix is put in front of every text before tokenisation: the query
-	// instruction of a model that has one. The caller applies the prefix
-	// its role prescribes; the runtime adds none of its own.
+	// instruction or the passage prefix the model publishes for the text's
+	// role. The caller applies the prefix its role prescribes; the runtime
+	// adds none of its own.
 	Prefix string
 	// Dimensions keeps the first n values of every vector, scaled to unit
 	// length again. 0: the whole vector.
 	Dimensions int
-	// TokenLimit shortens every text to this many tokens, special tokens
+	// TokenLimit holds every text to this many tokens, special tokens
 	// included. 0: the model's own limit.
 	TokenLimit int
+	// RefuseOverLimit makes a text over the token limit fail the call with
+	// CodeArgument naming it; unset, the text is shortened to the limit and
+	// its Embedding says so.
+	RefuseOverLimit bool
 }
 
 // Embedding is one text's embedding.
@@ -303,6 +356,9 @@ func (m *Model) Embed(texts []string, options *EmbedOptions) (*EmbedResult, erro
 		}
 		cOptions.dimensions = C.size_t(options.Dimensions)
 		cOptions.token_limit = C.size_t(options.TokenLimit)
+		if options.RefuseOverLimit {
+			cOptions.refuse_over_limit = 1
+		}
 	}
 
 	var raw *C.asima_result

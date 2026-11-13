@@ -2,8 +2,9 @@
 //! probabilities per pair out, in the shape of the embedding pipeline
 //! (`super::embed`): every pair encoded through the tokenizer's pair
 //! template in parallel and shortened to the token limit with the flag
-//! (the longer text gives first, as the reference library shortens), the
-//! pairs sorted and packed, one command buffer per packed batch with the
+//! (the longer text gives first, as the reference library shortens; with
+//! `refuse_over_limit` set the first pair over the limit fails the call
+//! instead), the pairs sorted and packed, one command buffer per packed batch with the
 //! sequence head at its end ([`crate::model::heads`], `# The sequence
 //! head`: the `<s>` row pooled, the dense product with `tanh`, the output
 //! product), the scores read back as fp32, the softmax and the argmax
@@ -20,8 +21,8 @@ use crate::tokenizer::Encoding;
 
 use super::timers::{CpuStage, Timers};
 use super::{
-    LabelOptions, LabelPairsResult, LabelledPair, PlanBuffers, limit_for, pack, read_values, run_plan, timed,
-    tokenise_parallel, unsort,
+    LabelOptions, LabelPairsResult, LabelledPair, PlanBuffers, limit_for, over_limit, pack, read_values, run_plan,
+    timed, tokenise_parallel, unsort,
 };
 
 /// Labels every pair of `pairs` with `model` (module header).
@@ -65,6 +66,14 @@ fn label_pairs_with(
     let encodings = timed(&mut timers, CpuStage::Tokenise, || {
         tokenise_parallel(pairs, |&(first, second)| tokenizer.encode_pair(first, second, Some(limit)))
     });
+    if options.refuse_over_limit
+        && let Some(index) = encodings.iter().position(|encoding| encoding.shortened)
+    {
+        // The count is taken on the error path alone (`super::embed`).
+        let (first, second) = pairs[index];
+        let tokens = tokenizer.encode_pair(first, second, None).len();
+        return Err(over_limit("pairs", index, tokens, limit));
+    }
     let plan = timed(&mut timers, CpuStage::Pack, || {
         let lengths: Vec<usize> = encodings.iter().map(Encoding::len).collect();
         pack(&lengths)

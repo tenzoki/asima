@@ -62,11 +62,18 @@ build:
 # deployment target and keeps cargo offline; runtime/build.rs compiles the
 # Objective-C Metal host module with the system clang.
 .PHONY: build
-## test: Run the runtime tests that need no model: units and GPU routines
+## test: Run the runtime tests that need no model, units and GPU routines, then the C-interface walk over the fetched models
 test:
 	cargo test --workspace --offline
+	ASIMA_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models
 # runtime/tests/gpu_selftest.rs runs every function of the Metal host module
 # on the device, so the target needs a GPU of the Apple7 family or later.
+# The second command is runtime/tests/capi_models.rs (plan step 42): every
+# encoder model of CLOSENESS_ENCODERS loaded and called through the C
+# interface, the error paths that need a model, and one model from sixteen
+# threads; a model that is not fetched is skipped by name. It runs in
+# release, because the tokenisation of nine models is slow in debug, and
+# shares the library build of `make build`.
 .PHONY: test
 ## lint: Check formatting and run the linter with warnings as errors
 lint:
@@ -81,30 +88,52 @@ audit-own-code:
 # program and the static library's native-static-libs line name system
 # frameworks and libraries beside the build's own objects, nothing else.
 .PHONY: audit-own-code
-## examples: Build the C and Go example programs against the published interface
+## examples: Build the C and Go example programs against the published interface and run each one whose model is fetched
 examples: build
 	mkdir -p build/examples
 	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/embed.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/embed-c
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/labels.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/labels-c
 	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build -o $(CURDIR)/build/examples/embed-go .
-# The C example (examples/c/embed.c) is compiled with the system clang
-# against runtime/include/asima.h and linked with the system linker against
-# the static library and the frameworks of its native-static-libs line, which
-# `make audit-own-code` reads. The Go example (examples/go/embed) uses the Go
-# package go/asima, whose cgo directives name the same archive and
-# frameworks. Both load a model from a path argument:
+	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build -o $(CURDIR)/build/examples/labels-go .
+	$(call RUN_EXAMPLE,embed-c,$(EXAMPLE_EMBED_MODEL))
+	$(call RUN_EXAMPLE,embed-go,$(EXAMPLE_EMBED_MODEL))
+	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_TOKENS_MODEL))
+	$(call RUN_EXAMPLE,labels-go,$(EXAMPLE_TOKENS_MODEL))
+	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_PAIRS_MODEL))
+	$(call RUN_EXAMPLE,labels-go,$(EXAMPLE_PAIRS_MODEL))
+# The C examples (examples/c/embed.c, examples/c/labels.c) are compiled with
+# the system clang against runtime/include/asima.h and linked with the
+# system linker against the static library and the frameworks of its
+# native-static-libs line, which `make audit-own-code` reads. The Go
+# examples (examples/go/embed, examples/go/labels) use the Go package
+# go/asima, whose cgo directives name the same archive and frameworks. Each
+# loads a model from a path argument:
 #     build/examples/embed-c models/all-MiniLM-L6-v2 "A sentence."
+#     build/examples/labels-go models/sat-3l-sm "Ein Satz. Und noch einer."
+# After the build the target runs each program on its model (plan step 42):
+# the embedding examples on the first embedder, the label examples on the
+# sentence-boundary model and on the zero-shot classifier, and a program
+# whose model is not fetched under models/ is skipped with a line saying so.
 # A Go binary is removed before its build, because the Go build cache does
 # not read the archive's content: with the output in place a rebuilt
 # libasima.a would not be linked again.
 ASIMA_LINK_LIBS = -lobjc -framework Foundation -framework Metal
+EXAMPLE_EMBED_MODEL = all-MiniLM-L6-v2
+EXAMPLE_TOKENS_MODEL = sat-3l-sm
+EXAMPLE_PAIRS_MODEL = bge-m3-zeroshot-v2.0-c
+# Run example $(1) on models/$(2) when that model is fetched, else say so.
+RUN_EXAMPLE = @if [ -f models/$(2)/config.json ]; then echo "build/examples/$(1) models/$(2)"; build/examples/$(1) models/$(2) || exit 1; else echo "build/examples/$(1): skipped, models/$(2) is not fetched"; fi
 .PHONY: examples
 ## test-go: Run the tests of the Go package with the module proxy switched off
 test-go: build
 	cd go/asima && $(GO_ENV) go vet ./... && ASIMA_MODELS=$(CURDIR)/models $(GO_ENV) go test ./...
 # go/asima/asima_test.go loads all-MiniLM-L6-v2, sat-3l-sm and
-# bge-m3-zeroshot-v2.0-c under ASIMA_MODELS when they are fetched and skips
-# those tests otherwise; the error-path tests run without a model. GO_ENV keeps the module proxy off (the package requires nothing),
-# the build cache inside the tree and the toolchain local.
+# bge-m3-zeroshot-v2.0-c under ASIMA_MODELS when they are fetched, and
+# walks every model of CLOSENESS_ENCODERS through the package (plan step
+# 42), skipping a model that is not fetched by name; the error-path tests
+# over scratch files run without a model. GO_ENV keeps the module proxy off
+# (the package requires nothing), the build cache inside the tree and the
+# toolchain local.
 GO_ENV = GOCACHE=$(CURDIR)/build/go-cache GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOENV=off
 .PHONY: test-go
 ## unicode-tables: Regenerate the Unicode lookup tables from the Unicode Character Database files

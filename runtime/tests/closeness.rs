@@ -280,6 +280,7 @@ fn embed_options_for(reference: &Reference, role: &str, dimensions: Option<usize
         prefix: (!prefix.is_empty()).then(|| prefix.clone()),
         dimensions,
         token_limit: Some(reference.token_limit),
+        refuse_over_limit: false,
     }
 }
 
@@ -291,6 +292,7 @@ fn label_options_for(reference: &Reference) -> LabelOptions {
         last_window_remainder: false,
         drop_special_positions: reference.library == "wtpsplit",
         threshold: reference.threshold.map(|threshold| threshold as f32),
+        refuse_over_limit: false,
     }
 }
 

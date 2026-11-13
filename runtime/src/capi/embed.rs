@@ -20,11 +20,13 @@ pub struct asima_embed_options {
     pub dimensions: usize,
     /// The token limit; 0 for the model's own.
     pub token_limit: usize,
+    /// 1 to fail on a text over the limit; 0 to shorten it with the flag.
+    pub refuse_over_limit: i32,
 }
 
 impl Default for asima_embed_options {
     fn default() -> Self {
-        asima_embed_options { prefix: ptr::null(), dimensions: 0, token_limit: 0 }
+        asima_embed_options { prefix: ptr::null(), dimensions: 0, token_limit: 0, refuse_over_limit: 0 }
     }
 }
 
@@ -44,6 +46,7 @@ impl asima_embed_options {
             prefix,
             dimensions: (self.dimensions > 0).then_some(self.dimensions),
             token_limit: (self.token_limit > 0).then_some(self.token_limit),
+            refuse_over_limit: self.refuse_over_limit != 0,
         })
     }
 }
@@ -98,15 +101,21 @@ mod tests {
         let options = unsafe { asima_embed_options::default().to_options() }.unwrap();
         assert_eq!(options, EmbedOptions::default());
         let prefix = CString::new("query: ").expect("a C string");
-        let raw = asima_embed_options { prefix: prefix.as_ptr(), dimensions: 128, token_limit: 64 };
+        let raw =
+            asima_embed_options { prefix: prefix.as_ptr(), dimensions: 128, token_limit: 64, refuse_over_limit: 1 };
         // SAFETY: a live C string.
         let options = unsafe { raw.to_options() }.unwrap();
         assert_eq!(
             options,
-            EmbedOptions { prefix: Some("query: ".to_owned()), dimensions: Some(128), token_limit: Some(64) }
+            EmbedOptions {
+                prefix: Some("query: ".to_owned()),
+                dimensions: Some(128),
+                token_limit: Some(64),
+                refuse_over_limit: true,
+            }
         );
         let empty = CString::new("").expect("a C string");
-        let raw = asima_embed_options { prefix: empty.as_ptr(), dimensions: 0, token_limit: 0 };
+        let raw = asima_embed_options { prefix: empty.as_ptr(), ..asima_embed_options::default() };
         // SAFETY: a live C string.
         assert_eq!(unsafe { raw.to_options() }.unwrap().prefix, None);
     }

@@ -2,16 +2,19 @@ package asima
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
 // The models the tests load when ASIMA_MODELS names the models directory,
 // under their manifest directory names: the first embedder of the plan, the
-// sentence-boundary model and the zero-shot classifier of step 37.
+// sentence-boundary model and the zero-shot classifier of step 37. The walk
+// over every encoder model (step 42) reads the list from the Makefile.
 const (
 	testModel      = "all-MiniLM-L6-v2"
 	testTokenModel = "sat-3l-sm"
@@ -71,8 +74,278 @@ func TestACallOnAClosedModelIsAnError(t *testing.T) {
 	if _, err := model.LabelPairs([]Pair{{"a", "b"}}, nil); !errors.Is(err, &Error{Code: CodeArgument}) {
 		t.Fatalf("LabelPairs after Close: %v", err)
 	}
-	if model.Dimension() != 0 || model.TokenLimit() != 0 || model.LoadSeconds() != 0 {
+	if model.Dimension() != 0 || model.TokenLimit() != 0 || model.LoadSeconds() != 0 || model.Kind() != 0 {
 		t.Fatal("a closed model reports figures")
+	}
+	if KindEmbed.String() != "embed" || KindLabelPairs.String() != "label_pairs" || Kind(9).String() != "kind 9" {
+		t.Fatalf("Kind.String: %q %q %q", KindEmbed, KindLabelPairs, Kind(9))
+	}
+}
+
+// writeConfig makes a scratch model directory under the test's temporary
+// directory, never under models/, holding one config.json of text.
+func writeConfig(t *testing.T, name, text string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// loadFailure loads dir, which must fail, and returns the error.
+func loadFailure(t *testing.T, dir string, options *LoadOptions) *Error {
+	t.Helper()
+	model, err := Load(dir, options)
+	if model != nil {
+		_ = model.Close()
+		t.Fatalf("Load(%s) gave a model", dir)
+	}
+	var failure *Error
+	if !errors.As(err, &failure) {
+		t.Fatalf("Load(%s): err = %T %v, want *Error", dir, err, err)
+	}
+	return failure
+}
+
+func TestADamagedAnIncompleteAndAnUnsupportedConfigEachGiveTheirCode(t *testing.T) {
+	// Damaged: the file is not JSON.
+	failure := loadFailure(t, writeConfig(t, "damaged", `{"model_type": "bert",`), nil)
+	if failure.Code != CodeFormat || !strings.Contains(failure.Message, "config.json") {
+		t.Fatalf("damaged: %v %q", failure.Code, failure.Message)
+	}
+	// Incomplete: well-formed JSON that lacks what the runtime needs.
+	failure = loadFailure(t, writeConfig(t, "incomplete", `{"model_type": "bert", "architectures": ["BertModel"]}`), nil)
+	if failure.Code != CodeMissing || !strings.Contains(failure.Message, "config.json") {
+		t.Fatalf("incomplete: %v %q", failure.Code, failure.Message)
+	}
+	// Unsupported: an architecture the runtime has no path for.
+	failure = loadFailure(t, writeConfig(t, "unsupported", `{"model_type": "gpt2", "architectures": ["GPT2Model"]}`), nil)
+	if failure.Code != CodeUnsupported || !strings.Contains(failure.Message, "gpt2") {
+		t.Fatalf("unsupported: %v %q", failure.Code, failure.Message)
+	}
+}
+
+func TestAMemoryLimitTheModelDoesNotFitIsRefusedWithTheMemoryCode(t *testing.T) {
+	root := os.Getenv("ASIMA_MODELS")
+	if root == "" {
+		t.Skip("ASIMA_MODELS does not name the models directory")
+	}
+	dir := filepath.Join(root, testModel)
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+		t.Skipf("%s is not fetched: %v", dir, err)
+	}
+	failure := loadFailure(t, dir, &LoadOptions{MemoryLimit: 1})
+	if failure.Code != CodeMemory || !strings.Contains(failure.Message, "limited by the caller to") {
+		t.Fatalf("memory: %v %q", failure.Code, failure.Message)
+	}
+	t.Logf("memory: %s", failure.Message)
+}
+
+func TestATextOverTheLimitIsShortenedByDefaultAndRefusedOnRequest(t *testing.T) {
+	long := strings.Repeat("A sentence over the limit, which goes on and on. ", 4)
+	refused := func(t *testing.T, err error, entry string, limit int) {
+		t.Helper()
+		var failure *Error
+		if !errors.As(err, &failure) || failure.Code != CodeArgument {
+			t.Fatalf("refused: %v", err)
+		}
+		if !strings.HasPrefix(failure.Message, entry+" has ") || !strings.Contains(failure.Message, fmt.Sprintf("over the limit of %d", limit)) {
+			t.Fatalf("refused: %q", failure.Message)
+		}
+		t.Logf("refused: %s", failure.Message)
+	}
+
+	t.Run("embed", func(t *testing.T) {
+		model := loadNamedModel(t, testModel)
+		result, err := model.Embed([]string{long, "short"}, &EmbedOptions{TokenLimit: 6})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Embeddings[0].Shortened || result.Embeddings[0].Tokens != 6 || result.Embeddings[1].Shortened {
+			t.Fatalf("shortened by default: %+v", result.Embeddings)
+		}
+		_, err = model.Embed([]string{"short", long}, &EmbedOptions{TokenLimit: 6, RefuseOverLimit: true})
+		refused(t, err, "texts[1]", 6)
+		if _, err := model.Embed([]string{"short"}, &EmbedOptions{TokenLimit: 6, RefuseOverLimit: true}); err != nil {
+			t.Fatalf("within the limit: %v", err)
+		}
+	})
+	t.Run("label_tokens", func(t *testing.T) {
+		model := loadNamedModel(t, testTokenModel)
+		result, err := model.LabelTokens([]string{long}, &LabelOptions{TokenLimit: 8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Texts[0].Shortened || len(result.Texts[0].IDs) != 8 {
+			t.Fatalf("shortened by default: %+v", result.Texts[0])
+		}
+		_, err = model.LabelTokens([]string{long}, &LabelOptions{TokenLimit: 8, RefuseOverLimit: true})
+		refused(t, err, "texts[0]", 8)
+		// With a stride the text runs in windows and nothing is refused.
+		whole, err := model.LabelTokens([]string{long}, &LabelOptions{TokenLimit: 8, Stride: 3, RefuseOverLimit: true})
+		if err != nil || whole.Texts[0].Shortened || len(whole.Texts[0].IDs) <= 8 {
+			t.Fatalf("windows: %v %+v", err, whole)
+		}
+	})
+	t.Run("label_pairs", func(t *testing.T) {
+		model := loadNamedModel(t, testPairModel)
+		result, err := model.LabelPairs([]Pair{{long, "short"}}, &LabelOptions{TokenLimit: 8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Pairs[0].Shortened || result.Pairs[0].Tokens != 8 {
+			t.Fatalf("shortened by default: %+v", result.Pairs[0])
+		}
+		_, err = model.LabelPairs([]Pair{{"short", "short"}, {long, "short"}}, &LabelOptions{TokenLimit: 8, RefuseOverLimit: true})
+		refused(t, err, "pairs[1]", 8)
+	})
+}
+
+// encoderModels reads CLOSENESS_ENCODERS of the Makefile, the list of the
+// encoder models brought up so far, so that the list is spelled once.
+func encoderModels(t *testing.T) []string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(text), "\n") {
+		if rest, ok := strings.CutPrefix(line, "CLOSENESS_ENCODERS ="); ok {
+			models := strings.Fields(rest)
+			if len(models) == 0 {
+				t.Fatal("CLOSENESS_ENCODERS names no model")
+			}
+			return models
+		}
+	}
+	t.Fatal("the Makefile holds no CLOSENESS_ENCODERS line")
+	return nil
+}
+
+func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
+	root := os.Getenv("ASIMA_MODELS")
+	if root == "" {
+		t.Skip("ASIMA_MODELS does not name the models directory")
+	}
+	texts := []string{"The Commission shall adopt implementing acts laying down the rules.", "Ein kurzer Satz. Und noch einer, der weitergeht.", ""}
+	pairs := []Pair{
+		{"The Commission shall adopt implementing acts.", "This sentence imposes an obligation."},
+		{"The weather was mild.", "This sentence describes a cybersecurity incident."},
+	}
+	for _, name := range encoderModels(t) {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(root, name)
+			if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+				t.Skipf("%s is not fetched: %v", dir, err)
+			}
+			model, err := Load(dir, nil)
+			if err != nil {
+				t.Fatalf("Load(%s): %v", dir, err)
+			}
+			defer model.Close()
+			if model.Dimension() <= 0 || model.TokenLimit() <= 0 {
+				t.Fatalf("dimension %d, token limit %d", model.Dimension(), model.TokenLimit())
+			}
+			switch kind := model.Kind(); kind {
+			case KindEmbed:
+				result, err := model.Embed(texts, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Dimension != model.Dimension() || len(result.Embeddings) != len(texts) {
+					t.Fatalf("dimension %d, %d embeddings", result.Dimension, len(result.Embeddings))
+				}
+				for index, embedding := range result.Embeddings {
+					if len(embedding.Vector) != result.Dimension || embedding.Shortened || embedding.Tokens < 1 {
+						t.Fatalf("texts[%d]: %d values, shortened %v, tokens %d", index, len(embedding.Vector), embedding.Shortened, embedding.Tokens)
+					}
+				}
+				t.Logf("embed, %d dimensions, token limit %d", result.Dimension, model.TokenLimit())
+			case KindLabelTokens:
+				result, err := model.LabelTokens(texts, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(result.Names) == 0 || len(result.Texts) != len(texts) {
+					t.Fatalf("%d names, %d texts", len(result.Names), len(result.Texts))
+				}
+				for index, text := range result.Texts {
+					if len(text.IDs) < 2 || len(text.IDs) != len(text.Labels) || len(text.IDs) != len(text.Scores) || text.Shortened {
+						t.Fatalf("texts[%d]: ids %d, labels %d, scores %d, shortened %v", index, len(text.IDs), len(text.Labels), len(text.Scores), text.Shortened)
+					}
+				}
+				t.Logf("label_tokens, %d labels, token limit %d", len(result.Names), model.TokenLimit())
+			case KindLabelPairs:
+				result, err := model.LabelPairs(pairs, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(result.Names) < 2 || len(result.Pairs) != len(pairs) {
+					t.Fatalf("%d names, %d pairs", len(result.Names), len(result.Pairs))
+				}
+				for index, pair := range result.Pairs {
+					var sum float64
+					for _, probability := range pair.Probabilities {
+						sum += float64(probability)
+					}
+					if len(pair.Probabilities) != len(result.Names) || pair.Label >= len(result.Names) || math.Abs(sum-1) > 1e-3 || pair.Shortened {
+						t.Fatalf("pairs[%d]: %+v", index, pair)
+					}
+				}
+				t.Logf("label_pairs, %d labels, token limit %d", len(result.Names), model.TokenLimit())
+			default:
+				t.Fatalf("Kind() = %v", kind)
+			}
+		})
+	}
+}
+
+func TestSixteenGoroutinesOnOneModelGiveTheSequentialBytes(t *testing.T) {
+	model := loadTestModel(t)
+	texts := make([]string, 24)
+	for index := range texts {
+		texts[index] = fmt.Sprintf("Text number %d of the concurrency test, which says %d words.", index, index%7+3)
+	}
+	sequential, err := model.Embed(texts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each goroutine takes the texts from its own start, so the calls differ
+	// in packing while every vector has a sequential counterpart; the bytes
+	// must agree, as the header's thread rules promise.
+	var wg sync.WaitGroup
+	failures := make(chan string, 16)
+	for goroutine := 0; goroutine < 16; goroutine++ {
+		wg.Add(1)
+		go func(goroutine int) {
+			defer wg.Done()
+			start := goroutine % len(texts)
+			rotated := append(append([]string{}, texts[start:]...), texts[:start]...)
+			result, err := model.Embed(rotated, nil)
+			if err != nil {
+				failures <- fmt.Sprintf("goroutine %d: %v", goroutine, err)
+				return
+			}
+			for position := range rotated {
+				original := (start + position) % len(texts)
+				got, want := result.Embeddings[position].Vector, sequential.Embeddings[original].Vector
+				for i := range want {
+					if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+						failures <- fmt.Sprintf("goroutine %d: text %d differs from the sequential bytes at %d", goroutine, original, i)
+						return
+					}
+				}
+			}
+		}(goroutine)
+	}
+	wg.Wait()
+	close(failures)
+	for failure := range failures {
+		t.Error(failure)
 	}
 }
 
@@ -118,8 +391,8 @@ func loadTestModel(t *testing.T) *Model {
 
 func TestLabellingTokens(t *testing.T) {
 	model := loadNamedModel(t, testTokenModel)
-	if model.Dimension() != 768 || model.TokenLimit() != 512 {
-		t.Fatalf("dimension %d, token limit %d; want 768 and 512", model.Dimension(), model.TokenLimit())
+	if model.Dimension() != 768 || model.TokenLimit() != 512 || model.Kind() != KindLabelTokens {
+		t.Fatalf("dimension %d, token limit %d, kind %v; want 768, 512 and label_tokens", model.Dimension(), model.TokenLimit(), model.Kind())
 	}
 	texts := []string{"Das ist ein Satz. Und noch einer, der weitergeht. Ein dritter folgt", ""}
 	options := &LabelOptions{Stride: 256, DropSpecialPositions: true, Threshold: 0.25}
@@ -127,8 +400,9 @@ func TestLabellingTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Names) != 1 || result.Names[0] != "LABEL_0" {
-		t.Fatalf("names %v, want the one label of sat-3l-sm", result.Names)
+	// A head with one score decides 0 or 1: the file's one name is label 1's.
+	if len(result.Names) != 2 || result.Names[0] != "" || result.Names[1] != "LABEL_0" {
+		t.Fatalf("names %q, want the two labels of sat-3l-sm", result.Names)
 	}
 	if len(result.Texts) != len(texts) {
 		t.Fatalf("%d texts", len(result.Texts))
@@ -190,7 +464,7 @@ func TestLabellingTokens(t *testing.T) {
 
 	// No texts: no entries and no error; the wrong call: an argument error.
 	empty, err := model.LabelTokens(nil, nil)
-	if err != nil || len(empty.Texts) != 0 || len(empty.Names) != 1 {
+	if err != nil || len(empty.Texts) != 0 || len(empty.Names) != 2 {
 		t.Fatalf("no texts: %v %+v", err, empty)
 	}
 	if _, err := model.Embed(texts[:1], nil); !errors.Is(err, &Error{Code: CodeArgument}) {
@@ -206,8 +480,8 @@ func TestLabellingTokens(t *testing.T) {
 
 func TestLabellingPairs(t *testing.T) {
 	model := loadNamedModel(t, testPairModel)
-	if model.Dimension() != 1024 {
-		t.Fatalf("dimension %d, want 1024", model.Dimension())
+	if model.Dimension() != 1024 || model.Kind() != KindLabelPairs {
+		t.Fatalf("dimension %d, kind %v; want 1024 and label_pairs", model.Dimension(), model.Kind())
 	}
 	pairs := []Pair{
 		{"The Commission shall adopt implementing acts.", "This sentence imposes an obligation."},
@@ -270,8 +544,8 @@ func TestLabellingPairs(t *testing.T) {
 
 func TestEmbeddingAFewTexts(t *testing.T) {
 	model := loadTestModel(t)
-	if model.Dimension() != 384 || model.TokenLimit() != 256 {
-		t.Fatalf("dimension %d, token limit %d; want 384 and 256", model.Dimension(), model.TokenLimit())
+	if model.Dimension() != 384 || model.TokenLimit() != 256 || model.Kind() != KindEmbed {
+		t.Fatalf("dimension %d, token limit %d, kind %v; want 384, 256 and embed", model.Dimension(), model.TokenLimit(), model.Kind())
 	}
 	if model.LoadSeconds() <= 0 {
 		t.Fatal("no load time")

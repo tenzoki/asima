@@ -1,5 +1,8 @@
 //! The C interface: the `extern "C"` functions behind
-//! `runtime/include/asima.h`, over the pipelines of [`crate::pipeline`].
+//! `runtime/include/asima.h`, over the pipelines of [`crate::pipeline`]:
+//! loading, the model's kind and figures, and the error object here; the
+//! three encoder calls in [`embed`] and [`labels`]; the one result handle
+//! in [`result`].
 //!
 //! The header is the contract and this module keeps to it; the test
 //! `runtime/tests/capi_layout.rs` reads both and refuses a function, a
@@ -35,12 +38,30 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
 
+use crate::config::Head;
 use crate::error::{Code, Error};
 use crate::gpu::Device;
 use crate::model::{LoadOptions, Model};
 
 /// The status of a call that succeeded: `ASIMA_OK` of the header.
 pub const ASIMA_OK: i32 = 0;
+
+/// What `asima_model_kind` answers: `ASIMA_KIND_EMBED` of the header, an
+/// embedder.
+pub const ASIMA_KIND_EMBED: i32 = 1;
+/// `ASIMA_KIND_LABEL_TOKENS` of the header, a token classifier.
+pub const ASIMA_KIND_LABEL_TOKENS: i32 = 2;
+/// `ASIMA_KIND_LABEL_PAIRS` of the header, a sequence classifier.
+pub const ASIMA_KIND_LABEL_PAIRS: i32 = 3;
+
+/// The kind of a model, by its head.
+fn kind_of(model: &Model) -> i32 {
+    match model.config().head {
+        Head::None => ASIMA_KIND_EMBED,
+        Head::TokenLabels(_) => ASIMA_KIND_LABEL_TOKENS,
+        Head::SequenceLabels(_) => ASIMA_KIND_LABEL_PAIRS,
+    }
+}
 
 /// The library's version, as `asima_version` returns it: the crate
 /// version, `+`, and the build id `build.rs` computed (the commit's first
@@ -273,6 +294,18 @@ pub(crate) unsafe fn model_ref<'a>(model: *const asima_model) -> Result<&'a Mode
     Ok(unsafe { &(*model).model })
 }
 
+/// Which call the model answers (header: `asima_model_kind`): one of
+/// `ASIMA_KIND_*`; 0 for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asima_model_kind(model: *const asima_model) -> i32 {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(kind_of)).unwrap_or(0)
+}
+
 /// The width of an uncut embedding (header: `asima_model_dimension`); 0 for
 /// NULL.
 ///
@@ -403,7 +436,65 @@ mod tests {
             asima_error_free(ptr::null_mut());
             asima_model_release(ptr::null_mut());
             assert_eq!(asima_model_dimension(ptr::null()), 0);
+            assert_eq!(asima_model_kind(ptr::null()), 0);
         }
+    }
+
+    /// A scratch model directory holding one `config.json` of `text`, under
+    /// the system's temporary directory and never under `models/`.
+    fn scratch_config(name: &str, text: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("asima-capi-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch directory is made");
+        std::fs::write(dir.join("config.json"), text).expect("config.json is written");
+        dir
+    }
+
+    /// Loads `dir` through the boundary and returns the code and the message.
+    fn load_failure(dir: &Path) -> (i32, String) {
+        let dir = CString::new(dir.to_str().expect("UTF-8")).expect("a C string");
+        let mut model: *mut asima_model = ptr::null_mut();
+        let mut error: *mut asima_error = ptr::null_mut();
+        // SAFETY: valid pointers for every argument.
+        let status = unsafe { asima_model_load(dir.as_ptr(), ptr::null(), &raw mut model, &raw mut error) };
+        assert!(model.is_null());
+        assert!(!error.is_null());
+        // SAFETY: the error the call handed out.
+        let (code, message) = unsafe {
+            let message = CStr::from_ptr(asima_error_message(error)).to_str().expect("UTF-8").to_owned();
+            let code = asima_error_code(error);
+            asima_error_free(error);
+            (code, message)
+        };
+        assert_eq!(status, code);
+        (code, message)
+    }
+
+    #[test]
+    fn a_damaged_an_incomplete_and_an_unsupported_config_each_give_their_code_through_the_boundary() {
+        // Damaged: the file is not JSON.
+        let dir = scratch_config("damaged", "{\"model_type\": \"bert\",");
+        let (code, message) = load_failure(&dir);
+        assert_eq!(code, Code::Format.number(), "{message}");
+        assert!(message.contains("config.json"), "{message}");
+        println!("format: {message}");
+        std::fs::remove_dir_all(&dir).expect("removed");
+
+        // Incomplete: well-formed JSON that lacks what the runtime needs.
+        let dir = scratch_config("incomplete", "{\"model_type\": \"bert\", \"architectures\": [\"BertModel\"]}");
+        let (code, message) = load_failure(&dir);
+        assert_eq!(code, Code::Missing.number(), "{message}");
+        assert!(message.contains("config.json"), "{message}");
+        println!("missing: {message}");
+        std::fs::remove_dir_all(&dir).expect("removed");
+
+        // Unsupported: an architecture the runtime has no path for.
+        let dir = scratch_config("unsupported", "{\"model_type\": \"gpt2\", \"architectures\": [\"GPT2Model\"]}");
+        let (code, message) = load_failure(&dir);
+        assert_eq!(code, Code::Unsupported.number(), "{message}");
+        assert!(message.contains("gpt2"), "{message}");
+        println!("unsupported: {message}");
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[test]

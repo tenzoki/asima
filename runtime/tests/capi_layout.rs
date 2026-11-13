@@ -289,14 +289,18 @@ const CODES: [Code; 8] =
     [Code::Io, Code::Format, Code::Missing, Code::Unsupported, Code::Memory, Code::Gpu, Code::Argument, Code::Internal];
 
 #[test]
-fn the_error_constants_of_the_header_are_the_numbers_of_code() {
+fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     let header = header();
     let mut expected = BTreeMap::new();
     expected.insert("ASIMA_OK".to_string(), i64::from(asima::capi::ASIMA_OK));
     for code in CODES {
         expected.insert(header_name(code).to_string(), i64::from(code.number()));
     }
-    assert_eq!(header.constants, expected, "the header's constants and Code differ");
+    // The kinds a model answers `asima_model_kind` with (step 42).
+    expected.insert("ASIMA_KIND_EMBED".to_string(), i64::from(asima::capi::ASIMA_KIND_EMBED));
+    expected.insert("ASIMA_KIND_LABEL_TOKENS".to_string(), i64::from(asima::capi::ASIMA_KIND_LABEL_TOKENS));
+    expected.insert("ASIMA_KIND_LABEL_PAIRS".to_string(), i64::from(asima::capi::ASIMA_KIND_LABEL_PAIRS));
+    assert_eq!(header.constants, expected, "the header's constants and the Rust side differ");
     // The numbers are the sequence 1.. with no gap, and 0 is never a code.
     let mut numbers: Vec<i32> = CODES.iter().map(|code| code.number()).collect();
     numbers.sort_unstable();
@@ -316,13 +320,14 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         assert_eq!(declared.returns, implemented.returns, "{name}: the return type differs");
         assert_eq!(declared.parameters, implemented.parameters, "{name}: the parameters differ");
     }
-    // The functions of the first cut (plan step 31) and of the label calls
-    // (step 37), each by name; later steps add theirs here.
+    // The functions of the encoder interface (plan steps 31, 37 and 42),
+    // each by name; step 53 adds the generation and scoring calls here.
     for name in [
         "asima_version",
         "asima_build",
         "asima_model_load",
         "asima_model_release",
+        "asima_model_kind",
         "asima_model_dimension",
         "asima_model_token_limit",
         "asima_model_load_seconds",
