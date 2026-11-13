@@ -26,7 +26,7 @@
 // linear_common.metal, which the host side puts in front of this file):
 //   0  weight_format  0 fp32, 1 fp16, 2 bf16
 //   1  has_bias       whether buffer 2 is bound and added
-//   2  activation     0 none, 1 GELU (erf form), 2 GELU (tanh form), 3 ReLU, 4 SiLU
+//   2  activation     0 none, 1 GELU (erf form), 2 GELU (tanh form), 3 ReLU, 4 SiLU, 5 tanh
 //
 // Tiles. A threadgroup computes one TM × TN tile of y, walking K in steps of
 // TK: every thread helps stage a TM × TK slice of x and a TN × TK slice of W

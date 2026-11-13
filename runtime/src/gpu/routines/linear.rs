@@ -106,12 +106,21 @@ pub enum Activation {
     Relu,
     /// `x · sigmoid(x)`; the decoders' gate.
     Silu,
+    /// `tanh(x)`; the dense stage of a sequence-classification head
+    /// (`crate::model::heads`).
+    Tanh,
 }
 
 impl Activation {
     /// Every activation, for the tests.
-    pub const ALL: [Activation; 5] =
-        [Activation::None, Activation::Gelu, Activation::GeluTanh, Activation::Relu, Activation::Silu];
+    pub const ALL: [Activation; 6] = [
+        Activation::None,
+        Activation::Gelu,
+        Activation::GeluTanh,
+        Activation::Relu,
+        Activation::Silu,
+        Activation::Tanh,
+    ];
 
     /// The value of the kernels' activation function constant; the `qlinear`
     /// routine shares it.
@@ -122,6 +131,7 @@ impl Activation {
             Activation::GeluTanh => 2,
             Activation::Relu => 3,
             Activation::Silu => 4,
+            Activation::Tanh => 5,
         }
     }
 }

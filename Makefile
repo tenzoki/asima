@@ -101,9 +101,9 @@ ASIMA_LINK_LIBS = -lobjc -framework Foundation -framework Metal
 ## test-go: Run the tests of the Go package with the module proxy switched off
 test-go: build
 	cd go/asima && $(GO_ENV) go vet ./... && ASIMA_MODELS=$(CURDIR)/models $(GO_ENV) go test ./...
-# go/asima/asima_test.go loads all-MiniLM-L6-v2 under ASIMA_MODELS when it
-# is fetched and skips that test otherwise; the error-path test runs without
-# a model. GO_ENV keeps the module proxy off (the package requires nothing),
+# go/asima/asima_test.go loads all-MiniLM-L6-v2, sat-3l-sm and
+# bge-m3-zeroshot-v2.0-c under ASIMA_MODELS when they are fetched and skips
+# those tests otherwise; the error-path tests run without a model. GO_ENV keeps the module proxy off (the package requires nothing),
 # the build cache inside the tree and the toolchain local.
 GO_ENV = GOCACHE=$(CURDIR)/build/go-cache GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOENV=off
 .PHONY: test-go
@@ -150,10 +150,11 @@ closeness:
 # runtime/tests/closeness.rs embeds the full check set and holds every
 # cosine against the reference vector to the 0.999 of the spec's C7. The
 # filter `every_text` keeps the wall-time measurement of the same file out
-# of the target; its header says how to run it. PART=encoders takes every
-# encoder model brought up so far, the list below, which the steps that
-# bring up a model extend.
-CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3
+# of the target; its header says how to run it. From step 37 the test reads
+# the record's kind and holds a label model to the token-label or pair-label
+# bar of C7 in the same way. PART=encoders takes every encoder model brought
+# up so far, the list below, which the steps that bring up a model extend.
+CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3 sat-3l-sm xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c
 CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
 .PHONY: closeness
 

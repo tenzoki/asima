@@ -38,18 +38,25 @@ hash its entry carries (SHA-256, the git blob id, or both) before the first
 load; the record carries their SHA-256.
 
 What the project cannot run yet, the adapter says at `create`, so that a
-run over a part records `cannot_run` for the model and goes on: a kind
-other than `embed` (the label kinds come with step 37, generation with step
-53), and an architecture the runtime has no path for, read as `model_type`
-of the model's `config.json` and held to `BUILT_MODEL_TYPES`, the list
-`Model::load` in `runtime/src/model/mod.rs` accepts; the steps that bring up
-an architecture extend both.
+run over a part records `cannot_run` for the model and goes on: a kind the
+runner does not serve (the three encoder kinds are served from step 37 on,
+generation comes with step 53), and an architecture the runtime has no path
+for, read as `model_type` of the model's `config.json` and held to
+`BUILT_MODEL_TYPES`, the list `Model::load` in `runtime/src/model/mod.rs`
+accepts; the steps that bring up an architecture extend both.
 
 Settings per model, taken from the manifest and passed to the runner as
-flags: the token limit a text is held to (ax-k2-1's `token_cap` where it has
-one, else the model's `token_limit`, the rule the llama.cpp and MLX adapters
-apply, so that asima shortens where the reference shortened), the dimension
-the model must yield, and the prefix per role.
+flags: the token limit a text or pair is held to (ax-k2-1's `token_cap`
+where it has one, else the model's `token_limit`, the rule the llama.cpp and
+MLX adapters apply, so that asima shortens where the reference shortened);
+for an embedder the dimension the model must yield and the prefix per role;
+for a token-label model the window settings of ax-k2-1, imported from
+`bench/harness/adapters/ort.py` (`TOKEN_LABEL_SETTINGS`) as the MLX adapter
+imports them, so that the three projects run the same windows: the window,
+the stride, the geometry of the last window, whether the two special
+positions are kept in the ids and labels, and the threshold of a head with
+one score. The runtime implements the windows itself
+(`runtime/src/pipeline/label_tokens.rs`), so the runner passes them on.
 """
 
 from __future__ import annotations
@@ -74,7 +81,8 @@ from bench.harness.adapters.base import (
     RequestOutcome,
     RunResult,
 )
-from bench.harness.requests import KIND_EMBED, Request
+from bench.harness.adapters.ort import TOKEN_LABEL_SETTINGS
+from bench.harness.requests import ENCODER_KINDS, KIND_EMBED, KIND_LABEL_PAIRS, KIND_LABEL_TOKENS, Request
 
 PROJECT = "asima"
 
@@ -90,14 +98,20 @@ MODELS_ROOT = Path("models")
 BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token")
 
 # The kinds the runner serves today, with the step that adds the others.
-KINDS_NOT_YET = {"label_tokens": "step 37", "label_pairs": "step 37", "generate": "step 53"}
+KINDS_NOT_YET = {"generate": "step 53"}
+
+_RESULT_TYPES = {
+    KIND_EMBED: raw.EmbedResult,
+    KIND_LABEL_TOKENS: raw.TokenLabelsResult,
+    KIND_LABEL_PAIRS: raw.PairLabelsResult,
+}
 
 
 def _refuse_kind_not_served(model: Mapping[str, Any]) -> None:
     kind = model["kind"]
-    if kind != KIND_EMBED:
+    if kind not in ENCODER_KINDS:
         later = KINDS_NOT_YET.get(kind, "a later step")
-        raise CannotRun(f"asima serves the kind {kind} from {later} on; this build embeds only")
+        raise CannotRun(f"asima serves the kind {kind} from {later} on; this build serves the encoder kinds")
 
 
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
@@ -190,14 +204,29 @@ def token_limit(model: Mapping[str, Any]) -> int:
 
 
 def arguments(model: Mapping[str, Any]) -> list[str]:
-    """The runner's flags for the model, beside the model directory."""
-    return [
-        "--kind", KIND_EMBED,
-        "--limit", str(token_limit(model)),
-        "--dimension", str(model["dimension"]),
-        "--query-prefix", model["query_prefix"],
-        "--passage-prefix", model["passage_prefix"],
-    ]
+    """The runner's flags for the model, beside the model directory (module
+    header, "Settings per model")."""
+    kind = model["kind"]
+    flags = ["--kind", kind]
+    if kind == KIND_EMBED:
+        return flags + [
+            "--limit", str(token_limit(model)),
+            "--dimension", str(model["dimension"]),
+            "--query-prefix", model["query_prefix"],
+            "--passage-prefix", model["passage_prefix"],
+        ]
+    if kind == KIND_LABEL_TOKENS:
+        settings = TOKEN_LABEL_SETTINGS.get(model["name"])
+        if settings is None:
+            raise CannotRun(f"no window settings of ax-k2-1 are recorded for {model['name']}")
+        flags += ["--limit", str(settings["window"]), "--stride", str(settings["stride"])]
+        flags += ["--last-window", settings["last-window"], "--special-positions", settings["special-positions"]]
+        if "threshold" in settings:
+            flags += ["--threshold", str(settings["threshold"])]
+        return flags
+    if kind == KIND_LABEL_PAIRS:
+        return flags + ["--limit", str(token_limit(model))]
+    raise AdapterContractError(f"{PROJECT}: no flags for the kind {kind}")
 
 
 class AsimaAdapter(Adapter):
@@ -318,22 +347,29 @@ class AsimaAdapter(Adapter):
 
     def results(self, requests: Sequence[Request]) -> Sequence[raw.Result]:
         reply = self._call({"op": "results", "requests": [request_object(request) for request in requests]})
-        return parse_results(reply["results"])
+        return parse_results(reply["results"], self._kind)
 
 
 def request_object(request: Request) -> dict:
     """One request as the runner reads it."""
     if request.kind == KIND_EMBED:
         return {"id": request.id, "role": request.role, "texts": list(request.texts)}
+    if request.kind == KIND_LABEL_TOKENS:
+        return {"id": request.id, "texts": list(request.texts)}
+    if request.kind == KIND_LABEL_PAIRS:
+        return {"id": request.id, "pairs": [list(pair) for pair in request.pairs]}
     raise AdapterContractError(f"{PROJECT}: a request of the kind {request.kind} cannot be sent to the runner")
 
 
-def parse_results(entries: Sequence[Mapping[str, Any]]) -> list[raw.EmbedResult]:
-    """The runner's result entries as `raw.EmbedResult`, the vector a tuple."""
+def parse_results(entries: Sequence[Mapping[str, Any]], kind: str = KIND_EMBED) -> list[raw.Result]:
+    """The runner's result entries as the result type of `kind`, every list
+    a tuple."""
+    result_type = _RESULT_TYPES[kind]
     results = []
     for entry in entries:
         fields = dict(entry)
-        if "vector" in fields:
-            fields["vector"] = tuple(fields["vector"])
-        results.append(raw.EmbedResult(**fields))
+        for key in ("vector", "ids", "labels", "probabilities"):
+            if key in fields:
+                fields[key] = tuple(fields[key])
+        results.append(result_type(**fields))
     return results

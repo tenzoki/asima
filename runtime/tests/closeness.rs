@@ -1,18 +1,35 @@
-//! The C7 test of plan step 30 over the full check set of a model: every
-//! text of `bench/checksets/closeness/<model>.jsonl` is embedded through
-//! the pipeline, under the prefixes and the token limit the reference
-//! record of step 10 states for itself (`bench/reference/<model>/closeness.json`,
-//! `producer`), and compared with the recorded vector by cosine similarity.
-//! The figures are the harness's (`bench/harness/closeness.py`): the
-//! cosine is taken in f64 over the reference's and asima's vectors, a text
-//! the reference did not answer in full (its state `shortened`) stays out
-//! of the figures and is printed beside them, and the pass is every
-//! compared cosine at least 0.999 (spec `## Closeness`). The test prints
-//! the minimum, the first percentile (the value at index ⌈n / 100⌉ − 1 of
-//! the ascending cosines) and the mean, and it records nothing: the
-//! harness's `configurations` target writes the closeness record later.
-//! Ignored unless `ASIMA_MODELS` names the models directory; `make closeness
-//! MODEL=<name>` runs it for one model:
+//! The C7 test of plan steps 30 and 37 over the full check set of a model:
+//! every text or pair of `bench/checksets/closeness/<model>.jsonl` runs
+//! through the pipeline its kind names, under the prefixes, the token limit
+//! and the window settings the reference record of step 10 states for
+//! itself (`bench/reference/<model>/closeness.json`, `producer`), and is
+//! compared with the record. The figures are the harness's
+//! (`bench/harness/closeness.py`), computed here in the same way, and the
+//! thresholds are the spec's C7:
+//!
+//! - `embed`: the cosine in f64 over the reference's and asima's vectors; a
+//!   text the reference did not answer in full (its state `shortened`)
+//!   stays out of the figures and is printed beside them; the pass is every
+//!   compared cosine at least 0.999. The test prints the minimum, the first
+//!   percentile (the value at index ⌈n / 100⌉ − 1 of the ascending cosines)
+//!   and the mean.
+//! - `label_tokens`: the share of identical labels over all tokens of the
+//!   compared texts, labels compared by index where asima's token ids
+//!   equal the reference's, a text whose ids differ counting with all its
+//!   tokens as differing and listed; the pass is a share of at least 0.999.
+//!   The window settings are the record's: `stride` and `block_size`
+//!   where the reference ran windows (wtpsplit, whose record lists the
+//!   text's own tokens without the special positions), the token limit
+//!   alone where it shortened (the reference library's token classifier,
+//!   whose record keeps them), and `threshold` for a head with one score.
+//! - `label_pairs`: the share of pairs with the identical label and the
+//!   mean absolute difference of the class probabilities over the compared
+//!   pairs and their classes; the pass is a share of at least 0.995 and a
+//!   mean difference of at most 0.01.
+//!
+//! The test records nothing: the harness's `configurations` target writes
+//! the closeness record later. Ignored unless `ASIMA_MODELS` names the
+//! models directory; `make closeness MODEL=<name>` runs it for one model:
 //!
 //!     ASIMA_MODELS=models ASIMA_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test closeness -- --ignored --nocapture every_text
 //!
@@ -21,11 +38,10 @@
 //! test takes every closeness record whose model the runtime can load and
 //! says which it skipped and why: an architecture without a path yet
 //! (`Unsupported`), or a directory without a weight file the runtime reads
-//! (`Missing`; since step 36 the reader takes `pytorch_model.bin` as well,
-//! so bge-m3 is no longer skipped).
+//! (`Missing`).
 //!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
-//! measurement and not a check: it embeds the model's frozen request set
+//! measurement and not a check: it runs the model's frozen request set
 //! (`bench/requests/<model>/requests.jsonl`, one call per request, as the
 //! protocol runs a project) once to warm up and five times timed, and
 //! prints the median wall time beside the kernel bound of step 23
@@ -41,11 +57,17 @@ use asima::gpu::Device;
 use asima::json::Value;
 use asima::model::encoder_bert::PathOptions;
 use asima::model::{LoadOptions, Model, ModelPath};
-use asima::pipeline::EmbedOptions;
 use asima::pipeline::timers::Timers;
+use asima::pipeline::{EmbedOptions, LabelOptions};
 
 /// Spec C7: every cosine at least this.
 const COSINE_MINIMUM: f64 = 0.999;
+/// Spec C7: identical token labels for at least this share of the tokens.
+const TOKEN_LABEL_SHARE_MINIMUM: f64 = 0.999;
+/// Spec C7: identical pair labels for at least this share of the pairs.
+const PAIR_LABEL_SHARE_MINIMUM: f64 = 0.995;
+/// Spec C7: a mean absolute probability difference of at most this.
+const PAIR_PROBABILITY_DIFFERENCE_MAXIMUM: f64 = 0.01;
 
 /// The workspace root, where `make` runs and the relative paths start.
 fn workspace_root() -> PathBuf {
@@ -74,15 +96,17 @@ fn model_dirs(reference: &Path) -> (Vec<String>, bool) {
     (dirs, false)
 }
 
-/// One embedding request of a request file or a check set.
+/// One request of a request file or a check set, of any encoder kind.
 struct Request {
     id: String,
+    kind: String,
     role: String,
     texts: Vec<String>,
+    pairs: Vec<(String, String)>,
 }
 
-/// Reads the `embed` lines of a request file (`## Data Structures` of the
-/// plan: one JSON object per line, `id`, `kind`, `role`, `texts`).
+/// Reads the lines of a request file (`## Data Structures` of the plan: one
+/// JSON object per line, `id`, `kind`, `role` and `texts`, or `pairs`).
 fn read_requests(path: &Path) -> Vec<Request> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     text.lines()
@@ -91,74 +115,118 @@ fn read_requests(path: &Path) -> Vec<Request> {
         .map(|(number, line)| {
             let value = Value::parse(line.as_bytes())
                 .unwrap_or_else(|error| panic!("{}:{}: {error}", path.display(), number + 1));
-            let string = |key: &str| {
+            let string = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+            let kind = string("kind");
+            let strings = |key: &str| -> Vec<String> {
                 value
                     .get(key)
-                    .and_then(Value::as_str)
-                    .map_or_else(|| panic!("{}:{}: no `{key}`", path.display(), number + 1), str::to_owned)
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().map(|item| item.as_str().expect("a text").to_owned()).collect())
+                    .unwrap_or_default()
             };
-            assert_eq!(string("kind"), "embed", "{}:{}: an embed line", path.display(), number + 1);
-            let texts = value
-                .get("texts")
+            let pairs: Vec<(String, String)> = value
+                .get("pairs")
                 .and_then(Value::as_array)
-                .unwrap_or_else(|| panic!("{}:{}: no `texts`", path.display(), number + 1))
-                .iter()
-                .map(|text| text.as_str().expect("a text").to_owned())
-                .collect();
-            Request { id: string("id"), role: string("role"), texts }
+                .map(|pairs| {
+                    pairs
+                        .iter()
+                        .map(|pair| {
+                            let pair = pair.as_array().expect("a pair");
+                            (pair[0].as_str().expect("a text").to_owned(), pair[1].as_str().expect("a text").to_owned())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert!(
+                ["embed", "label_tokens", "label_pairs"].contains(&kind.as_str()),
+                "{}:{}: an encoder line, not {kind:?}",
+                path.display(),
+                number + 1
+            );
+            Request { id: string("id"), kind, role: string("role"), texts: strings("texts"), pairs }
         })
         .collect()
 }
 
-/// What the reference record states about its own run and the vectors it
+/// One result of the reference record, of any encoder kind.
+struct RecordResult {
+    request: String,
+    index: u64,
+    state: String,
+    vector: Vec<f64>,
+    ids: Vec<u32>,
+    labels: Vec<u32>,
+    label: Option<u64>,
+    probabilities: Vec<f64>,
+}
+
+/// What the reference record states about its own run and the results it
 /// holds.
 struct Reference {
+    kind: String,
+    library: String,
     query_prefix: String,
     passage_prefix: String,
     token_limit: usize,
-    /// Per text in check-set order: request, index, state, vector.
-    results: Vec<(String, u64, String, Vec<f64>)>,
+    stride: Option<usize>,
+    threshold: Option<f64>,
+    /// Per text or pair in check-set order.
+    results: Vec<RecordResult>,
 }
 
 fn read_reference(path: &Path) -> Reference {
     let record = Value::read_file(path).unwrap_or_else(|error| panic!("{error}"));
     let producer = record.get("producer").unwrap_or_else(|| panic!("{}: no `producer`", path.display()));
     let string = |key: &str| producer.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+    let count = |key: &str| producer.get(key).and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok());
     let cuts = producer.get("cut_dimensions").and_then(Value::as_array).map_or(0, <[Value]>::len);
     assert_eq!(cuts, 0, "{}: the record's vectors are at the full dimension", path.display());
+    let numbers = |result: &Value, key: &str| -> Vec<f64> {
+        result
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|values| values.iter().map(|value| value.as_f64().expect("a number")).collect())
+            .unwrap_or_default()
+    };
+    let integers = |result: &Value, key: &str| -> Vec<u32> {
+        result
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|values| {
+                values.iter().map(|value| u32::try_from(value.as_u64().expect("an integer")).expect("a u32")).collect()
+            })
+            .unwrap_or_default()
+    };
     let results = record
         .get("results")
         .and_then(Value::as_array)
         .unwrap_or_else(|| panic!("{}: no `results`", path.display()))
         .iter()
-        .map(|result| {
-            let vector = result
-                .get("vector")
-                .and_then(Value::as_array)
-                .map(|vector| vector.iter().map(|value| value.as_f64().expect("a number")).collect())
-                .unwrap_or_default();
-            (
-                result.get("request").and_then(Value::as_str).expect("a request id").to_owned(),
-                result.get("index").and_then(Value::as_u64).expect("an index"),
-                result.get("state").and_then(Value::as_str).expect("a state").to_owned(),
-                vector,
-            )
+        .map(|result| RecordResult {
+            request: result.get("request").and_then(Value::as_str).expect("a request id").to_owned(),
+            index: result.get("index").and_then(Value::as_u64).expect("an index"),
+            state: result.get("state").and_then(Value::as_str).expect("a state").to_owned(),
+            vector: numbers(result, "vector"),
+            ids: integers(result, "ids"),
+            labels: integers(result, "labels"),
+            label: result.get("label").and_then(Value::as_u64),
+            probabilities: numbers(result, "probabilities"),
         })
         .collect();
     Reference {
+        kind: record.get("kind").and_then(Value::as_str).unwrap_or("embed").to_owned(),
+        library: string("library"),
         query_prefix: string("query_prefix"),
         passage_prefix: string("passage_prefix"),
-        token_limit: producer
-            .get("token_limit")
-            .and_then(Value::as_u64)
-            .and_then(|value| usize::try_from(value).ok())
-            .unwrap_or_else(|| panic!("{}: no `token_limit`", path.display())),
+        token_limit: count("token_limit").unwrap_or_else(|| panic!("{}: no `token_limit`", path.display())),
+        stride: count("stride"),
+        threshold: producer.get("threshold").and_then(Value::as_f64),
         results,
     }
 }
 
-/// The options of one request under the reference's conditions.
-fn options_for(reference: &Reference, role: &str) -> EmbedOptions {
+/// The embedding options of one request under the reference's conditions.
+fn embed_options_for(reference: &Reference, role: &str) -> EmbedOptions {
     let prefix = match role {
         "query" => &reference.query_prefix,
         "passage" => &reference.passage_prefix,
@@ -168,6 +236,17 @@ fn options_for(reference: &Reference, role: &str) -> EmbedOptions {
         prefix: (!prefix.is_empty()).then(|| prefix.clone()),
         dimensions: None,
         token_limit: Some(reference.token_limit),
+    }
+}
+
+/// The label options under the reference's conditions (module header).
+fn label_options_for(reference: &Reference) -> LabelOptions {
+    LabelOptions {
+        token_limit: Some(reference.token_limit),
+        stride: reference.stride,
+        last_window_remainder: false,
+        drop_special_positions: reference.library == "wtpsplit",
+        threshold: reference.threshold.map(|threshold| threshold as f32),
     }
 }
 
@@ -215,9 +294,190 @@ fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
     }
 }
 
+/// What asima answered for one text or pair, in the record's terms.
+struct Answer {
+    request: String,
+    index: u64,
+    shortened: bool,
+    tokens: usize,
+    vector: Vec<f32>,
+    ids: Vec<u32>,
+    labels: Vec<u32>,
+    label: Option<u64>,
+    probabilities: Vec<f32>,
+}
+
+/// Runs every request of `requests` through the pipeline of its kind.
+fn answer(model: &Model, reference: &Reference, requests: &[Request]) -> Vec<Answer> {
+    let mut answers = Vec::with_capacity(reference.results.len());
+    for request in requests {
+        match request.kind.as_str() {
+            "embed" => {
+                let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
+                let result = model
+                    .embed(&texts, &embed_options_for(reference, &request.role))
+                    .unwrap_or_else(|error| panic!("{error}"));
+                for (index, embedding) in result.embeddings.into_iter().enumerate() {
+                    answers.push(Answer {
+                        request: request.id.clone(),
+                        index: index as u64,
+                        shortened: embedding.shortened,
+                        tokens: embedding.tokens,
+                        vector: embedding.vector,
+                        ids: Vec::new(),
+                        labels: Vec::new(),
+                        label: None,
+                        probabilities: Vec::new(),
+                    });
+                }
+            }
+            "label_tokens" => {
+                let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
+                let result =
+                    model.label_tokens(&texts, &label_options_for(reference)).unwrap_or_else(|error| panic!("{error}"));
+                for (index, text) in result.texts.into_iter().enumerate() {
+                    answers.push(Answer {
+                        request: request.id.clone(),
+                        index: index as u64,
+                        shortened: text.shortened,
+                        tokens: text.ids.len(),
+                        vector: Vec::new(),
+                        ids: text.ids,
+                        labels: text.labels,
+                        label: None,
+                        probabilities: Vec::new(),
+                    });
+                }
+            }
+            "label_pairs" => {
+                let pairs: Vec<(&str, &str)> =
+                    request.pairs.iter().map(|(first, second)| (first.as_str(), second.as_str())).collect();
+                let result =
+                    model.label_pairs(&pairs, &label_options_for(reference)).unwrap_or_else(|error| panic!("{error}"));
+                for (index, pair) in result.pairs.into_iter().enumerate() {
+                    answers.push(Answer {
+                        request: request.id.clone(),
+                        index: index as u64,
+                        shortened: pair.shortened,
+                        tokens: pair.tokens,
+                        vector: Vec::new(),
+                        ids: Vec::new(),
+                        labels: Vec::new(),
+                        label: Some(u64::from(pair.label)),
+                        probabilities: pair.probabilities,
+                    });
+                }
+            }
+            other => panic!("a request of kind {other}"),
+        }
+    }
+    answers
+}
+
+/// The embedding figures over the compared texts (module header), and the
+/// failures.
+fn compare_embeddings(dir: &str, compared: &[(&Answer, &RecordResult)], seconds: f64, failures: &mut Vec<String>) {
+    let cosines: Vec<f64> = compared.iter().map(|(answer, record)| cosine(&answer.vector, &record.vector)).collect();
+    let minimum = cosines.iter().copied().fold(f64::INFINITY, f64::min);
+    let mean = cosines.iter().sum::<f64>() / cosines.len() as f64;
+    let below = cosines.iter().filter(|&&value| value < COSINE_MINIMUM).count();
+    println!(
+        "closeness {dir}: {} texts compared in {seconds:.3} s; cosine minimum {minimum:.9} (1 − minimum {:.1e}), first percentile {:.9}, mean {mean:.9}; {below} below {COSINE_MINIMUM}",
+        cosines.len(),
+        1.0 - minimum,
+        first_percentile(&cosines),
+    );
+    if below > 0 {
+        failures.push(format!(
+            "{dir}: {below} of {} texts below {COSINE_MINIMUM}, the minimum is {minimum:.9}",
+            cosines.len()
+        ));
+    }
+}
+
+/// The token-label figures over the compared texts (module header), and
+/// the failures.
+fn compare_token_labels(dir: &str, compared: &[(&Answer, &RecordResult)], seconds: f64, failures: &mut Vec<String>) {
+    let mut total = 0usize;
+    let mut identical = 0usize;
+    let mut ids_differ = Vec::new();
+    let mut differing_texts = 0usize;
+    for (answer, record) in compared {
+        total += record.labels.len();
+        if answer.ids != record.ids {
+            ids_differ.push(format!(
+                "{} {} (reference {} tokens, asima {})",
+                record.request,
+                record.index,
+                record.ids.len(),
+                answer.ids.len()
+            ));
+            continue;
+        }
+        let same = answer.labels.iter().zip(&record.labels).filter(|(a, b)| a == b).count();
+        identical += same;
+        if same != record.labels.len() {
+            differing_texts += 1;
+        }
+    }
+    let share = identical as f64 / total as f64;
+    println!(
+        "closeness {dir}: {} texts compared in {seconds:.3} s; {total} tokens, {identical} identical labels, share {share:.6} (bar {TOKEN_LABEL_SHARE_MINIMUM}); {differing_texts} texts with a differing label; ids differ on: {}",
+        compared.len(),
+        if ids_differ.is_empty() { "none".to_string() } else { ids_differ.join("; ") }
+    );
+    if share < TOKEN_LABEL_SHARE_MINIMUM {
+        failures.push(format!(
+            "{dir}: {identical} of {total} token labels identical, share {share:.6} below {TOKEN_LABEL_SHARE_MINIMUM}"
+        ));
+    }
+}
+
+/// The pair-label figures over the compared pairs (module header), and the
+/// failures.
+fn compare_pair_labels(dir: &str, compared: &[(&Answer, &RecordResult)], seconds: f64, failures: &mut Vec<String>) {
+    let mut identical = 0usize;
+    let mut differences = Vec::new();
+    let mut largest = 0.0f64;
+    for (answer, record) in compared {
+        assert_eq!(
+            answer.probabilities.len(),
+            record.probabilities.len(),
+            "{dir}: {} {}: as many classes as the record",
+            record.request,
+            record.index
+        );
+        if answer.label == record.label {
+            identical += 1;
+        }
+        for (a, b) in answer.probabilities.iter().zip(&record.probabilities) {
+            let difference = (f64::from(*a) - b).abs();
+            largest = largest.max(difference);
+            differences.push(difference);
+        }
+    }
+    let share = identical as f64 / compared.len() as f64;
+    let mean = differences.iter().sum::<f64>() / differences.len() as f64;
+    println!(
+        "closeness {dir}: {} pairs compared in {seconds:.3} s; {identical} identical labels, share {share:.4} (bar {PAIR_LABEL_SHARE_MINIMUM}); mean absolute probability difference {mean:.6} (bar {PAIR_PROBABILITY_DIFFERENCE_MAXIMUM}), largest {largest:.6}",
+        compared.len()
+    );
+    if share < PAIR_LABEL_SHARE_MINIMUM {
+        failures.push(format!(
+            "{dir}: {identical} of {} pair labels identical, share {share:.4} below {PAIR_LABEL_SHARE_MINIMUM}",
+            compared.len()
+        ));
+    }
+    if mean > PAIR_PROBABILITY_DIFFERENCE_MAXIMUM {
+        failures.push(format!(
+            "{dir}: the mean absolute probability difference {mean:.6} is above {PAIR_PROBABILITY_DIFFERENCE_MAXIMUM}"
+        ));
+    }
+}
+
 #[test]
 #[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --release --test closeness -- --ignored every_text"]
-fn every_text_of_the_check_set_reaches_the_cosine_bar() {
+fn every_text_of_the_check_set_reaches_the_bar() {
     let models = models_root();
     let root = workspace_root();
     let reference_root = root.join("bench").join("reference");
@@ -231,60 +491,56 @@ fn every_text_of_the_check_set_reaches_the_cosine_bar() {
         let requests =
             read_requests(&root.join("bench").join("checksets").join("closeness").join(format!("{dir}.jsonl")));
         let started = Instant::now();
-        let mut results = Vec::with_capacity(reference.results.len());
-        for request in &requests {
-            let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
-            let result =
-                model.embed(&texts, &options_for(&reference, &request.role)).unwrap_or_else(|error| panic!("{error}"));
-            for (index, embedding) in result.embeddings.into_iter().enumerate() {
-                results.push((request.id.clone(), index as u64, embedding));
-            }
-        }
+        let answers = answer(&model, &reference, &requests);
         let seconds = started.elapsed().as_secs_f64();
-        assert_eq!(results.len(), reference.results.len(), "{dir}: as many texts as the record");
+        assert_eq!(answers.len(), reference.results.len(), "{dir}: as many results as the record");
 
-        let mut cosines = Vec::new();
+        let mut compared = Vec::new();
         let mut excluded = Vec::new();
         let mut flags_differing = Vec::new();
-        for ((request, index, embedding), (want_request, want_index, state, vector)) in
-            results.iter().zip(&reference.results)
-        {
+        for (answer, record) in answers.iter().zip(&reference.results) {
             assert!(
-                request == want_request && index == want_index,
-                "{dir}: {request} {index} stands where the record has {want_request} {want_index}"
+                answer.request == record.request && answer.index == record.index,
+                "{dir}: {} {} stands where the record has {} {}",
+                answer.request,
+                answer.index,
+                record.request,
+                record.index
             );
-            let similarity = cosine(&embedding.vector, vector);
-            let shortened_by_reference = state == "shortened";
-            if embedding.shortened != shortened_by_reference {
+            let shortened_by_reference = record.state == "shortened";
+            if answer.shortened != shortened_by_reference {
                 flags_differing.push(format!(
-                    "{request} {index}: asima {}, the reference {state}",
-                    if embedding.shortened { "shortened" } else { "ok" }
+                    "{} {}: asima {}, the reference {}",
+                    record.request,
+                    record.index,
+                    if answer.shortened { "shortened" } else { "ok" },
+                    record.state
                 ));
             }
-            if state == "ok" {
-                cosines.push(similarity);
+            if record.state == "ok" {
+                compared.push((answer, record));
             } else {
-                excluded
-                    .push(format!("{request} {index} ({state}, {} tokens): cosine {similarity:.9}", embedding.tokens));
+                excluded.push(format!(
+                    "{} {} ({}, asima {} tokens{})",
+                    record.request,
+                    record.index,
+                    record.state,
+                    answer.tokens,
+                    if answer.shortened { ", shortened" } else { "" }
+                ));
             }
         }
-        let minimum = cosines.iter().copied().fold(f64::INFINITY, f64::min);
-        let mean = cosines.iter().sum::<f64>() / cosines.len() as f64;
-        let below = cosines.iter().filter(|&&value| value < COSINE_MINIMUM).count();
+        match reference.kind.as_str() {
+            "embed" => compare_embeddings(dir, &compared, seconds, &mut failures),
+            "label_tokens" => compare_token_labels(dir, &compared, seconds, &mut failures),
+            "label_pairs" => compare_pair_labels(dir, &compared, seconds, &mut failures),
+            other => panic!("{dir}: a record of kind {other}"),
+        }
         println!(
-            "closeness {dir}: {} texts compared in {seconds:.3} s; cosine minimum {minimum:.9} (1 − minimum {:.1e}), first percentile {:.9}, mean {mean:.9}; {below} below {COSINE_MINIMUM}; excluded as the harness excludes them: {}",
-            cosines.len(),
-            1.0 - minimum,
-            first_percentile(&cosines),
+            "closeness {dir}: excluded as the harness excludes them: {}",
             if excluded.is_empty() { "none".to_string() } else { excluded.join("; ") }
         );
         compared_models += 1;
-        if below > 0 {
-            failures.push(format!(
-                "{dir}: {below} of {} texts below {COSINE_MINIMUM}, the minimum is {minimum:.9}",
-                cosines.len()
-            ));
-        }
         if !flags_differing.is_empty() {
             failures.push(format!(
                 "{dir}: the shortened flag differs from the record's state: {}",
@@ -324,19 +580,11 @@ fn the_wall_time_over_the_frozen_request_set() {
         let requests = read_requests(&root.join("bench").join("requests").join(dir).join("requests.jsonl"));
         let run = || {
             let started = Instant::now();
-            let mut texts_embedded = 0usize;
-            let mut tokens = 0usize;
-            for request in &requests {
-                let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
-                let result = model
-                    .embed(&texts, &options_for(&reference, &request.role))
-                    .unwrap_or_else(|error| panic!("{error}"));
-                texts_embedded += result.embeddings.len();
-                tokens += result.embeddings.iter().map(|embedding| embedding.tokens).sum::<usize>();
-            }
-            (started.elapsed().as_secs_f64(), texts_embedded, tokens)
+            let answers = answer(&model, &reference, &requests);
+            let tokens = answers.iter().map(|answer| answer.tokens).sum::<usize>();
+            (started.elapsed().as_secs_f64(), answers.len(), tokens)
         };
-        let (warm_up, texts, tokens) = run();
+        let (warm_up, items, tokens) = run();
         let mut passes: Vec<f64> = (0..5).map(|_| run().0).collect();
         passes.sort_by(f64::total_cmp);
         let median = passes[2];
@@ -352,15 +600,15 @@ fn the_wall_time_over_the_frozen_request_set() {
             None => "no kernel bound recorded".to_string(),
         };
         println!(
-            "wall time {dir}: {} requests, {texts} texts, {tokens} tokens; warm-up {warm_up:.3} s, timed passes {passes:?}; median {median:.3} s, spread {spread:.3} s; {beside}",
+            "wall time {dir}: {} requests, {items} texts or pairs, {tokens} tokens; warm-up {warm_up:.3} s, timed passes {passes:?}; median {median:.3} s, spread {spread:.3} s; {beside}",
             requests.len()
         );
-        if std::env::var_os("ASIMA_TIMERS").is_some() {
+        if std::env::var_os("ASIMA_TIMERS").is_some() && reference.kind == "embed" {
             let mut timers = Timers::new();
             for request in &requests {
                 let texts: Vec<&str> = request.texts.iter().map(String::as_str).collect();
                 model
-                    .embed_timed(&texts, &options_for(&reference, &request.role), &mut timers)
+                    .embed_timed(&texts, &embed_options_for(&reference, &request.role), &mut timers)
                     .unwrap_or_else(|error| panic!("{error}"));
             }
             println!("stage {dir}: one pass with a command buffer per dispatch\n{timers}");

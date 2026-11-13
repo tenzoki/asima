@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "sat-3l-sm",
+  "project": "asima",
+  "configuration": "default",
+  "measured_through": {
+    "project": "asima",
+    "candidate": "default"
+  },
+  "kind": "label_tokens",
+  "date": "2026-11-13T10:41:00Z",
+  "session": {
+    "id": "20261113T104100Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/sat-3l-sm.jsonl",
+    "sha256": "21fd21d8519016199de95a24261b005a4bfe0b1894cee093df6b766b4b9b484c"
+  },
+  "reason": null,
+  "project_version": "0.1.0+f997e4da2647.dirty",
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit f997e4da2647f36db654ad3492f4414c4493ce4a; the library's inputs differ from the commit; profile release; deployment target macOS 15.0",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "full",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "drop",
+    "stride": 256,
+    "threshold": 0.25,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "default"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/model.safetensors",
+      "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/config.json",
+      "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/sat-3l-sm/closeness.json",
+    "sha256": "b046b96dd3eddaeb0d3765707e8f91f56f9985903f622b9d96487d02f8184d76"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/sat-3l-sm/20261113T104100Z-asima-default.json",
+    "sha256": "db0322edfecee997d09923ac8fbce7b1cc3a4ce3a5504b0ef6b100d9d4ca5a99"
+  },
+  "figures": {
+    "texts_compared": 145,
+    "texts_unanswered": 0,
+    "tokens_total": 28468,
+    "tokens_identical": 28467,
+    "identical_share": 0.9999648728396796,
+    "ids_differ": []
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}

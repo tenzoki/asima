@@ -15,7 +15,8 @@
 //   0  weight_format  0 fp32, 1 fp16, 2 bf16 (the DTYPE_* of common.metal);
 //                     qlinear.metal adds 4 and 8 for its code widths
 //   1  has_bias       whether the bias buffer is bound and added
-//   2  activation     0 none, 1 GELU (erf form), 2 GELU (tanh form), 3 ReLU, 4 SiLU
+//   2  activation     0 none, 1 GELU (erf form), 2 GELU (tanh form), 3 ReLU, 4 SiLU,
+//                     5 tanh (the dense stage of a sequence-classification head)
 
 constant uint weight_format [[function_constant(0)]];
 constant bool has_bias [[function_constant(1)]];
@@ -26,6 +27,7 @@ constant uint ACT_GELU = 1;
 constant uint ACT_GELU_TANH = 2;
 constant uint ACT_RELU = 3;
 constant uint ACT_SILU = 4;
+constant uint ACT_TANH = 5;
 
 // erf by Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7, which is
 // at the resolution of a float; the standard library of the shading language
@@ -51,6 +53,9 @@ static inline float apply_activation(float v) {
     }
     if (activation == ACT_SILU) {
         return v / (1.0f + exp(-v));
+    }
+    if (activation == ACT_TANH) {
+        return tanh(v);
     }
     return v;
 }

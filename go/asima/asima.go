@@ -1,5 +1,7 @@
 // Package asima is the Go interface of the asima inference runtime for
-// Apple Silicon Macs: a loaded model takes texts and returns embeddings.
+// Apple Silicon Macs: a loaded model takes texts and returns embeddings
+// (Embed), token labels (LabelTokens) or pair labels (LabelPairs), the one
+// of the three its head answers.
 //
 // The package wraps the C interface of runtime/include/asima.h through cgo
 // and nothing else; docs/interface.md describes both. It requires no other
@@ -141,8 +143,8 @@ type Model struct {
 }
 
 // Load loads the model of the directory dir (config.json, tokenizer.json,
-// the sentence-transformers files and the safetensors files, as the
-// publisher ships them) on the default GPU. options may be nil.
+// the sentence-transformers files of an embedder and the weight files, as
+// the publisher ships them) on the default GPU. options may be nil.
 func Load(dir string, options *LoadOptions) (*Model, error) {
 	if strings.ContainsRune(dir, 0) {
 		return nil, &Error{Code: CodeArgument, Message: "dir holds a NUL character"}
@@ -245,19 +247,41 @@ type EmbedResult struct {
 	Embeddings []Embedding
 }
 
+// cStrings is texts as an array of C strings, with the function that frees
+// them; a text holding a NUL character is refused with CodeArgument, because
+// the C interface takes NUL-terminated strings. The pointer is nil for no
+// texts.
+func cStrings(texts []string, what string) (**C.char, func(), error) {
+	for index, text := range texts {
+		if strings.ContainsRune(text, 0) {
+			return nil, nil, &Error{Code: CodeArgument, Message: fmt.Sprintf("%s[%d] holds a NUL character", what, index)}
+		}
+	}
+	cTexts := make([]*C.char, len(texts))
+	for index, text := range texts {
+		cTexts[index] = C.CString(text)
+	}
+	free := func() {
+		for _, cText := range cTexts {
+			C.free(unsafe.Pointer(cText))
+		}
+	}
+	var pointer **C.char
+	if len(cTexts) > 0 {
+		pointer = &cTexts[0]
+	}
+	return pointer, free, nil
+}
+
 // Embed embeds texts, one vector each, in the caller's order. options may be
 // nil. The result is copied out of the runtime before the call returns, so
-// it needs no release.
+// it needs no release. A model with a label head returns an error of
+// CodeArgument.
 func (m *Model) Embed(texts []string, options *EmbedOptions) (*EmbedResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.handle == nil {
 		return nil, errClosed
-	}
-	for index, text := range texts {
-		if strings.ContainsRune(text, 0) {
-			return nil, &Error{Code: CodeArgument, Message: fmt.Sprintf("texts[%d] holds a NUL character", index)}
-		}
 	}
 	if options != nil && strings.ContainsRune(options.Prefix, 0) {
 		return nil, &Error{Code: CodeArgument, Message: "options.Prefix holds a NUL character"}
@@ -265,20 +289,11 @@ func (m *Model) Embed(texts []string, options *EmbedOptions) (*EmbedResult, erro
 	if options != nil && (options.Dimensions < 0 || options.TokenLimit < 0) {
 		return nil, &Error{Code: CodeArgument, Message: "options.Dimensions and options.TokenLimit are not negative"}
 	}
-
-	cTexts := make([]*C.char, len(texts))
-	for index, text := range texts {
-		cTexts[index] = C.CString(text)
+	textsPointer, free, err := cStrings(texts, "texts")
+	if err != nil {
+		return nil, err
 	}
-	defer func() {
-		for _, cText := range cTexts {
-			C.free(unsafe.Pointer(cText))
-		}
-	}()
-	var textsPointer **C.char
-	if len(cTexts) > 0 {
-		textsPointer = &cTexts[0]
-	}
+	defer free()
 
 	var cOptions C.asima_embed_options
 	if options != nil {

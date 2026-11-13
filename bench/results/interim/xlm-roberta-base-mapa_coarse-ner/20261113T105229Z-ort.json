@@ -1,0 +1,260 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "ort",
+  "configuration": "default",
+  "date": "2026-11-13T10:52:29Z",
+  "session": {
+    "id": "20261113T105229Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asima",
+      "ort",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 1207697408,
+    "warmup_memory_sum_bytes": 10973122784
+  },
+  "request_set": {
+    "path": "bench/requests/xlm-roberta-base-mapa_coarse-ner/requests.jsonl",
+    "sha256": "d9f9ac1aa1be924aaeead51683cd032d3c33fa390b228c6ce5a11c6408859f81",
+    "kind": "label_tokens",
+    "requests": 16
+  },
+  "machine": {
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.86181640625,
+    "gpu_utilisation_percent": 0.0,
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 24.182766040903516,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.86181640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.86181640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.86181640625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "1.25.0",
+  "settings": {
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores",
+    "labels": 13,
+    "last_window": "remainder",
+    "logits_type": "ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT",
+    "mask": "all ones, element type ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64",
+    "output": "logits",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "special_positions": "keep",
+    "stride": 128,
+    "threads": "the runtime's default",
+    "tokenizer": "the file as it is; texts encoded without special tokens",
+    "window": 512,
+    "library": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/xlm-roberta-base-tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/ner-xlm-roberta-base-mapa-int8.onnx",
+      "sha256": "9e79b2090a79d5ff1bae1b25148742aa2d231d65b86ac3c4a8d78d6ceb2077c1"
+    },
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/xlm-roberta-base-tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "project_details": {
+    "go_version": "go1.26.0",
+    "library": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+    "model_file": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/ner-xlm-roberta-base-mapa-int8.onnx",
+    "modules": {
+      "github.com/daulet/tokenizers": "v1.27.0",
+      "github.com/yalue/onnxruntime_go": "v1.28.0"
+    },
+    "program": "bench/ort-go",
+    "tokenizer": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/xlm-roberta-base-tokenizer.json"
+  },
+  "loading_seconds": 0.399159333,
+  "warmup": {
+    "seconds": 27.220547208,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 2,
+      "repeat": false,
+      "seconds": 26.763105542,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 1,
+      "repeat": false,
+      "seconds": 26.517379959,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 3,
+      "repeat": false,
+      "seconds": 26.625183416,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 2,
+      "repeat": false,
+      "seconds": 26.583927792,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 1,
+      "repeat": false,
+      "seconds": 26.662679917,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 3,
+      "repeat": false,
+      "seconds": 28.786980375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 2,
+      "repeat": false,
+      "seconds": 27.574470916,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 1,
+      "repeat": false,
+      "seconds": 27.219857792,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 3,
+      "repeat": false,
+      "seconds": 26.976139459,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 2,
+      "repeat": false,
+      "seconds": 26.584935125,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    26.763105542,
+    26.517379959,
+    26.625183416,
+    26.583927792,
+    26.662679917,
+    28.786980375,
+    27.574470916,
+    27.219857792,
+    26.976139459,
+    26.584935125
+  ],
+  "median_seconds": 26.7128927295,
+  "spread_seconds": 2.2696004159999994,
+  "single_text_seconds": {
+    "median": 0.07820468750000001,
+    "per_request": [
+      0.083588083,
+      0.075448708,
+      0.064583583,
+      0.084020625,
+      0.074222584,
+      0.063007584,
+      0.082012292,
+      0.08106375,
+      0.086169167,
+      0.095984083,
+      0.078001625,
+      0.067408333,
+      0.068518917,
+      0.07840775,
+      0.083300083,
+      0.075279208
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 0,
+    "wall_seconds": 270.294660293,
+    "ratio": 0.0,
+    "system_utilisation_mean_percent": 3.8846153846153846,
+    "system_utilisation_max_percent": 100.0,
+    "system_samples": 26
+  },
+  "memory": {
+    "peak_footprint_bytes": 1131972600,
+    "peak_resident_bytes": 1208877056,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

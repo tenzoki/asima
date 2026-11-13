@@ -1,8 +1,9 @@
 //! The pipelines over a loaded model: what a call takes, what it returns,
 //! and the CPU bookkeeping between the two. [`embed`] is the embedding
-//! pipeline; the label pipelines and the generation pipeline follow in the
-//! plan's later steps. The request and result types here are what the C
-//! interface of step 31 wraps.
+//! pipeline (step 30), [`label_tokens`] and [`label_pairs`] the two label
+//! pipelines (step 37); the generation pipeline follows in the plan's later
+//! steps. The request and result types here are what the C interface of
+//! step 31 wraps.
 //!
 //! # The packed batch
 //!
@@ -17,14 +18,44 @@
 //! an extent table and no padding; the ids of every batch lie back to back
 //! in one buffer, so a batch's ids are an offset into it. The permutation
 //! back to the caller's order is kept with the plan.
+//!
+//! # What the three pipelines share
+//!
+//! The stages every pipeline runs are here, so that each pipeline is the
+//! part that differs: [`tokenise_parallel`] (standard library threads, as
+//! many as the machine has cores and never more than items), [`pack`], the
+//! upload of ids and extents ([`PlanBuffers`]), the GPU passes
+//! ([`run_plan`]: one command buffer per packed batch, at most
+//! [`IN_FLIGHT`] committed ahead of the GPU, the batches sharing one
+//! workspace, which is sound because command buffers of one queue run in
+//! the order they are committed), and the return to the caller's order
+//! ([`unsort`]). With [`Timers`] handed in, every CPU stage is timed and
+//! the GPU section runs through a [`Timed`] sink, one command buffer per
+//! dispatch, waited for batch by batch (`timers`); without them nothing is
+//! timed.
 
 pub mod embed;
+pub mod label_pairs;
+pub mod label_tokens;
 pub mod timers;
 
-use crate::gpu::routines::Extent;
+use std::thread;
+use std::time::Instant;
+
+use crate::error::Error;
+use crate::gpu::routines::{Extent, Operand, Precision};
+use crate::gpu::{Buffer, Device, SubmittedPass};
+use crate::model::Model;
+use crate::model::encoder_bert::{BatchInputs, BatchOutput, EncoderBert, OnePass, Pipelines, Run, Timed, Workspace};
+use crate::tokenizer::Encoding;
+use timers::{CpuStage, Timers};
 
 /// The sequences of one packed batch (module header).
 pub const BATCH_SEQUENCES: usize = 16;
+
+/// The command buffers committed ahead of the GPU before the oldest is
+/// waited for: the CPU encodes ahead without running away.
+pub const IN_FLIGHT: usize = 8;
 
 /// What a caller may set for an embedding call.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -63,6 +94,98 @@ pub struct EmbedResult {
     pub dimension: usize,
     /// The embeddings.
     pub embeddings: Vec<Embedding>,
+}
+
+/// What a caller may set for a label call. The window settings are those
+/// of wtpsplit's `extract` and of ax-k2-1's two token-label packages
+/// (`bench/harness/adapters/ort.py`, `TOKEN_LABEL_SETTINGS`), which the
+/// token-label pipeline mirrors (`label_tokens`, module header); a pair
+/// call reads the token limit alone.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LabelOptions {
+    /// The longest sequence the model sees, special tokens included: the
+    /// window of a token-label call, the limit of a pair; the model's own
+    /// limit without it ([`crate::model::Model::token_limit`]).
+    pub token_limit: Option<usize>,
+    /// Token labels: run a text over the window in windows advanced by
+    /// this many tokens and average the scores where they overlap; without
+    /// it such a text is shortened to the window with the flag.
+    pub stride: Option<usize>,
+    /// Token labels in windows: whether the last window holds the rest of
+    /// the text (ax-k2-1's named-entity package) instead of being pulled
+    /// back to hold a full body (wtpsplit, ax-k2-1's sentence package).
+    pub last_window_remainder: bool,
+    /// Token labels: whether the ids and labels leave out the template's
+    /// special tokens, as wtpsplit reports; with it unset they carry them,
+    /// as the reference library's token classifier reports.
+    pub drop_special_positions: bool,
+    /// Token labels of a head with one score per token: the probability
+    /// above which the label is 1; 0.5 without it. wtpsplit's threshold for
+    /// its `sm` models is 0.25.
+    pub threshold: Option<f32>,
+}
+
+impl LabelOptions {
+    /// The threshold of a one-score head without one set.
+    pub const DEFAULT_THRESHOLD: f32 = 0.5;
+
+    /// The threshold, set or default.
+    #[must_use]
+    pub fn threshold(&self) -> f32 {
+        self.threshold.unwrap_or(Self::DEFAULT_THRESHOLD)
+    }
+}
+
+/// One text's token labels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelledText {
+    /// The token ids the labels stand for, the template's special tokens
+    /// included unless the call dropped them.
+    pub ids: Vec<u32>,
+    /// One label per id, an index into the head's names.
+    pub labels: Vec<u32>,
+    /// One probability per id, the one the label was decided from
+    /// (`crate::model::heads::token_label`).
+    pub scores: Vec<f32>,
+    /// Whether the text was shortened to the token limit.
+    pub shortened: bool,
+    /// The windows the text ran in: 1 unless the call set a stride and the
+    /// text was over the window.
+    pub windows: usize,
+}
+
+/// What a token-label call returns, one entry per text in the caller's
+/// order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelTokensResult {
+    /// The head's label names, in id order.
+    pub names: Vec<String>,
+    /// The texts.
+    pub texts: Vec<LabelledText>,
+}
+
+/// One pair's label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelledPair {
+    /// The label, an index into the head's names: the argmax of the
+    /// probabilities.
+    pub label: u32,
+    /// The softmax over the head's scores, one per name.
+    pub probabilities: Vec<f32>,
+    /// Whether the pair was shortened to the token limit.
+    pub shortened: bool,
+    /// The tokens the pair was encoded to, special tokens included.
+    pub tokens: usize,
+}
+
+/// What a pair-label call returns, one entry per pair in the caller's
+/// order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelPairsResult {
+    /// The head's label names, in id order.
+    pub names: Vec<String>,
+    /// The pairs.
+    pub pairs: Vec<LabelledPair>,
 }
 
 /// One packed batch of a plan: which sequences, in the sorted order, and
@@ -137,6 +260,192 @@ pub fn pack(lengths: &[usize]) -> Plan {
     Plan { order, batches, tokens: token_start }
 }
 
+/// The sorted items back in the caller's order: entry `order[s]` of the
+/// result is `sorted[s]`.
+pub(crate) fn unsort<T>(order: &[usize], sorted: Vec<T>) -> Vec<T> {
+    debug_assert_eq!(order.len(), sorted.len());
+    let mut slots: Vec<Option<T>> = Vec::with_capacity(sorted.len());
+    slots.resize_with(sorted.len(), || None);
+    for (item, &original) in sorted.into_iter().zip(order) {
+        slots[original] = Some(item);
+    }
+    slots.into_iter().map(|slot| slot.expect("every caller index stands once in the order")).collect()
+}
+
+/// Runs `body` as `stage` when timers are on, plainly otherwise.
+pub(crate) fn timed<T>(timers: &mut Option<&mut Timers>, stage: CpuStage, body: impl FnOnce() -> T) -> T {
+    match timers {
+        Some(timers) => timers.time(stage, body),
+        None => body(),
+    }
+}
+
+/// The token limit of a call: the caller's, checked against the position
+/// table, or the model's own.
+pub(crate) fn limit_for(model: &Model, requested: Option<usize>) -> Result<usize, Error> {
+    match requested {
+        None => Ok(model.token_limit()),
+        Some(limit) if limit >= 1 && limit <= model.positions() => Ok(limit),
+        Some(limit) => Err(Error::argument(format!(
+            "a token limit of {limit}; the model's position table holds {} tokens",
+            model.positions()
+        ))),
+    }
+}
+
+/// `encode` over every item, in parallel on standard library threads, the
+/// results in the items' order.
+pub(crate) fn tokenise_parallel<I: Sync, T: Send>(items: &[I], encode: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let threads = thread::available_parallelism().map_or(1, usize::from).min(items.len()).max(1);
+    if threads == 1 {
+        return items.iter().map(&encode).collect();
+    }
+    let per_thread = items.len().div_ceil(threads);
+    let encode = &encode;
+    thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(per_thread)
+            .map(|chunk| scope.spawn(move || chunk.iter().map(encode).collect::<Vec<_>>()))
+            .collect();
+        handles.into_iter().flat_map(|handle| handle.join().expect("a tokenising thread does not panic")).collect()
+    })
+}
+
+/// The ids and extents of a whole plan on the GPU.
+pub(crate) struct PlanBuffers {
+    pub(crate) ids: Buffer,
+    pub(crate) extents: Buffer,
+}
+
+impl PlanBuffers {
+    /// Uploads the ids of `encodings` in the plan's order and the extents
+    /// of every batch.
+    pub(crate) fn new(device: &Device, plan: &Plan, encodings: &[Encoding]) -> Result<PlanBuffers, Error> {
+        let mut ids = device.new_buffer((plan.tokens * 4).max(4))?;
+        let mut extents = device.new_buffer((plan.order.len() * 8).max(8))?;
+        {
+            // SAFETY: fresh buffers, no pass uses them yet.
+            let (id_bytes, extent_bytes) = unsafe { (ids.bytes_mut(), extents.bytes_mut()) };
+            let mut at = 0usize;
+            for &original in &plan.order {
+                for id in &encodings[original].ids {
+                    id_bytes[at..at + 4].copy_from_slice(&id.to_ne_bytes());
+                    at += 4;
+                }
+            }
+            let mut at = 0usize;
+            for extent in plan.batches.iter().flat_map(|batch| batch.extents.iter()) {
+                extent_bytes[at..at + 4].copy_from_slice(&extent.start.to_ne_bytes());
+                extent_bytes[at + 4..at + 8].copy_from_slice(&extent.length.to_ne_bytes());
+                at += 8;
+            }
+        }
+        Ok(PlanBuffers { ids, extents })
+    }
+}
+
+/// The weight files' buffers in file order; an error if a file is not wrapped.
+pub(crate) fn weight_buffers(model: &Model) -> Result<Vec<&Buffer>, Error> {
+    model
+        .weights()
+        .buffers()
+        .map(|buffer| buffer.ok_or_else(|| Error::gpu("a weight file is not wrapped as a GPU buffer")))
+        .collect()
+}
+
+/// The model's workspace, made or grown to take `tokens` rows in `sequences`
+/// sequences.
+pub(crate) fn workspace_for<'g>(
+    guard: &'g mut Option<Workspace>,
+    device: &Device,
+    path: &EncoderBert,
+    tokens: u32,
+    sequences: u32,
+) -> Result<&'g Workspace, Error> {
+    let fits = guard.as_ref().is_some_and(|workspace| workspace.fits(tokens, sequences));
+    if !fits {
+        *guard = Some(Workspace::new(device, path, tokens, sequences)?);
+    }
+    Ok(guard.as_ref().expect("a workspace was made"))
+}
+
+/// The GPU passes of a plan (module header, `# What the three pipelines
+/// share`): every batch encoded through `path` with the output `output`
+/// names for it, and every pass completed before this returns.
+pub(crate) fn run_plan<'o>(
+    model: &Model,
+    path: &EncoderBert,
+    pipelines: &Pipelines<'_>,
+    plan: &Plan,
+    inputs: &PlanBuffers,
+    timers: &mut Option<&mut Timers>,
+    output: impl Fn(&PackedBatch) -> Option<BatchOutput<'o>>,
+) -> Result<(), Error> {
+    let device = model.device();
+    let buffers = path.buffers(weight_buffers(model)?);
+    let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
+    let workspace = workspace_for(&mut guard, device, path, plan.largest_tokens(), plan.largest_sequences())?;
+    let run = Run { pipelines, workspace, buffers: &buffers };
+
+    let gpu_started = Instant::now();
+    let mut in_flight: Vec<SubmittedPass> = Vec::with_capacity(IN_FLIGHT + 1);
+    let mut extent_start = 0usize;
+    for batch in &plan.batches {
+        let sequences = batch.sequences();
+        let batch_inputs = BatchInputs {
+            tokens: batch.tokens,
+            sequences: sequences as u32,
+            max_length: batch.max_length,
+            ids: Operand { buffer: &inputs.ids, offset: batch.token_start * 4 },
+            extents: Operand { buffer: &inputs.extents, offset: extent_start * 8 },
+            output: output(batch),
+        };
+        extent_start += sequences;
+        if let Some(timers) = timers.as_deref_mut() {
+            // One command buffer per dispatch, waited for per batch: the
+            // stage shares, not the plain wall time (timers).
+            let mut sink = Timed::new(device);
+            path.encode(&run, &batch_inputs, &mut sink)?;
+            sink.finish(timers)?;
+        } else {
+            let mut sink = OnePass::new(device.begin_pass()?);
+            path.encode(&run, &batch_inputs, &mut sink)?;
+            in_flight.push(sink.into_pass()?.commit()?);
+            while in_flight.len() > IN_FLIGHT {
+                in_flight.remove(0).wait()?;
+            }
+        }
+    }
+    for pass in in_flight {
+        pass.wait()?;
+    }
+    drop(guard);
+    if let Some(timers) = timers.as_deref_mut() {
+        timers.add_cpu(CpuStage::Gpu, gpu_started.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
+/// The first `count` values of a buffer of `precision`, as f32.
+///
+/// # Safety
+///
+/// Every pass that wrote the buffer has completed.
+pub(crate) unsafe fn read_values(buffer: &Buffer, precision: Precision, count: usize) -> Vec<f32> {
+    // SAFETY: the caller's contract above.
+    let bytes = unsafe { buffer.bytes() };
+    match precision {
+        Precision::F32 => bytes[..count * 4]
+            .chunks_exact(4)
+            .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect(),
+        Precision::F16 => bytes[..count * 2]
+            .chunks_exact(2)
+            .map(|chunk| crate::gpu::reference::f16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])))
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +480,17 @@ mod tests {
         let empty = pack(&[]);
         assert!(empty.batches.is_empty());
         assert_eq!(empty.largest_tokens(), 0);
+    }
+
+    #[test]
+    fn unsort_puts_the_sorted_items_back_and_the_parallel_map_keeps_the_order() {
+        let plan = pack(&[3, 1, 2]);
+        assert_eq!(plan.order, [1, 2, 0]);
+        assert_eq!(unsort(&plan.order, vec!["one", "two", "three"]), ["three", "one", "two"]);
+        let squares = tokenise_parallel(&(0..100).collect::<Vec<usize>>(), |&n| n * n);
+        assert_eq!(squares[7], 49);
+        assert_eq!(squares.len(), 100);
+        assert!(tokenise_parallel::<usize, usize>(&[], |&n| n).is_empty());
+        assert_eq!(LabelOptions::default().threshold().to_bits(), 0.5f32.to_bits());
     }
 }

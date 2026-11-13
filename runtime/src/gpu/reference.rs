@@ -43,6 +43,7 @@ pub fn activate(activation: Activation, v: f32) -> f32 {
         }
         Activation::Relu => v.max(0.0),
         Activation::Silu => v / (1.0 + (-v).exp()),
+        Activation::Tanh => v.tanh(),
     };
     out as f32
 }
@@ -588,6 +589,7 @@ mod tests {
         assert!((activate(Activation::Gelu, 1.0) - 0.841_344_8).abs() < 1e-6);
         assert!((activate(Activation::GeluTanh, 1.0) - 0.841_192).abs() < 1e-6);
         assert!((activate(Activation::Silu, 1.0) - 0.731_058_6).abs() < 1e-6);
+        assert!((activate(Activation::Tanh, 1.0) - 0.761_594_2).abs() < 1e-6);
     }
 
     #[test]

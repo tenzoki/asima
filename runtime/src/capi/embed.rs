@@ -1,17 +1,14 @@
-//! `asima_embed` and the accessors of `asima_result`, over
-//! [`crate::pipeline::embed`].
-//!
-//! The result keeps the vectors back to back in one allocation, `count ×
-//! dimension` floats, so that `asima_result_vector` is an offset and a Go
-//! caller copies each row without a second allocation on this side.
+//! `asima_embed` and its options, over [`crate::pipeline::embed`]; the
+//! result it hands out is `asima_result` of [`super::result`].
 
 use std::ffi::c_char;
 use std::ptr;
 
 use crate::error::Error;
-use crate::pipeline::{EmbedOptions, EmbedResult};
+use crate::pipeline::EmbedOptions;
 
-use super::{asima_error, asima_model, fail, guarded, model_ref, succeed, text_argument};
+use super::result::asima_result;
+use super::{asima_error, asima_model, fail, guarded, model_ref, succeed, text_argument, texts_argument};
 
 /// `asima_embed_options` of the header.
 #[repr(C)]
@@ -51,62 +48,6 @@ impl asima_embed_options {
     }
 }
 
-/// The embeddings of one call behind `asima_result *`.
-pub struct asima_result {
-    dimension: usize,
-    /// `count × dimension`, row `i` at `i * dimension`.
-    vectors: Vec<f32>,
-    shortened: Vec<bool>,
-    tokens: Vec<usize>,
-}
-
-impl asima_result {
-    fn new(result: EmbedResult) -> asima_result {
-        let dimension = result.dimension;
-        let mut vectors = Vec::with_capacity(result.embeddings.len() * dimension);
-        let mut shortened = Vec::with_capacity(result.embeddings.len());
-        let mut tokens = Vec::with_capacity(result.embeddings.len());
-        for embedding in result.embeddings {
-            debug_assert_eq!(embedding.vector.len(), dimension);
-            vectors.extend_from_slice(&embedding.vector);
-            shortened.push(embedding.shortened);
-            tokens.push(embedding.tokens);
-        }
-        asima_result { dimension, vectors, shortened, tokens }
-    }
-
-    /// The number of embeddings.
-    #[must_use]
-    pub fn count(&self) -> usize {
-        self.tokens.len()
-    }
-
-    /// The length of every vector.
-    #[must_use]
-    pub fn dimension(&self) -> usize {
-        self.dimension
-    }
-
-    /// The vector of text `index`, when there is one.
-    #[must_use]
-    pub fn vector(&self, index: usize) -> Option<&[f32]> {
-        (index < self.count()).then(|| &self.vectors[index * self.dimension..(index + 1) * self.dimension])
-    }
-}
-
-/// The result behind a handle, or an argument error for NULL.
-///
-/// # Safety
-///
-/// `result` is NULL or a live handle.
-unsafe fn result_ref<'a>(result: *const asima_result) -> Result<&'a asima_result, Error> {
-    if result.is_null() {
-        return Err(Error::argument("result is NULL"));
-    }
-    // SAFETY: the caller's contract above.
-    Ok(unsafe { &*result })
-}
-
 /// Embeds `count` texts (header: `asima_embed`).
 ///
 /// # Safety
@@ -130,21 +71,13 @@ pub unsafe extern "C" fn asima_embed(
         }
         // SAFETY: the caller's contract above.
         let model = unsafe { model_ref(model) }?;
-        if texts.is_null() && count > 0 {
-            return Err(Error::argument(format!("texts is NULL for a count of {count}")));
-        }
-        let mut borrowed: Vec<&str> = Vec::with_capacity(count);
-        for index in 0..count {
-            // SAFETY: the caller's contract above: `count` pointers lie at `texts`.
-            let text = unsafe { *texts.add(index) };
-            // SAFETY: the caller's contract above.
-            borrowed.push(unsafe { text_argument(text, &format!("texts[{index}]")) }?);
-        }
+        // SAFETY: the caller's contract above.
+        let borrowed = unsafe { texts_argument(texts, count, "texts") }?;
         // SAFETY: the caller's contract above.
         let options = if options.is_null() { asima_embed_options::default() } else { unsafe { *options } };
         // SAFETY: the caller's contract above.
         let options = unsafe { options.to_options() }?;
-        Ok(asima_result::new(model.embed(&borrowed, &options)?))
+        Ok(asima_result::embed(model.embed(&borrowed, &options)?))
     });
     match embedded {
         // SAFETY: `out` was checked above; `error` by the caller's contract.
@@ -154,115 +87,10 @@ pub unsafe extern "C" fn asima_embed(
     }
 }
 
-/// The number of embeddings (header: `asima_result_count`); 0 for NULL.
-///
-/// # Safety
-///
-/// `result` is NULL or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_count(result: *const asima_result) -> usize {
-    // SAFETY: the caller's contract above.
-    guarded(|| unsafe { result_ref(result) }.map(asima_result::count)).unwrap_or(0)
-}
-
-/// The length of every vector (header: `asima_result_dimension`); 0 for
-/// NULL.
-///
-/// # Safety
-///
-/// `result` is NULL or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_dimension(result: *const asima_result) -> usize {
-    // SAFETY: the caller's contract above.
-    guarded(|| unsafe { result_ref(result) }.map(asima_result::dimension)).unwrap_or(0)
-}
-
-/// The vector of text `index` (header: `asima_result_vector`); NULL for
-/// NULL or an index out of range.
-///
-/// # Safety
-///
-/// `result` is NULL or a live handle; the pointer returned is valid until
-/// the result is released.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_vector(result: *const asima_result, index: usize) -> *const f32 {
-    // SAFETY: the caller's contract above.
-    guarded(|| Ok(unsafe { result_ref(result) }?.vector(index).map_or(ptr::null(), <[f32]>::as_ptr)))
-        .unwrap_or(ptr::null())
-}
-
-/// Whether text `index` was shortened (header: `asima_result_shortened`):
-/// 1 or 0; 0 for NULL or an index out of range.
-///
-/// # Safety
-///
-/// `result` is NULL or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_shortened(result: *const asima_result, index: usize) -> i32 {
-    // SAFETY: the caller's contract above.
-    guarded(|| Ok(unsafe { result_ref(result) }?.shortened.get(index).is_some_and(|&flag| flag))).map_or(0, i32::from)
-}
-
-/// The tokens text `index` was embedded from (header:
-/// `asima_result_tokens`); 0 for NULL or an index out of range.
-///
-/// # Safety
-///
-/// `result` is NULL or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_tokens(result: *const asima_result, index: usize) -> usize {
-    // SAFETY: the caller's contract above.
-    guarded(|| Ok(unsafe { result_ref(result) }?.tokens.get(index).copied().unwrap_or(0))).unwrap_or(0)
-}
-
-/// Releases a result (header: `asima_result_release`).
-///
-/// # Safety
-///
-/// `result` is NULL or a pointer `asima_embed` handed out, released once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_release(result: *mut asima_result) {
-    if !result.is_null() {
-        // SAFETY: the caller's contract above.
-        drop(unsafe { Box::from_raw(result) });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::Embedding;
     use std::ffi::CString;
-
-    #[test]
-    fn the_result_lays_the_vectors_back_to_back_and_answers_out_of_range_with_nothing() {
-        let result = asima_result::new(EmbedResult {
-            dimension: 2,
-            embeddings: vec![
-                Embedding { vector: vec![1.0, 2.0], shortened: false, tokens: 3 },
-                Embedding { vector: vec![3.0, 4.0], shortened: true, tokens: 8 },
-            ],
-        });
-        assert_eq!(result.count(), 2);
-        assert_eq!(result.vector(1), Some(&[3.0f32, 4.0][..]));
-        assert_eq!(result.vector(2), None);
-        let handle = Box::into_raw(Box::new(result));
-        // SAFETY: a live handle, released below.
-        unsafe {
-            assert_eq!(asima_result_count(handle), 2);
-            assert_eq!(asima_result_dimension(handle), 2);
-            assert_eq!((*asima_result_vector(handle, 1)).to_bits(), 3.0f32.to_bits());
-            assert!(asima_result_vector(handle, 2).is_null());
-            assert_eq!(asima_result_shortened(handle, 1), 1);
-            assert_eq!(asima_result_shortened(handle, 0), 0);
-            assert_eq!(asima_result_shortened(handle, 9), 0);
-            assert_eq!(asima_result_tokens(handle, 1), 8);
-            assert_eq!(asima_result_tokens(handle, 9), 0);
-            asima_result_release(handle);
-            assert_eq!(asima_result_count(ptr::null()), 0);
-            assert!(asima_result_vector(ptr::null(), 0).is_null());
-        }
-    }
 
     #[test]
     fn the_options_map_zero_and_null_to_the_defaults() {

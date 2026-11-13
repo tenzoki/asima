@@ -17,12 +17,12 @@
   },
   "extensions": {},
   "control": {
-    "state": "answered",
+    "state": "implemented",
     "answer_ref": {
       "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
       "record_id": "1e2ce8af-16a7-4ac7-8ca7-ef9bb1e46b34"
     },
-    "implementation_ref": null,
+    "implementation_ref": "f997e4d",
     "superseded_by": null,
     "deferral": null
   }

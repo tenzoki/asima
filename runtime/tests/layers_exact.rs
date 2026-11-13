@@ -88,6 +88,19 @@
 //! of up to 8.5e-1 after layer 20 on that text, far outside the fp16
 //! tolerance, which is why `PathOptions::measured` keeps the activations of
 //! this width in fp32 (`encoder_bert.rs`).
+//!
+//! # The three label models
+//!
+//! Step 37 brought up sat-3l-sm (3 layers of width 768), the named-entity
+//! model (12 layers of width 768, bf16 weights read from its checkpoint
+//! archive) and the zero-shot classifier (24 layers of width 1 024, fp16
+//! weights) on 2026-11-13; the test runs their encoders over the recorded
+//! ids and leaves the head out, as the record does. Under the measured
+//! options the two base-width models run in fp16 and their largest
+//! deviations are 1.07e-2 after layer 2 of sat-3l-sm and 3.07e-2 after
+//! layer 9 of the named-entity model, inside the fp16 tolerance; the
+//! classifier runs in fp32 and its largest deviation is 4.30e-4 after
+//! layer 16 on the 128-token pair, inside the fp32 tolerance.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

@@ -4,22 +4,34 @@
 //!
 //! [`Model::load`] reads, in this order: `config.json` ([`crate::config`]),
 //! `tokenizer.json` ([`crate::tokenizer`]), the sentence-transformers
-//! modules ([`SentenceModules`]) and the weight files ([`crate::weights`],
-//! headers only). Then the budget check of step 27 runs on the file sizes
-//! and the configuration, **before any GPU buffer is created**, so that a
-//! model the machine cannot hold is refused without a byte of it mapped
-//! into the GPU. Only then are the files wrapped as buffers, the routine
-//! sources compiled, and the tensors bound to the path.
+//! modules ([`SentenceModules`]) of an embedder, and the weight files
+//! ([`crate::weights`], headers only). Then the budget check of step 27
+//! runs on the file sizes and the configuration, **before any GPU buffer is
+//! created**, so that a model the machine cannot hold is refused without a
+//! byte of it mapped into the GPU. Only then are the files wrapped as
+//! buffers, the routine sources compiled, and the tensors bound to the
+//! path.
 //!
 //! The paths are the enum [`ModelPath`], one variant per code path of the
-//! plan; [`ModelPath::EncoderBert`] serves `model_type` `bert` (step 30)
-//! and `xlm-roberta` (step 35), the latter as the same path with the
-//! position offset `pad_token_id + 1` and the single token type its
-//! configuration states (`encoder_bert`, module header). Every other
-//! architecture of the model set loads its configuration and is then
-//! refused as unsupported, naming the plan step that brings it up.
+//! plan; [`ModelPath::EncoderBert`] serves `model_type` `bert` (step 30),
+//! `xlm-roberta` (step 35) and wtpsplit's `xlm-token` (step 37), the last
+//! two as the same path with the position offset `pad_token_id + 1` and
+//! the single token type their configuration states (`encoder_bert`,
+//! module header), with the label head the class name announces bound on
+//! top where there is one (`heads`, step 37). Every other architecture of
+//! the model set loads its configuration and is then refused as
+//! unsupported, naming the plan step that brings it up.
+//!
+//! What a model answers follows its head ([`crate::config::Head`]), which
+//! makes the three calls disjoint: an embedder ([`Head::None`], with the
+//! sentence-transformers files) answers [`Model::embed`]; a token
+//! classifier [`Model::label_tokens`]; a sequence classifier
+//! [`Model::label_pairs`]. A call that does not fit the head is
+//! [`Code::Argument`](crate::error::Code::Argument) naming the call the
+//! model takes.
 
 pub mod encoder_bert;
+pub mod heads;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -30,7 +42,7 @@ use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Device, Library};
 use crate::json::Value;
 use crate::pipeline::timers::Timers;
-use crate::pipeline::{EmbedOptions, EmbedResult};
+use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, Need};
@@ -63,6 +75,12 @@ pub struct SentenceModules {
 }
 
 impl SentenceModules {
+    /// The pooling dispatch the files prescribe.
+    #[must_use]
+    pub fn pooling(&self) -> PoolOptions {
+        PoolOptions { pooling: self.pooling, normalise: self.normalise }
+    }
+
     /// Reads the three files of the model directory `dir`.
     pub fn read(dir: &Path) -> Result<SentenceModules, Error> {
         let modules_path = dir.join("modules.json");
@@ -161,7 +179,9 @@ pub struct Model {
     dir: PathBuf,
     config: ModelConfig,
     tokenizer: Tokenizer,
-    modules: SentenceModules,
+    /// The sentence-transformers files of an embedder; a classifier has
+    /// none.
+    modules: Option<SentenceModules>,
     weights: Weights,
     device: Device,
     libraries: Libraries,
@@ -194,12 +214,15 @@ impl Model {
             Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
             Architecture::Qwen3_5(_) => return Err(not_yet(&config, "step 52")),
         };
-        if config.head != Head::None {
-            return Err(not_yet(&config, "steps 37 and 42"));
-        }
-        let modules = SentenceModules::read(dir)?;
+        // An embedder's pooling stands in its sentence-transformers files; a
+        // classifier's head stands in its class name and it ships no such
+        // files (the three label models of the set, read on 2026-11-13).
+        let modules = if config.head == Head::None { Some(SentenceModules::read(dir)?) } else { None };
         let positions = encoder.max_position_embeddings;
-        let token_limit = modules.max_seq_length.unwrap_or(positions).min(positions);
+        // The sequences the position table takes: XLM-RoBERTa's offset
+        // leaves `pad_token_id + 1` rows unused at its start.
+        let usable = positions.saturating_sub(position_offset as usize).max(1);
+        let token_limit = modules.as_ref().and_then(|modules| modules.max_seq_length).unwrap_or(usable).min(usable);
 
         // The budget check, before any GPU buffer exists.
         let need = Need::estimate(&config, weights.file_bytes(), positions);
@@ -212,11 +235,12 @@ impl Model {
         let mut weights = weights;
         weights.wrap(&device)?;
         let libraries = Libraries::compile(&device)?;
-        let path = EncoderBert::new(encoder, position_offset, &weights, &device, options.path)
+        let prefix = EncoderBert::prefix(&weights).map_err(|error| error.in_file(dir))?;
+        let path = EncoderBert::new(encoder, position_offset, prefix, &config.head, &weights, &device, options.path)
             .map_err(|error| error.in_file(dir))?;
         // Every pipeline is made once here, so that a routine the GPU cannot
         // run fails the load and not the first call.
-        path.pipelines(&libraries, Some(PoolOptions { pooling: modules.pooling, normalise: modules.normalise }))?;
+        path.pipelines(&libraries, modules.as_ref().map(SentenceModules::pooling))?;
 
         Ok(Model {
             dir: dir.to_path_buf(),
@@ -251,10 +275,21 @@ impl Model {
         &self.tokenizer
     }
 
-    /// What the sentence-transformers files prescribe.
+    /// What the sentence-transformers files prescribe; `None` for a
+    /// classifier, which ships none.
     #[must_use]
-    pub fn modules(&self) -> &SentenceModules {
-        &self.modules
+    pub fn modules(&self) -> Option<&SentenceModules> {
+        self.modules.as_ref()
+    }
+
+    /// The names of the labels the head decides between, in id order;
+    /// empty for an embedder.
+    #[must_use]
+    pub fn label_names(&self) -> &[String] {
+        match &self.config.head {
+            Head::None => &[],
+            Head::TokenLabels(names) | Head::SequenceLabels(names) => names,
+        }
     }
 
     /// The typed path.
@@ -277,11 +312,15 @@ impl Model {
         }
     }
 
-    /// The rows of the position table: the longest sequence the path takes.
+    /// The longest sequence the path takes: the rows of the position table
+    /// less the family's position offset.
     #[must_use]
     pub fn positions(&self) -> usize {
         match &self.path {
-            ModelPath::EncoderBert(path) => path.shape().positions as usize,
+            ModelPath::EncoderBert(path) => {
+                let shape = path.shape();
+                shape.positions.saturating_sub(shape.position_offset).max(1) as usize
+            }
         }
     }
 
@@ -328,6 +367,18 @@ impl Model {
         timers: &mut Timers,
     ) -> Result<EmbedResult, Error> {
         crate::pipeline::embed::embed_timed(self, texts, options, timers)
+    }
+
+    /// Labels every token of `texts`: the pipeline of
+    /// [`crate::pipeline::label_tokens`].
+    pub fn label_tokens(&self, texts: &[&str], options: &LabelOptions) -> Result<LabelTokensResult, Error> {
+        crate::pipeline::label_tokens::label_tokens(self, texts, options)
+    }
+
+    /// Labels every pair of `pairs`: the pipeline of
+    /// [`crate::pipeline::label_pairs`].
+    pub fn label_pairs(&self, pairs: &[(&str, &str)], options: &LabelOptions) -> Result<LabelPairsResult, Error> {
+        crate::pipeline::label_pairs::label_pairs(self, pairs, options)
     }
 
     /// The hidden state of one sequence of token ids after the embedding

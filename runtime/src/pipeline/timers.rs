@@ -87,11 +87,15 @@ pub enum GpuStage {
     Down,
     /// `pool_normalise`.
     Pool,
+    /// The label head over the last hidden state (`crate::model::heads`):
+    /// the token classifier, or the first-token pooling with the dense and
+    /// output products of the sequence classifier.
+    Head,
 }
 
 impl GpuStage {
     /// Every GPU stage, in the order of a layer.
-    pub const ALL: [GpuStage; 8] = [
+    pub const ALL: [GpuStage; 9] = [
         GpuStage::Embedding,
         GpuStage::Projection,
         GpuStage::Attention,
@@ -100,6 +104,7 @@ impl GpuStage {
         GpuStage::Intermediate,
         GpuStage::Down,
         GpuStage::Pool,
+        GpuStage::Head,
     ];
 
     /// The stage's name in the table.
@@ -114,6 +119,7 @@ impl GpuStage {
             GpuStage::Intermediate => "intermediate (gelu)",
             GpuStage::Down => "down projection",
             GpuStage::Pool => "pooling",
+            GpuStage::Head => "label head",
         }
     }
 
@@ -307,7 +313,7 @@ mod tests {
 
     #[test]
     fn every_stage_is_listed_once_and_the_linear_kinds_are_the_four_products() {
-        assert_eq!(GpuStage::ALL.len(), 8);
+        assert_eq!(GpuStage::ALL.len(), 9);
         assert_eq!(GpuStage::ALL.iter().filter(|stage| stage.is_linear()).count(), 4);
         for (index, stage) in GpuStage::ALL.iter().enumerate() {
             assert_eq!(stage.index(), index);

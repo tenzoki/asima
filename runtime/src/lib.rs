@@ -24,10 +24,12 @@
 //! A model is loaded by `model` (`Model::load`: the files read, the memory
 //! budget checked before any GPU buffer exists, the weights wrapped and
 //! bound to the typed path of the architecture, `model::encoder_bert` for
-//! BERT), and run by `pipeline` (`pipeline::embed`: texts tokenised in
-//! parallel, sorted, packed, one command buffer per packed batch, pooled
-//! and normalised on the GPU, returned in the caller's order with the
-//! shortened flag).
+//! BERT and XLM-RoBERTa with the label head of `model::heads` on top where
+//! the model carries one), and run by `pipeline` (`pipeline::embed`,
+//! `pipeline::label_tokens`, `pipeline::label_pairs`: texts or pairs
+//! tokenised in parallel, sorted, packed, one command buffer per packed
+//! batch, pooled and normalised or labelled on the GPU, returned in the
+//! caller's order with the shortened flag).
 //!
 //! `capi` is the C interface over it, declared in `runtime/include/asima.h`
 //! and linked as the static library `libasima.a`: handles, option structs

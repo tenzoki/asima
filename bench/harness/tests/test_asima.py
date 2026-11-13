@@ -1,9 +1,9 @@
 """The asima adapter without the runtime: the one candidate, the `create` paths (a kind the
 runner does not serve, a configuration other than default, a missing or
 altered model file under either hash, an architecture the runtime has no
-path for, a missing runner), the runner's flags, and the child protocol
-against a fake child, a script that answers scripted replies and echoes
-what it was started with."""
+path for, a missing runner), the runner's flags per kind, and the child
+protocol against a fake child, a script that answers scripted replies for
+the three encoder kinds and echoes what it was started with."""
 
 from __future__ import annotations
 
@@ -18,7 +18,24 @@ from pathlib import Path
 from bench.harness import manifest, raw
 from bench.harness.adapters import asima
 from bench.harness.adapters.base import AdapterContext, AdapterError, CannotRun
-from bench.harness.tests.fakes import embed_set
+from bench.harness.requests import parse_request_bytes
+from bench.harness.tests.fakes import embed_set, request_bytes
+
+LABEL_TOKENS_LINES = [
+    {"id": "t-001", "kind": "label_tokens", "texts": ["one two", "three"]},
+    {"id": "t-002", "kind": "label_tokens", "texts": ["a much longer text"]},
+]
+LABEL_PAIRS_LINES = [
+    {"id": "p-001", "kind": "label_pairs", "pairs": [["premise", "hypothesis"], ["another", "one"]]},
+]
+
+
+def label_tokens_set():
+    return parse_request_bytes(request_bytes(LABEL_TOKENS_LINES), "tokens/requests.jsonl")
+
+
+def label_pairs_set():
+    return parse_request_bytes(request_bytes(LABEL_PAIRS_LINES), "pairs/requests.jsonl")
 
 # The files of the fake model, with their content; `files` of the manifest
 # entry is built from them with sizes and one hash each, as bench/models.toml
@@ -63,6 +80,28 @@ def model_entry(**overrides) -> dict:
     return entry
 
 
+def token_model_entry(**overrides) -> dict:
+    """The entry of a token-label model in the shape of sat-3l-sm's, under
+    the name the window settings of ax-k2-1 are recorded for."""
+    entry = model_entry(name="sat-3l-sm", dir="sat-3l-sm", kind="label_tokens", token_limit=512)
+    for key in ("pooling", "dimension", "query_prefix", "passage_prefix"):
+        del entry[key]
+    entry["files"][0] = {"path": "config.json", "size": len(TOKEN_CONFIG), "git_oid": git_blob_id(TOKEN_CONFIG)}
+    entry.update(overrides)
+    return entry
+
+
+def pair_model_entry(**overrides) -> dict:
+    """The entry of the classifier, in the shape of bge-m3-zeroshot-v2.0-c's."""
+    entry = token_model_entry(name="bge-m3-zeroshot-v2.0-c", dir="bge-m3-zeroshot-v2.0-c", kind="label_pairs")
+    entry.update(overrides)
+    return entry
+
+
+TOKEN_CONFIG = b'{"model_type": "xlm-token", "hidden_size": 4}\n'
+TOKEN_CONTENT = {**MODEL_CONTENT, "config.json": TOKEN_CONFIG}
+
+
 def write_model(root: Path, model: dict, content: dict[str, bytes] | None = None) -> Path:
     directory = root / "models" / model["dir"]
     directory.mkdir(parents=True, exist_ok=True)
@@ -85,12 +124,14 @@ def context(model: dict, root: Path, configuration: str | None = None) -> Adapte
 
 
 # The fake child: the ops of bench/asima-go, answered with scripted figures.
-# "info" echoes the flags; "results" derives the vector from the text and
-# marks a text over the limit as shortened, as the runner does.
+# "info" echoes the flags; "results" derives the vector, the ids and labels
+# or the pair label from the text, by the kind of the flags, and marks a
+# text or pair over the limit as shortened, as the runner does.
 FAKE_RUNNER = r'''
 import json, sys
 flags = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 limit = int(flags["--limit"])
+kind = flags["--kind"]
 loaded = False
 for line in sys.stdin:
     command = json.loads(line)
@@ -103,7 +144,7 @@ for line in sys.stdin:
     elif not loaded:
         reply = {"ok": False, "error": f"{op} before load"}
     elif op == "info":
-        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": "embed", "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc"}}
+        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc"}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
     elif op == "single":
@@ -111,10 +152,25 @@ for line in sys.stdin:
     elif op == "results":
         results = []
         for r in command["requests"]:
+            if kind == "label_pairs":
+                for index, pair in enumerate(r["pairs"]):
+                    tokens = len(pair[0]) + len(pair[1]) + 4
+                    entry = {"request": r["id"], "index": index, "state": "ok", "tokens": min(tokens, limit), "label": index % 2, "probabilities": [0.25, 0.75] if index % 2 else [0.75, 0.25]}
+                    if tokens > limit:
+                        entry["state"] = "shortened"
+                        entry["note"] = f"over the limit of {limit}"
+                    results.append(entry)
+                continue
             for index, text in enumerate(r["texts"]):
                 tokens = len(text) + 2
-                entry = {"request": r["id"], "index": index, "state": "ok", "tokens": min(tokens, limit), "vector": [1.0, 0.0, float(len(text)), 0.5]}
-                if tokens > limit:
+                entry = {"request": r["id"], "index": index, "state": "ok", "tokens": min(tokens, limit)}
+                if kind == "embed":
+                    entry["vector"] = [1.0, 0.0, float(len(text)), 0.5]
+                else:
+                    ids = [0] + [ord(c) for c in text] + [2]
+                    entry["ids"] = ids
+                    entry["labels"] = [1 if c == 32 else 0 for c in ids]
+                if tokens > limit and kind != "label_tokens":
                     entry["state"] = "shortened"
                     entry["note"] = f"over the limit of {limit}"
                 results.append(entry)
@@ -134,19 +190,29 @@ class CandidateTest(unittest.TestCase):
 
     def test_a_kind_the_runner_does_not_serve_has_no_candidate(self):
         with self.assertRaises(CannotRun) as caught:
-            asima.candidates(context(model_entry(kind="label_pairs"), Path("/nowhere")))
-        self.assertIn("step 37", str(caught.exception))
+            asima.candidates(context(model_entry(kind="generate"), Path("/nowhere")))
+        self.assertIn("step 53", str(caught.exception))
+        for entry in (token_model_entry(), pair_model_entry()):
+            self.assertEqual([candidate.name for candidate in asima.candidates(context(entry, Path("/nowhere")))], ["default"])
 
 
 class CreateTest(unittest.TestCase):
     def test_a_kind_the_runner_does_not_serve_cannot_run_and_names_the_step(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for kind, step in (("label_tokens", "step 37"), ("label_pairs", "step 37"), ("generate", "step 53")):
-                with self.subTest(kind=kind):
-                    with self.assertRaises(CannotRun) as caught:
-                        asima.create(context(model_entry(kind=kind), root))
-                    self.assertIn(step, str(caught.exception))
+            with self.assertRaises(CannotRun) as caught:
+                asima.create(context(model_entry(kind="generate"), root))
+            self.assertIn("step 53", str(caught.exception))
+
+    def test_a_token_label_model_without_window_settings_cannot_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry = token_model_entry(name="some-other-token-model")
+            write_model(root, entry, TOKEN_CONTENT)
+            write_runner(root, FAKE_RUNNER)
+            with self.assertRaises(CannotRun) as caught:
+                asima.create(context(entry, root))
+            self.assertIn("window settings", str(caught.exception))
 
     def test_a_configuration_other_than_default_cannot_run(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -217,6 +283,26 @@ class ArgumentTest(unittest.TestCase):
         flags = dict(zip(asima.arguments(model_entry())[::2], asima.arguments(model_entry())[1::2]))
         self.assertEqual(flags, {"--kind": "embed", "--limit": "256", "--dimension": "4", "--query-prefix": "query: ", "--passage-prefix": ""})
 
+    def test_the_flags_of_a_token_label_model_are_the_window_settings_of_ax_k2_1(self):
+        arguments = asima.arguments(token_model_entry())
+        flags = dict(zip(arguments[::2], arguments[1::2]))
+        self.assertEqual(
+            flags,
+            {"--kind": "label_tokens", "--limit": "512", "--stride": "256", "--last-window": "full", "--special-positions": "drop", "--threshold": "0.25"},
+        )
+        arguments = asima.arguments(token_model_entry(name="xlm-roberta-base-mapa_coarse-ner"))
+        flags = dict(zip(arguments[::2], arguments[1::2]))
+        self.assertEqual(
+            flags,
+            {"--kind": "label_tokens", "--limit": "512", "--stride": "128", "--last-window": "remainder", "--special-positions": "keep"},
+        )
+        with self.assertRaises(CannotRun):
+            asima.arguments(token_model_entry(name="unknown"))
+
+    def test_the_flags_of_the_classifier_are_the_kind_and_the_limit(self):
+        self.assertEqual(asima.arguments(pair_model_entry()), ["--kind", "label_pairs", "--limit", "512"])
+        self.assertEqual(asima.arguments(pair_model_entry(token_cap=128)), ["--kind", "label_pairs", "--limit", "128"])
+
     def test_the_cap_of_ax_k2_1_is_the_limit_where_the_model_has_one(self):
         self.assertEqual(asima.token_limit(model_entry(token_limit=32768, token_cap=512)), 512)
         self.assertEqual(asima.token_limit(model_entry()), 256)
@@ -286,6 +372,53 @@ class FakeChildTest(unittest.TestCase):
         self.assertEqual(long[0].tokens, 6)
         self.assertIn("over the limit of 6", long[0].note)
         self.assertEqual(len(long[0].vector), 4)
+
+    def test_token_labels_arrive_as_ids_and_labels_in_the_raw_format(self):
+        entry = token_model_entry()
+        write_model(self.root, entry, TOKEN_CONTENT)
+        write_runner(self.root, FAKE_RUNNER)
+        adapter = asima.create(context(entry, self.root))
+        adapter.load()
+        try:
+            info = adapter.info()
+            self.assertEqual(info.settings["kind"], "label_tokens")
+            self.assertEqual(info.settings["flags"]["--stride"], "256")
+            self.assertEqual(info.settings["flags"]["--special-positions"], "drop")
+            requests = label_tokens_set().requests
+            run = adapter.run(requests)
+            self.assertEqual([outcome.request_id for outcome in run.outcomes], ["t-001", "t-002"])
+            self.assertEqual(list(adapter.single_text_times(requests)), [0.1, 0.2])
+            results = adapter.results(requests)
+        finally:
+            adapter.unload()
+        self.assertEqual(len(results), 3)
+        self.assertIsInstance(results[0], raw.TokenLabelsResult)
+        self.assertEqual(results[0].request, "t-001")
+        self.assertEqual(results[0].ids, (0, 111, 110, 101, 32, 116, 119, 111, 2))
+        self.assertEqual(results[0].labels, (0, 0, 0, 0, 1, 0, 0, 0, 0))
+        self.assertEqual(results[2].request, "t-002")
+        self.assertTrue(all(result.state == "ok" for result in results))
+
+    def test_pair_labels_arrive_with_the_label_and_the_probabilities(self):
+        entry = pair_model_entry()
+        write_model(self.root, entry, TOKEN_CONTENT)
+        write_runner(self.root, FAKE_RUNNER)
+        adapter = asima.create(context(entry, self.root))
+        adapter.load()
+        try:
+            self.assertEqual(adapter.info().settings["kind"], "label_pairs")
+            requests = label_pairs_set().requests
+            self.assertEqual([outcome.request_id for outcome in adapter.run(requests).outcomes], ["p-001"])
+            results = adapter.results(requests)
+        finally:
+            adapter.unload()
+        self.assertEqual(
+            results,
+            [
+                raw.PairLabelsResult("p-001", 0, "ok", tokens=21, label=0, probabilities=(0.75, 0.25)),
+                raw.PairLabelsResult("p-001", 1, "ok", tokens=14, label=1, probabilities=(0.25, 0.75)),
+            ],
+        )
 
     def test_a_failure_of_the_child_is_an_adapter_error_with_its_message(self):
         write_runner(self.root, FAKE_RUNNER)

@@ -1,8 +1,8 @@
 // asima-runner runs one model through asima's Go package, for the
-// measurement harness (plan step 31, "asima as a project of the harness").
-// It uses the package go/asima and nothing else of the runtime, so that
-// asima is timed through its published interface as every comparison
-// project is timed through its own.
+// measurement harness (plan step 31, "asima as a project of the harness";
+// the label kinds from step 37). It uses the package go/asima and nothing
+// else of the runtime, so that asima is timed through its published
+// interface as every comparison project is timed through its own.
 //
 // The harness adapter bench/harness/adapters/asima.py starts this program as
 // its child, one process per model, with the model loaded once, and drives
@@ -17,24 +17,31 @@
 //	{"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}
 //	{"op": "exit"}                       -> the process ends
 //
-// A request is {"id", "role", "texts"} for an embedder; the label kinds
-// follow in step 37 and generation in step 53. "run" issues every request
-// as one call of asima.Model.Embed over all its texts, one request after
-// another, and times the loop in this process from the first request to the
-// last result, so the harness charges the project for no hop. "single"
-// times the first text of each request as one call. "results" returns one
-// entry per text in the layout of bench/harness/raw.py: request, index,
-// state ("ok", or "shortened" with a note where asima shortened the text to
-// the limit), tokens, and the vector at the model's full output dimension.
-// A failure of one call reports {"ok": false, "error": "..."} for the whole
+// A request is {"id", "role", "texts"} for an embedder, {"id", "texts"} for
+// a token-label model and {"id", "pairs"} for the classifier; generation
+// follows in step 53. "run" issues every request as one call of the
+// model's method over all its texts or pairs, one request after another,
+// and times the loop in this process from the first request to the last
+// result, so the harness charges the project for no hop. "single" times
+// the first text or the first pair of each request as one call. "results"
+// returns one entry per text or pair in the layout of bench/harness/raw.py:
+// request, index, state ("ok", or "shortened" with a note where asima
+// shortened the text or pair to the limit), tokens, and by the kind the
+// vector at the model's full output dimension, the token ids with one
+// label per token, or the pair label with the class probabilities. A
+// failure of one call reports {"ok": false, "error": "..."} for the whole
 // operation; a failure to read or write the pipe ends the process with a
 // message on standard error.
 //
 // Flags name every setting; the adapter takes them from the manifest and
-// passes them explicitly, so this program holds no model table of its own:
-// the model directory, the token limit a text is held to (ax-k2-1's cap
-// where it has one, else the model's limit, as the reference shortened),
-// the dimension the model must yield, and the prefix per role.
+// from ax-k2-1's configuration and passes them explicitly, so this program
+// holds no model table of its own: the model directory, the token limit a
+// text is held to (ax-k2-1's cap where it has one, else the model's limit,
+// as the reference shortened), for an embedder the dimension the model must
+// yield and the prefix per role, and for a token-label model the window
+// settings of ax-k2-1 (bench/harness/adapters/ort.py, TOKEN_LABEL_SETTINGS:
+// the stride, the geometry of the last window, whether the special
+// positions are kept, and the threshold of a head with one score).
 package main
 
 import (
@@ -51,7 +58,11 @@ import (
 	"asima.local/go/asima"
 )
 
-const kindEmbed = "embed"
+const (
+	kindEmbed       = "embed"
+	kindLabelTokens = "label_tokens"
+	kindLabelPairs  = "label_pairs"
+)
 
 const (
 	stateOK        = "ok"
@@ -65,36 +76,62 @@ type options struct {
 	dimension     int
 	queryPrefix   string
 	passagePrefix string
+	stride        int
+	lastWindow    string
+	special       string
+	threshold     float64
 }
 
 func parseOptions() (options, error) {
 	var o options
 	flag.StringVar(&o.model, "model", "", "the model directory, as the publisher ships it")
-	flag.StringVar(&o.kind, "kind", "", "embed")
-	flag.IntVar(&o.limit, "limit", 0, "embed: the token limit a text is shortened to, special tokens included")
+	flag.StringVar(&o.kind, "kind", "", "embed | label_tokens | label_pairs")
+	flag.IntVar(&o.limit, "limit", 0, "the token limit a text or pair is held to, special tokens included; label_tokens: the window")
 	flag.IntVar(&o.dimension, "dimension", 0, "embed: the dimension the model must yield")
 	flag.StringVar(&o.queryPrefix, "query-prefix", "", "embed: the prefix of a query text")
 	flag.StringVar(&o.passagePrefix, "passage-prefix", "", "embed: the prefix of a passage text")
+	flag.IntVar(&o.stride, "stride", 0, "label_tokens: the stride between windows over a text longer than the window")
+	flag.StringVar(&o.lastWindow, "last-window", "", "label_tokens: full (the last window is pulled back to hold a full body) | remainder (it holds the rest)")
+	flag.StringVar(&o.special, "special-positions", "", "label_tokens: keep (ids and labels carry the two special positions) | drop (they do not)")
+	flag.Float64Var(&o.threshold, "threshold", 0, "label_tokens with one score per token: sigmoid(score) > threshold labels 1")
 	flag.Parse()
 	if o.model == "" {
 		return o, errors.New("--model is required")
 	}
+	if o.limit <= 0 {
+		return o, errors.New("--limit must be positive")
+	}
 	switch o.kind {
 	case kindEmbed:
-		if o.limit <= 0 || o.dimension <= 0 {
-			return o, errors.New("--limit and --dimension must be positive")
+		if o.dimension <= 0 {
+			return o, errors.New("--dimension must be positive")
 		}
+	case kindLabelTokens:
+		if o.stride <= 0 || o.stride > o.limit-2 {
+			return o, errors.New("--stride must lie in [1, limit-2]")
+		}
+		if o.lastWindow != "full" && o.lastWindow != "remainder" {
+			return o, errors.New("--last-window must be full or remainder")
+		}
+		if o.special != "keep" && o.special != "drop" {
+			return o, errors.New("--special-positions must be keep or drop")
+		}
+		if o.threshold < 0 || o.threshold > 1 {
+			return o, errors.New("--threshold must lie in [0, 1]")
+		}
+	case kindLabelPairs:
 	default:
-		return o, fmt.Errorf("--kind %q is not embed", o.kind)
+		return o, fmt.Errorf("--kind %q is not embed, label_tokens or label_pairs", o.kind)
 	}
 	return o, nil
 }
 
 // request is one line of a request set as the adapter forwards it.
 type request struct {
-	ID    string   `json:"id"`
-	Role  string   `json:"role,omitempty"`
-	Texts []string `json:"texts,omitempty"`
+	ID    string      `json:"id"`
+	Role  string      `json:"role,omitempty"`
+	Texts []string    `json:"texts,omitempty"`
+	Pairs [][2]string `json:"pairs,omitempty"`
 }
 
 type command struct {
@@ -115,7 +152,7 @@ func run() error {
 		return err
 	}
 
-	var model *embedder
+	var model group
 	reader := bufio.NewReader(os.Stdin)
 	writer := bufio.NewWriter(os.Stdout)
 	encoder := json.NewEncoder(writer)
@@ -151,7 +188,7 @@ func run() error {
 				continue
 			}
 			started := time.Now()
-			loaded, err := newEmbedder(o)
+			loaded, err := newGroup(o)
 			if err != nil {
 				if err := fail(err); err != nil {
 					return err
@@ -202,14 +239,46 @@ func run() error {
 	}
 }
 
+// group is one model loaded for one kind of request: the embedder, the
+// token labeller or the pair classifier.
+type group interface {
+	// compute runs one call over the request's items, all of them or the
+	// first alone.
+	compute(r request, firstOnly bool) error
+	// results runs one call over the request's items and returns one entry
+	// per item in the layout of bench/harness/raw.py.
+	results(r request) ([]map[string]any, error)
+	settings() map[string]any
+	close()
+}
+
+func newGroup(o options) (group, error) {
+	model, err := asima.Load(o.model, nil)
+	if err != nil {
+		return nil, fmt.Errorf("load %s: %w", o.model, err)
+	}
+	switch o.kind {
+	case kindEmbed:
+		if model.Dimension() != o.dimension {
+			model.Close()
+			return nil, fmt.Errorf("%s yields %d dimensions, the manifest records %d", o.model, model.Dimension(), o.dimension)
+		}
+		return &embedder{o: o, model: model}, nil
+	case kindLabelTokens:
+		return &labeller{o: o, model: model}, nil
+	default:
+		return &classifier{o: o, model: model}, nil
+	}
+}
+
 // serve carries out run, single and results over the requests.
-func serve(model *embedder, cmd command) (any, error) {
+func serve(model group, cmd command) (any, error) {
 	switch cmd.Op {
 	case "run":
 		started := time.Now()
 		outcomes := make([]map[string]string, 0, len(cmd.Requests))
 		for _, r := range cmd.Requests {
-			if _, err := model.embed(r, r.Texts); err != nil {
+			if err := model.compute(r, false); err != nil {
 				return nil, fmt.Errorf("request %s: %w", r.ID, err)
 			}
 			outcomes = append(outcomes, map[string]string{"id": r.ID})
@@ -218,11 +287,11 @@ func serve(model *embedder, cmd command) (any, error) {
 	case "single":
 		seconds := make([]float64, 0, len(cmd.Requests))
 		for _, r := range cmd.Requests {
-			if len(r.Texts) == 0 {
-				return nil, fmt.Errorf("request %s has no text", r.ID)
+			if len(r.Texts) == 0 && len(r.Pairs) == 0 {
+				return nil, fmt.Errorf("request %s has no text and no pair", r.ID)
 			}
 			started := time.Now()
-			if _, err := model.embed(r, r.Texts[:1]); err != nil {
+			if err := model.compute(r, true); err != nil {
 				return nil, fmt.Errorf("request %s: %w", r.ID, err)
 			}
 			seconds = append(seconds, time.Since(started).Seconds())
@@ -231,41 +300,35 @@ func serve(model *embedder, cmd command) (any, error) {
 	case "results":
 		results := make([]map[string]any, 0, len(cmd.Requests))
 		for _, r := range cmd.Requests {
-			result, err := model.embed(r, r.Texts)
+			entries, err := model.results(r)
 			if err != nil {
 				return nil, fmt.Errorf("request %s: %w", r.ID, err)
 			}
-			for index, embedding := range result.Embeddings {
-				entry := map[string]any{"request": r.ID, "index": index, "state": stateOK, "tokens": embedding.Tokens, "vector": embedding.Vector}
-				if embedding.Shortened {
-					entry["state"] = stateShortened
-					entry["note"] = fmt.Sprintf("over the limit of %d; asima shortened the text to its first %d tokens, special tokens kept", model.o.limit, model.o.limit)
-				}
-				results = append(results, entry)
-			}
+			results = append(results, entries...)
 		}
 		return map[string]any{"ok": true, "results": results}, nil
 	}
 	return nil, fmt.Errorf("unknown op %q", cmd.Op)
 }
 
-// embedder is the one model group of this step: the model, loaded once,
-// and the options every call takes.
+// firstOf is the request's texts, or its first text alone.
+func firstOf(texts []string, firstOnly bool) []string {
+	if firstOnly && len(texts) > 0 {
+		return texts[:1]
+	}
+	return texts
+}
+
+// shortenedNote is the note of a result the runtime shortened.
+func shortenedNote(what string, limit int) string {
+	return fmt.Sprintf("over the limit of %d; asima shortened the %s to its first %d tokens, special tokens kept", limit, what, limit)
+}
+
+// --- The embedder ----------------------------------------------------------------
+
 type embedder struct {
 	o     options
 	model *asima.Model
-}
-
-func newEmbedder(o options) (*embedder, error) {
-	model, err := asima.Load(o.model, nil)
-	if err != nil {
-		return nil, fmt.Errorf("load %s: %w", o.model, err)
-	}
-	if model.Dimension() != o.dimension {
-		model.Close()
-		return nil, fmt.Errorf("%s yields %d dimensions, the manifest records %d", o.model, model.Dimension(), o.dimension)
-	}
-	return &embedder{o: o, model: model}, nil
 }
 
 func (e *embedder) prefix(role string) (string, error) {
@@ -285,6 +348,28 @@ func (e *embedder) embed(r request, texts []string) (*asima.EmbedResult, error) 
 		return nil, err
 	}
 	return e.model.Embed(texts, &asima.EmbedOptions{Prefix: prefix, TokenLimit: e.o.limit})
+}
+
+func (e *embedder) compute(r request, firstOnly bool) error {
+	_, err := e.embed(r, firstOf(r.Texts, firstOnly))
+	return err
+}
+
+func (e *embedder) results(r request) ([]map[string]any, error) {
+	result, err := e.embed(r, r.Texts)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]map[string]any, 0, len(result.Embeddings))
+	for index, embedding := range result.Embeddings {
+		entry := map[string]any{"request": r.ID, "index": index, "state": stateOK, "tokens": embedding.Tokens, "vector": embedding.Vector}
+		if embedding.Shortened {
+			entry["state"] = stateShortened
+			entry["note"] = shortenedNote("text", e.o.limit)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
 }
 
 func (e *embedder) settings() map[string]any {
@@ -308,6 +393,127 @@ func (e *embedder) settings() map[string]any {
 
 func (e *embedder) close() {
 	_ = e.model.Close()
+}
+
+// --- The token labeller ----------------------------------------------------------
+
+type labeller struct {
+	o     options
+	model *asima.Model
+}
+
+func (l *labeller) labelOptions() *asima.LabelOptions {
+	return &asima.LabelOptions{
+		TokenLimit:           l.o.limit,
+		Stride:               l.o.stride,
+		LastWindowRemainder:  l.o.lastWindow == "remainder",
+		DropSpecialPositions: l.o.special == "drop",
+		Threshold:            float32(l.o.threshold),
+	}
+}
+
+func (l *labeller) compute(r request, firstOnly bool) error {
+	_, err := l.model.LabelTokens(firstOf(r.Texts, firstOnly), l.labelOptions())
+	return err
+}
+
+func (l *labeller) results(r request) ([]map[string]any, error) {
+	result, err := l.model.LabelTokens(r.Texts, l.labelOptions())
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]map[string]any, 0, len(result.Texts))
+	for index, text := range result.Texts {
+		entry := map[string]any{"request": r.ID, "index": index, "state": stateOK, "tokens": len(text.IDs), "ids": text.IDs, "labels": text.Labels}
+		if text.Shortened {
+			entry["state"] = stateShortened
+			entry["note"] = shortenedNote("text", l.o.limit)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func (l *labeller) settings() map[string]any {
+	return map[string]any{
+		"kind":              kindLabelTokens,
+		"interface":         "the Go package go/asima over the C interface runtime/include/asima.h, one LabelTokens call per request",
+		"device":            "the default Metal device",
+		"batching":          "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+		"window":            l.o.limit,
+		"stride":            l.o.stride,
+		"last_window":       l.o.lastWindow,
+		"special_positions": l.o.special,
+		"threshold":         l.o.threshold,
+		"label_rule":        "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+		"over_window":       "windows advanced by the stride, scores averaged where they overlap",
+		"tokenizer":         "the model's tokenizer.json, read by the runtime",
+		"memory_limit":      "the machine's own figure",
+		"build":             asima.Build(),
+	}
+}
+
+func (l *labeller) close() {
+	_ = l.model.Close()
+}
+
+// --- The pair classifier ---------------------------------------------------------
+
+type classifier struct {
+	o     options
+	model *asima.Model
+}
+
+func (c *classifier) pairs(r request, firstOnly bool) []asima.Pair {
+	pairs := make([]asima.Pair, 0, len(r.Pairs))
+	for _, pair := range r.Pairs {
+		pairs = append(pairs, asima.Pair{First: pair[0], Second: pair[1]})
+		if firstOnly {
+			break
+		}
+	}
+	return pairs
+}
+
+func (c *classifier) compute(r request, firstOnly bool) error {
+	_, err := c.model.LabelPairs(c.pairs(r, firstOnly), &asima.LabelOptions{TokenLimit: c.o.limit})
+	return err
+}
+
+func (c *classifier) results(r request) ([]map[string]any, error) {
+	result, err := c.model.LabelPairs(c.pairs(r, false), &asima.LabelOptions{TokenLimit: c.o.limit})
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]map[string]any, 0, len(result.Pairs))
+	for index, pair := range result.Pairs {
+		entry := map[string]any{"request": r.ID, "index": index, "state": stateOK, "tokens": pair.Tokens, "label": pair.Label, "probabilities": pair.Probabilities}
+		if pair.Shortened {
+			entry["state"] = stateShortened
+			entry["note"] = shortenedNote("pair", c.o.limit)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func (c *classifier) settings() map[string]any {
+	return map[string]any{
+		"kind":         kindLabelPairs,
+		"interface":    "the Go package go/asima over the C interface runtime/include/asima.h, one LabelPairs call per request",
+		"device":       "the default Metal device",
+		"batching":     "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+		"limit":        c.o.limit,
+		"over_limit":   "shortened to the limit, the longer text giving first, special tokens kept",
+		"label_rule":   "argmax over the scores; probabilities are the softmax",
+		"tokenizer":    "the model's tokenizer.json, read by the runtime",
+		"memory_limit": "the machine's own figure",
+		"build":        asima.Build(),
+	}
+}
+
+func (c *classifier) close() {
+	_ = c.model.Close()
 }
 
 // details names the program and the build for the record.

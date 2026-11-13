@@ -166,6 +166,7 @@ fn c_spelling(rust_type: &str) -> String {
         "f64" => "double",
         "usize" => "size_t",
         "i32" => "int32_t",
+        "u32" => "uint32_t",
         "u64" => "uint64_t",
         "bool" => "bool",
         other => other,
@@ -315,8 +316,8 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         assert_eq!(declared.returns, implemented.returns, "{name}: the return type differs");
         assert_eq!(declared.parameters, implemented.parameters, "{name}: the parameters differ");
     }
-    // The functions of the first cut (plan step 31), each by name; later
-    // steps add theirs here.
+    // The functions of the first cut (plan step 31) and of the label calls
+    // (step 37), each by name; later steps add theirs here.
     for name in [
         "asima_version",
         "asima_build",
@@ -326,9 +327,16 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         "asima_model_token_limit",
         "asima_model_load_seconds",
         "asima_embed",
+        "asima_label_tokens",
+        "asima_label_pairs",
         "asima_result_count",
         "asima_result_dimension",
+        "asima_result_label_count",
+        "asima_result_label_name",
         "asima_result_vector",
+        "asima_result_ids",
+        "asima_result_labels",
+        "asima_result_scores",
         "asima_result_shortened",
         "asima_result_tokens",
         "asima_result_release",
@@ -352,6 +360,11 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
     let header_structs: Vec<&String> = header.structs.keys().collect();
     let rust_structs: Vec<&String> = rust.repr_c.keys().collect();
     assert_eq!(header_structs, rust_structs, "the header's structs and the #[repr(C)] structs differ");
+    assert_eq!(
+        header_structs,
+        ["asima_embed_options", "asima_label_options", "asima_load_options", "asima_pair"],
+        "the option structs and the pair of steps 31 and 37"
+    );
     for (name, fields) in &header.structs {
         assert_eq!(fields, &rust.repr_c[name], "{name}: the fields differ");
     }
@@ -365,6 +378,8 @@ fn the_spelling_table_reads_pointers_from_the_inside_out() {
     assert_eq!(c_spelling("*const asima_load_options"), "constasima_load_options*");
     assert_eq!(c_spelling("*mut asima_model"), "asima_model*");
     assert_eq!(c_spelling("*const f32"), "constfloat*");
+    assert_eq!(c_spelling("*const u32"), "constuint32_t*");
+    assert_eq!(c_spelling("*const asima_pair"), "constasima_pair*");
     assert_eq!(c_spelling("usize"), "size_t");
     assert_eq!(c_spelling(" i32"), "int32_t");
     assert_eq!(split_declaration("const char *const *texts"), ("texts".to_string(), "constchar*const*".to_string()));

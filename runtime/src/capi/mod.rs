@@ -27,6 +27,8 @@
 #![allow(non_camel_case_types)]
 
 pub mod embed;
+pub mod labels;
+pub mod result;
 
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{self, AssertUnwindSafe};
@@ -164,6 +166,31 @@ pub(crate) unsafe fn text_argument<'a>(text: *const c_char, what: &str) -> Resul
     }
     // SAFETY: the caller's contract above.
     unsafe { CStr::from_ptr(text) }.to_str().map_err(|error| Error::argument(format!("{what} is not UTF-8: {error}")))
+}
+
+/// The `count` texts behind an array of C strings the caller passed, each
+/// an argument error when it is NULL or not UTF-8.
+///
+/// # Safety
+///
+/// `texts` points to `count` NUL-terminated strings that outlive the call,
+/// or `count` is 0.
+pub(crate) unsafe fn texts_argument<'a>(
+    texts: *const *const c_char,
+    count: usize,
+    what: &str,
+) -> Result<Vec<&'a str>, Error> {
+    if texts.is_null() && count > 0 {
+        return Err(Error::argument(format!("{what} is NULL for a count of {count}")));
+    }
+    let mut borrowed = Vec::with_capacity(count);
+    for index in 0..count {
+        // SAFETY: the caller's contract above: `count` pointers lie at `texts`.
+        let text = unsafe { *texts.add(index) };
+        // SAFETY: the caller's contract above.
+        borrowed.push(unsafe { text_argument(text, &format!("{what}[{index}]")) }?);
+    }
+    Ok(borrowed)
 }
 
 /// The library's version (header: `asima_version`).
@@ -377,5 +404,23 @@ mod tests {
             asima_model_release(ptr::null_mut());
             assert_eq!(asima_model_dimension(ptr::null()), 0);
         }
+    }
+
+    #[test]
+    fn a_text_array_is_borrowed_whole_or_refused_at_the_first_fault() {
+        let texts = [CString::new("one").expect("a C string"), CString::new("zwei").expect("a C string")];
+        let pointers: Vec<*const c_char> = texts.iter().map(|text| text.as_ptr()).collect();
+        // SAFETY: two live C strings.
+        let borrowed = unsafe { texts_argument(pointers.as_ptr(), 2, "texts") }.unwrap();
+        assert_eq!(borrowed, ["one", "zwei"]);
+        // SAFETY: a NULL array with a count of 0 is the empty call.
+        assert!(unsafe { texts_argument(ptr::null(), 0, "texts") }.unwrap().is_empty());
+        // SAFETY: NULL with a count is refused before anything is read.
+        let error = unsafe { texts_argument(ptr::null(), 2, "texts") }.unwrap_err();
+        assert_eq!(error.to_string(), "texts is NULL for a count of 2");
+        let with_null = [texts[0].as_ptr(), ptr::null()];
+        // SAFETY: the first pointer is live, the second NULL by design.
+        let error = unsafe { texts_argument(with_null.as_ptr(), 2, "texts") }.unwrap_err();
+        assert_eq!(error.to_string(), "texts[1] is NULL");
     }
 }
