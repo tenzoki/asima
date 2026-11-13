@@ -153,7 +153,7 @@ closeness:
 # of the target; its header says how to run it. PART=encoders takes every
 # encoder model brought up so far, the list below, which the steps that
 # bring up a model extend.
-CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5
+CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base
 CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
 .PHONY: closeness
 

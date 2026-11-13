@@ -11,7 +11,10 @@
 //!
 //! `ASIMA_MODEL` names one model directory under `ASIMA_MODELS` and under
 //! `bench/reference`; without it the test takes every reference record
-//! whose model the runtime can load and says which it skipped and why.
+//! whose model the runtime can load and says which it skipped and why: an
+//! architecture without a path yet (`Unsupported`), or a directory without
+//! a weight file the runtime reads (`Missing`; bge-m3 and the named-entity
+//! model publish `pytorch_model.bin` only, which step 36 reads).
 //!
 //! # Tolerance
 //!
@@ -53,6 +56,13 @@
 //! unchanged. The test picks the tolerance by the loaded path's activation
 //! type and prints which it used; `ASIMA_PATH` (`PathOptions::parse`)
 //! chooses the path, the measured options apply without it.
+//!
+//! multilingual-e5-base (step 35, the XLM-RoBERTa variant: positions from
+//! `pad_token_id + 1`, one token type) joined on 2026-11-13: in fp32 its
+//! largest deviation is 1.1e-4 after layer 11, in fp16 2.7e-2 at the same
+//! level, both on hidden states of magnitude up to about 32, where one
+//! half ulp is 1.6e-2; the two tolerances hold it at 3.2e-3 and 4.2e-1
+//! there.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -225,7 +235,7 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
         let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
         let model = match Model::load(&models.join(dir), device, &options) {
             Ok(model) => model,
-            Err(error) if !selected && error.code() == Code::Unsupported => {
+            Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
                 println!("layers {dir}: skipped, {error}");
                 continue;
             }

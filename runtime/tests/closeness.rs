@@ -19,7 +19,10 @@
 //! `ASIMA_MODEL` names one model directory under `ASIMA_MODELS`, under
 //! `bench/checksets/closeness` and under `bench/reference`; without it the
 //! test takes every closeness record whose model the runtime can load and
-//! says which it skipped and why.
+//! says which it skipped and why: an architecture without a path yet
+//! (`Unsupported`), or a directory without a weight file the runtime reads
+//! (`Missing`; bge-m3 and the named-entity model publish
+//! `pytorch_model.bin` only, which step 36 reads).
 //!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it embeds the model's frozen request set
@@ -204,7 +207,7 @@ fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
             );
             Some(model)
         }
-        Err(error) if !selected && error.code() == Code::Unsupported => {
+        Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
             println!("closeness {dir}: skipped, {error}");
             None
         }

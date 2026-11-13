@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "status": "not_measurable",
+  "model": "multilingual-e5-base",
+  "project": "asima",
+  "configuration": "default",
+  "measured_through": {
+    "project": "asima",
+    "candidate": "default"
+  },
+  "kind": "embed",
+  "date": "2026-11-13T08:20:36Z",
+  "session": {
+    "id": "20261113T082036Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/multilingual-e5-base.jsonl",
+    "sha256": "5b4a2a15bb42d7c71fff68832b8750a736f080dfb035c13923c864fc802cbd37"
+  },
+  "reason": "the project cannot run the candidate: the runtime has no path for the architecture xlm-roberta of multilingual-e5-base yet; Model::load in runtime/src/model/mod.rs names the plan step that brings it up",
+  "project_version": null,
+  "settings": null,
+  "model_files": null,
+  "reference": null,
+  "raw_results": null,
+  "figures": null,
+  "excluded": null,
+  "unanswered": null,
+  "thresholds": null,
+  "verdict": null,
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}

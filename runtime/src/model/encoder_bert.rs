@@ -220,6 +220,13 @@ impl PathOptions {
     /// [`PathOptions::STEP_30`] in this function when its own closeness run
     /// fails, which is why the rule reads the shape and not a model name.
     ///
+    /// multilingual-e5-base (step 35, the XLM-RoBERTa variant) keeps the
+    /// same options: on 2026-11-13 its closeness run passed with a minimum
+    /// cosine of 0.999983723 (1.000000000 under [`PathOptions::STEP_30`]),
+    /// its layer test with a largest deviation of 2.7e-2 after layer 11 on
+    /// hidden states of magnitude up to about 32, and the median wall time
+    /// over its frozen request set fell from 8.187 s to 6.129 s.
+    ///
     /// Measured on 2026-11-13 on the reference machine, median wall time
     /// over the frozen request set (`runtime/tests/closeness.rs`,
     /// `wall_time`), all-MiniLM-L6-v2 / bge-small-en-v1.5, one change at a

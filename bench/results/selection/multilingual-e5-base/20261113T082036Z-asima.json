@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "model": "multilingual-e5-base",
+  "project": "asima",
+  "kind": "embed",
+  "project_version": null,
+  "date": "2026-11-13T08:20:36Z",
+  "session": {
+    "id": "20261113T082036Z"
+  },
+  "request_set": {
+    "path": "bench/requests/multilingual-e5-base/requests.jsonl",
+    "sha256": "6b0e011328c91cf46e1230a50e63f589e86d4020c73a28ac529001030cf0d782"
+  },
+  "machine": null,
+  "candidates": [
+    {
+      "name": "default",
+      "stands_in_for": null,
+      "settings": null,
+      "model_files": null,
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261113T082036Z-asima-default.json",
+        "sha256": "d030f59f48a895810512228895f246cf2b214da6de637f0c7bd0586eaff672c7",
+        "status": "not_measurable",
+        "verdict": null
+      },
+      "dropped": true,
+      "reason": "the project cannot run it: the runtime has no path for the architecture xlm-roberta of multilingual-e5-base yet; Model::load in runtime/src/model/mod.rs names the plan step that brings it up",
+      "screening": null,
+      "selected": false
+    }
+  ],
+  "selected": [],
+  "reason": "no candidate remains: default (the project cannot run it: the runtime has no path for the architecture xlm-roberta of multilingual-e5-base yet; Model::load in runtime/src/model/mod.rs names the plan step that brings it up)"
+}

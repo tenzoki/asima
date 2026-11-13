@@ -84,8 +84,10 @@ MODELS_ROOT = Path("models")
 
 # The architectures the runtime loads today: the `model_type` values
 # `Model::load` (runtime/src/model/mod.rs) binds to a path. The steps that
-# bring up another architecture add it here and there.
-BUILT_MODEL_TYPES = ("bert",)
+# bring up another architecture add it here and there: `bert` from step 30,
+# `xlm-roberta` and `xlm-token` (wtpsplit's name for the same encoder,
+# runtime/src/config.rs) from step 35.
+BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token")
 
 # The kinds the runner serves today, with the step that adds the others.
 KINDS_NOT_YET = {"label_tokens": "step 37", "label_pairs": "step 37", "generate": "step 53"}

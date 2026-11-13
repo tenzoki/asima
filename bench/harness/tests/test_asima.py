@@ -182,13 +182,13 @@ class CreateTest(unittest.TestCase):
     def test_an_architecture_the_runtime_has_no_path_for_cannot_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            content = {**MODEL_CONTENT, "config.json": b'{"model_type": "xlm-roberta"}\n'}
+            content = {**MODEL_CONTENT, "config.json": b'{"model_type": "qwen3"}\n'}
             model = model_entry()
             model["files"][0] = {"path": "config.json", "size": len(content["config.json"]), "git_oid": git_blob_id(content["config.json"])}
             write_model(root, model, content)
             with self.assertRaises(CannotRun) as caught:
                 asima.create(context(model, root))
-            self.assertIn("xlm-roberta", str(caught.exception))
+            self.assertIn("qwen3", str(caught.exception))
             self.assertIn("Model::load", str(caught.exception))
 
     def test_a_missing_runner_names_the_build_target(self):

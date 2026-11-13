@@ -12,10 +12,12 @@
 //! sources compiled, and the tensors bound to the path.
 //!
 //! The paths are the enum [`ModelPath`], one variant per code path of the
-//! plan; this step builds [`ModelPath::EncoderBert`] for `model_type`
-//! `bert`. Every other architecture of the model set loads its
-//! configuration and is then refused as unsupported, naming the plan step
-//! that brings it up.
+//! plan; [`ModelPath::EncoderBert`] serves `model_type` `bert` (step 30)
+//! and `xlm-roberta` (step 35), the latter as the same path with the
+//! position offset `pad_token_id + 1` and the single token type its
+//! configuration states (`encoder_bert`, module header). Every other
+//! architecture of the model set loads its configuration and is then
+//! refused as unsupported, naming the plan step that brings it up.
 
 pub mod encoder_bert;
 
@@ -182,7 +184,11 @@ impl Model {
 
         let (encoder, position_offset) = match &config.architecture {
             Architecture::Bert(encoder) => (encoder, 0),
-            Architecture::XlmRoberta(_) => return Err(not_yet(&config, "step 35")),
+            // XLM-RoBERTa numbers the positions of the non-padding tokens
+            // from padding_idx + 1 on (transformers,
+            // create_position_ids_from_input_ids); a packed batch has no
+            // padding, so the offset is all that remains of that rule.
+            Architecture::XlmRoberta(encoder) => (encoder, encoder.pad_token_id + 1),
             Architecture::Gte(_) => return Err(not_yet(&config, "step 39")),
             Architecture::Qwen3(_) => return Err(not_yet(&config, "step 41")),
             Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
