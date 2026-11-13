@@ -535,3 +535,12 @@ Not established by this step:
 - [ ] The unit of `accumulatedGPUTime` and what the memory footprint counts on this machine; step 4.
 - [ ] The realised token-length histograms of the request sets; step 8 records them.
 - [ ] The source of the check-set texts in the scripts EUR-Lex lacks; step 9.
+
+## Addendum of 2026-11-13 to `### (d)`: the token-label call shape, two facts the body does not state
+
+Appended by the fifth revision of the plan `261109-1644-plan-apple-silicon-inference-runtime-v1.md`, for items 3 and 4 of issue `261110-1140-step-12-found-the-machine-check-refuses-under-ordinary-load-and-three-gaps-in-the-plan-and-analysis-text.md`. The body above is the report as the plan was revised against on 2026-11-09 and is not rewritten; `### (a)` and `### (d)` describe one window geometry for both token-label models, and the ONNX Runtime runner of step 12 had to settle two settings they leave open. Both were read from ax-k2-1 at the step and stand, with their citations, once in `bench/harness/adapters/ort.py` (`TOKEN_LABEL_SETTINGS`), from where the MLX adapter (step 16) and asima's adapter (step 37) import them, so that the three projects run the same windows and their figures compare.
+
+1. **The special positions.** The reference record of the named-entity model (step 10) lists ids and labels with the two special positions, the first and the last row of each window; ax-k2-1 drops those two rows. A runner emits them with the labels the model gives its own first and last rows (`--special-positions keep`), because a text whose ids lack them would count as "ids differ" against the reference under point 3 of `### (e)`; for sat-3l-sm it emits the ids without special tokens, as wtpsplit does (`drop`).
+2. **The last window.** ax-k2-1's two token-label packages differ here: the sentence splitter pulls the last window back so that it holds a full body of 510 tokens (`--last-window full`), the recogniser runs the remainder as a shorter window (`remainder`). A runner mirrors each.
+
+The request sets of b.2 and b.3 keep every text at or under 510 tokens, so no timed request is windowed and neither setting changes a timed figure; both bear on the closeness check sets, whose one longer text per token-label model is windowed, and on asima's own interface, which carries the two settings as caller options because the model files carry none of them (`docs/interface.md`, `asima_label_options`).
