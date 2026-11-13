@@ -30,3 +30,6 @@ The ruled reading (4.6) stays the figure held against C8. An estimate below a me
 ## Recommendation
 
 Option 1. The budget should bound what the pipeline can allocate, and the pipeline should not allocate what no machine of the floor holds; the bound belongs to the batching, which step 44 is about to measure anyway, and the estimate follows it by one constant in `budget.rs`.
+
+---
+Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, 2026-11-13 "2:2 3:1" — option 1: the pipeline closes a packed batch at a token bound as well as at sixteen sequences, the budget estimate follows that bound, and plan step 44 chooses the bound by measurement; ruled by user, Kai Stalmann <ks@qantr.com>

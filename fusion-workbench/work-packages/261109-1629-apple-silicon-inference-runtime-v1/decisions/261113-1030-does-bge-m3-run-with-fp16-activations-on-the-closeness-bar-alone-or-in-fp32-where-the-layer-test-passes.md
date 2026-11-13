@@ -37,3 +37,6 @@ The fp16 path's layer deviation is not a defect of asima: the recorded float32 r
 ## Recommendation
 
 Option 2, once the layer test has a stated criterion for fp16 paths of this width that does not amount to switching it off: the layer test's question is whether the weights, offsets and stage order are right, which the fp32 path answers to 1e-3 for bge-m3, and the fp16 kernels' correctness is already established on three models; the 4.1 s are a fifth of the request set. Option 1 is what step 36 commits, so that the plan's verification line passes as written; the interim comparison of bge-m3 was recorded under it.
+
+---
+Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, 2026-11-13 "2:2 3:1" — option 2 in the discussion's second variant (261113-1110-bge-m3-fp16-closeness-bar-alone.md): bge-m3's measured path runs fp16 on the closeness bar alone; the layer test gates on the f32,fuse path for every model and reports the fp16 maxima as a non-gating line; realised by the conditional sub-step of plan step 44; ruled by user, Kai Stalmann <ks@qantr.com>
