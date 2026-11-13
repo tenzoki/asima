@@ -30,9 +30,11 @@ f16-whole, f16-sorted-s1, f16-sorted-s4, f16-sorted-s16, then the same four
 for f32. Every candidate runs with every layer on the GPU, the pooling the
 manifest prescribes, normalisation in the runner, and a token budget per
 batch of max(8192, the model's limit) that is also the context size. The
-limit a text is held to is the manifest's `token_cap` where ax-k2-1 caps the
-model, else its `token_limit`; a longer text is shortened to it, as the
-reference shortened it, and reported apart from the figures.
+limit a text is held to is `base.token_limit`'s: the one the run names (the
+closeness run names the reference record's), else the manifest's `token_cap`
+where ax-k2-1 caps the model, else its `token_limit`; a longer text is
+shortened to it, as the reference shortened it, and reported apart from the
+figures.
 
 What the project cannot run, established in step 14 against the pinned
 commit (`CANNOT_RUN` below): the GTE architecture of
@@ -113,6 +115,7 @@ from bench.harness.adapters.base import (
     ProjectInfo,
     RequestOutcome,
     RunResult,
+    token_limit,
 )
 from bench.harness.frozen import sha256_of
 from bench.harness.manifest import PART_GENERATION, part_of
@@ -274,7 +277,7 @@ def create(context: AdapterContext) -> Adapter:
         runner=runner,
         model_file=ModelFile(path=str(gguf), sha256=_digest(gguf)),
         configuration=context.configuration,
-        arguments=_arguments(model, layout, sequences),
+        arguments=_arguments(model, token_limit(context), layout, sequences),
         kind=model["kind"],
     )
 
@@ -339,10 +342,10 @@ def _digest(path: Path) -> str:
     return _DIGESTS[key]
 
 
-def _arguments(model: Mapping[str, Any], layout: str, sequences: int) -> list[str]:
-    """The runner's flags for an encoder model and the candidate, beside the file."""
+def _arguments(model: Mapping[str, Any], limit: int, layout: str, sequences: int) -> list[str]:
+    """The runner's flags for an encoder model and the candidate, beside the
+    file; `limit` is what the run holds a text or pair to."""
     kind = model["kind"]
-    limit = model.get("token_cap", model["token_limit"])
     arguments = [
         "--kind", kind,
         "--limit", str(limit),

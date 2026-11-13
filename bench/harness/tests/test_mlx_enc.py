@@ -20,6 +20,7 @@ from bench.harness.adapters.base import (
     AdapterError,
     CannotRun,
     NeedsConfiguration,
+    capped_token_limit,
 )
 from bench.harness.requests import parse_request_bytes
 from bench.harness.tests.fakes import VALID_MANIFEST, request_bytes
@@ -44,8 +45,10 @@ NER = {"name": "xlm-roberta-base-mapa_coarse-ner", "dir": "xlm-roberta-base-mapa
 GENERATIVE = {"name": "tiny:1b", "dir": "tiny-1b", "kind": "generate", "precision": "bf16", "token_limit": 4096}
 
 
-def context(model, configuration=None, root=Path("/nowhere"), models=None):
-    return AdapterContext(model=model, manifest=models, request_set=None, repository_root=root, configuration=configuration)
+def context(model, configuration=None, root=Path("/nowhere"), models=None, limit=None):
+    return AdapterContext(
+        model=model, manifest=models, request_set=None, repository_root=root, configuration=configuration, token_limit=limit
+    )
 
 
 class CandidateTest(unittest.TestCase):
@@ -145,8 +148,11 @@ class CreateTest(unittest.TestCase):
             self.assertEqual(flags["--precision"], "f32")
             self.assertEqual(flags["--layout"], "sorted")
             self.assertEqual(flags["--seqs"], "4")
-            # ax-k2-1's cap of 256 is the limit, not the published 512.
+            # ax-k2-1's cap of 256 is the limit, not the published 512, in a
+            # timed run; the closeness run names the reference's 512.
             self.assertEqual(flags["--limit"], "256")
+            named = mlx_enc.create(context(model, "f32-sorted-s4", root, models, limit=512))
+            self.assertEqual(named.command()[named.command().index("--limit") + 1], "512")
 
     def test_a_model_with_two_or_no_weight_files_is_refused(self):
         with self.assertRaises(AdapterError):
@@ -157,8 +163,9 @@ class CreateTest(unittest.TestCase):
 
 
 class ArgumentTest(unittest.TestCase):
-    def flags(self, model, precision, layout, sequences):
-        arguments = mlx_enc._arguments(model, precision, layout, sequences)
+    def flags(self, model, precision, layout, sequences, limit=None):
+        """The flags under `limit`, or under what a timed run holds to."""
+        arguments = mlx_enc._arguments(model, capped_token_limit(model) if limit is None else limit, precision, layout, sequences)
         return dict(zip(arguments[::2], arguments[1::2]))
 
     def test_an_embedder_passes_pooling_limit_and_prefixes(self):
@@ -174,6 +181,8 @@ class ArgumentTest(unittest.TestCase):
         self.assertEqual(capped["--limit"], "512")
         self.assertEqual(capped["--pooling"], "last_token")
         self.assertEqual(capped["--seqs"], "0")
+        # The closeness run of a capped model names the reference's limit.
+        self.assertEqual(self.flags(BF16_EMBEDDER, "bf16", "whole", 0, limit=32768)["--limit"], "32768")
 
     def test_the_token_label_settings_are_those_of_the_onnx_runtime_adapter(self):
         for model in (SAT, NER):

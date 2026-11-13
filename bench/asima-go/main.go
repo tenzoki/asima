@@ -36,8 +36,10 @@
 // Flags name every setting; the adapter takes them from the manifest and
 // from ax-k2-1's configuration and passes them explicitly, so this program
 // holds no model table of its own: the model directory, the token limit a
-// text is held to (ax-k2-1's cap where it has one, else the model's limit,
-// as the reference shortened), for an embedder the dimension the model must
+// text is held to (the limit the run names, bench/harness/adapters/base.py
+// token_limit: the reference's in a closeness run, ax-k2-1's cap where it
+// has one else the model's limit in a timed run), for an embedder the
+// dimension the model must
 // yield and the prefix per role, and for a token-label model the window
 // settings of ax-k2-1 (bench/harness/adapters/ort.py, TOKEN_LABEL_SETTINGS:
 // the stride, the geometry of the last window, whether the special

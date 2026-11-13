@@ -46,9 +46,11 @@ for, read as `model_type` of the model's `config.json` and held to
 accepts; the steps that bring up an architecture extend both.
 
 Settings per model, taken from the manifest and passed to the runner as
-flags: the token limit a text or pair is held to (ax-k2-1's `token_cap`
-where it has one, else the model's `token_limit`, the rule the llama.cpp and
-MLX adapters apply, so that asima shortens where the reference shortened);
+flags: the token limit a text or pair is held to (`base.token_limit`: the
+limit the run names, which the closeness run takes from the reference
+record so that asima answers in full what the reference answered in full,
+else ax-k2-1's `token_cap` where it has one, else the model's `token_limit`,
+the rule the llama.cpp and MLX adapters apply through the same function);
 for an embedder the dimension the model must yield and the prefix per role;
 for a token-label model the window settings of ax-k2-1, imported from
 `bench/harness/adapters/ort.py` (`TOKEN_LABEL_SETTINGS`) as the MLX adapter
@@ -80,6 +82,7 @@ from bench.harness.adapters.base import (
     ProjectInfo,
     RequestOutcome,
     RunResult,
+    token_limit,
 )
 from bench.harness.adapters.ort import TOKEN_LABEL_SETTINGS
 from bench.harness.requests import ENCODER_KINDS, KIND_EMBED, KIND_LABEL_PAIRS, KIND_LABEL_TOKENS, Request
@@ -149,7 +152,7 @@ def create(context: AdapterContext) -> Adapter:
         model_dir=model_dir,
         model_files=tuple(files),
         kind=kind,
-        arguments=arguments(model),
+        arguments=arguments(model, token_limit(context)),
     )
 
 
@@ -198,20 +201,15 @@ def checked_model_file(models: manifest.Manifest, entry: manifest.FileEntry, roo
     return ModelFile(path=str(path), sha256=sha256)
 
 
-def token_limit(model: Mapping[str, Any]) -> int:
-    """The limit a text is held to: ax-k2-1's cap where it has one, else the
-    model's limit."""
-    return int(model.get("token_cap", model["token_limit"]))
-
-
-def arguments(model: Mapping[str, Any]) -> list[str]:
+def arguments(model: Mapping[str, Any], limit: int) -> list[str]:
     """The runner's flags for the model, beside the model directory (module
-    header, "Settings per model")."""
+    header, "Settings per model"); `limit` is what the run holds a text or
+    pair to. A token-label model is held to its window instead."""
     kind = model["kind"]
     flags = ["--kind", kind]
     if kind == KIND_EMBED:
         return flags + [
-            "--limit", str(token_limit(model)),
+            "--limit", str(limit),
             "--dimension", str(model["dimension"]),
             "--query-prefix", model["query_prefix"],
             "--passage-prefix", model["passage_prefix"],
@@ -226,7 +224,7 @@ def arguments(model: Mapping[str, Any]) -> list[str]:
             flags += ["--threshold", str(settings["threshold"])]
         return flags
     if kind == KIND_LABEL_PAIRS:
-        return flags + ["--limit", str(token_limit(model))]
+        return flags + ["--limit", str(limit)]
     raise AdapterContractError(f"{PROJECT}: no flags for the kind {kind}")
 
 

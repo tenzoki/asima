@@ -32,6 +32,17 @@ raise `CannotRun`. `create` then receives the chosen name in
 A project with a single configuration has no `candidates`, receives `None`
 and runs in the configuration `default`. `make configurations` measures the
 closeness of every candidate and selects what the protocol runner times.
+
+The limit a text is held to. A run names in `context.token_limit` the limit
+it measures under, or names none: the closeness run names the limit the
+reference record's producer answered under, so that a text the reference
+answered in full is answered in full by every candidate (issue
+`261113-1251-*`, reading (1), ruled 2026-11-13); a timed run, the protocol
+session and the screening alike, names none, and the adapter holds a text to
+ax-k2-1's `token_cap` where the manifest has one, else to the model's
+`token_limit`. `token_limit(context)` applies the rule for every adapter
+that takes the limit from the manifest; the ONNX Runtime adapter does not
+read it, because the project is taken as ax-k2-1 runs it whatever the run.
 """
 
 from __future__ import annotations
@@ -143,6 +154,23 @@ class AdapterContext:
     # The name `create` builds the adapter for. A project without candidates
     # receives `None`.
     configuration: str | None = None
+    # The limit this run holds a text or pair to, where the run names one
+    # (module header, "The limit a text is held to"). `None` in a timed run.
+    token_limit: int | None = None
+
+
+def capped_token_limit(model: Mapping[str, Any]) -> int:
+    """What a timed run holds a text or pair to: ax-k2-1's cap where the
+    manifest has one, else the model's limit."""
+    return int(model.get("token_cap", model["token_limit"]))
+
+
+def token_limit(context: AdapterContext) -> int:
+    """The limit a text or pair is held to in the run `context` stands for:
+    the one the run names, else `capped_token_limit` of its model."""
+    if context.token_limit is not None:
+        return int(context.token_limit)
+    return capped_token_limit(context.model)
 
 
 class Adapter(abc.ABC):

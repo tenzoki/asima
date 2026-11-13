@@ -29,10 +29,11 @@ longest text, or length-sorted sub-batches"), in the naming scheme of
 for fp32, `bf16` for bf16); a model published in fp16 has `f16` alone.
 `candidates` lists `f16` first, then the published precision, each with the
 layouts whole, sorted-s1, sorted-s4 and sorted-s16. The limit a text is held
-to is the manifest's `token_cap` where ax-k2-1 caps the model, else its
-`token_limit`; an embedder text over it is shortened as the reference
-shortened it, a pair over it is refused, and a token-label text is taken in
-windows.
+to is `base.token_limit`'s: the one the run names (the closeness run names
+the reference record's), else the manifest's `token_cap` where ax-k2-1 caps
+the model, else its `token_limit`; an embedder text over it is shortened as
+the reference shortened it, a pair over it is refused, and a token-label
+text is taken in windows.
 
 What the project can load, established in step 16 against the pinned
 versions (the runner's header states it in full): the BERT and XLM-RoBERTa
@@ -79,6 +80,7 @@ from bench.harness.adapters.base import (
     ProjectInfo,
     RequestOutcome,
     RunResult,
+    token_limit,
 )
 from bench.harness.adapters.ort import TOKEN_LABEL_SETTINGS
 from bench.harness.frozen import sha256_of
@@ -217,7 +219,7 @@ def create(context: AdapterContext) -> Adapter:
         weights=weights,
         tokenizer=tokenizer,
         configuration=context.configuration,
-        arguments=_arguments(model, precision, layout, sequences),
+        arguments=_arguments(model, token_limit(context), precision, layout, sequences),
         kind=model["kind"],
     )
 
@@ -252,10 +254,10 @@ def _digest(path: Path) -> str:
     return _DIGESTS[key]
 
 
-def _arguments(model: Mapping[str, Any], precision: str, layout: str, sequences: int) -> list[str]:
-    """The runner's flags for the model and the candidate, beside the paths."""
+def _arguments(model: Mapping[str, Any], limit: int, precision: str, layout: str, sequences: int) -> list[str]:
+    """The runner's flags for the model and the candidate, beside the paths;
+    `limit` is what the run holds a text or pair to."""
     kind = model["kind"]
-    limit = model.get("token_cap", model["token_limit"])
     arguments = [
         "--kind", kind,
         "--precision", precision,

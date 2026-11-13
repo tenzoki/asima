@@ -17,7 +17,7 @@ from pathlib import Path
 
 from bench.harness import manifest, raw
 from bench.harness.adapters import asima
-from bench.harness.adapters.base import AdapterContext, AdapterError, CannotRun
+from bench.harness.adapters.base import AdapterContext, AdapterError, CannotRun, capped_token_limit, token_limit
 from bench.harness.requests import parse_request_bytes
 from bench.harness.tests.fakes import embed_set, request_bytes
 
@@ -118,9 +118,11 @@ def write_runner(root: Path, script: str) -> Path:
     return runner
 
 
-def context(model: dict, root: Path, configuration: str | None = None) -> AdapterContext:
+def context(model: dict, root: Path, configuration: str | None = None, limit: int | None = None) -> AdapterContext:
     models = manifest.Manifest(path="test", data={"models": [model], "sources": {}})
-    return AdapterContext(model=model, manifest=models, request_set=None, repository_root=root, configuration=configuration)
+    return AdapterContext(
+        model=model, manifest=models, request_set=None, repository_root=root, configuration=configuration, token_limit=limit
+    )
 
 
 # The fake child: the ops of bench/asima-go, answered with scripted figures.
@@ -295,32 +297,41 @@ class CreateTest(unittest.TestCase):
 
 class ArgumentTest(unittest.TestCase):
     def test_the_flags_carry_limit_dimension_and_prefixes(self):
-        flags = dict(zip(asima.arguments(model_entry())[::2], asima.arguments(model_entry())[1::2]))
+        arguments = asima.arguments(model_entry(), 256)
+        flags = dict(zip(arguments[::2], arguments[1::2]))
         self.assertEqual(flags, {"--kind": "embed", "--limit": "256", "--dimension": "4", "--query-prefix": "query: ", "--passage-prefix": ""})
 
     def test_the_flags_of_a_token_label_model_are_the_window_settings_of_ax_k2_1(self):
-        arguments = asima.arguments(token_model_entry())
+        # The window is the limit, whatever the run names.
+        arguments = asima.arguments(token_model_entry(), 8192)
         flags = dict(zip(arguments[::2], arguments[1::2]))
         self.assertEqual(
             flags,
             {"--kind": "label_tokens", "--limit": "512", "--stride": "256", "--last-window": "full", "--special-positions": "drop", "--threshold": "0.25"},
         )
-        arguments = asima.arguments(token_model_entry(name="xlm-roberta-base-mapa_coarse-ner"))
+        arguments = asima.arguments(token_model_entry(name="xlm-roberta-base-mapa_coarse-ner"), 512)
         flags = dict(zip(arguments[::2], arguments[1::2]))
         self.assertEqual(
             flags,
             {"--kind": "label_tokens", "--limit": "512", "--stride": "128", "--last-window": "remainder", "--special-positions": "keep"},
         )
         with self.assertRaises(CannotRun):
-            asima.arguments(token_model_entry(name="unknown"))
+            asima.arguments(token_model_entry(name="unknown"), 512)
 
     def test_the_flags_of_the_classifier_are_the_kind_and_the_limit(self):
-        self.assertEqual(asima.arguments(pair_model_entry()), ["--kind", "label_pairs", "--limit", "512"])
-        self.assertEqual(asima.arguments(pair_model_entry(token_cap=128)), ["--kind", "label_pairs", "--limit", "128"])
+        self.assertEqual(asima.arguments(pair_model_entry(), 512), ["--kind", "label_pairs", "--limit", "512"])
+        self.assertEqual(asima.arguments(pair_model_entry(), 128), ["--kind", "label_pairs", "--limit", "128"])
 
-    def test_the_cap_of_ax_k2_1_is_the_limit_where_the_model_has_one(self):
-        self.assertEqual(asima.token_limit(model_entry(token_limit=32768, token_cap=512)), 512)
-        self.assertEqual(asima.token_limit(model_entry()), 256)
+    def test_a_timed_run_holds_to_the_cap_of_ax_k2_1_and_a_run_that_names_a_limit_to_that(self):
+        capped = model_entry(token_limit=32768, token_cap=512)
+        self.assertEqual(capped_token_limit(capped), 512)
+        self.assertEqual(capped_token_limit(model_entry()), 256)
+        root = Path("/nowhere")
+        # A timed run names no limit: the cap where the model has one.
+        self.assertEqual(token_limit(context(capped, root)), 512)
+        self.assertEqual(token_limit(context(model_entry(), root)), 256)
+        # The closeness run names the reference's limit, above the cap.
+        self.assertEqual(token_limit(context(capped, root, limit=32768)), 32768)
 
     def test_the_hashes_are_the_sha256_and_the_git_blob_id(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -373,6 +384,23 @@ class FakeChildTest(unittest.TestCase):
         # The adapter may be loaded again after an unload.
         adapter.load()
         adapter.unload()
+
+    def test_the_runner_is_held_to_the_limit_the_run_names(self):
+        """Issue 261113-1251: a capped model's closeness run is held to the
+        reference's limit, so a text the reference answered in full is not
+        shortened; the timed run keeps ax-k2-1's cap."""
+        write_runner(self.root, FAKE_RUNNER)
+        capped = model_entry(token_limit=8192, token_cap=6)
+        for limit, states in ((None, {"shortened"}), (8192, set())):
+            adapter = asima.create(context(capped, self.root, limit=limit))
+            adapter.load()
+            try:
+                info = adapter.info()
+                results = adapter.results(embed_set().requests)
+            finally:
+                adapter.unload()
+            self.assertEqual(info.settings["limit"], 6 if limit is None else limit)
+            self.assertEqual({result.state for result in results if result.state != "ok"}, states)
 
     def test_a_shortened_text_arrives_with_its_state_and_note(self):
         write_runner(self.root, FAKE_RUNNER)

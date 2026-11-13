@@ -29,7 +29,13 @@ What the command does per model and project
    results cannot be read, because the project cannot run it or its adapter
    returns none, gets a record with the status `not_measurable` and the reason.
    A candidate that stands in for another project gets its record under that
-   project's name.
+   project's name. The run names in `AdapterContext.token_limit` the limit
+   it measures under, the reference record's `producer.token_limit`, so
+   that a text the reference answered in full is answered in full by every
+   candidate and not shortened to ax-k2-1's cap, which the reference never
+   applied (issue `261113-1251-*`, reading (1), ruled 2026-11-13); the
+   record's `settings` then carry that limit. The screening of point 4 and
+   the protocol runner name none and hold a text to the cap, as before.
 3. The choice, in two cases that are disjoint and complete because the kind of
    result is a fact of the model:
    - the kind has a verdict (the three encoder kinds): a candidate drops out
@@ -232,13 +238,14 @@ class Run:
             self._request_set = protocol.read_request_set(self.paths.requests, self.model)
         return self._request_set
 
-    def context(self, configuration: str | None) -> AdapterContext:
+    def context(self, configuration: str | None, token_limit: int | None = None) -> AdapterContext:
         return AdapterContext(
             model=self.model,
             manifest=self.models,
             request_set=self.request_set()[0],
             repository_root=Path.cwd(),
             configuration=configuration,
+            token_limit=token_limit,
         )
 
     # --- Candidates ------------------------------------------------------------
@@ -294,6 +301,20 @@ class Run:
         except OSError as error:
             raise ConfigurationsError(f"{path}: {error.strerror}") from error
 
+    def closeness_limit(self, reference: Reference) -> int | None:
+        """The limit the closeness run holds a text or pair to: the one the
+        reference record's producer answered under (module header, point 2).
+        Generated text has no limit to name."""
+        if isinstance(reference, tuple):
+            return None
+        limit = reference.producer.get("token_limit")
+        if type(limit) is not int or limit <= 0:
+            raise ConfigurationsError(
+                f"{self.reference_path()}: producer.token_limit is not a positive integer, "
+                f"so the closeness run cannot name the limit it measures under"
+            )
+        return limit
+
     def measure(
         self, candidate: Candidate, check_set: RequestSet, reference: Reference, single: bool = False
     ) -> _Measured:
@@ -321,11 +342,14 @@ class Run:
             measured.closeness_path = self._write_closeness(measured.closeness_record)
             return measured
 
-        # Built before the reference is looked at: whether the project can run
-        # the candidate decides the choice for every kind, with or without a
-        # reference to measure against.
+        # Built before the reference's results are looked at: whether the
+        # project can run the candidate decides the choice for every kind,
+        # with or without a reference to measure against. The reference's
+        # limit is named to the adapter here, where it reads its settings.
         try:
-            adapter = self.module.create(self.context(None if single else candidate.name))
+            adapter = self.module.create(
+                self.context(None if single else candidate.name, token_limit=self.closeness_limit(reference))
+            )
         except CannotRun as reason:
             measured.cannot_run = str(reason)
             return not_measurable(f"the project cannot run the candidate: {reason}")

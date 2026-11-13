@@ -50,6 +50,7 @@ from bench.harness.adapters.base import (
     ProjectInfo,
     RequestOutcome,
     RunResult,
+    capped_token_limit,
 )
 from bench.harness.frozen import sha256_of
 from bench.harness.requests import (
@@ -157,7 +158,11 @@ def _checked_library(root: Path) -> ModelFile:
 
 
 def _arguments(model: Mapping[str, Any]) -> list[str]:
-    """The runner's flags for the model group, beside the file paths."""
+    """The runner's flags for the model group, beside the file paths. The
+    cap is ax-k2-1's whatever the run: the project is taken as ax-k2-1 runs
+    it, so the limit a closeness run names (`AdapterContext.token_limit`)
+    does not reach it, and its refusal of a text over the cap stands in its
+    closeness record under the flag that the verdict does not decide."""
     kind = model["kind"]
     if kind == KIND_EMBED:
         if model["pooling"] not in ("mean", "cls"):
@@ -165,7 +170,7 @@ def _arguments(model: Mapping[str, Any]) -> list[str]:
         return [
             "--pooling", model["pooling"],
             "--dimension", str(model["dimension"]),
-            "--cap", str(model.get("token_cap", model["token_limit"])),
+            "--cap", str(capped_token_limit(model)),
             "--query-prefix", model["query_prefix"],
             "--passage-prefix", model["passage_prefix"],
         ]

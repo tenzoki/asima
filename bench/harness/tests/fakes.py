@@ -71,7 +71,8 @@ class FakeAdapter(Adapter):
     `ends_on_end_token` those in which it reaches the count but reports the
     end token as its stop cause.
 
-    `configuration` is the name the adapter runs in. `results_by_position`
+    `configuration` is the name the adapter runs in; `settings` is what
+    `info` reports as the project's settings. `results_by_position`
     scripts `results`: one `raw` result per (request, index) of the check set;
     without it, `results` raises `NotImplementedError` as the base class does.
     `most_likely` scripts `most_likely_tokens`: a function from the sequences
@@ -105,9 +106,11 @@ class FakeAdapter(Adapter):
         most_likely: Callable[[Sequence[Sequence[int]]], Sequence[Sequence[int]]] | None = None,
         replaces_process: bool = False,
         fresh_start_fails: bool = False,
+        settings: Mapping[str, object] | None = None,
     ) -> None:
         self.project = project
         self.configuration = configuration
+        self.settings = {"threads": "default"} if settings is None else dict(settings)
         self.results_by_position = results_by_position
         self.most_likely = most_likely
         self.log = log
@@ -152,7 +155,7 @@ class FakeAdapter(Adapter):
         assert self.loaded
         return ProjectInfo(
             version="1.2.3",
-            settings={"threads": "default"},
+            settings=self.settings,
             model_files=(ModelFile(path=f"models/{self.project}.bin", sha256="ab" * 32),),
             details={"note": self.project},
         )

@@ -17,6 +17,7 @@ from bench.harness.adapters.base import (
     AdapterError,
     CannotRun,
     NeedsConfiguration,
+    capped_token_limit,
 )
 from bench.harness.requests import parse_request_bytes
 from bench.harness.tests.fakes import request_bytes
@@ -48,11 +49,13 @@ GENERATIVE_WITH_BLOB = {
 }
 
 
-def context(model, configuration=None, root=Path("/nowhere")):
+def context(model, configuration=None, root=Path("/nowhere"), limit=None):
     """An `AdapterContext` with the fields `create` and `candidates` read."""
     from bench.harness.adapters.base import AdapterContext
 
-    return AdapterContext(model=model, manifest=None, request_set=None, repository_root=root, configuration=configuration)
+    return AdapterContext(
+        model=model, manifest=None, request_set=None, repository_root=root, configuration=configuration, token_limit=limit
+    )
 
 
 class CandidateTest(unittest.TestCase):
@@ -180,11 +183,16 @@ class CreateTest(unittest.TestCase):
             self.assertEqual(adapter.configuration, "f32-sorted-s4")
             self.assertEqual(adapter._model_file.path, str(gguf))
             self.assertEqual(len(adapter._model_file.sha256), 64)
+            # A timed run holds to the limit; a run that names one, to that.
+            self.assertEqual(adapter._arguments[adapter._arguments.index("--limit") + 1], "256")
+            named = llamacpp.create(context(EMBEDDER, "f32-sorted-s4", root, limit=1024))
+            self.assertEqual(named._arguments[named._arguments.index("--limit") + 1], "1024")
 
 
 class ArgumentTest(unittest.TestCase):
-    def flags(self, model, layout, sequences):
-        arguments = llamacpp._arguments(model, layout, sequences)
+    def flags(self, model, layout, sequences, limit=None):
+        """The flags under `limit`, or under what a timed run holds to."""
+        arguments = llamacpp._arguments(model, capped_token_limit(model) if limit is None else limit, layout, sequences)
         return dict(zip(arguments[::2], arguments[1::2]))
 
     def test_an_embedder_passes_pooling_limit_budget_and_prefixes(self):
@@ -207,6 +215,12 @@ class ArgumentTest(unittest.TestCase):
         big = self.flags({**EMBEDDER, "token_limit": 32768}, "whole", 0)
         self.assertEqual(big["--limit"], "32768")
         self.assertEqual(big["--budget"], "32768")
+
+    def test_a_limit_the_run_names_replaces_the_cap_and_sets_the_budget(self):
+        # The closeness run of a capped model names the reference's limit.
+        flags = self.flags(CAPPED_EMBEDDER, "whole", 0, limit=32768)
+        self.assertEqual(flags["--limit"], "32768")
+        self.assertEqual(flags["--budget"], "32768")
 
     def test_the_classifier_passes_no_pooling(self):
         flags = self.flags(CLASSIFIER, "sorted", 16)

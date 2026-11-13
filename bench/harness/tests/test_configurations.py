@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bench.harness import closeness, configurations, raw
-from bench.harness.adapters.base import Candidate, CannotRun, DoesNotTakePart
+from bench.harness.adapters.base import Candidate, CannotRun, DoesNotTakePart, token_limit
 from bench.harness.requests import parse_request_bytes
 from bench.harness.tests.fakes import (
     EMBED_LINES,
@@ -48,6 +48,11 @@ def unit(*values):
 REFERENCE_VECTORS = {("e-001", 0): unit(1, 0, 0), ("e-001", 1): unit(0, 1, 0), ("e-002", 0): unit(1, 1, 1)}
 FAR = unit(0, 0, 1)
 
+# The limit the reference answered under: tiny-embedder's published limit of
+# VALID_MANIFEST, above ax-k2-1's cap of 256 there.
+REFERENCE_LIMIT = 512
+CAP = 256
+
 
 def results_with(vectors):
     return {(r, i): raw.EmbedResult(r, i, "ok", vector=v) for (r, i), v in vectors.items()}
@@ -71,18 +76,8 @@ class CommandTest(unittest.TestCase):
         self.check_path.write_bytes(request_bytes(EMBED_CHECK))
         (self.root / "checksets" / "generation" / "tiny-1b.jsonl").write_bytes(request_bytes(GENERATION_CHECK))
         check = parse_request_bytes(self.check_path.read_bytes(), str(self.check_path))
-        (self.root / "reference" / "tiny-embedder").mkdir(parents=True)
-        raw.write(
-            self.root / "reference" / "tiny-embedder" / "closeness.json",
-            raw.RawResults(
-                kind="embed",
-                model="tiny-embedder",
-                check_set_path=str(self.check_path),
-                check_set_sha256=check.sha256,
-                producer={"project": "reference"},
-                results=tuple(results_with(REFERENCE_VECTORS)[position] for position in raw.positions(check)),
-            ),
-        )
+        self.check = check
+        self.write_embed_reference({"project": "reference", "token_limit": REFERENCE_LIMIT})
         (self.root / "checksets" / "FROZEN.sha256").write_text(
             f"{check.sha256}  closeness/tiny-embedder.jsonl\n", encoding="utf-8"
         )
@@ -90,6 +85,25 @@ class CommandTest(unittest.TestCase):
         self.readers = FakeReaders()
         self.errors = ""
         self.output = ""
+
+    def write_embed_reference(self, producer):
+        """The reference record of the embedder, with `producer` as its
+        producer; the file is replaced where one exists."""
+        directory = self.root / "reference" / "tiny-embedder"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "closeness.json"
+        path.unlink(missing_ok=True)
+        raw.write(
+            path,
+            raw.RawResults(
+                kind="embed",
+                model="tiny-embedder",
+                check_set_path=str(self.check_path),
+                check_set_sha256=self.check.sha256,
+                producer=producer,
+                results=tuple(results_with(REFERENCE_VECTORS)[position] for position in raw.positions(self.check)),
+            ),
+        )
 
     # --- Fake modules ----------------------------------------------------------
 
@@ -390,6 +404,65 @@ class CommandTest(unittest.TestCase):
 
     def test_the_flag_is_set_for_the_projects_taken_as_ax_k2_1_runs_them(self):
         self.assertEqual(configurations.PROJECTS_TAKEN_AS_AX_K2_1_RUNS_THEM, ("ort", "ollama"))
+
+    # --- The limit a run is held to ---------------------------------------------------
+
+    def test_a_capped_models_closeness_run_is_held_to_the_references_limit_and_a_timed_run_to_the_cap(self):
+        """Issue 261113-1251, reading (1): the closeness run names the limit
+        the reference answered under; the screening, a timed run, names none
+        and the adapter holds to ax-k2-1's cap."""
+
+        def candidates_function(context):
+            return [Candidate("a"), Candidate("b")]
+
+        def create(context):
+            limit = token_limit(context)
+            self.log.append(("fake", "create", (context.configuration, context.token_limit, limit)))
+            adapter = FakeAdapter(
+                "fake",
+                self.log,
+                configuration=context.configuration,
+                results_by_position=results_with(REFERENCE_VECTORS),
+                settings={"limit": limit},
+            )
+            self.readers.adapters.append(adapter)
+            return adapter
+
+        module = fake_module(create, candidates_function)
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        creates = [event[2] for event in self.log if event[1] == "create"]
+        # Per candidate the closeness run first, then the screening of both.
+        self.assertEqual(
+            creates,
+            [("a", REFERENCE_LIMIT, REFERENCE_LIMIT), ("b", REFERENCE_LIMIT, REFERENCE_LIMIT), ("a", None, CAP), ("b", None, CAP)],
+        )
+        # The closeness record's settings carry the limit the run used.
+        for name in ("a", "b"):
+            record = self.closeness_record("tiny-embedder", "fake", name)
+            self.assertEqual(record["verdict"], "pass")
+            self.assertEqual(record["settings"]["limit"], REFERENCE_LIMIT)
+        self.assertEqual(self.selection()["candidates"][0]["settings"], {"limit": REFERENCE_LIMIT})
+
+    def test_a_reference_without_a_limit_stops_the_closeness_run(self):
+        self.write_embed_reference({"project": "reference"})
+        module = self.module([Candidate("a")], {"a": {"results_by_position": results_with(REFERENCE_VECTORS)}})
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 1)
+        self.assertIn("producer.token_limit", self.errors)
+        self.assertFalse((self.root / "closeness").exists())
+
+    def test_generated_text_names_no_limit(self):
+        self.write_generation_reference()
+        limits = []
+
+        def create(context):
+            limits.append(context.token_limit)
+            adapter = FakeAdapter("fake", self.log, configuration=context.configuration, most_likely=lambda sequences: [list(s[1:]) + [0] for s in sequences])
+            self.readers.adapters.append(adapter)
+            return adapter
+
+        module = fake_module(create, lambda context: [Candidate("q8")])
+        self.assertEqual(self.run_cli(module, "--model", "tiny:1b"), 0, self.errors)
+        self.assertEqual(limits, [None])
 
     # --- The screening session ------------------------------------------------------
 
