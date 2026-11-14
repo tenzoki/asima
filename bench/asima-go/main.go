@@ -518,7 +518,8 @@ func (c *classifier) close() {
 	_ = c.model.Close()
 }
 
-// details names the program and the build for the record.
+// details names the program and the build for the record, and the backend
+// the runtime takes.
 func details(o options) map[string]any {
 	return map[string]any{
 		"program":    "bench/asima-go",
@@ -526,5 +527,53 @@ func details(o options) map[string]any {
 		"version":    asima.Version(),
 		"build":      asima.Build(),
 		"model_dir":  o.model,
+		"backend":    backendDetails(),
 	}
+}
+
+// The experiment switch of the runtime (runtime/src/model/mod.rs, "The
+// experiment switch"): ASIMA_BACKEND=mlx selects the MLX path in a library
+// built with FEATURES=mlx-experiment, ASIMA_MLX_MASK_FORM its attention
+// mask form, ASIMA_MLX_CACHE_LIMIT the cache limit of plan step 6. The
+// library has no call that reports the path it took (asima.h is unchanged
+// by the experiment), so this program reports what the environment told the
+// library, which is what the adapter bench/harness/adapters/asima.py put
+// there for the configuration it runs.
+const (
+	backendVariable   = "ASIMA_BACKEND"
+	backendMLX        = "mlx"
+	backendOwn        = "own"
+	maskFormVariable  = "ASIMA_MLX_MASK_FORM"
+	cacheLimitVar     = "ASIMA_MLX_CACHE_LIMIT"
+	defaultMaskForm   = "per-sequence"
+	backendMLXLoadAid = "runtime/src/mlx/encoder_bert_mlx.rs"
+)
+
+// backendDetails is the details entry "backend": the backend, and for the
+// MLX path its mask form (the variable's value, else the default of
+// MaskForm::DEFAULT in runtime/src/mlx/encoder_bert_mlx.rs, repeated here
+// because the library does not report it) and its cache limit (null when
+// unset, the byte count where the variable holds one, else its word, which
+// the runtime resolves).
+func backendDetails() map[string]any {
+	entry := map[string]any{"backend": backendOwn, "mask_form": nil, "cache_limit_bytes": nil}
+	if os.Getenv(backendVariable) != backendMLX {
+		return entry
+	}
+	entry["backend"] = backendMLX
+	entry["mask_form_source"] = "the environment; the default is MaskForm::DEFAULT of " + backendMLXLoadAid
+	if form := os.Getenv(maskFormVariable); form != "" {
+		entry["mask_form"] = form
+	} else {
+		entry["mask_form"] = defaultMaskForm
+	}
+	if limit := os.Getenv(cacheLimitVar); limit != "" {
+		var bytes int64
+		if _, err := fmt.Sscanf(limit, "%d", &bytes); err == nil && fmt.Sprint(bytes) == limit {
+			entry["cache_limit_bytes"] = bytes
+		} else {
+			entry["cache_limit_bytes"] = limit
+		}
+	}
+	return entry
 }

@@ -316,6 +316,10 @@ unsafe extern "C" {
     pub fn mlx_concatenate_axis(res: *mut mlx_array, arrays: mlx_vector_array, axis: c_int, s: mlx_stream) -> c_int;
     /// `x` where `condition`, else `y`.
     pub fn mlx_where(res: *mut mlx_array, condition: mlx_array, x: mlx_array, y: mlx_array, s: mlx_stream) -> c_int;
+    /// `a == b` element by element with broadcasting, a boolean array: the
+    /// block-diagonal attention mask of a packed batch is the equality of a
+    /// row's sequence index with a column's (step 3 of the plan).
+    pub fn mlx_equal(res: *mut mlx_array, a: mlx_array, b: mlx_array, s: mlx_stream) -> c_int;
     /// `1 / sqrt(a)`, element by element.
     pub fn mlx_rsqrt(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
     /// `a * a`, element by element.

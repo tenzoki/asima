@@ -35,6 +35,20 @@
 //! both: with it set, the test gates on that path alone under the tolerance
 //! of its activation type and prints no second line.
 //!
+//! # The MLX path of the experiment
+//!
+//! With `ASIMA_BACKEND=mlx` set (the experiment switch of
+//! `runtime/src/model/mod.rs`, in the build with `FEATURES=mlx-experiment`)
+//! the test loads the model a third time under that variable, which selects
+//! the MLX path (`runtime/src/mlx/encoder_bert_mlx.rs`), and **prints** its
+//! per-level maxima under the fp16 tolerance as a reported line that gates
+//! nothing, as it does for the measured own path; the gate stays on the own
+//! `f32,fuse` path, which the test selects through `LoadOptions::backend`
+//! while the variable stands. The MLX path is held to the closeness bar of
+//! C7 by `closeness.rs` through the same variable. In a build without the
+//! feature the line says the path is absent. Measured on 2026-11-14 on
+//! multilingual-e5-base: see the module header of `encoder_bert_mlx.rs`.
+//!
 //! # Tolerance
 //!
 //! |Δ| ≤ 3e-3 + 1e-4 · |reference| per element. The relative term and,
@@ -167,7 +181,7 @@ use asima::gpu::Device;
 use asima::gpu::routines::Precision;
 use asima::json::Value;
 use asima::model::encoder_bert::PathOptions;
-use asima::model::{LoadOptions, Model};
+use asima::model::{Backend, LoadOptions, Model};
 
 const ABSOLUTE_TOLERANCE: f32 = 3e-3;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
@@ -320,21 +334,34 @@ fn compare(
 /// paths since step 44`).
 const GATING_PATH: &str = "f32,fuse";
 
-/// Loads `dir` under `options` and compares every level of the three texts
-/// with the record: the per-level maxima over the texts and the first
-/// deviation outside the tolerance of the loaded path's activation type.
-/// `None` when the model is skipped (an architecture without a path, a
-/// directory without a readable weight file) and no model was selected.
+/// The path in words for the report line: the options, and on the MLX path
+/// its mask form.
+fn describe(model: &Model) -> String {
+    let path = model.path();
+    #[cfg(feature = "mlx-experiment")]
+    if let asima::model::ModelPath::EncoderBertMlx(mlx) = path {
+        return format!("{} over MLX, mask form {}", path.options().describe(), mlx.mask_form().name());
+    }
+    path.options().describe()
+}
+
+/// Loads `dir` under `options` on `backend` (`None`: what `ASIMA_BACKEND`
+/// selects) and compares every level of the three texts with the record:
+/// the per-level maxima over the texts and the first deviation outside the
+/// tolerance of the loaded path's activation type. `None` when the model is
+/// skipped (an architecture without a path, a directory without a readable
+/// weight file) and no model was selected.
 fn compare_model(
     models: &Path,
     reference: &Path,
     dir: &str,
     options: Option<PathOptions>,
+    backend: Option<Backend>,
     selected: bool,
     role: &str,
 ) -> Option<(Vec<f32>, Option<String>)> {
     let device = Device::open().expect("a Metal device");
-    let load_options = LoadOptions { path: options, ..LoadOptions::default() };
+    let load_options = LoadOptions { path: options, backend, ..LoadOptions::default() };
     let model = match Model::load(&models.join(dir), device, &load_options) {
         Ok(model) => model,
         Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
@@ -349,7 +376,7 @@ fn compare_model(
     println!(
         "layers {dir}: {role} loaded in {:.3} s with {}, {} texts; tolerance {absolute:e} + {relative:e} · |reference|",
         model.load_seconds(),
-        path.options().describe(),
+        describe(&model),
         record.texts.len()
     );
     let mut first_failure: Option<String> = None;
@@ -391,6 +418,24 @@ fn compare_model(
     Some((per_level_max, first_failure))
 }
 
+/// One load of `dir` on `backend` with the runtime's own options, compared
+/// and reported with its largest deviation and whether it lies inside the
+/// tolerance of its activation type; gates nothing.
+fn report_not_gating(models: &Path, reference: &Path, dir: &str, backend: Option<Backend>, selected: bool, role: &str) {
+    let Some((maxima, outside)) = compare_model(models, reference, dir, None, backend, selected, role) else {
+        return;
+    };
+    let largest = maxima.iter().copied().fold(0.0f32, f32::max);
+    match outside {
+        None => println!(
+            "layers {dir}: {role} largest deviation {largest:.2e} over every level, inside its tolerance (reported, not gating)"
+        ),
+        Some(deviation) => println!(
+            "layers {dir}: {role} largest deviation {largest:.2e} over every level, OUTSIDE its tolerance (reported, not gating): {deviation}"
+        ),
+    }
+}
+
 #[test]
 #[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --release --test layers_exact -- --ignored"]
 fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
@@ -401,10 +446,15 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     let mut failures = Vec::new();
     let mut compared_models = 0usize;
     let overridden = path_from_env();
+    let mlx_selected = std::env::var_os(Backend::VARIABLE).is_some_and(|value| !value.is_empty());
+    // The own path, whatever the variable selects (module header, `# The
+    // MLX path of the experiment`).
+    let own = Some(Backend::Own);
     for dir in &dirs {
         // The gating path: `ASIMA_PATH` where set, `f32,fuse` otherwise.
         let gating = overridden.or_else(|| Some(PathOptions::parse(GATING_PATH).expect("the gating path parses")));
-        let Some((_, first_failure)) = compare_model(&models, &reference, dir, gating, selected, "gating path:") else {
+        let Some((_, first_failure)) = compare_model(&models, &reference, dir, gating, own, selected, "gating path:")
+        else {
             continue;
         };
         compared_models += 1;
@@ -417,17 +467,16 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
         // The measured path, reported and not gating: the options the
         // runtime ships for the model, under the tolerance of its
         // activation type.
-        let Some((maxima, outside)) = compare_model(&models, &reference, dir, None, selected, "measured path:") else {
-            continue;
-        };
-        let largest = maxima.iter().copied().fold(0.0f32, f32::max);
-        match outside {
-            None => println!(
-                "layers {dir}: measured path: largest deviation {largest:.2e} over every level, inside its tolerance (reported, not gating)"
-            ),
-            Some(deviation) => println!(
-                "layers {dir}: measured path: largest deviation {largest:.2e} over every level, OUTSIDE its tolerance (reported, not gating): {deviation}"
-            ),
+        report_not_gating(&models, &reference, dir, own, selected, "measured path:");
+        if mlx_selected {
+            // The MLX path, reported and not gating, under the variable.
+            if cfg!(feature = "mlx-experiment") {
+                report_not_gating(&models, &reference, dir, None, selected, "MLX path:");
+            } else {
+                println!(
+                    "layers {dir}: MLX path: skipped, this build has no MLX path (FEATURES=mlx-experiment builds it)"
+                );
+            }
         }
     }
     assert!(compared_models > 0, "no model could be loaded");

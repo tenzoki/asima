@@ -29,19 +29,29 @@
 //! [`hidden_states`] runs the same path over one sequence with a
 //! [`Trace`] sink, a command buffer per level, and returns the hidden state
 //! after every level: the layer test's input.
+//!
+//! In the experiment build the MLX path (`crate::mlx::encoder_bert_mlx`,
+//! `ModelPath::EncoderBertMlx`) takes stages 3 and 4 as one call per packed
+//! batch ([`pooled_rows_mlx`]): the same ids and extents the Metal path
+//! uploads, the pooled rows back in float32, nothing of stages 1, 2 and 5
+//! changed. Stage timers are not implemented for it; a timed call on that
+//! path is refused as an argument error naming the experiment.
 
 use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::Operand;
-use crate::model::Model;
+use crate::gpu::routines::pool::PoolOptions;
+#[cfg(feature = "mlx-experiment")]
+use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, timers_not_implemented};
 use crate::model::encoder_bert::{BatchInputs, BatchOutput, PoolOutput, Run, Trace};
+use crate::model::{Model, ModelPath};
 use crate::tokenizer::Encoding;
 
 use super::timers::{CpuStage, Timers};
 use super::{
-    EmbedOptions, EmbedResult, Embedding, PlanBuffers, limit_for, over_limit, pack, run_plan, timed, tokenise_parallel,
-    unsort, weight_buffers, workspace_for,
+    EmbedOptions, EmbedResult, Embedding, Plan, PlanBuffers, limit_for, over_limit, pack, run_plan, timed,
+    tokenise_parallel, unsort, weight_buffers, workspace_for,
 };
 
 /// Embeds `texts` with `model` (module header).
@@ -109,28 +119,18 @@ fn embed_with(
     });
 
     let path = model.path();
-    let device = model.device();
-    let (inputs, mut output) = timed(&mut timers, CpuStage::Upload, || {
-        Ok::<_, Error>((PlanBuffers::new(device, &plan, &encodings)?, device.new_buffer(texts.len() * dimension * 4)?))
-    })?;
-    let pipelines = path.pipelines(model.libraries(), Some(modules.pooling()))?;
-    run_plan(model, path, &pipelines, &plan, &inputs, &mut timers, |batch| {
-        Some(BatchOutput::Pool(PoolOutput {
-            rows: Operand { buffer: &output, offset: batch.first * dimension * 4 },
-            width: dimension as u32,
-        }))
-    })?;
-
-    // SAFETY: every pass that wrote the output has completed.
-    let pooled = unsafe { output.bytes_mut() };
-    let rows: Vec<Vec<f32>> = timed(&mut timers, CpuStage::Download, || {
-        pooled
-            .chunks_exact(dimension * 4)
-            .map(|row| {
-                row.chunks_exact(4).map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect()
-            })
-            .collect()
-    });
+    #[cfg(feature = "mlx-experiment")]
+    let rows = match path {
+        ModelPath::EncoderBertMlx(mlx) => {
+            if timers.is_some() {
+                return Err(timers_not_implemented());
+            }
+            pooled_rows_mlx(mlx, &plan, &encodings, modules.pooling(), dimension)?
+        }
+        _ => pooled_rows_metal(model, path, &plan, &encodings, modules.pooling(), dimension, &mut timers)?,
+    };
+    #[cfg(not(feature = "mlx-experiment"))]
+    let rows = pooled_rows_metal(model, path, &plan, &encodings, modules.pooling(), dimension, &mut timers)?;
     let embeddings = timed(&mut timers, CpuStage::Reorder, || {
         let rows = unsort(&plan.order, rows);
         encodings
@@ -145,6 +145,68 @@ fn embed_with(
     Ok(EmbedResult { dimension, embeddings })
 }
 
+/// Stages 3 and 4 on the Metal path (module header): the ids and extents
+/// uploaded, one command buffer per packed batch with the pooling dispatch
+/// at its end, and the pooled rows read back in the plan's order, one
+/// vector of `dimension` per sequence.
+fn pooled_rows_metal(
+    model: &Model,
+    path: &ModelPath,
+    plan: &Plan,
+    encodings: &[Encoding],
+    pooling: PoolOptions,
+    dimension: usize,
+    timers: &mut Option<&mut Timers>,
+) -> Result<Vec<Vec<f32>>, Error> {
+    let device = model.device();
+    let (inputs, mut output) = timed(timers, CpuStage::Upload, || {
+        Ok::<_, Error>((
+            PlanBuffers::new(device, plan, encodings)?,
+            device.new_buffer(plan.order.len() * dimension * 4)?,
+        ))
+    })?;
+    let pipelines = path.pipelines(model.libraries(), Some(pooling))?;
+    run_plan(model, path, &pipelines, plan, &inputs, timers, |batch| {
+        Some(BatchOutput::Pool(PoolOutput {
+            rows: Operand { buffer: &output, offset: batch.first * dimension * 4 },
+            width: dimension as u32,
+        }))
+    })?;
+
+    // SAFETY: every pass that wrote the output has completed.
+    let pooled = unsafe { output.bytes_mut() };
+    Ok(timed(timers, CpuStage::Download, || {
+        pooled
+            .chunks_exact(dimension * 4)
+            .map(|row| {
+                row.chunks_exact(4).map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect()
+            })
+            .collect()
+    }))
+}
+
+/// Stages 3 and 4 on the MLX path (module header): per packed batch the
+/// ids of its sequences in the plan's order and its extent table, handed to
+/// `EncoderBertMlx::encode_batch`, whose pooled rows come back in float32;
+/// one vector of `dimension` per sequence in the plan's order.
+#[cfg(feature = "mlx-experiment")]
+fn pooled_rows_mlx(
+    path: &EncoderBertMlx,
+    plan: &Plan,
+    encodings: &[Encoding],
+    pooling: PoolOptions,
+    dimension: usize,
+) -> Result<Vec<Vec<f32>>, Error> {
+    let mut rows = Vec::with_capacity(plan.order.len());
+    for batch in &plan.batches {
+        let sequences = &plan.order[batch.first..batch.first + batch.sequences()];
+        let ids: Vec<u32> = sequences.iter().flat_map(|&original| encodings[original].ids.iter().copied()).collect();
+        let pooled = path.encode_batch(&ids, &batch.extents, pooling, dimension)?;
+        rows.extend(pooled.chunks_exact(dimension).map(<[f32]>::to_vec));
+    }
+    Ok(rows)
+}
+
 /// The hidden state of one sequence after every level (module header).
 pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error> {
     if ids.is_empty() || ids.len() > model.positions() {
@@ -155,6 +217,10 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
         )));
     }
     let path = model.path();
+    #[cfg(feature = "mlx-experiment")]
+    if let ModelPath::EncoderBertMlx(mlx) = path {
+        return mlx.hidden_states(ids);
+    }
     let device = model.device();
     let encoding = Encoding { ids: ids.to_vec(), type_ids: vec![0; ids.len()], shortened: false };
     let plan = pack(&[ids.len()]);

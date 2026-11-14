@@ -196,7 +196,7 @@ tok-check:
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:
 	@test -n "$(CLOSENESS_MODELS)" || { echo "MODEL=<name> or PART=encoders is required: a model directory under models/, for example all-MiniLM-L6-v2, or the encoder models brought up so far" >&2; exit 2; }
-	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release --test layers_exact -- --ignored --nocapture || exit 1; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release --test closeness -- --ignored --nocapture every_text || exit 1; done
+	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test layers_exact -- --ignored --nocapture || exit 1; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test closeness -- --ignored --nocapture every_text || exit 1; done
 # The runtime's bring-up test (plan step 30), which records nothing; the
 # harness's `configurations` target writes the closeness record later. Per
 # model, two ignored tests in release (the GPU work is the same in debug,
@@ -210,6 +210,10 @@ closeness:
 # the record's kind and holds a label model to the token-label or pair-label
 # bar of C7 in the same way. PART=encoders takes every encoder model brought
 # up so far, the list below, which the steps that bring up a model extend.
+# With FEATURES=mlx-experiment and ASIMA_BACKEND=mlx in the environment both
+# tests run the MLX path of the experiment (runtime/src/mlx/encoder_bert_mlx.rs):
+# the layer test reports its per-level maxima without gating and gates on the
+# own path as before, the check set gates on C7 through it.
 CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3 sat-3l-sm xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c snowflake-arctic-embed-m-v2.0 Qwen3-Embedding-0.6B
 CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
 .PHONY: closeness

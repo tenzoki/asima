@@ -29,7 +29,11 @@
 //! Evaluation is lazy: an operation records a node, [`eval`] or
 //! [`Array::eval`] runs the graph, and a readback evaluates first. The arrays
 //! an operation returns are new handles; MLX shares the buffers underneath.
+//!
+//! `encoder_bert_mlx` (step 3) is the XLM-RoBERTa forward written over these
+//! wrappers: the model path the experiment measures.
 
+pub mod encoder_bert_mlx;
 pub mod ffi;
 
 use std::cell::RefCell;
@@ -248,6 +252,13 @@ impl Array {
     /// A float32 scalar.
     pub fn scalar_f32(value: f32) -> Result<Self, Error> {
         Array::from_f32(&[value], &[])
+    }
+
+    /// A float16 scalar, `value` rounded to the nearest half. A scalar in
+    /// the activations' own type keeps an operation in that type: MLX
+    /// promotes a float16 array against a float32 scalar array to float32.
+    pub fn scalar_f16(value: f32) -> Result<Self, Error> {
+        Array::from_f16_bits(&[crate::gpu::reference::f32_to_f16(value)], &[])
     }
 
     /// The number of dimensions.
@@ -573,6 +584,12 @@ pub fn concatenate_axis(arrays: &[&Array], axis: usize, s: &Stream) -> Result<Ar
 pub fn where_(condition: &Array, x: &Array, y: &Array, s: &Stream) -> Result<Array, Error> {
     // SAFETY: every handle is live for the call.
     op("mlx_where", |res| unsafe { ffi::mlx_where(res, condition.0, x.0, y.0, s.0) })
+}
+
+/// `mlx_equal`: `a == b` with broadcasting, a boolean array.
+pub fn equal(a: &Array, b: &Array, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call.
+    op("mlx_equal", |res| unsafe { ffi::mlx_equal(res, a.0, b.0, s.0) })
 }
 
 /// `mlx_rsqrt`.

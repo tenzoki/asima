@@ -60,6 +60,14 @@
 //! runs of 2026-11-13 in which the system ended the longer command buffers
 //! and threadgroups).
 //!
+//! With `ASIMA_BACKEND=mlx` set in the build with `FEATURES=mlx-experiment`
+//! (the experiment switch of `runtime/src/model/mod.rs`), both tests run the
+//! MLX path of `runtime/src/mlx/encoder_bert_mlx.rs` in place of the own
+//! path, and `every_text` gates on C7 through it as it does through the own
+//! path; `ASIMA_MLX_MASK_FORM` selects the attention's mask form for the
+//! wall-time measurement of the two forms, which that module's header
+//! records.
+//!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it runs the model's frozen request set
 //! (`bench/requests/<model>/requests.jsonl`, one call per request, as the
@@ -318,17 +326,35 @@ fn path_from_env() -> Option<PathOptions> {
     std::env::var("ASIMA_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
 }
 
+/// The path in words for the report line: the options, and on the MLX path
+/// of the experiment (`ASIMA_BACKEND=mlx`, the build with
+/// `FEATURES=mlx-experiment`) its mask form and the linked MLX's version.
+fn describe(model: &Model) -> String {
+    let path = model.path();
+    #[cfg(feature = "mlx-experiment")]
+    if let asima::model::ModelPath::EncoderBertMlx(mlx) = path {
+        return format!(
+            "{} over MLX {}, mask form {}",
+            path.options().describe(),
+            asima::mlx::version().unwrap_or_else(|error| error.to_string()),
+            mlx.mask_form().name()
+        );
+    }
+    path.options().describe()
+}
+
+/// Loads `dir` with the options `ASIMA_PATH` names and on the backend
+/// `ASIMA_BACKEND` selects (`Model::load` reads it; unset is the own path).
 fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
     let device = Device::open().expect("a Metal device");
     let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
     match Model::load(&models.join(dir), device, &options) {
         Ok(model) => {
-            let path = model.path();
             println!(
                 "closeness {dir}: loaded in {:.3} s with {}; weight copy {} bytes",
                 model.load_seconds(),
-                path.options().describe(),
-                path.own_weight_bytes()
+                describe(&model),
+                model.path().own_weight_bytes()
             );
             Some(model)
         }

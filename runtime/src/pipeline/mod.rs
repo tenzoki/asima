@@ -491,6 +491,15 @@ pub(crate) fn run_plan<'o>(
     timers: &mut Option<&mut Timers>,
     output: impl Fn(&PackedBatch) -> Option<BatchOutput<'o>>,
 ) -> Result<(), Error> {
+    // The MLX path has no passes: the embedding pipeline runs it through its
+    // own call per batch (`embed::pooled_rows_mlx`) before it reaches here,
+    // and the label pipelines never load it (it serves no head).
+    #[cfg(feature = "mlx-experiment")]
+    if matches!(path, ModelPath::EncoderBertMlx(_)) {
+        return Err(Error::internal(
+            "run_plan was called on the MLX path, which the pipelines run without Metal passes",
+        ));
+    }
     let device = model.device();
     let buffers = path.buffers(weight_buffers(model)?);
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;

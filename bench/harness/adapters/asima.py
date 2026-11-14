@@ -59,12 +59,34 @@ the stride, the geometry of the last window, whether the two special
 positions are kept in the ids and labels, and the threshold of a head with
 one score. The runtime implements the windows itself
 (`runtime/src/pipeline/label_tokens.rs`), so the runner passes them on.
+
+The experiment switch (plan
+`261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
+step 3). With `ASIMA_BACKEND=mlx` in the environment the adapter names the
+configuration `mlx-f16` in place of `default`, and `mlx-f16-cache` beside
+it when `ASIMA_MLX_CACHE_LIMIT` is set as well (step 6 applies the limit in
+the runtime; the name is wired here); `create` accepts those names and
+refuses `default` while the variable stands, and the runner's environment
+carries the variable, with the limit for the cache configuration and
+without it for the other, so that the runtime built with
+`FEATURES=mlx-experiment` takes its MLX path (`runtime/src/model/mod.rs`,
+"The experiment switch"). The result record's `settings` then carry the
+backend, the mask form the runner reports from the environment, the load
+(every floating-point parameter copied into MLX arrays as fp16, the three
+projections fused), the pooling and the normalisation in the words the MLX
+runner's record uses for the same facts, the cache limit, and the mlx-c
+and MLX versions the archives were built from, read from the newest build
+record under `bench/results/mlxc-build/` (step 1 wrote it; the runner
+cannot ask the library, since `asima.h` is unchanged). Unset, the adapter
+names `default` and nothing else changes; any other value of the variable
+is refused naming the accepted one.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -104,6 +126,24 @@ BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3")
 # The kinds the runner serves today, with the step that adds the others.
 KINDS_NOT_YET = {"generate": "step 53"}
 
+# The experiment switch (module header): the variable the runtime and this
+# adapter read, its one accepted value, the variables the MLX path reads
+# beside it, and the configuration names of the MLX path.
+BACKEND_VARIABLE = "ASIMA_BACKEND"
+BACKEND_MLX = "mlx"
+MASK_FORM_VARIABLE = "ASIMA_MLX_MASK_FORM"
+CACHE_LIMIT_VARIABLE = "ASIMA_MLX_CACHE_LIMIT"
+MLX_CONFIGURATION = "mlx-f16"
+MLX_CACHE_CONFIGURATION = "mlx-f16-cache"
+MLX_CONFIGURATIONS = (MLX_CONFIGURATION, MLX_CACHE_CONFIGURATION)
+MLX_BUILD_TARGET = "make asima-go FEATURES=mlx-experiment"
+MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
+
+# What the MLX path does, in the words the MLX runner's record uses for the
+# same facts (bench/results/compare-encoders/<model>/*-mlx.json, `settings`).
+MLX_LOAD = "every floating-point parameter copied into MLX arrays as fp16; the three projections fused"
+MLX_NORMALISE = "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation"
+
 _RESULT_TYPES = {
     KIND_EMBED: raw.EmbedResult,
     KIND_LABEL_TOKENS: raw.TokenLabelsResult,
@@ -118,18 +158,73 @@ def _refuse_kind_not_served(model: Mapping[str, Any]) -> None:
         raise CannotRun(f"asima serves the kind {kind} from {later} on; this build serves the encoder kinds")
 
 
+def backend() -> str | None:
+    """The backend `ASIMA_BACKEND` selects: `mlx`, or `None` when the
+    variable is unset or empty (the own path). Any other value is refused,
+    as the runtime refuses it."""
+    value = os.environ.get(BACKEND_VARIABLE, "")
+    if value == "":
+        return None
+    if value != BACKEND_MLX:
+        raise AdapterError(f"{BACKEND_VARIABLE} is {value!r}; the experiment switch takes {BACKEND_MLX}, and unset selects the own path")
+    return BACKEND_MLX
+
+
+def configuration_names() -> list[str]:
+    """The configurations the adapter offers under the environment (module
+    header): `default`, or the MLX names while the switch stands."""
+    if backend() != BACKEND_MLX:
+        return [DEFAULT_CONFIGURATION]
+    names = [MLX_CONFIGURATION]
+    if os.environ.get(CACHE_LIMIT_VARIABLE, "") != "":
+        names.append(MLX_CACHE_CONFIGURATION)
+    return names
+
+
+def runner_environment(configuration: str) -> dict[str, str]:
+    """The environment the runner runs in for `configuration`: the process's
+    own, with the experiment's variables set as the configuration needs
+    them and removed otherwise, so that the runtime takes the path the
+    configuration names whatever else the environment holds."""
+    environment = {key: value for key, value in os.environ.items() if key not in (BACKEND_VARIABLE, CACHE_LIMIT_VARIABLE)}
+    if configuration in MLX_CONFIGURATIONS:
+        environment[BACKEND_VARIABLE] = BACKEND_MLX
+    if configuration == MLX_CACHE_CONFIGURATION:
+        environment[CACHE_LIMIT_VARIABLE] = os.environ.get(CACHE_LIMIT_VARIABLE, "")
+    return environment
+
+
+def mlx_versions(root: Path) -> dict[str, str]:
+    """The mlx-c and MLX versions the linked archives were built from, as the
+    newest build record of step 1 states them (module header)."""
+    records = sorted((root / MLXC_BUILD_RECORDS).glob("*.json"))
+    if not records:
+        raise AdapterError(f"no build record under {root / MLXC_BUILD_RECORDS}; run make mlxc")
+    try:
+        record = json.loads(records[-1].read_text(encoding="utf-8"))
+        return {"mlx_c_version": record["mlx_c"]["tag"], "mlx_version": record["mlx"]["tag"]}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise AdapterError(f"{records[-1]} does not carry the two tags: {error}") from error
+
+
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
-    """The single configuration `default` (module header)."""
+    """The configuration `default`, or the MLX configurations while
+    `ASIMA_BACKEND=mlx` stands (module header)."""
     _refuse_kind_not_served(context.model)
-    return [Candidate(DEFAULT_CONFIGURATION)]
+    return [Candidate(name) for name in configuration_names()]
 
 
 def create(context: AdapterContext) -> Adapter:
     model = context.model
     kind = model["kind"]
     _refuse_kind_not_served(model)
-    if context.configuration not in (None, DEFAULT_CONFIGURATION):
-        raise CannotRun(f"asima has the single configuration {DEFAULT_CONFIGURATION}, not {context.configuration}")
+    names = configuration_names()
+    configuration = names[0] if context.configuration is None else context.configuration
+    if configuration not in names:
+        raise CannotRun(
+            f"asima has the configuration{'s' if len(names) > 1 else ''} {', '.join(names)} under "
+            f"{BACKEND_VARIABLE}={os.environ.get(BACKEND_VARIABLE, '') or 'unset'}, not {configuration}"
+        )
     root = context.repository_root
     files = [
         checked_model_file(context.manifest, entry, root)
@@ -145,7 +240,8 @@ def create(context: AdapterContext) -> Adapter:
         )
     runner = root / RUNNER
     if not runner.is_file():
-        raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
+        target = MLX_BUILD_TARGET if configuration in MLX_CONFIGURATIONS else BUILD_TARGET
+        raise AdapterError(f"{runner} is missing; build it with {target}")
     return AsimaAdapter(
         root=root,
         runner=runner,
@@ -153,6 +249,9 @@ def create(context: AdapterContext) -> Adapter:
         model_files=tuple(files),
         kind=kind,
         arguments=arguments(model, token_limit(context)),
+        configuration=configuration,
+        environment=runner_environment(configuration),
+        pooling=model.get("pooling"),
     )
 
 
@@ -241,6 +340,9 @@ class AsimaAdapter(Adapter):
         model_files: tuple[ModelFile, ...],
         kind: str,
         arguments: Sequence[str],
+        configuration: str = DEFAULT_CONFIGURATION,
+        environment: Mapping[str, str] | None = None,
+        pooling: str | None = None,
     ) -> None:
         self._root = root
         self._runner = runner
@@ -248,6 +350,9 @@ class AsimaAdapter(Adapter):
         self._model_files = model_files
         self._kind = kind
         self._arguments = list(arguments)
+        self.configuration = configuration
+        self._environment = dict(os.environ if environment is None else environment)
+        self._pooling = pooling
         self._process: subprocess.Popen | None = None
 
     # --- The child process ---------------------------------------------------------
@@ -258,7 +363,13 @@ class AsimaAdapter(Adapter):
         command = [str(self._runner), "--model", str(self._model_dir), *self._arguments]
         try:
             self._process = subprocess.Popen(
-                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self._root, text=True, encoding="utf-8"
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                cwd=self._root,
+                env=self._environment,
+                text=True,
+                encoding="utf-8",
             )
         except OSError as error:
             raise AdapterError(f"{self._runner} could not be started: {error}") from error
@@ -331,7 +442,32 @@ class AsimaAdapter(Adapter):
         settings["configuration"] = self.configuration
         details = dict(reply["details"])
         details["model_dir"] = str(self._model_dir)
+        if self.configuration in MLX_CONFIGURATIONS:
+            settings.update(self._mlx_settings(details))
         return ProjectInfo(version=version, settings=settings, model_files=self._model_files, details=details)
+
+    def _mlx_settings(self, details: Mapping[str, Any]) -> dict[str, Any]:
+        """The record's `settings` of an MLX configuration (module header):
+        what the runner reports from the environment under `details.backend`,
+        the path's facts in the MLX runner's words, and the versions of the
+        build record."""
+        reported = details.get("backend")
+        if not isinstance(reported, Mapping):
+            raise AdapterError(f"{PROJECT}: the runner reports no backend details; rebuild it with {MLX_BUILD_TARGET}")
+        if reported.get("backend") != BACKEND_MLX:
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_MLX} and the runner "
+                f"reports {reported.get('backend')!r}; the runner did not take {BACKEND_VARIABLE} from its environment"
+            )
+        return {
+            "backend": BACKEND_MLX,
+            "mask_form": reported.get("mask_form"),
+            "load": MLX_LOAD,
+            "pooling": self._pooling,
+            "normalise": MLX_NORMALISE,
+            "cache_limit_bytes": reported.get("cache_limit_bytes"),
+            **mlx_versions(self._root),
+        }
 
     def run(self, requests: Sequence[Request]) -> RunResult:
         reply = self._call({"op": "run", "requests": [request_object(request) for request in requests]})

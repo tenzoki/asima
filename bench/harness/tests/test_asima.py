@@ -3,7 +3,10 @@ runner does not serve, a configuration other than default, a missing or
 altered model file under either hash, an architecture the runtime has no
 path for, a missing runner), the runner's flags per kind, and the child
 protocol against a fake child, a script that answers scripted replies for
-the three encoder kinds and echoes what it was started with."""
+the three encoder kinds and echoes what it was started with. The experiment
+switch `ASIMA_BACKEND` (the MLX configurations in place of `default`, the
+runner's environment, the record's settings) is tested with the variable
+set and cleared."""
 
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bench.harness import manifest, raw
 from bench.harness.adapters import asima
@@ -146,7 +150,11 @@ for line in sys.stdin:
     elif not loaded:
         reply = {"ok": False, "error": f"{op} before load"}
     elif op == "info":
-        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc"}}
+        import os
+        backend = {"backend": "own", "mask_form": None, "cache_limit_bytes": None}
+        if os.environ.get("ASIMA_BACKEND") == "mlx":
+            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIMA_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": os.environ.get("ASIMA_MLX_CACHE_LIMIT")}
+        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
     elif op == "single":
@@ -196,6 +204,122 @@ class CandidateTest(unittest.TestCase):
         self.assertIn("step 53", str(caught.exception))
         for entry in (token_model_entry(), pair_model_entry()):
             self.assertEqual([candidate.name for candidate in asima.candidates(context(entry, Path("/nowhere")))], ["default"])
+
+
+class BackendSwitchTest(unittest.TestCase):
+    """The experiment switch (module header of the adapter): both candidate
+    lists, the names `create` accepts, the runner's environment and the
+    record's settings, with the variable set and cleared."""
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.root = Path(self._directory.name)
+        write_model(self.root, model_entry())
+        write_runner(self.root, FAKE_RUNNER)
+        records = self.root / asima.MLXC_BUILD_RECORDS
+        records.mkdir(parents=True)
+        (records / "20261114T140400Z.json").write_text(json.dumps({"mlx_c": {"tag": "v0.8.0"}, "mlx": {"tag": "v0.32.4"}}), encoding="utf-8")
+
+    def tearDown(self):
+        self._directory.cleanup()
+
+    def test_the_candidates_follow_the_variable(self):
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx"}):
+            found = asima.candidates(context(model_entry(), self.root))
+            self.assertEqual([candidate.name for candidate in found], ["mlx-f16"])
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
+            found = asima.candidates(context(model_entry(), self.root))
+            self.assertEqual([candidate.name for candidate in found], ["mlx-f16", "mlx-f16-cache"])
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
+            self.assertEqual([candidate.name for candidate in asima.candidates(context(model_entry(), self.root))], ["default"])
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ASIMA_BACKEND", None)
+            self.assertEqual([candidate.name for candidate in asima.candidates(context(model_entry(), self.root))], ["default"])
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "metal"}):
+            with self.assertRaises(AdapterError) as caught:
+                asima.candidates(context(model_entry(), self.root))
+            self.assertIn("ASIMA_BACKEND", str(caught.exception))
+
+    def test_create_accepts_the_names_of_the_environment_and_refuses_the_others(self):
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx"}):
+            adapter = asima.create(context(model_entry(), self.root, "mlx-f16"))
+            self.assertEqual(adapter.configuration, "mlx-f16")
+            self.assertEqual(asima.create(context(model_entry(), self.root)).configuration, "mlx-f16")
+            with self.assertRaises(CannotRun) as caught:
+                asima.create(context(model_entry(), self.root, "default"))
+            self.assertIn("mlx-f16", str(caught.exception))
+            with self.assertRaises(CannotRun):
+                asima.create(context(model_entry(), self.root, "mlx-f16-cache"))
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
+            self.assertEqual(asima.create(context(model_entry(), self.root, "mlx-f16-cache")).configuration, "mlx-f16-cache")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ASIMA_BACKEND", None)
+            self.assertEqual(asima.create(context(model_entry(), self.root)).configuration, "default")
+            with self.assertRaises(CannotRun):
+                asima.create(context(model_entry(), self.root, "mlx-f16"))
+
+    def test_the_runner_environment_carries_the_switch_per_configuration(self):
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
+            plain = asima.runner_environment("mlx-f16")
+            self.assertEqual(plain["ASIMA_BACKEND"], "mlx")
+            self.assertNotIn("ASIMA_MLX_CACHE_LIMIT", plain)
+            cached = asima.runner_environment("mlx-f16-cache")
+            self.assertEqual((cached["ASIMA_BACKEND"], cached["ASIMA_MLX_CACHE_LIMIT"]), ("mlx", "budget"))
+            default = asima.runner_environment("default")
+            self.assertNotIn("ASIMA_BACKEND", default)
+            self.assertNotIn("ASIMA_MLX_CACHE_LIMIT", default)
+            self.assertEqual(default.get("PATH"), os.environ.get("PATH"))
+
+    def test_the_record_settings_of_an_mlx_configuration_carry_the_backend_facts(self):
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
+            adapter = asima.create(context(model_entry(), self.root, "mlx-f16-cache"))
+            adapter.load()
+            try:
+                info = adapter.info()
+            finally:
+                adapter.unload()
+            self.assertEqual(info.settings["configuration"], "mlx-f16-cache")
+            self.assertEqual(info.settings["backend"], "mlx")
+            self.assertEqual(info.settings["mask_form"], "per-sequence")
+            self.assertEqual(info.settings["pooling"], "mean")
+            self.assertEqual(info.settings["cache_limit_bytes"], "1073741824")
+            self.assertEqual((info.settings["mlx_c_version"], info.settings["mlx_version"]), ("v0.8.0", "v0.32.4"))
+            self.assertIn("fp16", info.settings["load"])
+            self.assertIn("float32", info.settings["normalise"])
+            self.assertEqual(info.details["backend"]["backend"], "mlx")
+            # The plain MLX configuration runs without the limit.
+            adapter = asima.create(context(model_entry(), self.root, "mlx-f16"))
+            adapter.load()
+            try:
+                info = adapter.info()
+            finally:
+                adapter.unload()
+            self.assertIsNone(info.settings["cache_limit_bytes"])
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ASIMA_BACKEND", None)
+            adapter = asima.create(context(model_entry(), self.root))
+            adapter.load()
+            try:
+                info = adapter.info()
+            finally:
+                adapter.unload()
+            self.assertNotIn("backend", info.settings)
+            self.assertEqual(info.details["backend"]["backend"], "own")
+
+    def test_a_runner_that_did_not_take_the_switch_is_refused(self):
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx"}):
+            adapter = asima.create(context(model_entry(), self.root, "mlx-f16"))
+            # The fake runner reads the variable from its environment; an
+            # environment without it stands for a library built without the
+            # feature, which ignores the variable.
+            adapter._environment.pop("ASIMA_BACKEND")
+            adapter.load()
+            try:
+                with self.assertRaises(AdapterError) as caught:
+                    adapter.info()
+            finally:
+                adapter.unload()
+            self.assertIn("ASIMA_BACKEND", str(caught.exception))
 
 
 class CreateTest(unittest.TestCase):
