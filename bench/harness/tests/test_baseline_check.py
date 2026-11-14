@@ -181,14 +181,20 @@ class BaselineCheckTest(unittest.TestCase):
     def write_closeness(self, record: dict) -> Path:
         return closeness.write(record, self.closeness / self.models.model(record["model"])["dir"])
 
+    def write_measured(self, model: str, project: str, configuration: str = "default", **closeness_arguments) -> None:
+        """The closeness record, then the timed result record of one
+        configuration, in the order `make configurations` and a session
+        write them: the check pairs a result record with the closeness
+        record in force when its session ran."""
+        self.write_closeness(self.closeness_record(model, project, configuration, **closeness_arguments))
+        self.write_result(self.session_record(model, project, configuration))
+
     def write_complete_baseline(self):
         # The embedder: ONNX Runtime timed as ax-k2-1 runs it, llama.cpp in
         # its selected candidate, MLX unable, Ollama not taking part.
-        self.write_result(self.session_record(EMBEDDER, "ort"))
-        self.write_closeness(self.closeness_record(EMBEDDER, "ort", flag=True))
+        self.write_measured(EMBEDDER, "ort", flag=True)
         self.write_selection(EMBEDDER, "llamacpp", ["f16-whole"])
-        self.write_result(self.session_record(EMBEDDER, "llamacpp", "f16-whole"))
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole"))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole")
         self.write_selection(EMBEDDER, "mlx", [], reason="no candidate remains")
         self.write_result(self.not_run_record(EMBEDDER, "mlx"))
         self.write_result(self.not_run_record(EMBEDDER, "ollama", records.STATUS_DOES_NOT_TAKE_PART))
@@ -198,15 +204,12 @@ class BaselineCheckTest(unittest.TestCase):
         # The generative model: Ollama timed, its closeness measured through
         # a stand-in of llama.cpp; llama.cpp in two rungs; MLX in one rung
         # whose closeness could not be measured; ONNX Runtime not taking part.
-        self.write_result(self.session_record(GENERATIVE, "ollama"))
-        self.write_closeness(self.closeness_record(GENERATIVE, "ollama", through="llamacpp", version="9.9.9", flag=True))
+        self.write_measured(GENERATIVE, "ollama", through="llamacpp", version="9.9.9", flag=True)
         self.write_selection(GENERATIVE, "llamacpp", ["q4", "bf16"])
         for rung in ("q4", "bf16"):
-            self.write_result(self.session_record(GENERATIVE, "llamacpp", rung))
-            self.write_closeness(self.closeness_record(GENERATIVE, "llamacpp", rung))
+            self.write_measured(GENERATIVE, "llamacpp", rung)
         self.write_selection(GENERATIVE, "mlx", ["q4"])
-        self.write_result(self.session_record(GENERATIVE, "mlx", "q4"))
-        self.write_closeness(self.closeness_record(GENERATIVE, "mlx", "q4", reason="the adapter returns no scores"))
+        self.write_measured(GENERATIVE, "mlx", "q4", reason="the adapter returns no scores")
         self.write_result(self.not_run_record(GENERATIVE, "ort", records.STATUS_DOES_NOT_TAKE_PART))
 
     # --- Running the check ---------------------------------------------------------
@@ -277,8 +280,7 @@ class BaselineCheckTest(unittest.TestCase):
         # A newer selection of llama.cpp names another candidate, which has no record yet.
         self.write_selection(EMBEDDER, "llamacpp", ["f32-whole"])
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f32-whole", "has no result record")
-        self.write_result(self.session_record(EMBEDDER, "llamacpp", "f32-whole"))
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f32-whole"))
+        self.write_measured(EMBEDDER, "llamacpp", "f32-whole")
         self.assertEqual(self.failures(), [])
 
     def test_a_selection_that_selects_nothing_needs_cannot_run(self):
@@ -350,32 +352,46 @@ class BaselineCheckTest(unittest.TestCase):
             path.unlink()
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "no closeness record")
 
+    def test_a_result_record_is_held_to_the_closeness_record_preceding_it(self):
+        # A later closeness run of another build (the case `make compare
+        # MODEL=<m>` makes beside an older part comparison) leaves the older
+        # result record paired with the record in force when it ran, and only
+        # a session after the later record is held to that one.
+        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", version="1.2.4"))
+        self.assertEqual(self.failures(), [])
+        self.write_result(self.session_record(EMBEDDER, "llamacpp", "f16-whole"))
+        self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "project version 1.2.4", "result record 1.2.3")
+
+    def test_a_closeness_record_written_after_the_session_does_not_stand_for_it(self):
+        for path in (self.closeness / EMBEDDER).glob("*-llamacpp-f16-whole.json"):
+            path.unlink()
+        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole"))
+        self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "no closeness record of the session or before it")
+
     def test_the_closeness_record_needs_the_frozen_check_set(self):
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", check_set_sha256="99" * 32))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole", check_set_sha256="99" * 32)
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "check set is not the frozen one")
 
     def test_a_closeness_record_of_the_project_itself_names_the_same_version_and_files(self):
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", version="1.2.4"))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole", version="1.2.4")
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "project version 1.2.4", "result record 1.2.3")
-        self.write_closeness(
-            self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", model_files=[{"path": "models/other.bin", "sha256": "ab" * 32}])
-        )
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole", model_files=[{"path": "models/other.bin", "sha256": "ab" * 32}])
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "other model files")
 
     def test_a_stand_in_closeness_record_may_name_another_version(self):
         # The baseline already holds one for Ollama; a newer one with yet another version passes too.
-        self.write_closeness(self.closeness_record(GENERATIVE, "ollama", through="mlx", version="0.0.1", flag=True))
+        self.write_measured(GENERATIVE, "ollama", through="mlx", version="0.0.1", flag=True)
         self.assertEqual(self.failures(), [])
 
     def test_a_failing_verdict_fails_unless_the_configuration_is_taken_as_ax_k2_1_runs_it(self):
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", verdict="fail"))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole", verdict="fail")
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "verdict is fail")
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole"))
-        self.write_closeness(self.closeness_record(EMBEDDER, "ort", verdict="fail", flag=True))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole")
+        self.write_measured(EMBEDDER, "ort", verdict="fail", flag=True)
         self.assertEqual(self.failures(), [])
 
     def test_an_encoder_kind_whose_closeness_could_not_be_measured_fails(self):
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", reason="the adapter returns no results"))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole", reason="the adapter returns no results")
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "could not be measured", "returns no results")
 
     def test_generated_text_passes_with_the_verdict_none_and_with_not_measurable(self):
@@ -391,11 +407,10 @@ class BaselineCheckTest(unittest.TestCase):
 
     def write_asima(self, configuration: str = "default", **closeness_arguments) -> None:
         """asima's records for the embedder as a comparison run writes them:
-        the selection record naming its configuration, the timed result
-        record and the closeness record measured through asima itself."""
+        the selection record naming its configuration, the closeness record
+        measured through asima itself and then the timed result record."""
         self.write_selection(EMBEDDER, ASIMA, [configuration])
-        self.write_result(self.session_record(EMBEDDER, ASIMA, configuration))
-        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, configuration, **closeness_arguments))
+        self.write_measured(EMBEDDER, ASIMA, configuration, **closeness_arguments)
 
     def comparison_failures(self) -> list[str]:
         self.projects = COMPARISON_PROJECTS
@@ -437,15 +452,23 @@ class BaselineCheckTest(unittest.TestCase):
     def test_asimas_result_record_has_to_be_of_the_build_of_its_closeness_record(self):
         self.write_asima(version="0.1.0+other")
         self.assert_one_comparison_failure("project version 0.1.0+other", "result record 1.2.3")
-        self.write_closeness(
-            self.closeness_record(EMBEDDER, ASIMA, model_files=[{"path": "models/other.safetensors", "sha256": "ab" * 32}])
-        )
+        self.write_measured(EMBEDDER, ASIMA, model_files=[{"path": "models/other.safetensors", "sha256": "ab" * 32}])
         self.assert_one_comparison_failure("other model files")
+
+    def test_a_later_closeness_run_of_another_build_leaves_an_older_comparison_green(self):
+        # The case of 2026-11-14: `make compare MODEL=<m>` wrote asima's
+        # closeness record of a later build into the shared directory beside
+        # the part comparison's result, which rests on the record before it.
+        self.write_asima()
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, version="0.1.0+later"))
+        self.assertEqual(self.comparison_failures(), [])
+        self.write_result(self.session_record(EMBEDDER, ASIMA))
+        self.assert_one_comparison_failure("project version 0.1.0+later", "result record 1.2.3")
 
     def test_asimas_closeness_verdict_has_to_be_pass(self):
         self.write_asima(verdict="fail")
         self.assert_one_comparison_failure(f"{ASIMA} has to pass the closeness test", "verdict fail")
-        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, reason="the adapter returns no results"))
+        self.write_measured(EMBEDDER, ASIMA, reason="the adapter returns no results")
         failures = self.comparison_failures()
         self.assertEqual(len(failures), 1, failures)
         self.assertIn(f"{ASIMA} has to pass the closeness test; the record is not_measurable", failures[0])
@@ -465,7 +488,7 @@ class BaselineCheckTest(unittest.TestCase):
         self.write_asima(flag=True)
         self.assert_one_comparison_failure("carries the flag that the verdict does not decide participation")
         # The same record under ONNX Runtime passes: the flag is that project's.
-        self.write_closeness(self.closeness_record(EMBEDDER, "ort", verdict="fail", flag=True))
+        self.write_measured(EMBEDDER, "ort", verdict="fail", flag=True)
         self.must_be_timed = ()
         self.projects = FOUR_PROJECTS
         self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
@@ -479,7 +502,7 @@ class BaselineCheckTest(unittest.TestCase):
 
     def test_the_four_comparison_projects_are_held_to_the_baseline_clauses_in_a_comparison(self):
         self.write_asima()
-        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", verdict="fail"))
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole", verdict="fail")
         failures = self.comparison_failures()
         self.assertEqual(len(failures), 1, failures)
         self.assertIn(f"{EMBEDDER}  llamacpp  f16-whole: the closeness verdict is fail", failures[0])

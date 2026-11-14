@@ -1,0 +1,26 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "2d0b78e7-021c-406e-9b35-bc7694787c78",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261114-1047-the-compare-check-pairs-a-result-record-with-a-closeness-record-written-after-it-so-a-later-interim-run-turns-the-encoders-check-red.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "closed",
+    "disposition": {
+      "kind": "fixed",
+      "reason_ref": null
+    }
+  }
+}

@@ -60,8 +60,18 @@ file. The check joins on the model name and never on the hash: two models
 have byte-identical request sets, so a hash alone names no model.
 
 For every deciding record that is `timed` or `cannot_meet_token_rule` the
-check takes the newest closeness record of the same model, project and
-configuration. It fails when no such record exists; when the hash of its
+check takes the closeness record the session rested on: the newest one of
+the same model, project and configuration whose session id is not later than
+the result record's. A closeness record measured after the session was not
+in force when it ran (`make compare MODEL=<m>` writes one into the shared
+`bench/results/closeness/` beside an older part comparison's result), so it
+decides nothing for that result, and a result record that only later
+closeness records follow has none. The selection record keeps the newest
+rule above, because it states what the pair has to show and is held against
+the result set rather than against one record: a newer selection naming a
+configuration no session has timed fails, as it should.
+
+The check fails when no such closeness record exists; when the hash of its
 check set is not the one `--checksets-frozen` (`bench/checksets/FROZEN.sha256`)
 holds for that model's file, joined on the model name as above; when it was
 measured through the project itself and names another project version or
@@ -179,10 +189,12 @@ def _read_selection(root: Path, model: Mapping[str, Any], project: str, findings
 
 
 def _read_closeness(
-    root: Path, model: Mapping[str, Any], project: str, configuration: str, findings: list[Finding]
+    root: Path, model: Mapping[str, Any], project: str, configuration: str, findings: list[Finding], *, not_after: str
 ) -> dict | None:
-    """The newest closeness record of the model, project and configuration,
-    or None where none exists."""
+    """The newest closeness record of the model, project and configuration
+    whose session id is not later than `not_after`, the result record's, or
+    None where none exists. A file that fails its check is named whatever
+    its session."""
     found = []
     directory = root / model["dir"]
     for path in sorted(directory.glob(f"*-{project}-{configuration}.json")) if directory.is_dir() else []:
@@ -195,6 +207,7 @@ def _read_closeness(
             record["model"] == model["name"]
             and record["project"] == project
             and record["configuration"] == configuration
+            and record["session"]["id"] <= not_after
         ):
             found.append(record)
     return _newest(found) if found else None
@@ -273,9 +286,11 @@ def _check_record(
     # the pair's.
     findings: list[Finding] = []
     if status in STATUSES_WITH_CLOSENESS:
-        close = _read_closeness(inputs.closeness, model, project, configuration, findings)
+        close = _read_closeness(
+            inputs.closeness, model, project, configuration, findings, not_after=record["session"]["id"]
+        )
         if close is None:
-            problems.append("no closeness record")
+            problems.append("no closeness record of the session or before it")
         else:
             problems.extend(
                 _closeness_problems(
