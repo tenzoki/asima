@@ -126,11 +126,27 @@
 //!
 //! # Threads
 //!
-//! The arrays are MLX's reference-counted handles without thread affinity,
-//! and every forward runs under one lock per model, as the own path's calls
-//! run one at a time under the workspace lock; that is what the `Send` and
-//! `Sync` below rest on. Two models of this path in two threads are not
-//! serialised against each other; the experiment runs one.
+//! The C interface promises its caller no thread: the Go runner loads on
+//! whatever OS thread the scheduler gives its goroutine and may run the
+//! first `Embed` on another, and a C caller may do the same. In MLX 0.32.4
+//! a stream is bound to the thread that created it (`crate::mlx`, `# Streams
+//! and threads`): the default GPU stream is one per thread, and its Metal
+//! command encoder is registered in the creating thread's map, so an `eval`
+//! of arrays scheduled on the loading thread's default stream fails on any
+//! other thread with "There is no Stream(gpu, 0) in current thread". The
+//! path therefore takes no default stream. [`EncoderBertMlx::new`] creates
+//! one stream per model through [`Stream::thread_unsafe_gpu`]
+//! (`mlx_stream_new_thread_unsafe`), whose encoder MLX registers in its
+//! global map, so that any thread may evaluate on it; MLX synchronises
+//! nothing on such a stream, and the path supplies the serialisation: every
+//! forward runs under one lock per model, as the own path's calls run one at
+//! a time under the workspace lock, and the load runs on one thread before
+//! the model exists. That lock and that stream are what the `Send` and
+//! `Sync` below rest on; the arrays themselves are MLX's reference-counted
+//! handles, which any thread may hold. Two models of this path hold two
+//! streams and two locks and are not serialised against each other; the
+//! experiment runs one. `runtime/tests/mlx_threads.rs` holds the path to
+//! this: a model loaded on one thread and run on another.
 
 use std::fmt;
 use std::sync::Mutex;
@@ -241,8 +257,10 @@ pub struct EncoderBertMlx {
     lock: Mutex<()>,
 }
 
-// SAFETY: see the module header, `# Threads`: the handles have no thread
-// affinity, and every MLX call over them runs under `lock`.
+// SAFETY: see the module header, `# Threads`: `stream` is a thread-unsafe
+// stream of MLX 0.32.4, registered for every thread, the arrays are handles
+// any thread may hold, and every MLX call over them after the load runs under
+// `lock`.
 unsafe impl Send for EncoderBertMlx {}
 unsafe impl Sync for EncoderBertMlx {}
 
@@ -396,7 +414,8 @@ impl EncoderBertMlx {
     /// Binds the path of `shape` to `weights` under `prefix` (the one
     /// `EncoderBert::prefix` found) and copies every parameter into float16
     /// arrays (module header). `shape` is `BertShape::of` the configuration,
-    /// computed by the caller.
+    /// computed by the caller. The path's stream is one any thread may run
+    /// on (`# Threads`); the caller's thread binds nothing.
     pub fn new(shape: BertShape, prefix: &str, weights: &Weights, mask_form: MaskForm) -> Result<Self, Error> {
         if shape.activation != Activation::Gelu {
             return Err(Error::unsupported(format!(
@@ -404,7 +423,7 @@ impl EncoderBertMlx {
                 shape.activation
             )));
         }
-        let stream = Stream::default_gpu()?;
+        let stream = Stream::thread_unsafe_gpu()?;
         let mut binder = Binder { weights, dtype: shape.dtype, stream: &stream, bytes: 0 };
         let (width, intermediate) = (shape.width as usize, shape.intermediate as usize);
         let mut layers = Vec::with_capacity(shape.layers as usize);

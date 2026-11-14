@@ -11,8 +11,8 @@
 //! - [`Array`] owns one `mlx_array` and frees it on drop; it is made from Rust
 //!   memory ([`Array::from_f32`], [`Array::from_f16_bits`], [`Array::from_i32`],
 //!   [`Array::from_bool`]) and read back after evaluation ([`Array::to_f32`],
-//!   [`Array::to_f16_bits`]). [`Stream`] owns the default GPU stream every
-//!   operation is scheduled on.
+//!   [`Array::to_f16_bits`]). [`Stream`] owns the GPU stream an operation is
+//!   scheduled on, in one of two forms (`# Streams and threads` below).
 //! - Every operation is a function taking `&Array` and `&Stream` and returning
 //!   `Result<Array, Error>`: the `int` status of the C call becomes `Ok` or the
 //!   `Err` below.
@@ -29,6 +29,34 @@
 //! Evaluation is lazy: an operation records a node, [`eval`] or
 //! [`Array::eval`] runs the graph, and a readback evaluates first. The arrays
 //! an operation returns are new handles; MLX shares the buffers underneath.
+//!
+//! # Streams and threads
+//!
+//! In MLX 0.32.4 a stream is bound to the thread that created it. The
+//! default stream is kept per thread (`mlx/stream.cpp`,
+//! `default_stream_storage`, a `thread_local`), and a stream's Metal command
+//! encoder is registered in a map of the creating thread (`static` for the
+//! first thread MLX saw, `thread_local` for every other,
+//! `mlx/backend/metal/device.cpp`, `get_command_encoders`); evaluating an
+//! array scheduled on it from another thread finds no encoder there, falls
+//! through to a global map, and fails with "There is no Stream(gpu, n) in
+//! current thread" (`get_command_encoder`). Synchronising the stream takes
+//! the same lookup. So the two constructors differ in who may evaluate:
+//!
+//! - [`Stream::default_gpu`] is the calling thread's default stream, for a
+//!   caller that creates and evaluates on one thread (the self-test).
+//! - [`Stream::thread_unsafe_gpu`] is a new stream whose encoder is
+//!   registered in the global map (`mlx_stream_new_thread_unsafe`,
+//!   `new_thread_unsafe_stream`), so that any thread may evaluate on it.
+//!   MLX synchronises nothing on such a stream; the caller serialises every
+//!   evaluation on it, as `encoder_bert_mlx` does under its lock. Each call
+//!   registers one more stream for the life of the process, as every MLX
+//!   stream is; a model path takes one.
+//!
+//! The handles themselves move between threads: [`Stream`] and [`Array`] are
+//! `Send`, and an evaluation on the wrong thread is an [`Error`], never
+//! undefined behaviour. Neither is `Sync`, since evaluating an array writes
+//! into it; a type that shares them across threads brings its own lock.
 //!
 //! `encoder_bert_mlx` (step 3) is the XLM-RoBERTa forward written over these
 //! wrappers: the model path the experiment measures.
@@ -128,23 +156,57 @@ impl Dtype {
     }
 }
 
-/// The default GPU stream, the stream of every operation in the experiment.
+/// A GPU stream an operation is scheduled on (module header, `# Streams and
+/// threads`).
 pub struct Stream(ffi::mlx_stream);
 
+// SAFETY: the handle is a heap object naming a stream by index and device;
+// MLX reads it on any thread, and evaluating on the wrong thread is reported
+// as an error (module header, `# Streams and threads`).
+unsafe impl Send for Stream {}
+
 impl Stream {
-    /// The default GPU stream. Fails without a Metal device.
-    pub fn default_gpu() -> Result<Self, Error> {
+    fn metal_available() -> Result<(), Error> {
         install_error_handler();
         let mut available = false;
         // SAFETY: a plain out-parameter.
         status(unsafe { ffi::mlx_metal_is_available(&raw mut available) }, "mlx_metal_is_available")?;
-        if !available {
-            return Err(Error::new(Code::Gpu, "mlx: the Metal backend is not available"));
-        }
+        if available { Ok(()) } else { Err(Error::new(Code::Gpu, "mlx: the Metal backend is not available")) }
+    }
+
+    /// The calling thread's default GPU stream, usable from that thread
+    /// alone (module header). Fails without a Metal device.
+    pub fn default_gpu() -> Result<Self, Error> {
+        Self::metal_available()?;
         // SAFETY: a constructor without arguments; a null handle is its failure.
         let stream = unsafe { ffi::mlx_default_gpu_stream_new() };
         if stream.ctx.is_null() {
             return Err(take_error("mlx_default_gpu_stream_new"));
+        }
+        Ok(Stream(stream))
+    }
+
+    /// A new GPU stream any thread may evaluate on, under the caller's own
+    /// serialisation (module header). Fails without a Metal device.
+    pub fn thread_unsafe_gpu() -> Result<Self, Error> {
+        Self::metal_available()?;
+        // SAFETY: a constructor of a value; a null handle is its failure.
+        let device = unsafe { ffi::mlx_device_new_type(ffi::MLX_GPU, 0) };
+        if device.ctx.is_null() {
+            return Err(take_error("mlx_device_new_type"));
+        }
+        // SAFETY: the device handle is live for the call and freed once after
+        // it; the stream handle, if not null, is the caller's.
+        let stream = unsafe { ffi::mlx_stream_new_thread_unsafe(device) };
+        let freed = unsafe { ffi::mlx_device_free(device) };
+        if stream.ctx.is_null() {
+            return Err(take_error("mlx_stream_new_thread_unsafe"));
+        }
+        if freed != 0 {
+            // The stream is sound; the handle it was made from leaked, which
+            // the caller should hear once rather than find in the footprint.
+            unsafe { ffi::mlx_stream_free(stream) };
+            return Err(take_error("mlx_device_free"));
         }
         Ok(Stream(stream))
     }
@@ -168,6 +230,11 @@ impl Drop for Stream {
 
 /// An owned `mlx_array`.
 pub struct Array(ffi::mlx_array);
+
+// SAFETY: the handle is MLX's reference-counted array, which any thread may
+// hold and evaluate; where its stream is bound to another thread the
+// evaluation fails as an error (module header, `# Streams and threads`).
+unsafe impl Send for Array {}
 
 impl Drop for Array {
     fn drop(&mut self) {

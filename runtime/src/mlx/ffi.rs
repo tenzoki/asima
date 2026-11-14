@@ -165,8 +165,13 @@ unsafe extern "C" {
 
     // --- stream.h --------------------------------------------------------------
 
-    /// The default GPU stream, every operation's stream in the experiment.
+    /// The calling thread's default GPU stream (MLX 0.32.4 keeps one per
+    /// thread), whose command encoder is registered for that thread alone.
     pub fn mlx_default_gpu_stream_new() -> mlx_stream;
+    /// A new stream on `dev` whose command encoder is registered globally, so
+    /// that any thread may evaluate on it; MLX synchronises nothing on it,
+    /// and the caller serialises its use. The model path's stream.
+    pub fn mlx_stream_new_thread_unsafe(dev: mlx_device) -> mlx_stream;
     /// Frees a stream handle.
     pub fn mlx_stream_free(stream: mlx_stream) -> c_int;
     /// Waits until everything scheduled on the stream is done.

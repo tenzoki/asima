@@ -26,7 +26,7 @@ crate-type = ["rlib", "staticlib"]
 # compiles no line behind the feature. The feature adds no dependency.
 mlx-experiment = []
 
-# The two tests of the experiment build exist only with the feature: without
+# The three tests of the experiment build exist only with the feature: without
 # the archives there is nothing to link, so cargo does not build them.
 [[test]]
 name = "mlx_layout"
@@ -34,6 +34,10 @@ required-features = ["mlx-experiment"]
 
 [[test]]
 name = "mlx_selftest"
+required-features = ["mlx-experiment"]
+
+[[test]]
+name = "mlx_threads"
 required-features = ["mlx-experiment"]
 
 [lints.rust]

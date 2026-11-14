@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "model": "multilingual-e5-base",
+  "project": "asima",
+  "kind": "embed",
+  "project_version": "0.1.0+135a9a7a19ba",
+  "date": "2026-11-14T15:24:25Z",
+  "session": {
+    "id": "20261114T152425Z"
+  },
+  "request_set": {
+    "path": "bench/requests/multilingual-e5-base/requests.jsonl",
+    "sha256": "6b0e011328c91cf46e1230a50e63f589e86d4020c73a28ac529001030cf0d782"
+  },
+  "machine": null,
+  "candidates": [
+    {
+      "name": "mlx-f16",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 135a9a7a19ba36cad52607dcc36030dd91787d3f; the library's inputs are those of the commit; profile release; deployment target macOS 15.0",
+        "device": "the default Metal device",
+        "dimension": 768,
+        "interface": "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "passage: ",
+        "pooling": "mean",
+        "query_prefix": "query: ",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "mlx-f16",
+        "backend": "mlx",
+        "mask_form": "per-sequence",
+        "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+        "cache_limit_bytes": null,
+        "mlx_c_version": "v0.8.0",
+        "mlx_version": "v0.32.4"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/config.json",
+          "sha256": "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer_config.json",
+          "sha256": "efb5c0d09722e5fe59a462cd2a9976ee216d55b037597d997cd3fe833216da15"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/special_tokens_map.json",
+          "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/modules.json",
+          "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/1_Pooling/config.json",
+          "sha256": "f586ab6c734af7b8d14d898bfa7faa886f23b46f86dd1730514309893af13d75"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/sentence_bert_config.json",
+          "sha256": "948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261114T152425Z-asima-mlx-f16.json",
+        "sha256": "0cc7cef4f4ea3f97db880334d7e9414dacbc60e84758a487ed61e7d2bbb0aed0",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "mlx-f16"
+  ],
+  "reason": null
+}

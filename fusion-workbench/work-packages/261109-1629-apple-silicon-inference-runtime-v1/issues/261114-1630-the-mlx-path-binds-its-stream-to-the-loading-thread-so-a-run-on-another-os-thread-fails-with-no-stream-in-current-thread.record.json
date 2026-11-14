@@ -1,0 +1,26 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "4a259fa5-a054-4dee-a406-bf7c39475786",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261114-1630-the-mlx-path-binds-its-stream-to-the-loading-thread-so-a-run-on-another-os-thread-fails-with-no-stream-in-current-thread.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "closed",
+    "disposition": {
+      "kind": "fixed",
+      "reason_ref": null
+    }
+  }
+}

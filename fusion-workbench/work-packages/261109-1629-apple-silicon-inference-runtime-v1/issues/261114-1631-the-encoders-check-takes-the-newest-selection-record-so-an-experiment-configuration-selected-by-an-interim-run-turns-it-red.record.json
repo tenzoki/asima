@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "6879a35d-8387-442c-b1c0-5f8eb48e1380",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261114-1631-the-encoders-check-takes-the-newest-selection-record-so-an-experiment-configuration-selected-by-an-interim-run-turns-it-red.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}
