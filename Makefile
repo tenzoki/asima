@@ -288,6 +288,18 @@ llamacpp:
 # directories it stages before converting. Needs the harness environment of
 # `make venv` for the converter.
 .PHONY: llamacpp
+## mlxc: Clone mlx-c at the pinned tag into bench/vendor/mlx-c, build it with MLX at the pinned tag in release and once more with Metal JIT, and write the build record under bench/results/mlxc-build/ (experiment plan step 1)
+mlxc:
+	bench/tools/build_mlxc.sh
+# Every step is skipped when its result is there: the checkout at the pinned
+# commit, the release build (libmlxc.a, libmlx.a and mlx.metallib under
+# bench/vendor/mlx-c/build/) and the JIT build under build-jit/, which is
+# built for its sizes alone and never linked. One record per build; a run
+# that builds nothing writes none. The script's header names the pins, the
+# version check against the harness's wheel, how the configure options reach
+# MLX and the tools it needs, the Metal compiler of Xcode among them. Nothing
+# from here is linked into any build of the runtime.
+.PHONY: mlxc
 ## asima-go: Build the timing runner bench/asima-go into build/asima-go/ against the Go package and the runtime library
 asima-go: build
 	mkdir -p build/asima-go && rm -f build/asima-go/asima-runner && cd bench/asima-go && $(GO_ENV) go build -o $(CURDIR)/build/asima-go/asima-runner .

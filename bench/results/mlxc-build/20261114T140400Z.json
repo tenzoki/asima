@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "date": "2026-11-14T14:04:00Z",
+  "mlx_c": {
+    "tag": "v0.8.0",
+    "commit": "a26f2d584a14ec619ae8db9a09be03becd47598a"
+  },
+  "mlx": {
+    "tag": "v0.32.4",
+    "commit": "36969c094354086e15d2a327a9c50feb20b9cf11"
+  },
+  "fetched": [
+    "fmt-build",
+    "fmt-src",
+    "fmt-subbuild",
+    "gguflib-build",
+    "gguflib-src",
+    "gguflib-subbuild",
+    "json-build",
+    "json-src",
+    "json-subbuild",
+    "metal_cpp-build",
+    "metal_cpp-src",
+    "metal_cpp-subbuild",
+    "mlx-build",
+    "mlx-src",
+    "mlx-subbuild"
+  ],
+  "configure": {
+    "release": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_C_COMPILER=/usr/bin/clang",
+      "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
+      "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx-c/build",
+      "-DMLX_METAL_PATH=/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx-c/build"
+    ],
+    "jit": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_C_COMPILER=/usr/bin/clang",
+      "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
+      "-DMLX_METAL_JIT=ON",
+      "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx-c/build-jit",
+      "-DMLX_METAL_PATH=/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx-c/build-jit"
+    ]
+  },
+  "metallib": {
+    "path": "bench/vendor/mlx-c/build/mlx.metallib",
+    "bytes": 215960800,
+    "sha256": "0b2e9caa6e71b78d679cdc4434ac6f7d334b93f63e6eeecf3f4097e6c0e04af1"
+  },
+  "metallib_jit": {
+    "path": "bench/vendor/mlx-c/build-jit/mlx.metallib",
+    "bytes": 3517576
+  },
+  "metal_path_variable": "MLX_METAL_PATH",
+  "archives": [
+    {
+      "path": "bench/vendor/mlx-c/build/libgguflib.a",
+      "bytes": 31752,
+      "sha256": "281fbc6db335931e0ff916a7cea9c9b8537229ea89100ce10a681481a66c363d",
+      "build": "release"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libjaccl.a",
+      "bytes": 3183216,
+      "sha256": "6d7ee45f4538a0eec11b5c27828678942f2fb245e0d7ad7c2a5aaf40cfbc0f54",
+      "build": "release"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libmlx.a",
+      "bytes": 33480784,
+      "sha256": "80075e18e8a497b2cc5d89f4ddd2c9dcf382943a07ea9e28401746cc84644bcc",
+      "build": "release"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libmlxc.a",
+      "bytes": 1418016,
+      "sha256": "ed64c171e127aaa76315ea48e3b5f9ac5880669d9082cff137ae6ad8e354b496",
+      "build": "release"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build-jit/libgguflib.a",
+      "bytes": 31752,
+      "sha256": "00b39c4c88d176b78fc3f231de0672629f957d8cbed6224426fab09f9d362bc1",
+      "build": "jit"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build-jit/libjaccl.a",
+      "bytes": 3183216,
+      "sha256": "a2cb07edb5dfadf5a0056d9aa4bcbe14b1f838c898968186efa33927e150a94a",
+      "build": "jit"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build-jit/libmlx.a",
+      "bytes": 35303672,
+      "sha256": "25907a6377a758193f3cd36e1274e684681d09f2433845760d6ffa3cea70088a",
+      "build": "jit"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build-jit/libmlxc.a",
+      "bytes": 1418016,
+      "sha256": "31f17ef9ae03466e252b05fec90413034c071d57ad054e604b04376d411882f7",
+      "build": "jit"
+    }
+  ],
+  "libjaccl": {
+    "present": true,
+    "referenced_by_libmlx": true,
+    "paths": [
+      "bench/vendor/mlx-c/build-jit/libjaccl.a",
+      "bench/vendor/mlx-c/build/libjaccl.a"
+    ]
+  },
+  "toolchain": {
+    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "sdk": "27.2",
+    "metal": "Apple metal version 32023.922 (metalfe-32023.922.4)",
+    "cmake": "cmake version 4.2.3"
+  },
+  "build_seconds": {
+    "release": 171,
+    "jit": 98
+  }
+}
