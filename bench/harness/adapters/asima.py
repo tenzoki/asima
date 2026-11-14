@@ -80,6 +80,26 @@ record under `bench/results/mlxc-build/` (step 1 wrote it; the runner
 cannot ask the library, since `asima.h` is unchanged). Unset, the adapter
 names `default` and nothing else changes; any other value of the variable
 is refused naming the accepted one.
+
+The cache limit (step 6). `ASIMA_MLX_CACHE_LIMIT` takes a byte count or the
+word `budget`, the 12 GiB budget of the 16 GB tier less the model's
+estimated need; the runtime resolves the word against `budget.rs`'s `Need`
+and applies the result through `mlx_set_cache_limit` at load
+(`runtime/src/mlx/encoder_bert_mlx.rs`, "The cache limit"). The record has
+to carry the limit as a byte count, and the library has no call that
+reports the value it applied (`asima.h` is unchanged), so this adapter
+resolves the word itself before it starts the runner, with
+`bench/harness/memory.py`'s transcription of the same formula, and hands
+the runner the byte count: the runner reports its environment's value in
+`details.backend.cache_limit_bytes`, the adapter holds it to the count it
+set, and the record's `settings.cache_limit_bytes` is what the runtime
+applied by construction, `settings.cache_limit_source` saying where the
+count came from. The runtime's own resolution of the word serves a C or Go
+caller that sets it and is pinned to this adapter's figure for
+multilingual-e5-base by the unit tests on both sides. `wraps_weight_files`
+answers `memory.py`'s question per configuration: `default` wraps the
+mapped weight files as GPU buffers (the invariant its file term rests on),
+the MLX configurations copy every weight and wrap none.
 """
 
 from __future__ import annotations
@@ -91,7 +111,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from bench.harness import manifest, raw, readers
+from bench.harness import manifest, memory, raw, readers
 from bench.harness.adapters.base import (
     DEFAULT_CONFIGURATION,
     Adapter,
@@ -139,6 +159,15 @@ MLX_CONFIGURATIONS = (MLX_CONFIGURATION, MLX_CACHE_CONFIGURATION)
 MLX_BUILD_TARGET = "make asima-go FEATURES=mlx-experiment"
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
 
+# The cache limit (module header): the word the variable takes beside a byte
+# count, and the two sources the record names for the count it carries.
+CACHE_LIMIT_BUDGET = "budget"
+CACHE_LIMIT_SOURCE_BYTES = f"{CACHE_LIMIT_VARIABLE} held the byte count"
+CACHE_LIMIT_SOURCE_BUDGET = (
+    f"{CACHE_LIMIT_VARIABLE}={CACHE_LIMIT_BUDGET}: the 12 GiB budget of the 16 GB tier less the model's estimated need, "
+    "resolved by the adapter with bench/harness/memory.py's transcription of runtime/src/weights/budget.rs"
+)
+
 # What the MLX path does, in the words the MLX runner's record uses for the
 # same facts (bench/results/compare-encoders/<model>/*-mlx.json, `settings`).
 MLX_LOAD = "every floating-point parameter copied into MLX arrays as fp16; the three projections fused"
@@ -181,16 +210,59 @@ def configuration_names() -> list[str]:
     return names
 
 
-def runner_environment(configuration: str) -> dict[str, str]:
+def wraps_weight_files(configuration: str) -> bool:
+    """Whether `configuration` wraps the mapped weight files as GPU buffers
+    (module header): `default` does, the MLX configurations copy every
+    weight and do not. `memory.py` asks this for the file term of its record."""
+    if configuration == DEFAULT_CONFIGURATION:
+        return True
+    if configuration in MLX_CONFIGURATIONS:
+        return False
+    raise AdapterContractError(
+        f"{PROJECT}: no configuration {configuration}; the names are {DEFAULT_CONFIGURATION}, {', '.join(MLX_CONFIGURATIONS)}"
+    )
+
+
+def cache_limit_bytes(value: str, model_dir: Path) -> tuple[int, str]:
+    """The byte count `ASIMA_MLX_CACHE_LIMIT`'s `value` resolves to for the
+    model in `model_dir`, with the source the record names (module header):
+    a byte count as given, or for the word `budget` the 16 GB tier's budget
+    less the model's estimated need, the estimate `memory.estimate` makes
+    from `config.json` and the weight files `Weights::open` maps."""
+    if value.isascii() and value.isdigit():
+        return int(value), CACHE_LIMIT_SOURCE_BYTES
+    if value != CACHE_LIMIT_BUDGET:
+        raise AdapterError(
+            f"{CACHE_LIMIT_VARIABLE} is {value!r}; the cache limit is a byte count or the word {CACHE_LIMIT_BUDGET}, "
+            "and unset runs without one"
+        )
+    try:
+        weight_bytes = sum(os.stat(path).st_size for path in memory.weight_files(model_dir))
+        need = memory.estimate(memory.read_config(model_dir), weight_bytes)["bytes"]
+    except (OSError, memory.MemoryRunError) as error:
+        raise AdapterError(f"{CACHE_LIMIT_VARIABLE}={CACHE_LIMIT_BUDGET} cannot be resolved for {model_dir}: {error}") from error
+    tier, budget = memory.BUDGET_16_GB
+    if need >= budget:
+        raise AdapterError(
+            f"{CACHE_LIMIT_VARIABLE}={CACHE_LIMIT_BUDGET} leaves no room for a cache: the model's estimated need of {need} "
+            f"bytes is not below the {tier} tier's budget of {budget} bytes"
+        )
+    return budget - need, CACHE_LIMIT_SOURCE_BUDGET
+
+
+def runner_environment(configuration: str, cache_limit: int | None = None) -> dict[str, str]:
     """The environment the runner runs in for `configuration`: the process's
     own, with the experiment's variables set as the configuration needs
     them and removed otherwise, so that the runtime takes the path the
-    configuration names whatever else the environment holds."""
+    configuration names whatever else the environment holds. The cache
+    configuration carries `cache_limit`, the resolved byte count."""
     environment = {key: value for key, value in os.environ.items() if key not in (BACKEND_VARIABLE, CACHE_LIMIT_VARIABLE)}
     if configuration in MLX_CONFIGURATIONS:
         environment[BACKEND_VARIABLE] = BACKEND_MLX
     if configuration == MLX_CACHE_CONFIGURATION:
-        environment[CACHE_LIMIT_VARIABLE] = os.environ.get(CACHE_LIMIT_VARIABLE, "")
+        if type(cache_limit) is not int:
+            raise AdapterContractError(f"{PROJECT}: the configuration {configuration} needs its cache limit as a byte count")
+        environment[CACHE_LIMIT_VARIABLE] = str(cache_limit)
     return environment
 
 
@@ -242,6 +314,9 @@ def create(context: AdapterContext) -> Adapter:
     if not runner.is_file():
         target = MLX_BUILD_TARGET if configuration in MLX_CONFIGURATIONS else BUILD_TARGET
         raise AdapterError(f"{runner} is missing; build it with {target}")
+    cache_limit, cache_limit_source = (None, None)
+    if configuration == MLX_CACHE_CONFIGURATION:
+        cache_limit, cache_limit_source = cache_limit_bytes(os.environ.get(CACHE_LIMIT_VARIABLE, ""), model_dir)
     return AsimaAdapter(
         root=root,
         runner=runner,
@@ -250,8 +325,10 @@ def create(context: AdapterContext) -> Adapter:
         kind=kind,
         arguments=arguments(model, token_limit(context)),
         configuration=configuration,
-        environment=runner_environment(configuration),
+        environment=runner_environment(configuration, cache_limit),
         pooling=model.get("pooling"),
+        cache_limit=cache_limit,
+        cache_limit_source=cache_limit_source,
     )
 
 
@@ -343,6 +420,8 @@ class AsimaAdapter(Adapter):
         configuration: str = DEFAULT_CONFIGURATION,
         environment: Mapping[str, str] | None = None,
         pooling: str | None = None,
+        cache_limit: int | None = None,
+        cache_limit_source: str | None = None,
     ) -> None:
         self._root = root
         self._runner = runner
@@ -353,6 +432,8 @@ class AsimaAdapter(Adapter):
         self.configuration = configuration
         self._environment = dict(os.environ if environment is None else environment)
         self._pooling = pooling
+        self._cache_limit = cache_limit
+        self._cache_limit_source = cache_limit_source
         self._process: subprocess.Popen | None = None
 
     # --- The child process ---------------------------------------------------------
@@ -459,13 +540,22 @@ class AsimaAdapter(Adapter):
                 f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_MLX} and the runner "
                 f"reports {reported.get('backend')!r}; the runner did not take {BACKEND_VARIABLE} from its environment"
             )
+        # The runner reports the limit its environment holds; the adapter put
+        # it there as a byte count, so the two have to agree for the record to
+        # carry what the runtime applied (module header, "The cache limit").
+        if reported.get("cache_limit_bytes") != self._cache_limit:
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} runs with the cache limit {self._cache_limit!r} and "
+                f"the runner reports {reported.get('cache_limit_bytes')!r} from {CACHE_LIMIT_VARIABLE}"
+            )
         return {
             "backend": BACKEND_MLX,
             "mask_form": reported.get("mask_form"),
             "load": MLX_LOAD,
             "pooling": self._pooling,
             "normalise": MLX_NORMALISE,
-            "cache_limit_bytes": reported.get("cache_limit_bytes"),
+            "cache_limit_bytes": self._cache_limit,
+            "cache_limit_source": self._cache_limit_source,
             **mlx_versions(self._root),
         }
 

@@ -36,18 +36,44 @@ same rule as `Weights::open`. A change to the readers that mapped a range,
 or copied a file, is the one thing that would have to keep or change this
 term; nothing else in the harness touches it.
 
+**A configuration that copies its weights has a file term of zero.** The
+invariant holds for the configuration `default`; the MLX configurations of
+the asirl experiment (plan
+`261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
+step 6) copy every parameter into MLX's buffers, which the footprint counts,
+and wrap no file. The ruling foresaw this ("where a later configuration
+copies weights into Metal buffers those bytes move into the footprint and
+the file term drops, so the rule stays right"), so the run asks the adapter
+module, through `wraps_weight_files(configuration)`, whether the
+configuration wraps the mapped files as GPU buffers: where it does, the file
+term is the files as above; where it does not, the term is zero with
+`FILE_TERM_RULE_COPIED` as its rule and no file, and the ruled reading is
+the footprint alone (`READING_RULE_COPIED`). The estimate below stays
+`budget.rs`'s in either case, its weight term the files' bytes, because the
+copies are what the estimate's `copy_bytes` bounds and the files are what
+its `weight_bytes` counts; the record states the difference as before, and
+the gap an MLX cache opens between the two is the cache's and not the
+estimate's (the plan's step 6). A record of a copying configuration also
+carries `settings.cache_limit_bytes`, the limit of MLX's buffer cache the
+run applied, null without one.
+
 The run
 -------
 
-One run per model through asima's adapter (`bench/harness/adapters/asima.py`,
-the runner `bench/asima-go` as its child), on an idle machine behind the
-machine check as every timed session: load, the whole frozen request set once
-as a warm-up, once more as the timed pass, then unload. No protocol session,
-no record of times; both memory figures of step 4 are read after each pass
-as peaks over the run (the footprint's peak from `proc_pid_rusage`, the
-resident size's from `wait4` at the end of the child), and the GPU is not
-read, because C2.5's GPU reading comes from the result records of the
-interim sessions and the part comparison (`docs/cpu-steps.md`).
+One run per model and configuration through asima's adapter
+(`bench/harness/adapters/asima.py`, the runner `bench/asima-go` as its
+child): every candidate the adapter module's `candidates` names for the
+model gets its own record under one session id, so a module naming
+`mlx-f16` and `mlx-f16-cache` writes two, a module without `candidates` one
+in its single configuration. Each run is on an idle machine behind the
+machine check as every timed session: load, the whole frozen request set
+once as a warm-up, once more as the timed pass, then unload. No protocol
+session, no record of times; both memory figures of step 4 are read after
+each pass as peaks over the run (the footprint's peak from
+`proc_pid_rusage`, the resident size's from `wait4` at the end of the
+child), and the GPU is not read, because C2.5's GPU reading comes from the
+result records of the interim sessions and the part comparison
+(`docs/cpu-steps.md`).
 
 The estimate
 ------------
@@ -92,8 +118,10 @@ overwritten (the plan's `## Data Structures`, "Memory record"):
 
 `--check` holds a record to the layout and its arithmetic (the reading is
 the footprint plus the file term, each verdict follows from the reading and
-its budget, the estimate's sum and difference are consistent) and compares
-the request set's hash with the frozen one for the model's set.
+its budget, the estimate's sum and difference are consistent; a file term
+under `FILE_TERM_RULE_COPIED` is zero with no file, its reading carries
+`READING_RULE_COPIED`, and its settings carry `cache_limit_bytes`) and
+compares the request set's hash with the frozen one for the model's set.
 """
 
 from __future__ import annotations
@@ -147,6 +175,16 @@ FILE_TERM_RULE = (
     "the weight files asima maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: "
     "model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin"
 )
+# The two rules of a configuration that copies its weights (module header,
+# "A configuration that copies its weights").
+FILE_TERM_RULE_COPIED = (
+    "zero: this configuration copies every weight into MLX's buffers, which the footprint counts, and wraps "
+    "no mapped file as a GPU buffer (ruling 4.6: the bytes move into the footprint and the file term drops)"
+)
+READING_RULE_COPIED = (
+    "the peak footprint of the asima process alone, the file term being zero for a configuration that copies "
+    "its weights (ruling 4.6 of 2026-11-12)"
+)
 ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)"
 
 # The weight files as `Weights::open` looks for them, in its order.
@@ -188,16 +226,30 @@ def weight_files(model_dir: Path) -> list[Path]:
     raise MemoryRunError(f"{model_dir} holds none of {SINGLE_FILE}, {INDEX_FILE} and {TORCH_FILE}")
 
 
-def file_term(model_dir: Path, recorded: Sequence[Mapping[str, str]]) -> dict:
-    """The file term: every weight file with its size on disk, each one a
-    file the adapter recorded and checked against the manifest."""
+def mapped_weight_files(model_dir: Path, recorded: Sequence[Mapping[str, str]]) -> list[dict]:
+    """Every weight file asima maps with its size on disk, each one a file
+    the adapter recorded and checked against the manifest."""
     known = {str(Path(entry["path"]).resolve()) for entry in recorded}
     files = []
     for path in weight_files(model_dir):
         if str(path.resolve()) not in known:
             raise MemoryRunError(f"{path} is a weight file asima maps, and the adapter did not record it from the manifest")
         files.append({"path": str(path), "bytes": os.stat(path).st_size})
-    return {"rule": FILE_TERM_RULE, "files": files, "bytes": sum(entry["bytes"] for entry in files)}
+    return files
+
+
+def file_term(files: Sequence[Mapping[str, Any]], wraps_weight_files: bool) -> dict:
+    """The file term of a configuration: the mapped weight files `files`
+    summed where the configuration wraps them as GPU buffers, zero where it
+    copies its weights instead (module header)."""
+    if wraps_weight_files:
+        return {"rule": FILE_TERM_RULE, "files": list(files), "bytes": sum(entry["bytes"] for entry in files)}
+    return {"rule": FILE_TERM_RULE_COPIED, "files": [], "bytes": 0}
+
+
+def copies_weights(file_term_: Mapping[str, Any]) -> bool:
+    """Whether a file term is the zero term of a copying configuration."""
+    return file_term_.get("rule") == FILE_TERM_RULE_COPIED
 
 
 # --- The estimate of budget.rs -------------------------------------------------------
@@ -339,6 +391,7 @@ def memory_record(
     """The record of one run (module header, "The record")."""
     reading = int(readings["peak_footprint_bytes"]) + int(file_term_["bytes"])
     difference = int(estimate_["bytes"]) - reading
+    reading_rule = READING_RULE_COPIED if copies_weights(file_term_) else READING_RULE
     return {
         "schema": SCHEMA,
         "model": model,
@@ -354,7 +407,7 @@ def memory_record(
         "run": dict(run),
         "readings": dict(readings),
         "file_term": dict(file_term_),
-        "reading": {"rule": READING_RULE, "bytes": reading},
+        "reading": {"rule": reading_rule, "bytes": reading},
         "budgets": budget_verdicts(reading),
         "estimate": {**dict(estimate_), "difference_bytes": difference, "above_reading": difference >= 0},
     }
@@ -371,22 +424,69 @@ def run_model(
     started: datetime,
     readers: protocol.Readers | None,
     machine_check: Callable[[], machine.MachineReport],
-) -> Path | None:
-    """Run one model and write its record; `None` where asima cannot run
-    the model, with the reason printed."""
+) -> list[Path]:
+    """Run one model in every configuration the adapter module names and
+    write one record each (module header, "The run"); an empty list where
+    asima cannot run the model, with the reason printed."""
     request_set, _ = protocol.read_request_set(requests_root, model)
-    context = AdapterContext(
-        model=model, manifest=models, request_set=request_set, repository_root=Path.cwd(), configuration=None
-    )
+
+    def context(configuration: str | None) -> AdapterContext:
+        return AdapterContext(
+            model=model, manifest=models, request_set=request_set, repository_root=Path.cwd(), configuration=configuration
+        )
+
+    candidates = getattr(module, "candidates", None)
     try:
-        adapter: Adapter = module.create(context)
+        names: list[str | None] = [None] if candidates is None else [entry.name for entry in candidates(context(None))]
     except (DoesNotTakePart, CannotRun) as reason:
         print(f"{model['name']}: no memory record, {PROJECT} cannot run it: {reason}")
-        return None
-    if adapter.project != PROJECT:
-        raise AdapterContractError(f"the adapter for {PROJECT} names itself {adapter.project}")
+        return []
+    if not names:
+        raise AdapterContractError(f"{PROJECT}: candidates() names no configuration for {model['name']}")
+    wraps = getattr(module, "wraps_weight_files", None)
+    if wraps is None:
+        raise AdapterContractError(
+            f"{PROJECT}: the adapter module has no function wraps_weight_files(configuration), which the file term needs"
+        )
     readers = readers or SystemReaders()
+    written = []
+    for name in names:
+        try:
+            adapter: Adapter = module.create(context(name))
+        except (DoesNotTakePart, CannotRun) as reason:
+            print(f"{model['name']}: no memory record, {PROJECT} cannot run it: {reason}")
+            return written
+        if adapter.project != PROJECT:
+            raise AdapterContractError(f"the adapter for {PROJECT} names itself {adapter.project}")
+        written.append(
+            run_configuration(
+                model=model,
+                adapter=adapter,
+                wraps_weight_files=bool(wraps(adapter.configuration)),
+                request_set=request_set,
+                models_root=models_root,
+                out=out,
+                started=started,
+                readers=readers,
+                machine_check=machine_check,
+            )
+        )
+    return written
 
+
+def run_configuration(
+    *,
+    model: Mapping[str, Any],
+    adapter: Adapter,
+    wraps_weight_files: bool,
+    request_set: Any,
+    models_root: Path,
+    out: Path,
+    started: datetime,
+    readers: protocol.Readers,
+    machine_check: Callable[[], machine.MachineReport],
+) -> Path:
+    """One run of `adapter` behind the machine check, and its record."""
     report = machine_check()
     if report.checked and report.failures:
         raise protocol.MachineNotReady("the machine is not ready: " + "; ".join(report.failures))
@@ -424,7 +524,8 @@ def run_model(
     else:
         resident, source = largest_resident, records.RESIDENT_FROM_SAMPLES
     model_dir = models_root / model["dir"]
-    term = file_term(model_dir, [{"path": file.path} for file in info.model_files])
+    files = mapped_weight_files(model_dir, [{"path": file.path} for file in info.model_files])
+    term = file_term(files, wraps_weight_files)
     record = memory_record(
         model=model["name"],
         configuration=adapter.configuration,
@@ -435,7 +536,7 @@ def run_model(
         run={"loading_seconds": loading_seconds, "warmup_seconds": warmup.seconds, "timed_seconds": timed.seconds},
         readings={"peak_footprint_bytes": peak_footprint, "peak_resident_bytes": resident, "peak_resident_source": source},
         file_term_=term,
-        estimate_=estimate(read_config(model_dir), term["bytes"]),
+        estimate_=estimate(read_config(model_dir), sum(entry["bytes"] for entry in files)),
     )
     return write(record, out / model["dir"])
 
@@ -465,7 +566,7 @@ def problems(record: Any) -> list[str]:
         inner.text("kind")
         inner.count("requests", minimum=1)
     check.mapping("machine")
-    check.mapping("settings")
+    settings = check.mapping("settings")
     model_files = record.get("model_files")
     if not isinstance(model_files, list) or not model_files:
         found.append("model_files is not a non-empty list")
@@ -495,14 +596,24 @@ def problems(record: Any) -> list[str]:
 
     term = check.mapping("file_term")
     term_bytes = None
+    copied = False
     if term is not None:
         inner = records._Check(term, found, "file_term.")
         inner.text("rule")
-        inner.count("bytes", minimum=1)
+        copied = copies_weights(term)
         files = term.get("files")
-        if not isinstance(files, list) or not files:
+        if copied:
+            # The zero term of a copying configuration (module header).
+            inner.equal("bytes", 0)
+            if files != []:
+                found.append("file_term.files is not empty under the rule of a configuration that copies its weights")
+            if settings is not None:
+                records._Check(settings, found, "settings.").count("cache_limit_bytes", minimum=0, nullable=True)
+        elif not isinstance(files, list) or not files:
+            inner.count("bytes", minimum=1)
             found.append("file_term.files is not a non-empty list")
         else:
+            inner.count("bytes", minimum=1)
             total = 0
             for index, entry in enumerate(files):
                 if not isinstance(entry, dict):
@@ -523,6 +634,8 @@ def problems(record: Any) -> list[str]:
         inner = records._Check(reading, found, "reading.")
         inner.text("rule")
         inner.count("bytes", minimum=1)
+        if (reading.get("rule") == READING_RULE_COPIED) != copied:
+            found.append("reading.rule does not follow from file_term.rule: the footprint alone goes with the zero file term")
         reading_bytes = reading.get("bytes")
         if type(footprint) is int and type(term_bytes) is int and reading_bytes != footprint + term_bytes:
             found.append("reading.bytes is not the peak footprint plus the file term")
@@ -561,7 +674,10 @@ def problems(record: Any) -> list[str]:
         if all(type(estimate_.get(key)) is int for key in terms + ("bytes",)):
             if estimate_["bytes"] != sum(estimate_[key] for key in terms):
                 found.append("estimate.bytes is not the sum of its four terms")
-            if type(term_bytes) is int and estimate_["weight_bytes"] != term_bytes:
+            # A copying configuration's weight term is the files' bytes, which
+            # its zero file term no longer states; the term is then held to
+            # being a count alone (above).
+            if not copied and type(term_bytes) is int and estimate_["weight_bytes"] != term_bytes:
                 found.append("estimate.weight_bytes is not the file term")
             if type(reading_bytes) is int and type(estimate_.get("difference_bytes")) is int:
                 if estimate_["difference_bytes"] != estimate_["bytes"] - reading_bytes:
@@ -670,7 +786,7 @@ def main(
         for model in chosen_models:
             started = protocol._next_start(now(), previous)
             previous = started
-            path = run_model(
+            paths = run_model(
                 model=model,
                 models=models,
                 module=find_module(PROJECT, manifest.part_of(model)),
@@ -681,7 +797,7 @@ def main(
                 readers=readers,
                 machine_check=machine_check,
             )
-            if path is not None:
+            for path in paths:
                 record = read(path)
                 verdicts = ", ".join(f"{entry['tier']} {entry['verdict']}" for entry in record["budgets"])
                 print(f"{path}  reading {record['reading']['bytes']} bytes; {verdicts}; estimate {record['estimate']['bytes']} bytes")

@@ -19,11 +19,29 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bench.harness import manifest, raw
+from bench.harness import manifest, memory, raw
 from bench.harness.adapters import asima
-from bench.harness.adapters.base import AdapterContext, AdapterError, CannotRun, capped_token_limit, token_limit
+from bench.harness.adapters.base import (
+    AdapterContext,
+    AdapterContractError,
+    AdapterError,
+    CannotRun,
+    capped_token_limit,
+    token_limit,
+)
 from bench.harness.requests import parse_request_bytes
-from bench.harness.tests.fakes import embed_set, request_bytes
+from bench.harness.tests.fakes import GIB, embed_set, request_bytes
+
+# The BERT configuration of budget.rs's own test, as test_memory.py carries
+# it, and multilingual-e5-base's in the fields the estimate reads.
+BERT_CONFIG = {
+    "architectures": ["BertModel"], "model_type": "bert", "hidden_size": 384, "num_hidden_layers": 6,
+    "num_attention_heads": 12, "intermediate_size": 1536, "vocab_size": 30522, "max_position_embeddings": 512,
+}
+E5_CONFIG = {
+    "model_type": "xlm-roberta", "hidden_size": 768, "num_hidden_layers": 12, "intermediate_size": 3072,
+    "vocab_size": 250002, "max_position_embeddings": 514,
+}
 
 LABEL_TOKENS_LINES = [
     {"id": "t-001", "kind": "label_tokens", "texts": ["one two", "three"]},
@@ -153,7 +171,9 @@ for line in sys.stdin:
         import os
         backend = {"backend": "own", "mask_form": None, "cache_limit_bytes": None}
         if os.environ.get("ASIMA_BACKEND") == "mlx":
-            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIMA_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": os.environ.get("ASIMA_MLX_CACHE_LIMIT")}
+            # The runner reports a byte count as a number and any other value as its word.
+            limit = os.environ.get("ASIMA_MLX_CACHE_LIMIT") or None
+            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIMA_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": int(limit) if limit and limit.isdigit() else limit}
         reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
@@ -263,12 +283,86 @@ class BackendSwitchTest(unittest.TestCase):
             plain = asima.runner_environment("mlx-f16")
             self.assertEqual(plain["ASIMA_BACKEND"], "mlx")
             self.assertNotIn("ASIMA_MLX_CACHE_LIMIT", plain)
-            cached = asima.runner_environment("mlx-f16-cache")
-            self.assertEqual((cached["ASIMA_BACKEND"], cached["ASIMA_MLX_CACHE_LIMIT"]), ("mlx", "budget"))
+            # The cache configuration carries the resolved byte count, never the word.
+            cached = asima.runner_environment("mlx-f16-cache", 11011252152)
+            self.assertEqual((cached["ASIMA_BACKEND"], cached["ASIMA_MLX_CACHE_LIMIT"]), ("mlx", "11011252152"))
+            with self.assertRaises(AdapterContractError):
+                asima.runner_environment("mlx-f16-cache")
             default = asima.runner_environment("default")
             self.assertNotIn("ASIMA_BACKEND", default)
             self.assertNotIn("ASIMA_MLX_CACHE_LIMIT", default)
             self.assertEqual(default.get("PATH"), os.environ.get("PATH"))
+
+    def test_the_cache_limit_is_a_byte_count_or_the_budget_less_the_estimated_need(self):
+        # A model whose config.json the estimate can read: the BERT
+        # configuration of budget.rs's own test, with 1 000 bytes of weights.
+        config = json.dumps(BERT_CONFIG).encode("ascii")
+        content = {**MODEL_CONTENT, "config.json": config, "model.safetensors": b"w" * 1000}
+        model_dir = write_model(self.root, model_entry(dir="estimated"), content)
+        self.assertEqual(asima.cache_limit_bytes("1073741824", model_dir), (1073741824, asima.CACHE_LIMIT_SOURCE_BYTES))
+        need = memory.estimate(BERT_CONFIG, 1000)["bytes"]
+        limit, source = asima.cache_limit_bytes("budget", model_dir)
+        self.assertEqual((limit, source), (12 * GIB - need, asima.CACHE_LIMIT_SOURCE_BUDGET))
+        self.assertGreater(limit, 0)
+        for word in ("Budget", "12GiB", "-1", "1e9", ""):
+            with self.assertRaises(AdapterError) as caught:
+                asima.cache_limit_bytes(word, model_dir)
+            self.assertIn("ASIMA_MLX_CACHE_LIMIT", str(caught.exception))
+        # A model the estimate cannot read, and one whose need fills the budget.
+        with self.assertRaises(AdapterError) as caught:
+            asima.cache_limit_bytes("budget", self.root / "models" / "tiny-embedder")
+        self.assertIn("cannot be resolved", str(caught.exception))
+        (model_dir / "config.json").write_text(json.dumps({**BERT_CONFIG, "vocab_size": 12 * GIB // 1024}), encoding="utf-8")
+        with self.assertRaises(AdapterError) as caught:
+            asima.cache_limit_bytes("budget", model_dir)
+        self.assertIn("leaves no room for a cache", str(caught.exception))
+        # multilingual-e5-base, the figure the runtime's unit test pins the
+        # word to (runtime/src/mlx/encoder_bert_mlx.rs): 12 GiB less the
+        # estimate of the memory record of 2026-11-13.
+        self.assertEqual(12 * GIB - memory.estimate(E5_CONFIG, 1112201288)["bytes"], 11011252152)
+
+    def test_the_adapter_resolves_the_budget_for_the_cache_configuration_at_create(self):
+        config = json.dumps(BERT_CONFIG).encode("ascii")
+        content = {**MODEL_CONTENT, "config.json": config, "model.safetensors": b"w" * 1000}
+        entry = model_entry(dir="estimated")
+        entry["files"] = [
+            {"path": "config.json", "size": len(config), "sha256": hashlib.sha256(config).hexdigest()},
+            {"path": "tokenizer.json", "size": len(MODEL_CONTENT["tokenizer.json"]), "sha256": hashlib.sha256(MODEL_CONTENT["tokenizer.json"]).hexdigest()},
+            {"path": "model.safetensors", "size": 1000, "sha256": hashlib.sha256(b"w" * 1000).hexdigest()},
+        ]
+        write_model(self.root, entry, content)
+        expected = 12 * GIB - memory.estimate(BERT_CONFIG, 1000)["bytes"]
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
+            adapter = asima.create(context(entry, self.root, "mlx-f16-cache"))
+            self.assertEqual(adapter._environment["ASIMA_MLX_CACHE_LIMIT"], str(expected))
+            adapter.load()
+            try:
+                info = adapter.info()
+            finally:
+                adapter.unload()
+            self.assertEqual(info.settings["cache_limit_bytes"], expected)
+            self.assertEqual(info.settings["cache_limit_source"], asima.CACHE_LIMIT_SOURCE_BUDGET)
+            self.assertEqual(info.details["backend"]["cache_limit_bytes"], expected)
+
+    def test_a_runner_reporting_another_limit_than_the_one_set_is_refused(self):
+        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
+            adapter = asima.create(context(model_entry(), self.root, "mlx-f16-cache"))
+            adapter._environment["ASIMA_MLX_CACHE_LIMIT"] = "7"
+            adapter.load()
+            try:
+                with self.assertRaises(AdapterError) as caught:
+                    adapter.info()
+            finally:
+                adapter.unload()
+            self.assertIn("1073741824", str(caught.exception))
+            self.assertIn("7", str(caught.exception))
+
+    def test_default_wraps_the_weight_files_and_the_mlx_configurations_copy_them(self):
+        self.assertTrue(asima.wraps_weight_files("default"))
+        self.assertFalse(asima.wraps_weight_files("mlx-f16"))
+        self.assertFalse(asima.wraps_weight_files("mlx-f16-cache"))
+        with self.assertRaises(AdapterContractError):
+            asima.wraps_weight_files("mlx-f32")
 
     def test_the_record_settings_of_an_mlx_configuration_carry_the_backend_facts(self):
         with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
@@ -282,7 +376,8 @@ class BackendSwitchTest(unittest.TestCase):
             self.assertEqual(info.settings["backend"], "mlx")
             self.assertEqual(info.settings["mask_form"], "per-sequence")
             self.assertEqual(info.settings["pooling"], "mean")
-            self.assertEqual(info.settings["cache_limit_bytes"], "1073741824")
+            self.assertEqual(info.settings["cache_limit_bytes"], 1073741824)
+            self.assertEqual(info.settings["cache_limit_source"], asima.CACHE_LIMIT_SOURCE_BYTES)
             self.assertEqual((info.settings["mlx_c_version"], info.settings["mlx_version"]), ("v0.8.0", "v0.32.4"))
             self.assertIn("fp16", info.settings["load"])
             self.assertIn("float32", info.settings["normalise"])
@@ -295,6 +390,7 @@ class BackendSwitchTest(unittest.TestCase):
             finally:
                 adapter.unload()
             self.assertIsNone(info.settings["cache_limit_bytes"])
+            self.assertIsNone(info.settings["cache_limit_source"])
         with mock.patch.dict(os.environ):
             os.environ.pop("ASIMA_BACKEND", None)
             adapter = asima.create(context(model_entry(), self.root))

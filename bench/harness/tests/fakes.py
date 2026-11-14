@@ -298,12 +298,18 @@ def unchecked_machine() -> machine.MachineReport:
     return machine.MachineReport(state=_STATE, checked=False, failures=())
 
 
-def fake_module(create: Callable, candidates: Callable | None = None) -> types.SimpleNamespace:
+def fake_module(
+    create: Callable, candidates: Callable | None = None, wraps_weight_files: Callable | None = None
+) -> types.SimpleNamespace:
     """An adapter module as `protocol.find_adapter_module` returns one: a
-    `create` function and, where the project has candidates, `candidates`."""
+    `create` function and, where the project has candidates, `candidates`;
+    `wraps_weight_files` is what `memory.py` asks asima's module per
+    configuration."""
     module = types.SimpleNamespace(create=create)
     if candidates is not None:
         module.candidates = candidates
+    if wraps_weight_files is not None:
+        module.wraps_weight_files = wraps_weight_files
     return module
 
 

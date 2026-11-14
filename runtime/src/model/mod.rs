@@ -51,6 +51,12 @@
 //! reads it. On that path the weight files stay mapped and are wrapped as
 //! no GPU buffer, since every parameter is copied into MLX arrays, and the
 //! budget check runs before the copy as it runs before any Metal buffer.
+//! Two variables beside it are read here for that path alone:
+//! `ASIMA_MLX_MASK_FORM` selects the attention's mask form, and
+//! `ASIMA_MLX_CACHE_LIMIT` the limit of MLX's buffer cache, a byte count or
+//! the word `budget`, resolved against the same `Need` the budget check
+//! used (`crate::mlx::encoder_bert_mlx`, `# The cache limit`); unset sets
+//! no limit.
 
 pub mod decoder_qwen3;
 pub mod encoder_bert;
@@ -66,7 +72,7 @@ use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
 #[cfg(feature = "mlx-experiment")]
-use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
+use crate::mlx::encoder_bert_mlx::{CacheLimit, EncoderBertMlx, MaskForm};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::tokenizer::Tokenizer;
@@ -497,7 +503,7 @@ impl Model {
             // parameter (module header, `# The experiment switch`).
             #[cfg(feature = "mlx-experiment")]
             Backend::Mlx => {
-                load_mlx_path(&config, position_offset, &weights, options).map_err(|error| error.in_file(dir))?
+                load_mlx_path(&config, position_offset, &weights, options, &need).map_err(|error| error.in_file(dir))?
             }
             #[cfg(not(feature = "mlx-experiment"))]
             Backend::Mlx => unreachable!("refused by backend_of"),
@@ -701,13 +707,16 @@ fn backend_of(options: &LoadOptions) -> Result<Backend, Error> {
 /// The MLX path of `config` (module header, `# The experiment switch`): the
 /// embedders of the BERT family and no head; any other architecture, a
 /// head, or the own path's options are refused naming the path. The mask
-/// form is `ASIMA_MLX_MASK_FORM`'s where set.
+/// form is `ASIMA_MLX_MASK_FORM`'s where set, the cache limit
+/// `ASIMA_MLX_CACHE_LIMIT`'s resolved against `need`, the estimate the
+/// budget check admitted (module header, `# The experiment switch`).
 #[cfg(feature = "mlx-experiment")]
 fn load_mlx_path(
     config: &ModelConfig,
     position_offset: u32,
     weights: &Weights,
     options: &LoadOptions,
+    need: &Need,
 ) -> Result<ModelPath, Error> {
     let encoder = match &config.architecture {
         Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) if config.head == Head::None => encoder,
@@ -733,10 +742,14 @@ fn load_mlx_path(
         Ok(word) if !word.is_empty() => MaskForm::parse(&word)?,
         _ => MaskForm::DEFAULT,
     };
+    let cache_limit = match std::env::var(CacheLimit::VARIABLE) {
+        Ok(word) if !word.is_empty() => Some(CacheLimit::parse(&word)?.resolve(need)?),
+        _ => None,
+    };
     let prefix = EncoderBert::prefix(weights)?;
     let dtype = weights.tensor(&format!("{prefix}{}", EncoderBertMlx::WORD_TABLE))?.weight_dtype();
     let shape = BertShape::of(encoder, position_offset, dtype)?;
-    Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, weights, mask_form)?))
+    Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, weights, mask_form, cache_limit)?))
 }
 
 #[cfg(test)]

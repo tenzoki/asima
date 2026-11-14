@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bench.harness import memory, records
-from bench.harness.adapters.base import CannotRun, ModelFile, ProjectInfo
+from bench.harness.adapters.base import Candidate, CannotRun, ModelFile, ProjectInfo
 from bench.harness.tests.fakes import (
     EMBED_LINES,
     GIB,
@@ -138,11 +138,19 @@ class WeightFilesTest(unittest.TestCase):
     def test_the_file_term_sums_the_sizes_of_files_the_adapter_recorded(self):
         weights = self.dir / "model.safetensors"
         weights.write_bytes(b"x" * WEIGHT_BYTES)
-        term = memory.file_term(self.dir, [{"path": str(weights)}, {"path": str(self.dir / "config.json")}])
-        self.assertEqual(term["bytes"], WEIGHT_BYTES)
-        self.assertEqual(term["files"], [{"path": str(weights), "bytes": WEIGHT_BYTES}])
+        files = memory.mapped_weight_files(self.dir, [{"path": str(weights)}, {"path": str(self.dir / "config.json")}])
+        self.assertEqual(files, [{"path": str(weights), "bytes": WEIGHT_BYTES}])
+        term = memory.file_term(files, wraps_weight_files=True)
+        self.assertEqual((term["rule"], term["bytes"], term["files"]), (memory.FILE_TERM_RULE, WEIGHT_BYTES, files))
+        self.assertFalse(memory.copies_weights(term))
         with self.assertRaises(memory.MemoryRunError):
-            memory.file_term(self.dir, [{"path": str(self.dir / "config.json")}])
+            memory.mapped_weight_files(self.dir, [{"path": str(self.dir / "config.json")}])
+
+    def test_a_configuration_that_copies_its_weights_has_the_zero_term(self):
+        files = [{"path": str(self.dir / "model.safetensors"), "bytes": WEIGHT_BYTES}]
+        term = memory.file_term(files, wraps_weight_files=False)
+        self.assertEqual((term["rule"], term["bytes"], term["files"]), (memory.FILE_TERM_RULE_COPIED, 0, []))
+        self.assertTrue(memory.copies_weights(term))
 
 
 class CommandTest(unittest.TestCase):
@@ -168,21 +176,31 @@ class CommandTest(unittest.TestCase):
         self.output = ""
         self.errors = ""
 
-    def module(self, memory_bytes=GIB, refuse=None):
+    def module(self, memory_bytes=GIB, refuse=None, candidates=None, wraps=lambda configuration: True, settings=None):
+        """The fake asima module: without `candidates` the single
+        configuration `default`; with them, one adapter per name, each
+        reporting `settings`. `wraps` answers `wraps_weight_files`."""
+
         def create(context):
             if refuse is not None:
                 raise refuse
-            self.assertIsNone(context.configuration)
+            if candidates is None:
+                self.assertIsNone(context.configuration)
+            else:
+                self.assertIn(context.configuration, candidates)
             adapter = MemoryFakeAdapter(
                 "asima",
                 self.log,
                 memory_bytes=memory_bytes,
+                configuration=context.configuration or "default",
+                settings=settings,
                 files=(ModelFile(path=str(self.weights), sha256="ab" * 32), ModelFile(path=str(self.model_dir / "config.json"), sha256="cd" * 32)),
             )
             self.readers.adapters.append(adapter)
             return adapter
 
-        return fake_module(create)
+        names = None if candidates is None else (lambda context: [Candidate(name) for name in candidates])
+        return fake_module(create, candidates=names, wraps_weight_files=wraps)
 
     def run_cli(self, module, *arguments, machine_check=ready_machine):
         output, errors = io.StringIO(), io.StringIO()
@@ -243,6 +261,71 @@ class CommandTest(unittest.TestCase):
         self.assertFalse(estimate["above_reading"])
         self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
         self.assertIn("estimate BELOW the reading", self.output)
+
+    def test_a_copying_configuration_has_the_zero_file_term_and_the_footprint_as_its_reading(self):
+        # The MLX configurations of the experiment beside `default`: one
+        # record each under one session, the file term zero for the two that
+        # copy their weights and the files' bytes for the one that wraps them,
+        # the estimate's weight term the files' bytes in every record.
+        module = self.module(
+            candidates=["default", "mlx-f16", "mlx-f16-cache"],
+            wraps=lambda configuration: configuration == "default",
+            settings={"cache_limit_bytes": 11011252152},
+        )
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        names = sorted(path.name for path in (self.out / "tiny-embedder").glob("*.json"))
+        self.assertEqual(
+            names, [f"{SESSION}-asima-default.json", f"{SESSION}-asima-mlx-f16-cache.json", f"{SESSION}-asima-mlx-f16.json"]
+        )
+        # Three adapters, each loaded, run twice and unloaded, one after the other.
+        self.assertEqual([event for _, event, _ in self.log], ["load", "run", "run", "unload"] * 3)
+        default = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-default.json")
+        self.assertEqual(default["file_term"]["bytes"], WEIGHT_BYTES)
+        self.assertEqual(default["reading"], {"rule": memory.READING_RULE, "bytes": GIB + WEIGHT_BYTES})
+        for name in ("mlx-f16", "mlx-f16-cache"):
+            record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-{name}.json")
+            self.assertEqual(record["configuration"], name)
+            self.assertEqual(record["file_term"], {"rule": memory.FILE_TERM_RULE_COPIED, "files": [], "bytes": 0})
+            self.assertEqual(record["reading"], {"rule": memory.READING_RULE_COPIED, "bytes": GIB})
+            self.assertEqual(record["estimate"]["weight_bytes"], WEIGHT_BYTES)
+            self.assertEqual(record["estimate"]["bytes"], default["estimate"]["bytes"])
+            self.assertEqual(record["estimate"]["difference_bytes"], record["estimate"]["bytes"] - GIB)
+            self.assertEqual(record["settings"]["cache_limit_bytes"], 11011252152)
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+        self.assertEqual(self.output.count("ok      "), 3)
+
+        # The check holds a copying record to its own rules.
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-mlx-f16.json")
+
+        def broken(**changes):
+            copy = json.loads(json.dumps(record))
+            for key, value in changes.items():
+                section, field = key.split("__")
+                copy[section][field] = value
+            return copy
+
+        self.assertIn("file_term.bytes is not 0", memory.problems(broken(file_term__bytes=WEIGHT_BYTES, reading__bytes=GIB + WEIGHT_BYTES)))
+        self.assertIn(
+            "file_term.files is not empty under the rule of a configuration that copies its weights",
+            memory.problems(broken(file_term__files=[{"path": "x", "bytes": 1}])),
+        )
+        self.assertIn(
+            "reading.rule does not follow from file_term.rule: the footprint alone goes with the zero file term",
+            memory.problems(broken(reading__rule=memory.READING_RULE)),
+        )
+        self.assertIn("settings.cache_limit_bytes is not an integer of at least 0", memory.problems(broken(settings__cache_limit_bytes="budget")))
+        self.assertEqual(memory.problems(broken(settings__cache_limit_bytes=None)), [])
+        # A wrapping record with the copying reading rule is refused too.
+        wrapping = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-default.json")
+        wrapping["reading"]["rule"] = memory.READING_RULE_COPIED
+        self.assertIn("reading.rule does not follow from file_term.rule", "; ".join(memory.problems(wrapping)))
+
+    def test_a_module_without_the_wrapping_answer_is_refused_before_any_load(self):
+        module = self.module()
+        del module.wraps_weight_files
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 1)
+        self.assertIn("wraps_weight_files", self.errors)
+        self.assertEqual(self.log, [])
 
     def test_a_reading_over_a_budget_is_a_verdict_over_and_a_second_run_is_a_second_file(self):
         self.assertEqual(self.run_cli(self.module(memory_bytes=6 * GIB), "--model", "tiny-embedder"), 0, self.errors)
