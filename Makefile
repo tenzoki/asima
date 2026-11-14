@@ -51,21 +51,36 @@ help:
 	@echo '  PART=encoders|generation          one part of the model set'
 	@echo '  PROJECT=asima|ort|ollama|llamacpp|mlx   one project of the harness'
 	@echo '  DRY=1                             dry run'
+	@echo '  FEATURES=mlx-experiment           the experiment build: build, test, lint and asima-go link mlx-c from bench/vendor/mlx-c (experiment plan step 2); not the shipped configuration'
+
+# FEATURES names cargo features of the runtime crate; build, test, lint,
+# asima-go and examples pass them to cargo. Cargo at the root of a virtual
+# workspace takes a feature only as <package>/<feature> (a bare name is
+# refused with "none of the selected packages contains this feature"), so
+# the variable is spelled out per feature here. The experiment feature also
+# selects the Go build tag asima_mlx, under which go/asima/link_mlx.go adds
+# the mlx-c archives to the cgo line, and the C examples' link line gains
+# the same archives and libraries (ASIMA_MLX_LINK_LIBS).
+CARGO_FEATURES = $(if $(FEATURES),--features $(foreach feature,$(FEATURES),asima/$(feature)))
+GO_TAGS = $(if $(filter mlx-experiment,$(FEATURES)),-tags asima_mlx)
 
 ## check: Run build, tests, lint, examples, Go tests and the own-code audit
 
 ##@ Runtime and interfaces
 ## build: Build the runtime library
 build:
-	cargo build --workspace --release --offline
+	cargo build --workspace --release --offline $(CARGO_FEATURES)
 # rust-toolchain.toml pins the compiler, .cargo/config.toml sets the
 # deployment target and keeps cargo offline; runtime/build.rs compiles the
-# Objective-C Metal host module with the system clang.
+# Objective-C Metal host module with the system clang. With
+# FEATURES=mlx-experiment build.rs also links the mlx-c archives from
+# bench/vendor/mlx-c/build (or ASIMA_MLXC_DIR); without the variable the
+# build is the shipped configuration and links nothing from bench/vendor/.
 .PHONY: build
 ## test: Run the runtime tests that need no model, units and GPU routines, then the C-interface walk over the fetched models
 test:
-	cargo test --workspace --offline
-	ASIMA_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models
+	cargo test --workspace --offline $(CARGO_FEATURES)
+	ASIMA_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models $(CARGO_FEATURES)
 # runtime/tests/gpu_selftest.rs runs every function of the Metal host module
 # on the device, so the target needs a GPU of the Apple7 family or later.
 # The second command is runtime/tests/capi_models.rs (plan step 42): every
@@ -73,14 +88,18 @@ test:
 # interface, the error paths that need a model, and one model from sixteen
 # threads; a model that is not fetched is skipped by name. It runs in
 # release, because the tokenisation of nine models is slow in debug, and
-# shares the library build of `make build`.
+# shares the library build of `make build`. With FEATURES=mlx-experiment the
+# first command also runs runtime/tests/mlx_layout.rs (every declaration of
+# runtime/src/mlx/ffi.rs held to the mlx-c headers) and
+# runtime/tests/mlx_selftest.rs (two ops through MLX's kernels); cargo
+# builds neither without the feature.
 .PHONY: test
 ## lint: Check formatting and run the linter with warnings as errors
 lint:
 	cargo fmt --all --check
-	cargo clippy --workspace --all-targets --offline -- -D warnings
+	cargo clippy --workspace --all-targets --offline $(CARGO_FEATURES) -- -D warnings
 .PHONY: lint
-## audit-own-code: Confirm that the runtime uses no third-party package and links only system libraries
+## audit-own-code: Confirm that the runtime uses no third-party package and links only system libraries; a statement about the build without FEATURES, which the experiment build FEATURES=mlx-experiment fails by construction
 audit-own-code:
 	python3 -B runtime/audit_own_code.py
 # The script's header says what it checks: the dependency tree and Cargo.lock
@@ -93,8 +112,8 @@ examples: build
 	mkdir -p build/examples
 	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/embed.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/embed-c
 	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/labels.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/labels-c
-	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build -o $(CURDIR)/build/examples/embed-go .
-	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build -o $(CURDIR)/build/examples/labels-go .
+	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/examples/embed-go .
+	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/examples/labels-go .
 	$(call RUN_EXAMPLE,embed-c,$(EXAMPLE_EMBED_MODEL))
 	$(call RUN_EXAMPLE,embed-go,$(EXAMPLE_EMBED_MODEL))
 	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_TOKENS_MODEL))
@@ -116,8 +135,12 @@ examples: build
 # whose model is not fetched under models/ is skipped with a line saying so.
 # A Go binary is removed before its build, because the Go build cache does
 # not read the archive's content: with the output in place a rebuilt
-# libasima.a would not be linked again.
-ASIMA_LINK_LIBS = -lobjc -framework Foundation -framework Metal
+# libasima.a would not be linked again. Under FEATURES=mlx-experiment the C
+# link line gains what that build of the library asks its consumers for,
+# the same flags go/asima/link_mlx.go carries, and the Go builds take the
+# tag asima_mlx.
+ASIMA_LINK_LIBS = -lobjc -framework Foundation -framework Metal $(if $(filter mlx-experiment,$(FEATURES)),$(ASIMA_MLX_LINK_LIBS))
+ASIMA_MLX_LINK_LIBS = -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
 EXAMPLE_EMBED_MODEL = all-MiniLM-L6-v2
 EXAMPLE_TOKENS_MODEL = sat-3l-sm
 EXAMPLE_PAIRS_MODEL = bge-m3-zeroshot-v2.0-c
@@ -302,12 +325,14 @@ mlxc:
 .PHONY: mlxc
 ## asima-go: Build the timing runner bench/asima-go into build/asima-go/ against the Go package and the runtime library
 asima-go: build
-	mkdir -p build/asima-go && rm -f build/asima-go/asima-runner && cd bench/asima-go && $(GO_ENV) go build -o $(CURDIR)/build/asima-go/asima-runner .
+	mkdir -p build/asima-go && rm -f build/asima-go/asima-runner && cd bench/asima-go && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/asima-go/asima-runner .
 # The runner uses the Go package go/asima alone (plan step 31, "asima as a
 # project of the harness"); the adapter bench/harness/adapters/asima.py
 # starts it as its child. It depends on `build` so that the archive it links
 # is the current one, and the binary is removed first for the reason the
-# `examples` rule states.
+# `examples` rule states. FEATURES=mlx-experiment builds the library with
+# the feature and the runner with the tag asima_mlx, so that the runner
+# links the experiment build.
 .PHONY: asima-go
 # The ONNX Runtime and llama.cpp runners are built first when PROJECT names
 # their project or every project; asima's runner when PROJECT names asima

@@ -31,6 +31,27 @@
 //! library input, `.git/HEAD` or the branch it names changes, so the baked
 //! identity follows the tree; the Objective-C compile inside it is skipped
 //! while the object is newer than its source and header.
+//!
+//! # The experiment build
+//!
+//! With the cargo feature `mlx-experiment` (plan
+//! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
+//! step 2) the script also links the archives `bench/tools/build_mlxc.sh`
+//! built: [`MLXC_ARCHIVES`] from the directory `ASIMA_MLXC_DIR` names, by
+//! default `bench/vendor/mlx-c/build` under the workspace root, plus the
+//! frameworks and libraries their undefined symbols need. Those were read off
+//! the archives with `nm -g -u` on 2026-11-14 and matched against the SDK's
+//! stubs, not copied from the wheel's `otool -L`: Metal (`MTLCreateSystemDefaultDevice`
+//! and 31 more), Foundation (the `NS*` error keys, 20), Accelerate (`cblas_sgemm`
+//! and the `simd_*` math, 27), libc++ with libc++abi (274), libobjc (4) and
+//! libSystem; `QuartzCore`, which the wheel's dynamic library links, is needed by
+//! no symbol of the static archives and is not linked. The archives are linked
+//! with the `-bundle` modifier, so `libasima.a` keeps holding the build's own
+//! objects only and a consumer of the experiment build names them itself
+//! (`go/asima/link_mlx.go`, the `examples` target under `FEATURES`); the
+//! `native-static-libs` line says so, which is what makes
+//! `make audit-own-code` fail on the experiment build by construction. The
+//! shipped build without the feature emits none of these lines.
 
 use std::env;
 use std::fs;
@@ -40,6 +61,19 @@ use std::process::Command;
 const HOST_SOURCE: &str = "gpu/host/metal_host.m";
 const HOST_HEADER: &str = "gpu/host/metal_host.h";
 const ARCHIVE_NAME: &str = "metal_host";
+
+/// The archives of the mlx-c build, by the names `-l` takes, each a static
+/// library in `ASIMA_MLXC_DIR`: the C wrapper, MLX itself, the distributed
+/// backend `libmlx.a` has seven undefined symbols from, and MLX's GGUF loader,
+/// which its build leaves as an archive of its own (the build record
+/// `bench/results/mlxc-build/20261114T140400Z.json`).
+const MLXC_ARCHIVES: &[&str] = &["mlxc", "mlx", "jaccl", "gguflib"];
+/// The default of `ASIMA_MLXC_DIR`, relative to the workspace root.
+const MLXC_DEFAULT_DIR: &str = "bench/vendor/mlx-c/build";
+/// The pre-built shader library beside the archives, whose absolute path MLX
+/// compiled into `libmlx.a` as `METAL_PATH`; a change to it reruns the script
+/// as a change to an archive does.
+const MLXC_METALLIB: &str = "mlx.metallib";
 
 /// What goes into the library, relative to the workspace root: the paths
 /// whose change makes the tree dirty for the build identity and reruns
@@ -84,7 +118,38 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=Metal");
 
+    if env::var_os("CARGO_FEATURE_MLX_EXPERIMENT").is_some() {
+        link_mlxc(&workspace);
+    }
+
     build_identity(&workspace, &deployment_target);
+}
+
+/// Emits the link line of the experiment build: the mlx-c archives from
+/// `ASIMA_MLXC_DIR` and what their undefined symbols need beyond the
+/// frameworks the shipped build links already (the module header says how
+/// the list was read). Fails the build when an archive is missing, naming
+/// the directory and the target that builds it, rather than leaving the
+/// linker to report an unknown library.
+fn link_mlxc(workspace: &Path) {
+    println!("cargo:rerun-if-env-changed=ASIMA_MLXC_DIR");
+    let directory = env::var_os("ASIMA_MLXC_DIR").map_or_else(|| workspace.join(MLXC_DEFAULT_DIR), PathBuf::from);
+    for name in MLXC_ARCHIVES {
+        let archive = directory.join(format!("lib{name}.a"));
+        println!("cargo:rerun-if-changed={}", archive.display());
+        assert!(
+            archive.is_file(),
+            "the feature mlx-experiment needs {} (run `make mlxc`, or point ASIMA_MLXC_DIR at the directory holding the mlx-c archives)",
+            archive.display()
+        );
+    }
+    println!("cargo:rerun-if-changed={}", directory.join(MLXC_METALLIB).display());
+    println!("cargo:rustc-link-search=native={}", directory.display());
+    for name in MLXC_ARCHIVES {
+        println!("cargo:rustc-link-lib=static:-bundle={name}");
+    }
+    println!("cargo:rustc-link-lib=framework=Accelerate");
+    println!("cargo:rustc-link-lib=dylib=c++");
 }
 
 /// Whether `target` exists and is at least as new as every input.
