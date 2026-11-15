@@ -17,7 +17,7 @@
   },
   "extensions": {},
   "control": {
-    "state": "in_progress",
+    "state": "closed",
     "steps": [
       {
         "id": "1",
@@ -49,7 +49,7 @@
       },
       {
         "id": "8",
-        "state": "open"
+        "state": "done"
       }
     ],
     "criteria": [],

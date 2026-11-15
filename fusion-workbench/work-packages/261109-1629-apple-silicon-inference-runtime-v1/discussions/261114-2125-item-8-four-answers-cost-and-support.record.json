@@ -1,0 +1,24 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "dd1e0898-6007-4103-9d85-db731e139e67",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "discussion",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/discussions/261114-2125-item-8-four-answers-cost-and-support.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "closed",
+    "participants": [],
+    "outcome_refs": []
+  }
+}

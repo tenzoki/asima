@@ -48,6 +48,14 @@
       },
       "role": "plan",
       "revision": "sha256:5b9f2dfe592a743a597e60a4c9cb42f6e37b3cfdf7a067b4fffde80fe694d38d"
+    },
+    {
+      "ref": {
+        "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+        "record_id": "c29b594f-9ed8-4678-905f-06df48cd698f"
+      },
+      "role": "spec",
+      "revision": "sha256:df0d2bac44fc24160966017803b3e46c5487b03d75079eccd7d6d5f25fc50bab"
     }
   ],
   "references": [],

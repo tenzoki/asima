@@ -1,0 +1,31 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "c29b594f-9ed8-4678-905f-06df48cd698f",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "plan",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/plans/261115-1226-spec-asirl-three-backend-layer-v1.md"
+  },
+  "filed_by": {
+    "actor": "requirements-designer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "steps": [],
+    "criteria": [],
+    "acceptance": {
+      "ref": {
+        "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+        "record_id": "1e2ce8af-16a7-4ac7-8ca7-ef9bb1e46b34"
+      },
+      "revision": "sha256:df0d2bac44fc24160966017803b3e46c5487b03d75079eccd7d6d5f25fc50bab"
+    }
+  }
+}
