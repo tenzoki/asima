@@ -76,7 +76,7 @@ class CandidateTest(unittest.TestCase):
         self.assertTrue(all(candidate.stands_in_for is None for candidate in plain))
         with_stand_in = mlx_gen.candidates(context(WITH_MLX_RUNNER))
         self.assertEqual(
-            [candidate.name for candidate in with_stand_in], ["q4_g64", "nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4_g16", "q8_g64", "bf16", "ollama-nvfp4"]
+            [candidate.name for candidate in with_stand_in], ["q4_g64", "nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4mo_mxfp8", "nvfp4_g16", "q8_g64", "bf16", "ollama-nvfp4"]
         )
         self.assertEqual(with_stand_in[-1].stands_in_for, "ollama")
         self.assertIsNone(mlx_gen.stand_in_name(GENERATIVE))
@@ -124,7 +124,7 @@ class CreateTest(unittest.TestCase):
             (root / mlx_gen.PYTHON).write_text("")
             with self.assertRaises(AdapterError) as caught:
                 mlx_gen.create(context(WITH_MLX_RUNNER, "q4_k_m", root))
-            self.assertIn("q4_g64, nvfp4_mxfp8, nvfp4s_mxfp8, nvfp4_g16, q8_g64, bf16, ollama-nvfp4", str(caught.exception))
+            self.assertIn("q4_g64, nvfp4_mxfp8, nvfp4s_mxfp8, nvfp4mo_mxfp8, nvfp4_g16, q8_g64, bf16, ollama-nvfp4", str(caught.exception))
 
     def test_a_built_rung_names_its_files_and_the_runner_flags(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -415,6 +415,102 @@ class SearchedBlockScaleTest(unittest.TestCase):
                     self.assertEqual(searched_block(values, global_scale, range(1, 0x7F))[0], index)
         self.assertEqual(found["scales"][0][1], centres[1] + 2, "the best scale of row 0 block 1 lies above blockamax / 6")
         self.assertEqual(found["scales"][1][0], 1, "an all-zero block ties on every candidate and takes the lowest positive scale")
+
+
+# The ModelOpt rung (analysis `261115-1928-…`): a pair whose global amaxes
+# stand at 7 : 8, as layer 30's in_proj_qkv and in_proj_z of the 9B model do.
+# Each tie block holds fp4 values exactly at the e4m3 scale 48 or 96 of the
+# smaller amax, so the search picks that scale and the export cast lands on
+# 42 or 84, the exact midpoints of 40 and 44 and of 80 and 88; the other two
+# blocks are a plain one and an all-zero one.
+MODELOPT_OWN, MODELOPT_SHARED = 0.328125, 0.375
+_FP4_MULTIPLES = (6, 4, 3, 2, 1.5, 1, 0.5, -6, -4, -3, -2, -1.5, -1, -0.5, 0, 6)
+MODELOPT_PROGRAM = """
+import json, sys
+import mlx.core as mx
+from bench.mlx import gen
+weight, own, shared = json.loads(sys.argv[1])
+w = mx.array(weight, dtype=mx.float32)
+found = {}
+for label, sweep, export in (("export", own, shared), ("same", own, own)):
+    packed, scales, global_scale = gen.nvfp4_modelopt(w, mx.array(sweep, dtype=mx.float32), mx.array(export, dtype=mx.float32))
+    found[label] = {"packed": packed.tolist(), "scales": scales.tolist(), "global_scale": global_scale.item()}
+a = lambda value: mx.array(value, dtype=mx.float32)
+paths = {"m.layers.0.mlp.gate_proj": a(0.5), "m.layers.0.mlp.up_proj": a(0.75), "m.layers.0.mlp.down_proj": a(0.25),
+         "m.layers.0.linear_attn.in_proj_qkv": a(own), "m.layers.0.linear_attn.in_proj_z": a(shared), "m.layers.0.linear_attn.out_proj": a(0.125)}
+found["amaxes"] = {path: [sweep.item(), export.item()] for path, (sweep, export) in gen.modelopt_amaxes(paths).items()}
+try:
+    gen.modelopt_amaxes({"m.layers.1.mlp.gate_proj": a(0.5)})
+    found["lonely"] = None
+except gen.RunnerError as error:
+    found["lonely"] = str(error)
+print(json.dumps(found))
+"""
+
+
+def modelopt_block(block: list[float], sweep_amax: float, export_amax: float) -> tuple[int, list[int], bool]:
+    """The analysis's rule in float32: the search over all 126 scales at the
+    sweep amax, the export cast against the export amax rounded half up, the
+    codes at the export scale. Also returns whether the cast hit a midpoint."""
+    sweep_scale, export_scale = f32(sweep_amax * f32(1 / 2688)), f32(export_amax * f32(1 / 2688))
+    searched, _ = searched_block(block, sweep_scale, range(1, 0x7F))
+    x = f32(f32(f32(f32(sweep_amax * f32(e4m3(searched) / 448)) / 6) * 448) / f32(export_amax / 6))
+    x = min(max(x, 2.0**-9), 448.0)
+    index = min(range(0x7F), key=lambda i: (abs(e4m3(i) - x), -i))
+    tie = any(abs(e4m3(i) - x) == abs(e4m3(index) - x) for i in range(0x7F) if i != index)
+    return index, [fp4_code(f32(w / f32(e4m3(index) * export_scale))) for w in block], tie
+
+
+@unittest.skipUnless((REPOSITORY / mlx_gen.PYTHON).is_file(), "needs the harness environment of make venv, which holds mlx")
+class ModelOptBlockScaleTest(unittest.TestCase):
+    """`nvfp4_modelopt` and `modelopt_amaxes` against the analysis's rule
+    written here in plain Python, run in the harness environment's Python."""
+
+    def test_the_export_cast_rounds_half_up_and_requantises_at_the_shared_scale(self):
+        sweep_scale = f32(MODELOPT_OWN * f32(1 / 2688))
+        tie_48 = [f32(k * f32(48 * sweep_scale)) for k in _FP4_MULTIPLES]
+        tie_96 = [f32(k * f32(96 * sweep_scale)) for k in _FP4_MULTIPLES]
+        weight = [tie_48 + SEARCH_WEIGHT[0][16:], tie_96 + [0.0] * 16]
+        weight = [[f32(value) for value in row] for row in weight]
+        completed = subprocess.run(
+            [str(REPOSITORY / mlx_gen.PYTHON), "-B", "-c", MODELOPT_PROGRAM, json.dumps([weight, MODELOPT_OWN, MODELOPT_SHARED])],
+            cwd=REPOSITORY, capture_output=True, text=True, timeout=300,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        found = json.loads(completed.stdout)
+        ties = 0
+        for label, export in (("export", MODELOPT_SHARED), ("same", MODELOPT_OWN)):
+            result = found[label]
+            self.assertEqual(result["global_scale"], f32(export * f32(1 / 2688)))
+            for row, (packed, scales) in enumerate(zip(result["packed"], result["scales"])):
+                codes = [(word >> (4 * nibble)) & 0xF for word in packed for nibble in range(8)]
+                for block in range(2):
+                    index, expected, tie = modelopt_block(weight[row][16 * block : 16 * block + 16], MODELOPT_OWN, export)
+                    ties += tie
+                    with self.subTest(label=label, row=row, block=block):
+                        self.assertEqual(scales[block], index)
+                        self.assertEqual(codes[16 * block : 16 * block + 16], expected)
+                        if label == "same":
+                            self.assertEqual(index, searched_block(weight[row][16 * block : 16 * block + 16], f32(MODELOPT_OWN * f32(1 / 2688)), range(1, 0x7F))[0])
+        self.assertEqual(ties, 2, "the two tie blocks hit an exact midpoint at the shared amax")
+        self.assertEqual([e4m3(found["export"]["scales"][0][0]), e4m3(found["export"]["scales"][1][0])], [44.0, 88.0], "half up, not to even (40, 80)")
+
+    def test_gate_and_up_share_before_the_search_and_qkv_and_z_only_at_export(self):
+        completed = subprocess.run(
+            [str(REPOSITORY / mlx_gen.PYTHON), "-B", "-c", MODELOPT_PROGRAM, json.dumps([[[0.0] * 16], MODELOPT_OWN, MODELOPT_SHARED])],
+            cwd=REPOSITORY, capture_output=True, text=True, timeout=300,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        found = json.loads(completed.stdout)
+        self.assertEqual(found["amaxes"], {
+            "m.layers.0.mlp.gate_proj": [0.75, 0.75],
+            "m.layers.0.mlp.up_proj": [0.75, 0.75],
+            "m.layers.0.mlp.down_proj": [0.25, 0.25],
+            "m.layers.0.linear_attn.in_proj_qkv": [MODELOPT_OWN, MODELOPT_SHARED],
+            "m.layers.0.linear_attn.in_proj_z": [MODELOPT_SHARED, MODELOPT_SHARED],
+            "m.layers.0.linear_attn.out_proj": [0.125, 0.125],
+        })
+        self.assertIn("m.layers.1.mlp.up_proj", found["lonely"])
 
 
 if __name__ == "__main__":

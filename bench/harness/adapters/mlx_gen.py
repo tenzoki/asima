@@ -28,12 +28,16 @@ llama.cpp's (`q4_k_m`, `q8_0`, `bf16`):
     nvfp4s_mxfp8 the same recipe with each nvfp4 block scale chosen by an
                  error search, as the reference file's were (discussion
                  `261115-1705-…`, C20, C24)
-    nvfp4_g16    nvfp4 with a per-tensor global scale on every linear layer
+    nvfp4mo_mxfp8 the same recipe with NVIDIA ModelOpt's nvfp4 reproduced,
+                 the global scale shared across the fused pairs gate/up
+                 and in_proj_qkv/in_proj_z as the reference file's is
+                 (analysis `261115-1928-…`)
+    nvfp4_g16   nvfp4 with a per-tensor global scale on every linear layer
     q8_g64       affine quantisation, 8 bits, group size 64
     bf16         the published 16-bit precision, every weight as the
                  publisher stored it, in the package's own file layout
 
-The three nvfp4 rungs (layer plan `261115-1524-…`, step 1; discussion
+The four nvfp4 rungs (layer plan `261115-1524-…`, step 1; discussion
 `261114-2125-…`, C2, C10) are offered only for a model whose manifest names
 Ollama's MLX runner, the 9B model: they reproduce the scheme of the file
 Ollama runs there, and the mixed recipe is written against that file's
@@ -141,13 +145,14 @@ WEIGHT_SUFFIX = ".safetensors"
 
 # The generative ladder, the smallest weights first, and the quantisation
 # each rung is built in (the runner's header).
-RUNGS = ("q4_g64", "nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4_g16", "q8_g64", "bf16")
+RUNGS = ("q4_g64", "nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4mo_mxfp8", "nvfp4_g16", "q8_g64", "bf16")
 # The rungs offered only where the manifest names Ollama's MLX runner (module header).
-OLLAMA_SCHEME_RUNGS = ("nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4_g16")
+OLLAMA_SCHEME_RUNGS = ("nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4mo_mxfp8", "nvfp4_g16")
 RUNG_TYPES: Mapping[str, str] = {
     "q4_g64": "affine, 4 bits, group size 64",
     "nvfp4_mxfp8": "Ollama's mixed recipe: mxfp8 group size 32 on the head, the embeddings and the full-attention projections; nvfp4 group size 16 with a per-tensor global scale on the other quantised linear layers; the rest bf16",
     "nvfp4s_mxfp8": "Ollama's mixed recipe as nvfp4_mxfp8, with each nvfp4 block scale chosen by a search over 17 e4m3 values around blockamax / 6 for the smallest squared error instead of from the block's amax",
+    "nvfp4mo_mxfp8": "Ollama's mixed recipe as nvfp4_mxfp8, with NVIDIA ModelOpt's nvfp4 reproduced: each block scale searched over all 126 positive e4m3 values for the smallest squared error; gate_proj and up_proj of a layer share the larger global amax before the search, in_proj_qkv and in_proj_z of a layer search at their own and share the larger at export, where each block scale is cast again to e4m3 (round half up) and the codes requantised",
     "nvfp4_g16": "nvfp4, group size 16, with a per-tensor global scale, on every linear layer; the embeddings bf16",
     "q8_g64": "affine, 8 bits, group size 64",
     "bf16": "none: the published bf16 precision",

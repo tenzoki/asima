@@ -30,8 +30,8 @@ the published files under `--source-dir`, named `<dir>-<rung>` under
     q4_g64   affine quantisation, 4 bits, group size 64, of every linear and
              embedding layer (the package's default scheme; about 4.5 bits
              per weight with the bf16 scale and bias of each group)
-    (nvfp4_mxfp8, nvfp4s_mxfp8 and nvfp4_g16, about 5.6, 5.6 and 5.8
-             bits per weight on the 9B model: below)
+    (nvfp4_mxfp8, nvfp4s_mxfp8, nvfp4mo_mxfp8 and nvfp4_g16, about 5.6,
+             5.6, 5.6 and 5.8 bits per weight on the 9B model: below)
     q8_g64   affine quantisation, 8 bits, group size 64 (about 8.5 bits per weight)
     bf16     the published 16-bit precision, every weight as the publisher
              stored it, in the package's own file layout
@@ -56,6 +56,10 @@ package's quantiser does not write:
     nvfp4s_mxfp8 the layers and schemes of nvfp4_mxfp8, with each nvfp4
                  block scale chosen by an error search instead of from the
                  block's amax (below)
+    nvfp4mo_mxfp8 the layers and schemes of nvfp4_mxfp8, with every nvfp4
+                 tensor quantised as NVIDIA ModelOpt quantised the
+                 reference file's, the global scale shared across the
+                 fused pairs included (below)
 
 Such a rung is built from the package's load of the published files cast to
 bf16, quantised through `quantize_model` with a per-layer predicate that
@@ -83,7 +87,23 @@ w / (s * gs) to fp4 with the bounds of MLX's `fp4_e2m1`, and keeps the
 scale of the smallest squared error, the lowest on a tie; the float32
 order of that arithmetic is the reference file's (`nvfp4_searched`). The
 codes and scales are written in `mx.quantize`'s layout with the global
-scale, so the rung loads as the other nvfp4 rungs do. A layer the
+scale, so the rung loads as the other nvfp4 rungs do.
+
+ModelOpt's realisation (`nvfp4_modelopt`, `modelopt_amaxes`; analysis
+`261115-1928-…`). The reference file's global scale is not each tensor's
+own for the smaller member of every fused pair: ModelOpt at fbcdc16c2
+shares the larger global amax G of gate_proj and up_proj of a layer before
+its block-scale search, and that of in_proj_qkv and in_proj_z of a
+linear-attention layer only at export. The rung nvfp4mo_mxfp8 does the
+same: every nvfp4 block scale is searched over all 126 positive finite
+e4m3 values (ModelOpt's candidate set, the error and the tie rule above)
+at gs = G_search * float32(1 / 2688), G_search the pair's G for gate/up and
+the tensor's own otherwise; the export then casts each scale against the
+written G, s' = e4m3 of clamp(((G_search * (s / 448)) / 6 * 448) / (G / 6),
+2^-9, 448) in float32 rounded half up (the file takes the upper value on
+an exact midpoint), and requantises the codes as fp4 of w / (s' * gs);
+where G_search equals G the cast returns s. A fused member whose partner
+is no nvfp4 layer stops the build. A layer the
 mixed recipe does not name, or a layer with a bias under a global scale,
 stops the build rather than being quantised by a guess.
 
@@ -189,6 +209,7 @@ RUNGS: dict[str, dict[str, Any]] = {
     "q4_g64": {"quantize": True, "bits": 4, "group_size": 64, "mode": "affine"},
     "nvfp4_mxfp8": {"quantize": True, "recipe": "ollama-mixed", "global_scale": True},
     "nvfp4s_mxfp8": {"quantize": True, "recipe": "ollama-mixed", "global_scale": True, "block_scales": "searched"},
+    "nvfp4mo_mxfp8": {"quantize": True, "recipe": "ollama-mixed", "global_scale": True, "block_scales": "modelopt"},
     "nvfp4_g16": {"quantize": True, "recipe": "nvfp4-uniform", "global_scale": True},
     "q8_g64": {"quantize": True, "bits": 8, "group_size": 64, "mode": "affine"},
     "bf16": {"quantize": False},
@@ -212,6 +233,17 @@ FP4_SIGN = 0x8
 SEARCH_STEPS = 8
 BLOCK_SCALES_AMAX = "amax"
 BLOCK_SCALES_SEARCHED = "searched"
+BLOCK_SCALES_MODELOPT = "modelopt"
+
+# ModelOpt's fused groups of the 9B file (module header, analysis `261115-1928-…`):
+# the pair whose global amax is shared before the block-scale search, and the
+# pair whose global amax is shared only at export, each by the last two parts
+# of a module's path; the lower clamp of the export's e4m3 cast (the smallest
+# positive e4m3 value).
+SHARED_BEFORE_SEARCH = ("mlp.gate_proj", "mlp.up_proj")
+SHARED_AT_EXPORT = ("linear_attn.in_proj_qkv", "linear_attn.in_proj_z")
+E4M3_SMALLEST = 2.0**-9
+E4M3_LARGEST = 448.0
 
 # Ollama's mixed recipe by the last two parts of a module's path (module header).
 MIXED_NVFP4 = ("mlp.gate_proj", "mlp.up_proj", "mlp.down_proj", "linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.out_proj")
@@ -433,22 +465,60 @@ def nvfp4_searched(weight: mx.array) -> tuple[mx.array, mx.array, mx.array]:
     at its own scales; the algebraically equal w * (2688 / amax) / s flips
     elements that lie on a rounding bound (layer 20 gate_proj: 1.4 % of
     the blocks)."""
+    w = nvfp4_blocks(weight)
+    amax = weight_amax(weight)
+    global_scale = nvfp4_global_scale(amax)
+    centre = mx.to_fp8(mx.max(mx.abs(w), axis=-1) / 6 / global_scale).astype(mx.int32)
+    mx.eval(global_scale, centre)
+    scale_index, codes = search_block_scales(w, global_scale, (centre + step for step in range(-SEARCH_STEPS, SEARCH_STEPS + 1)))
+    packed, scales = pack_nvfp4(codes, scale_index)
+    return packed, scales, global_scale
+
+
+def nvfp4_blocks(weight: mx.array) -> mx.array:
+    """A 2-D weight as float32 blocks of the nvfp4 group size: (rows, blocks, 16)."""
     if weight.ndim != 2 or weight.shape[-1] % NVFP4["group_size"] != 0:
         raise RunnerError(f"a weight of shape {tuple(weight.shape)} is no matrix of whole nvfp4 groups of {NVFP4['group_size']}")
     rows, columns = weight.shape
-    w = weight.astype(mx.float32).reshape(rows, columns // NVFP4["group_size"], NVFP4["group_size"])
-    amax = mx.max(mx.abs(w))
+    return weight.astype(mx.float32).reshape(rows, columns // NVFP4["group_size"], NVFP4["group_size"])
+
+
+def weight_amax(weight: mx.array) -> mx.array:
+    """max |W| of a weight in float32; an all-zero weight has none."""
+    amax = mx.max(mx.abs(weight.astype(mx.float32)))
     if amax.item() == 0:
         raise RunnerError("an all-zero weight has no global scale")
-    global_scale = amax * mx.array(1 / NVFP4_SCALE_RANGE, dtype=mx.float32)
-    centre = mx.to_fp8(mx.max(mx.abs(w), axis=-1) / 6 / global_scale).astype(mx.int32)
-    e4m3 = mx.from_fp8(mx.arange(E4M3_LARGEST_CODE + 1).astype(mx.uint8), dtype=mx.float32)
-    mx.eval(global_scale, centre)
-    best_error = mx.full(centre.shape, mx.inf, dtype=mx.float32)
-    best_scale = mx.zeros(centre.shape, dtype=mx.int32)
+    return amax
+
+
+def nvfp4_global_scale(amax: mx.array) -> mx.array:
+    """The global scale of a global amax in the reference file's float32
+    order: amax * float32(1 / 2688)."""
+    return amax * mx.array(1 / NVFP4_SCALE_RANGE, dtype=mx.float32)
+
+
+def e4m3_table() -> mx.array:
+    """The non-negative finite e4m3 values by code, 0 to 448, as float32."""
+    return mx.from_fp8(mx.arange(E4M3_LARGEST_CODE + 1).astype(mx.uint8), dtype=mx.float32)
+
+
+def search_block_scales(w: mx.array, global_scale: mx.array, candidates) -> tuple[mx.array, mx.array]:
+    """The block scale of the smallest squared error per block of `w`
+    (rows, blocks, 16) at `global_scale`, among the e4m3 codes `candidates`
+    yields in turn (each an int or an int32 array of the blocks' shape; a
+    code outside 1 to 126 is skipped for that block). The codes at a
+    candidate s are fp4 of w / (s * gs), its error sum((q * s * gs - w)^2)
+    in float32; a later candidate wins only by a strictly smaller error, so
+    on an exact tie the first tried stays. Returns the chosen code per block
+    (int32) and the fp4 codes at it (uint8, the sign in bit 3)."""
+    e4m3 = e4m3_table()
+    blocks = w.shape[:-1]
+    best_error = mx.full(blocks, mx.inf, dtype=mx.float32)
+    best_scale = mx.zeros(blocks, dtype=mx.int32)
     best_codes = mx.zeros(w.shape, dtype=mx.uint8)
-    for step in range(-SEARCH_STEPS, SEARCH_STEPS + 1):
-        index = centre + step
+    for candidate in candidates:
+        code = candidate.astype(mx.int32) if isinstance(candidate, mx.array) else mx.array(candidate, dtype=mx.int32)
+        index = mx.broadcast_to(code, blocks)
         valid = (index >= 1) & (index <= E4M3_LARGEST_CODE)
         block_scale = mx.take(e4m3, mx.clip(index, 1, E4M3_LARGEST_CODE))[..., None] * global_scale
         codes, values = fp4_codes(w / block_scale)
@@ -458,11 +528,81 @@ def nvfp4_searched(weight: mx.array) -> tuple[mx.array, mx.array, mx.array]:
         best_scale = mx.where(better, index, best_scale)
         best_codes = mx.where(better[..., None], codes, best_codes)
         mx.eval(best_error, best_scale, best_codes)
-    nibbles = best_codes.reshape(rows, columns // 8, 8).astype(mx.uint32)
+    return best_scale, best_codes
+
+
+def pack_nvfp4(codes: mx.array, scale_index: mx.array) -> tuple[mx.array, mx.array]:
+    """fp4 codes (rows, blocks, 16) and block scale codes (rows, blocks) in
+    `mx.quantize`'s layout: uint32 of eight nibbles, the first element in
+    the lowest, and the scales as uint8 e4m3 bit patterns."""
+    rows = codes.shape[0]
+    nibbles = codes.reshape(rows, -1, 8).astype(mx.uint32)
     packed = mx.sum(mx.left_shift(nibbles, mx.arange(0, 32, 4).astype(mx.uint32)), axis=-1).astype(mx.uint32)
-    scales = best_scale.astype(mx.uint8)
+    scales = scale_index.astype(mx.uint8)
     mx.eval(packed, scales)
-    return packed, scales, global_scale
+    return packed, scales
+
+
+def e4m3_round_half_up(x: mx.array) -> mx.array:
+    """The e4m3 code of the value nearest x, the upper on an exact midpoint,
+    for 0 <= x <= 448 in float32 (the midpoints of e4m3 values are exact in
+    float32, so the comparison is exact)."""
+    e4m3 = e4m3_table()
+    midpoints = (e4m3[:-1] + e4m3[1:]) / 2
+    mx.eval(midpoints)
+    index = mx.zeros(x.shape, dtype=mx.int32)
+    for k in range(midpoints.shape[0]):
+        index = index + (x >= midpoints[k]).astype(mx.int32)
+    return index
+
+
+def nvfp4_modelopt(weight: mx.array, sweep_amax: mx.array, export_amax: mx.array) -> tuple[mx.array, mx.array, mx.array]:
+    """nvfp4 of a 2-D weight as NVIDIA ModelOpt at fbcdc16c2 writes it
+    (module header; analysis `261115-1928-…`): the block scales searched
+    over all 126 positive finite e4m3 values against the global scale of
+    `sweep_amax`, then cast at export against `export_amax`,
+    s' = e4m3 (round half up) of clamp(((G_sweep * (s / 448)) / 6 * 448) /
+    (G_export / 6), 2^-9, 448) in float32, and the codes requantised as
+    fp4 of w / (s' * gs_export). Where the two amaxes are equal the cast
+    returns s. Returns the packed codes, the block scales and the float32
+    global scale of `export_amax`, the layout of `nvfp4_searched`."""
+    w = nvfp4_blocks(weight)
+    sweep_scale = nvfp4_global_scale(sweep_amax)
+    export_scale = nvfp4_global_scale(export_amax)
+    mx.eval(sweep_scale, export_scale)
+    searched, _ = search_block_scales(w, sweep_scale, range(1, E4M3_LARGEST_CODE + 1))
+    f32 = lambda value: mx.array(value, dtype=mx.float32)  # noqa: E731
+    block_amax = sweep_amax * (mx.take(e4m3_table(), searched) / f32(E4M3_LARGEST))
+    x = ((block_amax / f32(6)) * f32(E4M3_LARGEST)) / (export_amax / f32(6))
+    scale_index = e4m3_round_half_up(mx.clip(x, f32(E4M3_SMALLEST), f32(E4M3_LARGEST)))
+    codes, _ = fp4_codes(w / (mx.take(e4m3_table(), scale_index)[..., None] * export_scale))
+    packed, scales = pack_nvfp4(codes, scale_index)
+    return packed, scales, export_scale
+
+
+def modelopt_amaxes(amaxes: dict[str, mx.array]) -> dict[str, tuple[mx.array, mx.array]]:
+    """Per nvfp4 layer path, the global amax its block scales are searched
+    against and the one it is exported with (analysis `261115-1928-…`):
+    a member of SHARED_BEFORE_SEARCH takes the larger amax of its pair for
+    both; a member of SHARED_AT_EXPORT searches at its own amax and is
+    exported with the larger of its pair; every other layer takes its own
+    for both. A fused member whose partner is not among `amaxes` stops the
+    build."""
+    chosen: dict[str, tuple[mx.array, mx.array]] = {}
+    for path, own in amaxes.items():
+        prefix, _, name = path.rpartition(".")
+        parent, _, owner = prefix.rpartition(".")
+        tail = f"{owner}.{name}"
+        group = next((g for g in (SHARED_BEFORE_SEARCH, SHARED_AT_EXPORT) if tail in g), None)
+        if group is None:
+            chosen[path] = (own, own)
+            continue
+        partner = f"{parent}.{group[1] if tail == group[0] else group[0]}"
+        if partner not in amaxes:
+            raise RunnerError(f"{path}: its fused partner {partner} is no nvfp4 layer of the rung")
+        shared = mx.maximum(own, amaxes[partner])
+        chosen[path] = (shared, shared) if group is SHARED_BEFORE_SEARCH else (own, shared)
+    return chosen
 
 
 def quantise_with_global_scales(source: Path, destination: Path, recipe: str, block_scales: str = BLOCK_SCALES_AMAX) -> dict:
@@ -470,7 +610,7 @@ def quantise_with_global_scales(source: Path, destination: Path, recipe: str, bl
     what its conversion record states about the quantisation. `block_scales`
     is BLOCK_SCALES_AMAX (each nvfp4 block scale from the block's amax,
     `mx.quantize`) or BLOCK_SCALES_SEARCHED (`nvfp4_searched`)."""
-    if block_scales not in (BLOCK_SCALES_AMAX, BLOCK_SCALES_SEARCHED):
+    if block_scales not in (BLOCK_SCALES_AMAX, BLOCK_SCALES_SEARCHED, BLOCK_SCALES_MODELOPT):
         raise RunnerError(f"unknown block scale choice {block_scales!r}")
     from mlx.utils import tree_map_with_path
     from mlx_lm.utils import load, quantize_model, save
@@ -501,9 +641,14 @@ def quantise_with_global_scales(source: Path, destination: Path, recipe: str, bl
 
     model, config = quantize_model(model, config, NVFP4["group_size"], NVFP4["bits"], mode=NVFP4["mode"], quant_predicate=predicate)
     started = time.perf_counter()
+    if block_scales == BLOCK_SCALES_MODELOPT:
+        amaxes = modelopt_amaxes({path: weight_amax(weight) for path, weight in scaled.items()})
     for number, (path, weight) in enumerate(scaled.items(), start=1):
-        if block_scales == BLOCK_SCALES_SEARCHED:
-            packed, scales, global_scale = nvfp4_searched(weight)
+        if block_scales in (BLOCK_SCALES_SEARCHED, BLOCK_SCALES_MODELOPT):
+            if block_scales == BLOCK_SCALES_SEARCHED:
+                packed, scales, global_scale = nvfp4_searched(weight)
+            else:
+                packed, scales, global_scale = nvfp4_modelopt(weight, *amaxes[path])
             if number % 24 == 0:
                 log(f"searched the block scales of {number} of {len(scaled)} nvfp4 tensors in {time.perf_counter() - started:.0f} s")
         else:
@@ -535,6 +680,21 @@ def quantise_with_global_scales(source: Path, destination: Path, recipe: str, bl
             f"from {SEARCH_STEPS} steps below to {SEARCH_STEPS} steps above the round-to-nearest-even e4m3 of blockamax / 6 / gs, positive and at "
             "most 448; codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1; the s of the smallest "
             "sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the mxfp8 layers through mx.quantize (discussion 261115-1705, C24)"
+        )
+        quantisation["block_scale_search_seconds"] = nvfp4_seconds
+    if block_scales == BLOCK_SCALES_MODELOPT:
+        quantisation["global_scale"] = (
+            f"per nvfp4 tensor G = max |W| of the bf16 weight in float32; for {' and '.join(SHARED_BEFORE_SEARCH)} of a layer, and for "
+            f"{' and '.join(SHARED_AT_EXPORT)} of a layer, the larger G of the pair; written as <layer>.{GLOBAL_SCALE_KEY} = "
+            f"G * float32(1 / {NVFP4_SCALE_RANGE:g}) in float32, the factor the layer's output is multiplied by"
+        )
+        quantisation["block_scales"] = (
+            f"NVIDIA ModelOpt fbcdc16c2 reproduced (analysis 261115-1928): per block of {NVFP4['group_size']} all {E4M3_LARGEST_CODE} positive "
+            "finite e4m3 values s, codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1, the s of the smallest "
+            "sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the search runs at gs = G_search * float32(1 / 2688) with "
+            f"G_search the shared G for {' and '.join(SHARED_BEFORE_SEARCH)} and the tensor's own G otherwise; then the export cast against "
+            "the written G: s' = e4m3 round half up of clamp(((G_search * (s / 448)) / 6 * 448) / (G / 6), 2^-9, 448) in float32, and the "
+            "codes requantised as fp4 of w / (s' * gs); the mxfp8 layers through mx.quantize"
         )
         quantisation["block_scale_search_seconds"] = nvfp4_seconds
     return quantisation
