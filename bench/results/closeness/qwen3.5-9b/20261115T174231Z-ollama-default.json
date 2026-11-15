@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "qwen3.5:9b",
+  "project": "ollama",
+  "configuration": "default",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "ollama-nvfp4"
+  },
+  "kind": "generate",
+  "date": "2026-11-15T17:42:31Z",
+  "session": {
+    "id": "20261115T174231Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/generation/qwen3.5-9b.jsonl",
+    "sha256": "8e1b5956be37bf7cced159890915da969789951070b3d3eecbcaf641f8f826c2"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "generate",
+    "device": "Device(gpu, 0)",
+    "context": 16384,
+    "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+    "prefill_step_size": 2048,
+    "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+    "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+    "scores": {
+      "chunk": 2048,
+      "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+      "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+    },
+    "rung": null,
+    "quantisation": "Ollama's file as its store holds it: nvfp4 (group 16, e4m3 scales, one float32 scale per tensor applied to the layer's output) and mxfp8 (group 32, e8m0 scales) per tensor as hf_quant_config.json names them",
+    "sampling": null,
+    "token_rule": "the stand-in is measured, never timed",
+    "template": null,
+    "tokenizer": null,
+    "configuration": "ollama-nvfp4",
+    "rung_type": "Ollama's file as its store holds it"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/.ollama/models/blobs/sha256-d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+      "sha256": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/qwen3.5-9b/generation.json",
+    "sha256": "8807f93a85777273a964b0aa68880533f0ce24a8997fcf69e5d0ac2949a52a40"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/qwen3.5-9b/20261115T174231Z-mlx-ollama-nvfp4.json",
+    "sha256": "ebcdb0d4235fbbd2f3c1d1f6ce5e3b2086a32db71f45e25b15ff1faeb95595dd"
+  },
+  "figures": {
+    "positions": 4096,
+    "most_likely_equal_share": 0.94873046875,
+    "most_likely_in_top_five_share": 0.99951171875,
+    "prompts": [
+      {
+        "id": "g-001",
+        "positions": 256,
+        "first_differing_position": 13,
+        "tie_positions": 4,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-002",
+        "positions": 256,
+        "first_differing_position": 0,
+        "tie_positions": 0,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-003",
+        "positions": 256,
+        "first_differing_position": 35,
+        "tie_positions": 2,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-004",
+        "positions": 256,
+        "first_differing_position": 51,
+        "tie_positions": 2,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-005",
+        "positions": 256,
+        "first_differing_position": 74,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-006",
+        "positions": 256,
+        "first_differing_position": 7,
+        "tie_positions": 5,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-007",
+        "positions": 256,
+        "first_differing_position": 36,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-008",
+        "positions": 256,
+        "first_differing_position": 22,
+        "tie_positions": 3,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-009",
+        "positions": 256,
+        "first_differing_position": 16,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-010",
+        "positions": 256,
+        "first_differing_position": 62,
+        "tie_positions": 0,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-011",
+        "positions": 256,
+        "first_differing_position": 6,
+        "tie_positions": 6,
+        "tie_positions_differing": 4
+      },
+      {
+        "id": "g-012",
+        "positions": 256,
+        "first_differing_position": 11,
+        "tie_positions": 4,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-013",
+        "positions": 256,
+        "first_differing_position": 1,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-014",
+        "positions": 256,
+        "first_differing_position": 23,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-015",
+        "positions": 256,
+        "first_differing_position": 4,
+        "tie_positions": 3,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-016",
+        "positions": 256,
+        "first_differing_position": 145,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      }
+    ],
+    "tie_positions": 41,
+    "tie_positions_differing": 20,
+    "most_likely_equal_share_outside_ties": 0.9531442663378545,
+    "tie_treatment": "a position where the reference's two highest scores round to the same bfloat16 value (bf16_tie_positions) counts like every other position: the configuration's token is compared with the token the reference resolved in float32; the counts of such positions and of those where the configuration differs stand beside the shares, with the equal share outside them"
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {},
+  "verdict": "none",
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure"
+}

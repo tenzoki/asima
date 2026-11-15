@@ -2,12 +2,16 @@
 the stand-in rule, the `create` paths (no configuration, a model of another
 part, a missing harness environment, an unknown name), the rung check
 against the manifest with a stub builder, the checks over Ollama's store
-with a fake store, the runner's flags and the version checks."""
+with a fake store, the runner's flags and the version checks; and the
+runner's searched nvfp4 block scales on a small tensor, in the harness
+environment's Python where it is built."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,7 +76,7 @@ class CandidateTest(unittest.TestCase):
         self.assertTrue(all(candidate.stands_in_for is None for candidate in plain))
         with_stand_in = mlx_gen.candidates(context(WITH_MLX_RUNNER))
         self.assertEqual(
-            [candidate.name for candidate in with_stand_in], ["q4_g64", "nvfp4_mxfp8", "nvfp4_g16", "q8_g64", "bf16", "ollama-nvfp4"]
+            [candidate.name for candidate in with_stand_in], ["q4_g64", "nvfp4_mxfp8", "nvfp4s_mxfp8", "nvfp4_g16", "q8_g64", "bf16", "ollama-nvfp4"]
         )
         self.assertEqual(with_stand_in[-1].stands_in_for, "ollama")
         self.assertIsNone(mlx_gen.stand_in_name(GENERATIVE))
@@ -120,7 +124,7 @@ class CreateTest(unittest.TestCase):
             (root / mlx_gen.PYTHON).write_text("")
             with self.assertRaises(AdapterError) as caught:
                 mlx_gen.create(context(WITH_MLX_RUNNER, "q4_k_m", root))
-            self.assertIn("q4_g64, nvfp4_mxfp8, nvfp4_g16, q8_g64, bf16, ollama-nvfp4", str(caught.exception))
+            self.assertIn("q4_g64, nvfp4_mxfp8, nvfp4s_mxfp8, nvfp4_g16, q8_g64, bf16, ollama-nvfp4", str(caught.exception))
 
     def test_a_built_rung_names_its_files_and_the_runner_flags(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -305,6 +309,112 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(adapter.most_likely_tokens([[7, 8, 9]]), [[1, 2, 3]])
         with self.assertRaises(Exception):
             adapter.most_likely_tokens([[7, 8, 9]])
+
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+
+# The searched nvfp4 block scales (`bench/mlx/gen.py`, `nvfp4_searched`):
+# two rows of two blocks. Row 0 block 0 holds the tensor's amax; row 0
+# block 1 is one large value and fifteen at 0.8 of it, whose best scale lies
+# two e4m3 steps above blockamax / 6 (the case `mx.quantize` cannot reach);
+# row 1 block 0 is all zeros, where every candidate's error is zero and the
+# lowest positive scale wins the tie; row 1 block 1 is a plain block.
+SEARCH_WEIGHT = [
+    [2.625] + [0.3 * (-1) ** i * (1 + i / 37) for i in range(15)] + [1.0] + [-0.8] * 15,
+    [0.0] * 16 + [0.5, -0.35, 0.36, 0.34, -0.33, 0.35, 0.36, -0.34, 0.35, 0.33, 0.36, -0.35, 0.34, 0.35, -0.36, 0.34],
+]
+SEARCH_PROGRAM = """
+import json, sys
+import mlx.core as mx
+from bench.mlx import gen
+w = mx.array(json.loads(sys.argv[1]), dtype=mx.float32)
+packed, scales, global_scale = gen.nvfp4_searched(w)
+dequantised = mx.dequantize(packed, scales, group_size=16, bits=4, mode="nvfp4") * global_scale
+print(json.dumps({"packed": packed.tolist(), "packed_dtype": str(packed.dtype), "scales": scales.tolist(), "scales_dtype": str(scales.dtype),
+                  "global_scale": global_scale.item(), "dequantised": dequantised.tolist()}))
+"""
+
+
+def f32(value: float) -> float:
+    """`value` rounded to float32; one float64 operation on float32 inputs
+    rounded so is the correctly rounded float32 operation."""
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def e4m3(index: int) -> float:
+    exponent, mantissa = index >> 3, index & 7
+    return mantissa / 8 * 2.0**-6 if exponent == 0 else (1 + mantissa / 8) * 2.0 ** (exponent - 7)
+
+
+def e4m3_nearest_even(value: float) -> int:
+    best = min(range(0x7F), key=lambda index: (abs(e4m3(index) - value), index & 1))
+    return best
+
+
+def fp4_code(value: float) -> int:
+    magnitude = abs(value)
+    bounds = ((0.25, False), (0.75, True), (1.25, False), (1.75, True), (2.5, False), (3.5, True), (5.0, False))
+    code = sum(1 for bound, inclusive in bounds if (magnitude >= bound if inclusive else magnitude > bound))
+    return code | (0x8 if value < 0 else 0)
+
+
+def fp4_value(code: int) -> float:
+    magnitude = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)[code & 7]
+    return -magnitude if code & 0x8 else magnitude
+
+
+def searched_block(block: list[float], global_scale: float, candidates) -> tuple[int, list[int]]:
+    """The scale index and codes of the smallest error over `candidates`, the
+    lowest index on a tie, in float32 arithmetic."""
+    best = None
+    for index in candidates:
+        if not 1 <= index <= 0x7E:
+            continue
+        block_scale = f32(e4m3(index) * global_scale)
+        codes = [fp4_code(f32(w / block_scale)) for w in block]
+        error = sum(f32(f32(fp4_value(code) * block_scale) - w) ** 2 for code, w in zip(codes, block))
+        if best is None or error < best[0]:
+            best = (error, index, codes)
+    return best[1], best[2]
+
+
+@unittest.skipUnless((REPOSITORY / mlx_gen.PYTHON).is_file(), "needs the harness environment of make venv, which holds mlx")
+class SearchedBlockScaleTest(unittest.TestCase):
+    """`nvfp4_searched` against a float32 search written here in plain
+    Python, run in the harness environment's Python, because the harness
+    itself imports no MLX."""
+
+    def test_the_search_picks_the_scale_of_the_smallest_error_within_eight_steps_and_writes_mx_quantizes_layout(self):
+        completed = subprocess.run(
+            [str(REPOSITORY / mlx_gen.PYTHON), "-B", "-c", SEARCH_PROGRAM, json.dumps(SEARCH_WEIGHT)],
+            cwd=REPOSITORY, capture_output=True, text=True, timeout=300,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        found = json.loads(completed.stdout)
+        self.assertEqual((found["packed_dtype"], found["scales_dtype"]), ("mlx.core.uint32", "mlx.core.uint8"))
+        weight = [[f32(value) for value in row] for row in SEARCH_WEIGHT]
+        amax = max(abs(value) for row in weight for value in row)
+        global_scale = f32(amax * f32(1 / 2688))
+        self.assertEqual(found["global_scale"], global_scale)
+        centres = []
+        for row, (packed, scales, dequantised) in enumerate(zip(found["packed"], found["scales"], found["dequantised"])):
+            codes = [(word >> (4 * nibble)) & 0xF for word in packed for nibble in range(8)]
+            for block in range(len(weight[row]) // 16):
+                values = weight[row][16 * block : 16 * block + 16]
+                centre = e4m3_nearest_even(f32(f32(max(abs(value) for value in values) / 6) / global_scale))
+                centres.append(centre)
+                index, expected = searched_block(values, global_scale, range(centre - 8, centre + 9))
+                with self.subTest(row=row, block=block):
+                    self.assertEqual(scales[block], index)
+                    self.assertEqual(codes[16 * block : 16 * block + 16], expected)
+                    self.assertEqual(
+                        dequantised[16 * block : 16 * block + 16],
+                        [f32(f32(fp4_value(code) * e4m3(index)) * global_scale) for code in expected],
+                    )
+                    # The window holds the best scale of all 126 for these blocks.
+                    self.assertEqual(searched_block(values, global_scale, range(1, 0x7F))[0], index)
+        self.assertEqual(found["scales"][0][1], centres[1] + 2, "the best scale of row 0 block 1 lies above blockamax / 6")
+        self.assertEqual(found["scales"][1][0], 1, "an all-zero block ties on every candidate and takes the lowest positive scale")
 
 
 if __name__ == "__main__":

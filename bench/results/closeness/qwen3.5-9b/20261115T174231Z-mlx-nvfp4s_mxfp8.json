@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "qwen3.5:9b",
+  "project": "mlx",
+  "configuration": "nvfp4s_mxfp8",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "nvfp4s_mxfp8"
+  },
+  "kind": "generate",
+  "date": "2026-11-15T17:42:31Z",
+  "session": {
+    "id": "20261115T174231Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/generation/qwen3.5-9b.jsonl",
+    "sha256": "8e1b5956be37bf7cced159890915da969789951070b3d3eecbcaf641f8f826c2"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "generate",
+    "device": "Device(gpu, 0)",
+    "context": 16384,
+    "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+    "prefill_step_size": 2048,
+    "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+    "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+    "scores": {
+      "chunk": 2048,
+      "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+      "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+    },
+    "rung": "nvfp4s_mxfp8",
+    "quantisation": {
+      "recipe": "ollama-mixed",
+      "layers": {
+        "mxfp8 g32": 34,
+        "nvfp4 g16 with a global scale": 168
+      },
+      "bf16_layers": 48,
+      "global_scale": "per nvfp4 tensor amax = max |W| of the bf16 weight in float32; written as <layer>.global_scale = amax * float32(1 / 2688) in float32, the factor the layer's output is multiplied by",
+      "source_dtype": "bfloat16",
+      "block_scales": "searched per block of 16: gs = amax * float32(1 / 2688), the written global scale; the e4m3 values from 8 steps below to 8 steps above the round-to-nearest-even e4m3 of blockamax / 6 / gs, positive and at most 448; codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1; the s of the smallest sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the mxfp8 layers through mx.quantize (discussion 261115-1705, C24)",
+      "block_scale_search_seconds": 52.604258083039895
+    },
+    "dtype": "bfloat16",
+    "sampling": {
+      "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+      "temperature": 0,
+      "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+      "end_tokens_excluded": [
+        {
+          "id": 248044,
+          "piece": "<|endoftext|>"
+        },
+        {
+          "id": 248046,
+          "piece": "<|im_end|>"
+        }
+      ]
+    },
+    "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+    "template": {
+      "add_generation_prompt": true,
+      "chat_template_kwargs": "the request's template_vars",
+      "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+      "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+    },
+    "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+    "configuration": "nvfp4s_mxfp8",
+    "rung_type": "Ollama's mixed recipe as nvfp4_mxfp8, with each nvfp4 block scale chosen by a search over 17 e4m3 values around blockamax / 6 for the smallest squared error instead of from the block's amax"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4s_mxfp8/model-00001-of-00002.safetensors",
+      "sha256": "b6e69aeca695e60266e58b061e8d682d9227f5ea1b62759ca60a7e7818811950"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4s_mxfp8/model-00002-of-00002.safetensors",
+      "sha256": "fe1633615a66d7497ccbbef67ef1407ea269d5ab38f47c9ff328df4c8723e3be"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/qwen3.5-9b/generation.json",
+    "sha256": "8807f93a85777273a964b0aa68880533f0ce24a8997fcf69e5d0ac2949a52a40"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/qwen3.5-9b/20261115T174231Z-mlx-nvfp4s_mxfp8.json",
+    "sha256": "d2c0bb86b305c5db0726e6fb28cfc694c383143140c9aebf688e4b1af13cec35"
+  },
+  "figures": {
+    "positions": 4096,
+    "most_likely_equal_share": 0.947998046875,
+    "most_likely_in_top_five_share": 1.0,
+    "prompts": [
+      {
+        "id": "g-001",
+        "positions": 256,
+        "first_differing_position": 13,
+        "tie_positions": 4,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-002",
+        "positions": 256,
+        "first_differing_position": 0,
+        "tie_positions": 0,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-003",
+        "positions": 256,
+        "first_differing_position": 35,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-004",
+        "positions": 256,
+        "first_differing_position": 64,
+        "tie_positions": 2,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-005",
+        "positions": 256,
+        "first_differing_position": 83,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-006",
+        "positions": 256,
+        "first_differing_position": 7,
+        "tie_positions": 5,
+        "tie_positions_differing": 4
+      },
+      {
+        "id": "g-007",
+        "positions": 256,
+        "first_differing_position": 36,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-008",
+        "positions": 256,
+        "first_differing_position": 22,
+        "tie_positions": 3,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-009",
+        "positions": 256,
+        "first_differing_position": 5,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-010",
+        "positions": 256,
+        "first_differing_position": 33,
+        "tie_positions": 0,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-011",
+        "positions": 256,
+        "first_differing_position": 6,
+        "tie_positions": 6,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-012",
+        "positions": 256,
+        "first_differing_position": 11,
+        "tie_positions": 4,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-013",
+        "positions": 256,
+        "first_differing_position": 1,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-014",
+        "positions": 256,
+        "first_differing_position": 23,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-015",
+        "positions": 256,
+        "first_differing_position": 9,
+        "tie_positions": 3,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-016",
+        "positions": 256,
+        "first_differing_position": 27,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      }
+    ],
+    "tie_positions": 41,
+    "tie_positions_differing": 24,
+    "most_likely_equal_share_outside_ties": 0.9533908754623921,
+    "tie_treatment": "a position where the reference's two highest scores round to the same bfloat16 value (bf16_tie_positions) counts like every other position: the configuration's token is compared with the token the reference resolved in float32; the counts of such positions and of those where the configuration differs stand beside the shares, with the equal share outside them"
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {},
+  "verdict": "none",
+  "verdict_does_not_decide_participation": false,
+  "note": null
+}
