@@ -71,7 +71,9 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual([candidate.name for candidate in plain], ["q4_g64", "q8_g64", "bf16"])
         self.assertTrue(all(candidate.stands_in_for is None for candidate in plain))
         with_stand_in = mlx_gen.candidates(context(WITH_MLX_RUNNER))
-        self.assertEqual([candidate.name for candidate in with_stand_in], ["q4_g64", "q8_g64", "bf16", "ollama-nvfp4"])
+        self.assertEqual(
+            [candidate.name for candidate in with_stand_in], ["q4_g64", "nvfp4_mxfp8", "nvfp4_g16", "q8_g64", "bf16", "ollama-nvfp4"]
+        )
         self.assertEqual(with_stand_in[-1].stands_in_for, "ollama")
         self.assertIsNone(mlx_gen.stand_in_name(GENERATIVE))
         self.assertIsNone(mlx_gen.stand_in_name(WITH_LLAMACPP_RUNNER))
@@ -79,6 +81,20 @@ class CandidateTest(unittest.TestCase):
 
     def test_every_rung_names_its_quantisation(self):
         self.assertEqual(set(mlx_gen.RUNGS), set(mlx_gen.RUNG_TYPES))
+        self.assertTrue(set(mlx_gen.OLLAMA_SCHEME_RUNGS) <= set(mlx_gen.RUNGS))
+
+    def test_the_nvfp4_rungs_are_offered_only_where_ollama_runs_the_model_on_mlx(self):
+        for model in (GENERATIVE, WITH_LLAMACPP_RUNNER):
+            with self.subTest(model=model.get("ollama", {}).get("runner")):
+                self.assertEqual(mlx_gen.rungs_of(model), ["q4_g64", "q8_g64", "bf16"])
+        self.assertEqual(mlx_gen.rungs_of(WITH_MLX_RUNNER), list(mlx_gen.RUNGS))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / mlx_gen.PYTHON).parent.mkdir(parents=True)
+            (root / mlx_gen.PYTHON).write_text("")
+            with self.assertRaises(AdapterError) as caught:
+                mlx_gen.create(context(GENERATIVE, "nvfp4_g16", root))
+            self.assertIn("is not a candidate", str(caught.exception))
 
     def test_a_model_of_the_encoder_part_is_refused(self):
         with self.assertRaises(CannotRun):
@@ -104,7 +120,7 @@ class CreateTest(unittest.TestCase):
             (root / mlx_gen.PYTHON).write_text("")
             with self.assertRaises(AdapterError) as caught:
                 mlx_gen.create(context(WITH_MLX_RUNNER, "q4_k_m", root))
-            self.assertIn("q4_g64, q8_g64, bf16, ollama-nvfp4", str(caught.exception))
+            self.assertIn("q4_g64, nvfp4_mxfp8, nvfp4_g16, q8_g64, bf16, ollama-nvfp4", str(caught.exception))
 
     def test_a_built_rung_names_its_files_and_the_runner_flags(self):
         with tempfile.TemporaryDirectory() as directory:

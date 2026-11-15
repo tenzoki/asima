@@ -17,8 +17,8 @@
   },
   "extensions": {},
   "control": {
-    "state": "open",
-    "answer_ref": null,
+    "state": "answered",
+    "answer_ref": "261109-1629-apple-silicon-inference-runtime-v1.md",
     "implementation_ref": null,
     "superseded_by": null,
     "deferral": null

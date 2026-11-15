@@ -30,13 +30,47 @@ the published files under `--source-dir`, named `<dir>-<rung>` under
     q4_g64   affine quantisation, 4 bits, group size 64, of every linear and
              embedding layer (the package's default scheme; about 4.5 bits
              per weight with the bf16 scale and bias of each group)
+    (nvfp4_mxfp8 and nvfp4_g16, about 5.6 and 5.8 bits per weight on
+             the 9B model: below)
     q8_g64   affine quantisation, 8 bits, group size 64 (about 8.5 bits per weight)
     bf16     the published 16-bit precision, every weight as the publisher
              stored it, in the package's own file layout
 
 so that the rungs stand beside llama.cpp's q4_k_m, q8_0 and bf16. Every
 other parameter (norms, the convolution of the 9B model's linear attention)
-stays in bf16. A rung is written to `<rung-dir>.partial` and renamed when
+stays in bf16. Two more rungs reproduce the scheme of the file Ollama runs
+for the 9B model (layer plan `261115-1524-…`, step 1; discussion
+`261114-2125-…`, C2), with the per-tensor global scale of nvfp4 that the
+package's quantiser does not write:
+
+    nvfp4_g16    every linear layer in nvfp4 (group size 16, e4m3 scales,
+                 one float32 global scale per tensor); the embeddings stay
+                 bf16, because they are not a linear layer
+    nvfp4_mxfp8  Ollama's mixed recipe as its file of the 9B model holds it
+                 (read on 2026-11-15): mxfp8 (group size 32) on the head,
+                 the embeddings and the four projections of every
+                 full-attention layer; nvfp4 with a global scale on the
+                 three MLP projections of every layer and on in_proj_qkv,
+                 in_proj_z and out_proj of every linear-attention layer;
+                 in_proj_a and in_proj_b of the linear attention in bf16
+
+Such a rung is built from the package's load of the published files cast to
+bf16, quantised through `quantize_model` with a per-layer predicate that
+returns each layer's parameters, after which every nvfp4 layer is quantised
+again from its bf16 weight W through `mx.quantize(W, mode="nvfp4",
+global_scale=amax)` with amax = max |W| in float32, the convention of MLX
+0.32.4's kernels (`fp_quantized.h`: the dequantised group scale is
+multiplied by amax / (448 * 6)). The arrays are written beside the weights
+as `<layer>.global_scale`, holding that factor amax / 2688 as one float32,
+the form and the name Ollama's file carries after this program's renaming,
+so one loading path serves both: `ScaledQuantizedLinear` multiplies the
+layer's output by it. The package's `load` refuses such a rung (the extra
+arrays fail its strict load), so `load_scaled_rung` builds it as the
+package builds a quantised model and wraps the scaled layers. A layer the
+mixed recipe does not name, or a layer with a bias under a global scale,
+stops the build rather than being quantised by a guess.
+
+A rung is written to `<rung-dir>.partial` and renamed when
 complete, so an interrupted build leaves no half rung under the final name;
 a built rung is never rebuilt, and `conversion.json` beside the weights
 names the source files with size and SHA-256, the quantisation and the
@@ -136,9 +170,24 @@ STOP_LIMIT = "limit"
 # precision. The keys are the configuration names of the adapter.
 RUNGS: dict[str, dict[str, Any]] = {
     "q4_g64": {"quantize": True, "bits": 4, "group_size": 64, "mode": "affine"},
+    "nvfp4_mxfp8": {"quantize": True, "recipe": "ollama-mixed", "global_scale": True},
+    "nvfp4_g16": {"quantize": True, "recipe": "nvfp4-uniform", "global_scale": True},
     "q8_g64": {"quantize": True, "bits": 8, "group_size": 64, "mode": "affine"},
     "bf16": {"quantize": False},
 }
+
+# The two schemes of the recipes (module header) and the encoder constant of
+# nvfp4's global scale in MLX's kernels: F8E4M3_MAX * F4E2M1_MAX.
+NVFP4 = {"group_size": 16, "bits": 4, "mode": "nvfp4"}
+MXFP8 = {"group_size": 32, "bits": 8, "mode": "mxfp8"}
+NVFP4_SCALE_RANGE = 448.0 * 6.0
+GLOBAL_SCALE_KEY = "global_scale"
+
+# Ollama's mixed recipe by the last two parts of a module's path (module header).
+MIXED_NVFP4 = ("mlp.gate_proj", "mlp.up_proj", "mlp.down_proj", "linear_attn.in_proj_qkv", "linear_attn.in_proj_z", "linear_attn.out_proj")
+MIXED_FULL_ATTENTION = ("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj")
+MIXED_BF16 = ("linear_attn.in_proj_a", "linear_attn.in_proj_b")
+FULL_ATTENTION = "full_attention"
 RUNG_DTYPE = "bfloat16"
 CONVERSION_FILE = "conversion.json"
 PARTIAL_SUFFIX = ".partial"
@@ -234,21 +283,25 @@ def prepare(rung: str, source_dir: Path, rung_dir: Path, staging_dir: Path) -> d
     log(f"building {rung_dir.name} ({free / GIB:.0f} GiB free)")
     # The package prints its progress on stdout, which carries the protocol.
     with contextlib.redirect_stdout(sys.stderr):
-        convert(
-            hf_path=str(converted_from),
-            mlx_path=str(partial),
-            quantize=bool(scheme["quantize"]),
-            q_group_size=scheme.get("group_size"),
-            q_bits=scheme.get("bits"),
-            q_mode=scheme.get("mode", "affine"),
-            dtype=RUNG_DTYPE,
-        )
+        if "recipe" in scheme:
+            quantisation = quantise_with_global_scales(converted_from, partial, scheme["recipe"])
+        else:
+            convert(
+                hf_path=str(converted_from),
+                mlx_path=str(partial),
+                quantize=bool(scheme["quantize"]),
+                q_group_size=scheme.get("group_size"),
+                q_bits=scheme.get("bits"),
+                q_mode=scheme.get("mode", "affine"),
+                dtype=RUNG_DTYPE,
+            )
+            quantisation = {k: v for k, v in scheme.items() if k != "quantize"} if scheme["quantize"] else None
     seconds = time.perf_counter() - started
     weights = sorted(partial.glob(WEIGHT_GLOB))
     record = {
         "schema": 1,
         "rung": rung,
-        "quantisation": {k: v for k, v in scheme.items() if k != "quantize"} if scheme["quantize"] else None,
+        "quantisation": quantisation,
         "dtype": RUNG_DTYPE,
         "source": sources,
         "converted_from": str(converted_from),
@@ -264,6 +317,141 @@ def prepare(rung: str, source_dir: Path, rung_dir: Path, staging_dir: Path) -> d
     os.rename(partial, rung_dir)
     log(f"built {rung_dir.name}: {record['bytes'] / GIB:.1f} GiB in {seconds:.0f} s")
     return record
+
+
+# --- The rungs with a global scale ----------------------------------------------------
+
+
+def layer_types(config: dict) -> list[str]:
+    types = config.get("text_config", {}).get("layer_types") or config.get("layer_types")
+    if not isinstance(types, list):
+        raise RunnerError("config.json names no layer_types; the mixed recipe needs them to find the full-attention layers")
+    return types
+
+
+def recipe_parameters(recipe: str, config: dict):
+    """The predicate of a recipe: a module's path and the module to the
+    quantisation parameters of that layer, or False for a layer that stays
+    bf16 (module header). Raises `RunnerError` for a module the recipe does
+    not name."""
+    if recipe == "nvfp4-uniform":
+        def uniform(path: str, module: nn.Module):
+            return dict(NVFP4) if isinstance(module, nn.Linear) else False
+
+        return uniform
+    if recipe != "ollama-mixed":
+        raise RunnerError(f"unknown recipe {recipe!r}")
+    types = layer_types(config)
+
+    def mixed(path: str, module: nn.Module):
+        if path.endswith("embed_tokens") or path.endswith("lm_head"):
+            return dict(MXFP8)
+        parts = path.split(".")
+        tail = ".".join(parts[-2:])
+        index = next((int(parts[i + 1]) for i, part in enumerate(parts[:-1]) if part == "layers" and parts[i + 1].isdigit()), None)
+        if index is not None and tail in MIXED_FULL_ATTENTION and types[index] == FULL_ATTENTION:
+            return dict(MXFP8)
+        if index is not None and tail in MIXED_NVFP4:
+            return dict(NVFP4)
+        if index is not None and tail in MIXED_BF16:
+            return False
+        raise RunnerError(f"the mixed recipe names no scheme for {path} ({type(module).__name__})")
+
+    return mixed
+
+
+def module_at(model: nn.Module, path: str) -> tuple[Any, str]:
+    """The parent of the module at `path` and the module's own name."""
+    parent: Any = model
+    parts = path.split(".")
+    for part in parts[:-1]:
+        parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+    return parent, parts[-1]
+
+
+def quantise_with_global_scales(source: Path, destination: Path, recipe: str) -> dict:
+    """Write a rung of the recipe to `destination` (module header) and return
+    what its conversion record states about the quantisation."""
+    from mlx.utils import tree_map_with_path
+    from mlx_lm.utils import load, quantize_model, save
+
+    model, tokenizer, config = load(str(source), return_config=True, lazy=True)
+    dtype = getattr(mx, RUNG_DTYPE)
+    cast = getattr(model, "cast_predicate", lambda _: True)
+    model.update(tree_map_with_path(lambda k, v: v.astype(dtype) if cast(k) and mx.issubdtype(v.dtype, mx.floating) else v, model.parameters()))
+    choose = recipe_parameters(recipe, config)
+    scaled: dict[str, mx.array] = {}
+    layers: dict[str, int] = {}
+    bf16_layers: list[str] = []
+
+    def predicate(path: str, module: nn.Module):
+        params = choose(path, module)
+        if not params:
+            bf16_layers.append(path)
+            return False
+        if module.weight.shape[-1] % params["group_size"] != 0:
+            raise RunnerError(f"{path}: {module.weight.shape[-1]} input features are no multiple of the group size {params['group_size']}")
+        if params["mode"] == NVFP4["mode"]:
+            if not isinstance(module, nn.Linear) or "bias" in module:
+                raise RunnerError(f"{path}: a global scale is applied to a linear layer without a bias only")
+            scaled[path] = module.weight
+        label = f"{params['mode']} g{params['group_size']}" + (" with a global scale" if params["mode"] == NVFP4["mode"] else "")
+        layers[label] = layers.get(label, 0) + 1
+        return params
+
+    model, config = quantize_model(model, config, NVFP4["group_size"], NVFP4["bits"], mode=NVFP4["mode"], quant_predicate=predicate)
+    for path, weight in scaled.items():
+        amax = mx.max(mx.abs(weight.astype(mx.float32)))
+        packed, scales = mx.quantize(weight, NVFP4["group_size"], NVFP4["bits"], mode=NVFP4["mode"], global_scale=amax)
+        parent, name = module_at(model, path)
+        layer = parent[name]
+        layer.weight, layer.scales = packed, scales
+        setattr(parent, name, ScaledQuantizedLinear(layer, (amax / NVFP4_SCALE_RANGE).astype(mx.float32)))
+    save(destination, source, model, tokenizer, config)
+    return {
+        "recipe": recipe,
+        "layers": layers,
+        "bf16_layers": len(bf16_layers),
+        "global_scale": (
+            "per nvfp4 tensor amax = max |W| of the bf16 weight in float32, passed to mx.quantize as global_scale; "
+            f"written as <layer>.{GLOBAL_SCALE_KEY} = amax / {NVFP4_SCALE_RANGE:g} in float32, the factor the layer's output is multiplied by"
+        ),
+        "source_dtype": RUNG_DTYPE,
+    }
+
+
+def load_scaled_rung(directory: Path) -> tuple[nn.Module, Any, dict]:
+    """A rung with global scales, built as the package builds a quantised
+    model, with every layer that carries a global scale wrapped (module
+    header). Returns the model, the tokenizer and the config."""
+    from mlx_lm.utils import _get_classes, load_config, load_tokenizer
+
+    config = load_config(directory)
+    weights: dict[str, mx.array] = {}
+    for path in sorted(directory.glob(WEIGHT_GLOB)):
+        weights.update(mx.load(str(path)))
+    model_class, args_class = _get_classes(config)
+    model = model_class(args_class.from_dict(config))
+    weights = model.sanitize(weights)
+    per_layer = config.get("quantization")
+    if not isinstance(per_layer, dict):
+        raise RunnerError(f"{directory}/config.json names no quantization")
+    quantised: list[str] = []
+
+    def predicate(path: str, module: nn.Module):
+        params = per_layer.get(path)
+        if not isinstance(params, dict) or f"{path}.scales" not in weights:
+            return False
+        quantised.append(path)
+        return params
+
+    nn.quantize(model, class_predicate=predicate)
+    scaled = wrap_scaled_layers(model, quantised, weights)
+    if scaled == 0:
+        raise RunnerError(f"{directory} holds no {GLOBAL_SCALE_KEY}; it is not a rung with global scales")
+    model.load_weights(list(weights.items()), strict=True)
+    tokenizer = load_tokenizer(directory, eos_token_ids=config.get("eos_token_id", None))
+    return model, tokenizer, config
 
 
 # --- Ollama's store --------------------------------------------------------------
@@ -283,6 +471,20 @@ class ScaledQuantizedLinear(nn.QuantizedLinear):
 
     def __call__(self, x: mx.array) -> mx.array:
         return super().__call__(x) * self.global_scale
+
+
+def wrap_scaled_layers(model: nn.Module, quantised, weights: dict[str, mx.array]) -> int:
+    """Replace every quantised layer whose global scale `weights` holds by a
+    `ScaledQuantizedLinear`; returns how many were replaced."""
+    scaled = 0
+    for path in quantised:
+        key = f"{path}.{GLOBAL_SCALE_KEY}"
+        if key not in weights:
+            continue
+        parent, name = module_at(model, path)
+        setattr(parent, name, ScaledQuantizedLinear(parent[name], weights[key]))
+        scaled += 1
+    return scaled
 
 
 def ollama_layers(manifest_path: Path) -> tuple[Path, dict[str, dict], dict[str, dict]]:
@@ -352,17 +554,10 @@ def load_ollama_store(manifest_path: Path) -> tuple[nn.Module, dict, dict]:
         return params
 
     nn.quantize(model, class_predicate=predicate)
-    scaled = 0
+    scaled = wrap_scaled_layers(model, quantised, weights)
     for path in quantised:
-        if f"{path}.global_scale" not in weights:
-            continue
-        parent = model
-        parts = path.split(".")
-        for part in parts[:-1]:
-            parent = parent[int(part)] if isinstance(parent, list) else parent[part]
-        setattr(parent, parts[-1], ScaledQuantizedLinear(parent[parts[-1]], weights[f"{path}.global_scale"]))
-        quantised[path]["global_scale"] = True
-        scaled += 1
+        if f"{path}.{GLOBAL_SCALE_KEY}" in weights:
+            quantised[path]["global_scale"] = True
     model.load_weights(list(weights.items()), strict=True)
     modes: dict[str, int] = {}
     for params in quantised.values():
@@ -419,7 +614,10 @@ class Engine:
 
             self.directory = Path(options.rung_dir)
             self.conversion = json.loads((self.directory / CONVERSION_FILE).read_text(encoding="utf-8"))
-            self.model, self.tokenizer, self.config = load(str(self.directory), return_config=True)
+            if RUNGS[options.rung].get("global_scale"):
+                self.model, self.tokenizer, self.config = load_scaled_rung(self.directory)
+            else:
+                self.model, self.tokenizer, self.config = load(str(self.directory), return_config=True)
             self.store = None
             self.model_files = [str(path) for path in sorted(self.directory.glob(WEIGHT_GLOB))]
         mx.eval(self.model.parameters())

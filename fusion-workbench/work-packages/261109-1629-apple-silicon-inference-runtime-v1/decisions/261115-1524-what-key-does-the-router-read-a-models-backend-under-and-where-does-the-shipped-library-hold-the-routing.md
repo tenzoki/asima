@@ -31,3 +31,5 @@ C9 requires three things. The manifest `bench/models.toml` carries, for every mo
 ## Recommendation
 
 Option 1. It is one rule where the spec's three rulings (3a, 3b, 7b) would otherwise build two. It routes the nine exactly as recorded, and the generator's refusal turns the one case it cannot express into a stop rather than a silent misroute. Spec C9.1's "from nowhere else" is read as "from the manifest, through a file generated from it and held equal to it by `make routing-check`". The caller's override is the one other source, and C9 admits it itself. The layer plan `261115-1524-plan-asirl-three-backend-layer-v1.md` proceeds under this recommendation in its steps 12 to 14.
+
+Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, 2026-11-15 "2a" — option 1: the family key (`model_type`), a table generated from the manifest and compiled into the library, the caller's override first, no fallback on a failed load; ruled by user, Kai Stalmann <ks@qantr.com>

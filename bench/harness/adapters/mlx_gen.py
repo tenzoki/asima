@@ -19,11 +19,23 @@ The ladder. A configuration of a generative model names a rung of weight
 sizes, the smallest weights first, named so that the records read beside
 llama.cpp's (`q4_k_m`, `q8_0`, `bf16`):
 
-    q4_g64   mlx-lm's affine quantisation, 4 bits, group size 64, of every
-             linear and embedding layer (the package's default scheme)
-    q8_g64   affine quantisation, 8 bits, group size 64
-    bf16     the published 16-bit precision, every weight as the publisher
-             stored it, in the package's own file layout
+    q4_g64       mlx-lm's affine quantisation, 4 bits, group size 64, of every
+                 linear and embedding layer (the package's default scheme)
+    nvfp4_mxfp8  Ollama's mixed recipe of its 9B file: mxfp8 on the head,
+                 the embeddings and the full-attention projections, nvfp4
+                 with a per-tensor global scale on the other quantised
+                 linear layers, the rest bf16
+    nvfp4_g16    nvfp4 with a per-tensor global scale on every linear layer
+    q8_g64       affine quantisation, 8 bits, group size 64
+    bf16         the published 16-bit precision, every weight as the
+                 publisher stored it, in the package's own file layout
+
+The two nvfp4 rungs (layer plan `261115-1524-…`, step 1; discussion
+`261114-2125-…`, C2, C10) are offered only for a model whose manifest names
+Ollama's MLX runner, the 9B model: they reproduce the scheme of the file
+Ollama runs there, and the mixed recipe is written against that file's
+layout (the runner's header). Every other generative model keeps the three
+rungs.
 
 Each rung is a directory `bench/vendor/mlx/<dir>-<rung>/` that
 `mlx_lm.convert` writes from the published files (git-ignored). `create`
@@ -126,9 +138,13 @@ WEIGHT_SUFFIX = ".safetensors"
 
 # The generative ladder, the smallest weights first, and the quantisation
 # each rung is built in (the runner's header).
-RUNGS = ("q4_g64", "q8_g64", "bf16")
+RUNGS = ("q4_g64", "nvfp4_mxfp8", "nvfp4_g16", "q8_g64", "bf16")
+# The rungs offered only where the manifest names Ollama's MLX runner (module header).
+OLLAMA_SCHEME_RUNGS = ("nvfp4_mxfp8", "nvfp4_g16")
 RUNG_TYPES: Mapping[str, str] = {
     "q4_g64": "affine, 4 bits, group size 64",
+    "nvfp4_mxfp8": "Ollama's mixed recipe: mxfp8 group size 32 on the head, the embeddings and the full-attention projections; nvfp4 group size 16 with a per-tensor global scale on the other quantised linear layers; the rest bf16",
+    "nvfp4_g16": "nvfp4, group size 16, with a per-tensor global scale, on every linear layer; the embeddings bf16",
     "q8_g64": "affine, 8 bits, group size 64",
     "bf16": "none: the published bf16 precision",
 }
@@ -158,8 +174,14 @@ def stand_in_name(model: Mapping[str, Any]) -> str | None:
     return f"{STAND_IN_PROJECT}-{str(table['quantisation']).lower()}"
 
 
+def rungs_of(model: Mapping[str, Any]) -> list[str]:
+    """The model's rungs, the smallest weights first (module header)."""
+    offered = stand_in_name(model) is not None
+    return [rung for rung in RUNGS if offered or rung not in OLLAMA_SCHEME_RUNGS]
+
+
 def generative_candidates(model: Mapping[str, Any]) -> list[Candidate]:
-    found = [Candidate(rung) for rung in RUNGS]
+    found = [Candidate(rung) for rung in rungs_of(model)]
     name = stand_in_name(model)
     if name is not None:
         found.append(Candidate(name, stands_in_for=STAND_IN_PROJECT))
@@ -190,7 +212,7 @@ def create(context: AdapterContext) -> Adapter:
     if not python.is_file():
         raise AdapterError(f"{python} is missing; build the harness environment with {VENV_TARGET}")
     template = root / MODELS_ROOT / model["dir"] / "chat_template.jinja"
-    if name in RUNGS:
+    if name in rungs_of(model):
         directory = rung_directory(root, model, name)
         ensure_rung(root, model, name, python)
         shards = tuple(ModelFile(path=str(path), sha256=_digest(path)) for path in weight_files(directory))

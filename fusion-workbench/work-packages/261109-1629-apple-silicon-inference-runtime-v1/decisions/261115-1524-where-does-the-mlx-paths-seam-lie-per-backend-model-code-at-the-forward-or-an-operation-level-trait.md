@@ -29,3 +29,5 @@ asirl runs the XLM-RoBERTa body over two backends (the own Metal routines for al
 ## Recommendation
 
 Option 1. It is the measured shape, it gives the runtime one seam for all three backends instead of two, and it leaves each backend's memory model intact. The duplicated part is bounded and named: the stage order of one family and three small heads, held to the reference by `make closeness` and by the harness's closeness record of each routed configuration. The layer plan `261115-1524-plan-asirl-three-backend-layer-v1.md` proceeds under this recommendation. Its step 9 writes the heads over MLX as functions of the MLX model path, and the seam stays the variant of `ModelPath`.
+
+Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, 2026-11-15 "2a" — option 1: per-backend model code at the forward behind the one closed enum, the seam a packed batch in and pooled rows, token scores or pair scores out; ruled by user, Kai Stalmann <ks@qantr.com>

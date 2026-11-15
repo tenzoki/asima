@@ -58,8 +58,18 @@ The generative ladder (plan step 15). A configuration of a generative model
 names a rung of weight sizes, the smallest weights first:
 
     q4_k_m   the converted file quantised with llama-quantize to Q4_K_M, the
-             type Ollama's file of the 14B model uses (about 4.5 to 5 bits
-             per weight)
+             type Ollama's file of the 14B model uses (about 4.9 bits per
+             weight on the 14B model)
+    q5_k_m   the converted file quantised with llama-quantize to Q5_K_M
+             (about 5.7 bits per weight), offered only for a model whose
+             manifest names the GGUF blob Ollama runs, the 14B model: the
+             first rung above the type of Ollama's own file, whose figure
+             is the bar (layer plan `261115-1524-…`, step 1; discussion
+             `261114-2125-…`, C9). `bench/tools/build_llamacpp.sh` does not
+             build it; `create` has the existing build's quantiser write it
+             from the bf16 file where it is missing, as the script builds
+             the other rungs (into `<file>.partial`, renamed when complete,
+             never rebuilt, stopping below 30 GiB free)
     q8_0     the converted file quantised with llama-quantize to Q8_0
     bf16     the converter's bf16 output: the published 16-bit precision of
              both originals, every weight as the publisher stored it
@@ -98,9 +108,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from bench.harness import raw, readers
 from bench.harness.adapters.base import (
@@ -144,8 +156,16 @@ MINIMUM_BUDGET = 8192
 
 # The generative ladder, the smallest weights first, and the file type each
 # rung is built in (the converter's output type or llama-quantize's type).
-RUNGS = ("q4_k_m", "q8_0", "bf16")
-RUNG_TYPES: Mapping[str, str] = {"q4_k_m": "Q4_K_M", "q8_0": "Q8_0", "bf16": "bf16"}
+RUNGS = ("q4_k_m", "q5_k_m", "q8_0", "bf16")
+RUNG_TYPES: Mapping[str, str] = {"q4_k_m": "Q4_K_M", "q5_k_m": "Q5_K_M", "q8_0": "Q8_0", "bf16": "bf16"}
+# The rungs this adapter builds itself, offered only beside Ollama's GGUF
+# blob (module header); the build script builds the others.
+ADAPTER_BUILT_RUNGS = ("q5_k_m",)
+QUANTIZE = Path("bench/vendor/llama.cpp/build/bin/llama-quantize")
+SOURCE_RUNG = "bf16"
+PARTIAL_SUFFIX = ".partial"
+MINIMUM_FREE_GIB = 30
+GIB = 1 << 30
 STAND_IN_PROJECT = "ollama"
 OLLAMA_MODELS_VARIABLE = "OLLAMA_MODELS"
 OLLAMA_MODELS_DEFAULT = "~/.ollama/models"
@@ -226,10 +246,16 @@ def stand_in_name(model: Mapping[str, Any]) -> str | None:
     return f"{STAND_IN_PROJECT}-{str(table['quantisation']).lower()}"
 
 
+def rungs_of(model: Mapping[str, Any]) -> list[str]:
+    """The model's rungs, the smallest weights first (module header)."""
+    offered = stand_in_name(model) is not None
+    return [rung for rung in RUNGS if offered or rung not in ADAPTER_BUILT_RUNGS]
+
+
 def generative_candidates(model: Mapping[str, Any]) -> list[Candidate]:
     """The rungs, the smallest weights first, and the stand-in where the
     manifest names Ollama's blob."""
-    found = [Candidate(rung) for rung in RUNGS]
+    found = [Candidate(rung) for rung in rungs_of(model)]
     name = stand_in_name(model)
     if name is not None:
         found.append(Candidate(name, stands_in_for=STAND_IN_PROJECT))
@@ -286,8 +312,10 @@ def _create_generative(context: AdapterContext, runner: Path) -> Adapter:
     model = context.model
     root = context.repository_root
     name = context.configuration
-    if name in RUNGS:
-        gguf = root / GGUF_ROOT / f"{model['dir']}-{name}.gguf"
+    if name in rungs_of(model):
+        gguf = rung_path(root, model, name)
+        if not gguf.is_file() and name in ADAPTER_BUILT_RUNGS:
+            build_rung(root, model, name)
         if not gguf.is_file():
             raise AdapterError(f"{gguf} is missing; build the ladder with {BUILD_TARGET}")
         model_file = ModelFile(path=str(gguf), sha256=_digest(gguf))
@@ -306,6 +334,36 @@ def _create_generative(context: AdapterContext, runner: Path) -> Adapter:
         kind=KIND_GENERATE,
         published_template=template if template.is_file() else None,
     )
+
+
+def rung_path(root: Path, model: Mapping[str, Any], rung: str) -> Path:
+    return root / GGUF_ROOT / f"{model['dir']}-{rung}.gguf"
+
+
+def build_rung(root: Path, model: Mapping[str, Any], rung: str, free_bytes: Callable[[Path], int] | None = None) -> None:
+    """Quantise the model's bf16 file to the rung's type with the existing
+    build's llama-quantize (module header); its output goes to stderr.
+    Raises `AdapterError` naming what is missing or what failed."""
+    source = rung_path(root, model, SOURCE_RUNG)
+    if not source.is_file():
+        raise AdapterError(f"{source} is missing; convert the model with {BUILD_TARGET}")
+    quantizer = root / QUANTIZE
+    if not quantizer.is_file():
+        raise AdapterError(f"{quantizer} is missing; build it with {BUILD_TARGET}")
+    target = rung_path(root, model, rung)
+    free = (free_bytes or (lambda path: shutil.disk_usage(path).free))(target.parent)
+    if free < MINIMUM_FREE_GIB * GIB:
+        raise AdapterError(f"{free / GIB:.1f} GiB free under {target.parent}, below the {MINIMUM_FREE_GIB} GiB the ladder keeps; {rung} of {model['name']} is not built")
+    partial = target.with_name(target.name + PARTIAL_SUFFIX)
+    partial.unlink(missing_ok=True)
+    command = [str(quantizer), str(source), str(partial), RUNG_TYPES[rung]]
+    try:
+        completed = subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+    except OSError as error:
+        raise AdapterError(f"{quantizer} could not be started: {error}") from error
+    if completed.returncode != 0 or not partial.is_file():
+        raise AdapterError(f"{PROJECT}: quantising {source.name} to {RUNG_TYPES[rung]} failed (exit code {completed.returncode})")
+    os.rename(partial, target)
 
 
 def ollama_models_root() -> Path:

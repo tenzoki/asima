@@ -6,9 +6,11 @@ and outcome parsing and the template summary."""
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from bench.harness import raw
@@ -93,7 +95,7 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual([candidate.name for candidate in plain], ["q4_k_m", "q8_0", "bf16"])
         self.assertTrue(all(candidate.stands_in_for is None for candidate in plain))
         with_blob = llamacpp.candidates(context(GENERATIVE_WITH_BLOB))
-        self.assertEqual([candidate.name for candidate in with_blob], ["q4_k_m", "q8_0", "bf16", "ollama-q4_k_m"])
+        self.assertEqual([candidate.name for candidate in with_blob], ["q4_k_m", "q5_k_m", "q8_0", "bf16", "ollama-q4_k_m"])
         self.assertEqual(with_blob[-1].stands_in_for, "ollama")
         self.assertIsNone(llamacpp.stand_in_name(GENERATIVE))
         # A tag without a blob (the 9B model, which Ollama runs from safetensors blobs) has no stand-in.
@@ -187,6 +189,73 @@ class CreateTest(unittest.TestCase):
             self.assertEqual(adapter._arguments[adapter._arguments.index("--limit") + 1], "256")
             named = llamacpp.create(context(EMBEDDER, "f32-sorted-s4", root, limit=1024))
             self.assertEqual(named._arguments[named._arguments.index("--limit") + 1], "1024")
+
+
+def shutil_usage(free: int):
+    """What shutil.disk_usage returns, with `free` bytes free."""
+    return collections.namedtuple("usage", "total used free")(free, 0, free)
+
+
+# A stand-in for llama-quantize: copies the source to the output and records its arguments.
+FAKE_QUANTIZER = '#!/bin/sh\necho "$@" >> "$(dirname "$0")/calls"\ncp "$1" "$2"\n'
+
+
+class AdapterBuiltRungTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        runner = self.root / llamacpp.RUNNER
+        runner.parent.mkdir(parents=True)
+        runner.write_text("", encoding="utf-8")
+        self.quantizer = self.root / llamacpp.QUANTIZE
+        self.quantizer.parent.mkdir(parents=True)
+        self.quantizer.write_text(FAKE_QUANTIZER, encoding="utf-8")
+        self.quantizer.chmod(0o755)
+        self.source = llamacpp.rung_path(self.root, GENERATIVE_WITH_BLOB, "bf16")
+        self.source.parent.mkdir(parents=True)
+        self.source.write_bytes(b"GGUF-bf16")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def calls(self):
+        path = self.quantizer.parent / "calls"
+        return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+    def test_q5_k_m_is_offered_only_beside_ollamas_blob(self):
+        self.assertEqual(llamacpp.rungs_of(GENERATIVE), ["q4_k_m", "q8_0", "bf16"])
+        self.assertEqual(llamacpp.rungs_of(GENERATIVE_WITH_BLOB), ["q4_k_m", "q5_k_m", "q8_0", "bf16"])
+        with self.assertRaises(AdapterError) as caught:
+            llamacpp.create(context(GENERATIVE, "q5_k_m", self.root))
+        self.assertIn("is not a candidate", str(caught.exception))
+        self.assertEqual(self.calls(), [])
+
+    def test_a_missing_q5_k_m_is_quantised_once_from_the_bf16_file_and_a_script_rung_never(self):
+        # The free space of the machine running the tests does not decide the test.
+        plenty = mock.patch.object(llamacpp.shutil, "disk_usage", lambda _: shutil_usage(100 * llamacpp.GIB))
+        self.enterContext(plenty)
+        adapter = llamacpp.create(context(GENERATIVE_WITH_BLOB, "q5_k_m", self.root))
+        target = llamacpp.rung_path(self.root, GENERATIVE_WITH_BLOB, "q5_k_m")
+        self.assertEqual(adapter._model_file.path, str(target))
+        self.assertEqual(target.read_bytes(), b"GGUF-bf16")
+        self.assertFalse(target.with_name(target.name + ".partial").exists())
+        self.assertEqual(self.calls(), [f"{self.source} {target}.partial Q5_K_M"])
+        llamacpp.create(context(GENERATIVE_WITH_BLOB, "q5_k_m", self.root))
+        self.assertEqual(len(self.calls()), 1)
+        with self.assertRaises(AdapterError) as caught:
+            llamacpp.create(context(GENERATIVE_WITH_BLOB, "q8_0", self.root))
+        self.assertIn(llamacpp.BUILD_TARGET, str(caught.exception))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_the_build_stops_below_the_free_space_and_without_its_source(self):
+        with self.assertRaises(AdapterError) as caught:
+            llamacpp.build_rung(self.root, GENERATIVE_WITH_BLOB, "q5_k_m", free_bytes=lambda _: 29 * llamacpp.GIB)
+        self.assertIn("below the 30 GiB", str(caught.exception))
+        self.source.unlink()
+        with self.assertRaises(AdapterError) as caught:
+            llamacpp.build_rung(self.root, GENERATIVE_WITH_BLOB, "q5_k_m", free_bytes=lambda _: 100 * llamacpp.GIB)
+        self.assertIn("tiny-1b-bf16.gguf is missing", str(caught.exception))
+        self.assertEqual(self.calls(), [])
 
 
 class ArgumentTest(unittest.TestCase):
