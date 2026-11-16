@@ -1,0 +1,70 @@
+{
+  "about": "The one list of what the shipped runtime may link beside its own code and Apple's system libraries: the static archives of exactly two foreign projects at their pinned commits, the system frameworks and libraries those archives need, and the symbols asirl's own objects must not reference. `make audit-own-code` (runtime/audit_own_code.py) holds the link line and the own objects to it. A change to this file is a change to the spec (261115-1226-spec-asirl-three-backend-layer-v1.md, C10). Paths are relative to the workspace root.",
+  "projects": [
+    {
+      "name": "mlx-c",
+      "version": "0.8.0",
+      "tag": "v0.8.0",
+      "commit": "a26f2d584a14ec619ae8db9a09be03becd47598a",
+      "licence": "MIT",
+      "licence_file": "LICENSES/mlx-c.txt",
+      "checkout": "bench/vendor/mlx-c",
+      "build_script": "bench/tools/build_mlxc.sh",
+      "build_dir": "bench/vendor/mlx-c/build",
+      "build_records": "bench/results/mlxc-build",
+      "archives": ["libmlxc.a"],
+      "components": [
+        {
+          "name": "mlx",
+          "version": "0.32.4",
+          "tag": "v0.32.4",
+          "commit": "36969c094354086e15d2a327a9c50feb20b9cf11",
+          "licence": "MIT",
+          "licence_file": "LICENSES/mlx.txt",
+          "checkout": "bench/vendor/mlx-c/build/_deps/mlx-src",
+          "fetched_by": "mlx-c's CMakeLists.txt through FetchContent, at the tag above",
+          "archives": ["libmlx.a", "libjaccl.a", "libgguflib.a"]
+        }
+      ]
+    },
+    {
+      "name": "llama.cpp",
+      "version": "0.9.0",
+      "tag": "v0.9.0",
+      "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+      "licence": "MIT",
+      "licence_file": "LICENSES/llama.cpp.txt",
+      "checkout": "bench/vendor/llama.cpp",
+      "build_script": "bench/tools/build_llamacpp.sh",
+      "build_dir": "bench/vendor/llama.cpp/install-lib/lib",
+      "build_records": "bench/results/llamacpp-build",
+      "archives": ["libllama.a", "libggml.a", "libggml-base.a", "libggml-cpu.a", "libggml-blas.a", "libggml-metal.a"]
+    }
+  ],
+  "system": {
+    "frameworks": ["Metal", "Foundation", "Accelerate"],
+    "libraries": ["c++", "c++abi", "objc", "System"]
+  },
+  "forbidden_symbols": {
+    "llama_model_quantize": {
+      "criterion": "C5.11",
+      "reason": "llama.cpp's whole-file quantiser; asirl quantises per tensor under its own recipe"
+    },
+    "llama_tokenize": {
+      "criterion": "C4",
+      "reason": "llama.cpp's tokenizer; the llama.cpp path is fed asirl's own token ids"
+    },
+    "llama_detokenize": {
+      "criterion": "C4",
+      "reason": "llama.cpp's tokenizer; asirl turns ids back into text with its own code"
+    },
+    "llama_token_to_piece": {
+      "criterion": "C4",
+      "reason": "llama.cpp's tokenizer; asirl turns ids back into text with its own code"
+    },
+    "llama_chat_apply_template": {
+      "criterion": "C3, 2c",
+      "reason": "llama.cpp's chat-template code; the templates are asirl's"
+    }
+  }
+}

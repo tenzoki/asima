@@ -2,24 +2,38 @@
 
     python3 -B runtime/audit_own_code.py
 
-CLAUDE.md rules that the shipped runtime contains code written in this project
-and calls into Apple's system libraries, nothing else. The audit checks the two
-places where a third party could enter the build:
+CLAUDE.md rules that the shipped runtime contains code written in this project,
+Apple's system libraries and frameworks, and the static archives of exactly the
+foreign projects `runtime/foreign-libraries.json` lists at their pinned
+commits, and that asirl's own code references none of the symbols that list
+forbids. The audit checks the three places where something else could enter
+the build:
 
 1. The workspace holds no external package. `cargo tree` over every edge of the
    workspace names the workspace's own packages and nothing else, and
    `Cargo.lock` lists the same packages and no other.
-2. The link line names only system libraries and frameworks beside the
-   workspace's own objects. The audit links the one program the workspace
-   builds (the mapped-buffer probe) with `--print link-args` and reads the
-   linker's command: every `-framework` lies in the SDK's frameworks, every
-   `-l` is a library of the SDK or an archive the build wrote under `target/`,
-   and every object, archive and search path lies under `target/`, the Rust
-   toolchain or the SDK. The `native-static-libs` line of the static library,
-   which the C and Go consumers link, is held to the same rule.
+2. The link line names only what is admitted. The audit links the one program
+   the workspace builds (the mapped-buffer probe) with `--print link-args` and
+   reads the linker's command: every `-framework` lies in the SDK's
+   frameworks; every `-l` resolves, through the `-L` directories in order and
+   then the SDK, to a library of the SDK, an archive the build wrote under
+   `target/`, or an archive the list names, found in the list's build
+   directory for its project; and every object, archive and search path lies
+   under `target/`, the Rust toolchain, the SDK or a listed build directory.
+   The `native-static-libs` line of the static library, which the C and Go
+   consumers link, is held to the same rule, except that it carries no search
+   path, so a listed archive is admitted there by its name.
+3. asirl's own objects reference no forbidden symbol. `nm -u` over the
+   archives of the link line that the workspace compiled (the runtime's rlib,
+   which holds its Rust codegen units and the Objective-C host object, and any
+   archive the build wrote under `target/`; never a foreign archive) names
+   none of the list's `forbidden_symbols`.
 
-Standard library only. Exit status 0 when both checks pass, 1 otherwise, 2
-when a command the audit needs could not be run.
+The list itself is read first: each project's licence text must lie at its
+`licence_file` and name the pinned commit in its first line.
+
+Standard library only. Exit status 0 when every check passes, 1 otherwise, 2
+when a command the audit needs could not be run or the list cannot be read.
 """
 
 from __future__ import annotations
@@ -30,20 +44,24 @@ import re
 import shlex
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+FOREIGN_LIST = ROOT / "runtime" / "foreign-libraries.json"
 # rustc prints the linker command only when it links, which a fresh artifact
 # does not, so the audit links in a target directory of its own.
 TARGET_DIR = ROOT / "target" / "audit"
 EXAMPLE = "mapped_buffer_probe"
 LINKED_EXTENSIONS = (".o", ".rlib", ".a", ".dylib", ".tbd")
+# What `-lname` can resolve to, in the order ld64 prefers within a directory.
+LIBRARY_FORMS = ("lib{}.tbd", "lib{}.dylib", "lib{}.a")
 # Linker options whose next token is a value and never a file of the link.
 OPTIONS_WITH_VALUE = {"-arch", "-o", "-target", "-isysroot"}
 
 
 class AuditError(RuntimeError):
-    """A command the audit needs did not run."""
+    """A command the audit needs did not run, or the list is unreadable."""
 
 
 def run(*command: str) -> subprocess.CompletedProcess:
@@ -68,6 +86,59 @@ def fresh_link(*cargo_arguments: str, print_what: str) -> subprocess.CompletedPr
     if completed.returncode != 0:
         raise AuditError(f"cargo rustc --print {print_what} exited {completed.returncode}:\n{completed.stderr}")
     return completed
+
+
+# --- The list of admitted foreign archives --------------------------------------------
+
+
+@dataclass
+class ForeignList:
+    """What `runtime/foreign-libraries.json` admits, in the form the checks use."""
+
+    # Archive file name (`libmlx.a`) to the resolved build directory it must
+    # be found in, and to the project that ships it.
+    archives: dict[str, Path] = field(default_factory=dict)
+    projects_of: dict[str, str] = field(default_factory=dict)
+    # Symbol name without the Mach-O underscore to the criterion it serves.
+    forbidden: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def build_dirs(self) -> list[Path]:
+        return sorted(set(self.archives.values()))
+
+
+def load_foreign_list(path: Path, root: Path, findings: list[str]) -> ForeignList:
+    """Reads the list. A licence file that is missing or does not name its
+    commit in its first line is a finding; a list that cannot be read is an
+    error."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        listed = ForeignList()
+        for project in data["projects"]:
+            build_dir = (root / project["build_dir"]).resolve()
+            for entry in [project, *project.get("components", [])]:
+                check_licence(entry, root, findings)
+                for archive in entry["archives"]:
+                    if archive in listed.archives:
+                        raise AuditError(f"{path.name} lists {archive} twice")
+                    listed.archives[archive] = build_dir
+                    listed.projects_of[archive] = entry["name"]
+        for symbol, reason in data["forbidden_symbols"].items():
+            listed.forbidden[symbol] = reason["criterion"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise AuditError(f"{path} cannot be read as the list of foreign libraries: {error!r}") from error
+    return listed
+
+
+def check_licence(entry: dict, root: Path, findings: list[str]) -> None:
+    licence = root / entry["licence_file"]
+    if not licence.is_file():
+        findings.append(f"{entry['name']}: the licence text {entry['licence_file']} is missing")
+        return
+    with licence.open(encoding="utf-8") as handle:
+        first_line = handle.readline()
+    if entry["commit"] not in first_line:
+        findings.append(f"{entry['name']}: the first line of {entry['licence_file']} does not name the pinned commit {entry['commit']}")
 
 
 # --- Check 1: no external package ------------------------------------------------
@@ -124,21 +195,40 @@ def sdk_path() -> Path:
 
 
 def is_under(path: Path, roots: list[Path]) -> bool:
+    # Both sides resolved: the SDK path xcrun prints is a symbolic link to the
+    # versioned SDK the files resolve into.
     resolved = path.resolve()
-    return any(resolved == root or root in resolved.parents for root in roots)
+    return any(resolved == root or root in resolved.parents for root in (root.resolve() for root in roots))
 
 
-def classify_link(tokens: list[str], sdk: Path, own_roots: list[Path], toolchain_roots: list[Path]) -> dict[str, list[str]]:
-    """Sorts the link tokens into what the audit allows and what it does not."""
+def classify_listed(path: Path, listed: ForeignList) -> str | None:
+    """None when `path` is a listed archive in its listed build directory,
+    otherwise the reason it is not admitted."""
+    expected = listed.archives.get(path.name)
+    if expected is None:
+        return f"{path} (not in {FOREIGN_LIST.name})"
+    if path.resolve().parent != expected:
+        return f"{path} ({listed.projects_of[path.name]}'s {path.name} outside its listed directory {expected})"
+    return None
+
+
+def classify_link(tokens: list[str], sdk: Path, own_roots: list[Path], toolchain_roots: list[Path], listed: ForeignList,
+                  listed_by_name: bool = False) -> dict[str, list[str]]:
+    """Sorts the link tokens into what the audit admits and what it does not.
+
+    `listed_by_name` admits `-l` of a listed archive without resolving it, for
+    the `native-static-libs` line, which names libraries without directories.
+    `own_objects` holds the paths of the own objects and archives, the input
+    of the third check."""
     report: dict[str, list[str]] = {"frameworks": [], "system_libraries": [], "own_archives": [], "own_objects": [],
-                                    "toolchain_objects": [], "foreign": []}
+                                    "toolchain_objects": [], "listed_archives": [], "foreign": []}
     search_paths: list[Path] = []
     for position, token in enumerate(tokens):
         if token == "-L" and position + 1 < len(tokens):
             search_paths.append(Path(tokens[position + 1]))
         elif token.startswith("-L"):
             search_paths.append(Path(token[2:]))
-    own_search = [path for path in search_paths if is_under(path, own_roots)]
+    admitted_search_roots = own_roots + toolchain_roots + [sdk] + listed.build_dirs
 
     index = 0
     while index < len(tokens):
@@ -154,59 +244,132 @@ def classify_link(tokens: list[str], sdk: Path, own_roots: list[Path], toolchain
         elif token in OPTIONS_WITH_VALUE:
             index += 1
         elif token.startswith("-l"):
-            name = token[2:]
-            if (sdk / "usr/lib" / f"lib{name}.tbd").exists() or (sdk / "usr/lib" / f"lib{name}.dylib").exists():
-                report["system_libraries"].append(name)
-            elif any((path / f"lib{name}.a").exists() for path in own_search):
-                report["own_archives"].append(name)
-            else:
-                report["foreign"].append(token)
+            classify_library(token[2:], search_paths, sdk, own_roots, toolchain_roots, listed, listed_by_name, report)
         elif token.startswith("-L"):
             path = Path(token[2:]) if len(token) > 2 else Path(tokens[index])
             if len(token) == 2:
                 index += 1
-            if not is_under(path, own_roots + toolchain_roots + [sdk]):
+            if not is_under(path, admitted_search_roots):
                 report["foreign"].append(f"-L{path}")
         elif token.endswith(LINKED_EXTENSIONS):
             path = Path(token)
             if is_under(path, own_roots):
-                report["own_objects"].append(path.name)
+                report["own_objects"].append(str(path))
             elif is_under(path, toolchain_roots):
                 report["toolchain_objects"].append(path.name)
+            elif (reason := classify_listed(path, listed)) is None:
+                report["listed_archives"].append(path.name)
             else:
-                report["foreign"].append(token)
+                report["foreign"].append(reason)
         # Every other token is a linker flag or the linker itself.
     return report
 
 
-def check_link_line(findings: list[str]) -> None:
+def resolve_library(name: str, search_paths: list[Path], sdk: Path) -> Path | None:
+    """The file `-lname` resolves to: the first `-L` directory holding one of
+    its forms, then the SDK's `usr/lib`, as the linker searches."""
+    for directory in [*search_paths, sdk / "usr/lib"]:
+        for form in LIBRARY_FORMS:
+            candidate = directory / form.format(name)
+            if candidate.exists():
+                return candidate
+    return None
+
+
+def classify_library(name: str, search_paths: list[Path], sdk: Path, own_roots: list[Path], toolchain_roots: list[Path],
+                     listed: ForeignList, listed_by_name: bool, report: dict[str, list[str]]) -> None:
+    archive_name = f"lib{name}.a"
+    if listed_by_name and archive_name in listed.archives:
+        report["listed_archives"].append(archive_name)
+        return
+    resolved = resolve_library(name, search_paths, sdk)
+    if resolved is None:
+        report["foreign"].append(f"-l{name} (found in no search directory and not in the SDK)")
+    elif is_under(resolved, [sdk]):
+        report["system_libraries"].append(name)
+    elif is_under(resolved, own_roots):
+        report["own_archives"].append(name)
+        report["own_objects"].append(str(resolved))
+    elif is_under(resolved, toolchain_roots):
+        report["toolchain_objects"].append(resolved.name)
+    elif (reason := classify_listed(resolved, listed)) is None:
+        report["listed_archives"].append(resolved.name)
+    else:
+        report["foreign"].append(f"-l{name} resolves to {reason}")
+
+
+def check_link_line(listed: ForeignList, findings: list[str]) -> None:
+    """Runs the second check and, between its two links, the third: the
+    second link removes the runtime's rlib the first one wrote."""
     sdk = sdk_path()
     sysroot = Path(run_or_fail("rustc", "--print", "sysroot").strip())
-    target_dir = ROOT / "target"
-    own_roots = [target_dir]
+    own_roots = [ROOT / "target"]
     toolchain_roots = [sysroot]
 
     linked = fresh_link("--example", EXAMPLE, print_what="link-args")
-    report = classify_link(linker_tokens(linked.stdout + linked.stderr), sdk, own_roots, toolchain_roots)
-    print(f"link line of {EXAMPLE}: frameworks {', '.join(report['frameworks'])}; system libraries {', '.join(report['system_libraries'])}; own archives {', '.join(report['own_archives'])}; {len(report['own_objects'])} own objects; {len(report['toolchain_objects'])} toolchain objects")
+    report = classify_link(linker_tokens(linked.stdout + linked.stderr), sdk, own_roots, toolchain_roots, listed)
+    print(f"link line of {EXAMPLE}: frameworks {', '.join(report['frameworks'])}; system libraries {', '.join(report['system_libraries'])}; own archives {', '.join(report['own_archives'])}; listed archives {', '.join(report['listed_archives'])}; {len(report['own_objects'])} own objects; {len(report['toolchain_objects'])} toolchain objects")
     if report["foreign"]:
-        findings.append(f"the link line of {EXAMPLE} names what is neither own code nor a system library: {', '.join(report['foreign'])}")
+        findings.append(f"the link line of {EXAMPLE} names what is neither own code, a system library nor a listed archive: {', '.join(report['foreign'])}")
+    check_forbidden_symbols(own_archives(report["own_objects"]), listed, findings)
 
     completed = fresh_link("--lib", print_what="native-static-libs")
     match = re.search(r"native-static-libs: (.*)$", completed.stdout + completed.stderr, flags=re.MULTILINE)
     if match is None:
         raise AuditError("rustc printed no native-static-libs line")
-    static_report = classify_link(shlex.split(match.group(1)), sdk, own_roots, toolchain_roots)
+    static_report = classify_link(shlex.split(match.group(1)), sdk, own_roots, toolchain_roots, listed, listed_by_name=True)
     print(f"native-static-libs of the static library: {match.group(1).strip()}")
     if static_report["foreign"] or static_report["own_archives"]:
-        findings.append(f"the static library asks its consumers for what is not a system library: {', '.join(static_report['foreign'] + static_report['own_archives'])}")
+        findings.append(f"the static library asks its consumers for what is neither a system library nor a listed archive: {', '.join(static_report['foreign'] + static_report['own_archives'])}")
+
+
+# --- Check 3: no forbidden symbol in the own objects ---------------------------------
+
+
+def own_archives(own_objects: list[str]) -> list[str]:
+    """The workspace's compiled archives among the own objects of the link
+    line: the runtime's rlib, which holds its Rust codegen units and the
+    Objective-C host object, and any own archive. The probe program's loose
+    objects are rustc's temporaries, removed once it has linked, and are no
+    runtime code."""
+    return [path for path in own_objects if path.endswith((".rlib", ".a"))]
+
+
+def forbidden_references(nm_output: str, forbidden: dict[str, str]) -> list[tuple[str, str]]:
+    """The (object, symbol) pairs of `nm -u -A` output whose symbol the list
+    forbids. A line reads `<file>[:<member>]: <symbol>`; Mach-O prefixes C
+    symbols with one underscore."""
+    found = []
+    for line in nm_output.splitlines():
+        where, separator, symbol = line.rpartition(": ")
+        if not separator:
+            continue
+        symbol = symbol.strip()
+        name = symbol[1:] if symbol.startswith("_") else symbol
+        if name in forbidden:
+            found.append((where, name))
+    return found
+
+
+def check_forbidden_symbols(objects: list[str], listed: ForeignList, findings: list[str]) -> None:
+    if not objects:
+        findings.append("the link line names no own archive, so the third check has nothing to read")
+        return
+    # nm prints "no symbols" for an rlib's metadata members on stderr and
+    # still exits 0; any other failure is the audit's error.
+    output = run_or_fail("nm", "-u", "-A", *objects)
+    found = forbidden_references(output, listed.forbidden)
+    print(f"undefined symbols of {len(objects)} own objects read; forbidden: {', '.join(sorted(listed.forbidden))}")
+    for where, name in found:
+        findings.append(f"{where} references {name}, which {FOREIGN_LIST.name} forbids ({listed.forbidden[name]})")
 
 
 def main() -> int:
     findings: list[str] = []
     try:
+        listed = load_foreign_list(FOREIGN_LIST, ROOT, findings)
         check_packages(findings)
-        check_link_line(findings)
+        check_link_line(listed, findings)
     except AuditError as error:
         print(f"audit-own-code: {error}", file=sys.stderr)
         return 2
@@ -214,7 +377,7 @@ def main() -> int:
         print(f"audit-own-code: {finding}", file=sys.stderr)
     if findings:
         return 1
-    print("audit-own-code: the workspace holds no external package and the link line names only system libraries and frameworks")
+    print(f"audit-own-code: the workspace holds no external package, the link line names only system libraries, frameworks and archives {FOREIGN_LIST.name} lists, and no own object references a forbidden symbol")
     return 0
 
 

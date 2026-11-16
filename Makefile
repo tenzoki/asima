@@ -99,13 +99,17 @@ lint:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --offline $(CARGO_FEATURES) -- -D warnings
 .PHONY: lint
-## audit-own-code: Confirm that the runtime uses no third-party package and links only system libraries; a statement about the build without FEATURES, which the experiment build FEATURES=mlx-experiment fails by construction
+## audit-own-code: Confirm that the runtime uses no third-party package, links only system libraries and the archives runtime/foreign-libraries.json lists, and that its own objects reference no symbol that list forbids
 audit-own-code:
 	python3 -B runtime/audit_own_code.py
 # The script's header says what it checks: the dependency tree and Cargo.lock
-# hold the workspace's packages only, and the linker command of the probe
+# hold the workspace's packages only; the linker command of the probe
 # program and the static library's native-static-libs line name system
-# frameworks and libraries beside the build's own objects, nothing else.
+# frameworks and libraries, the build's own objects and the archives of
+# runtime/foreign-libraries.json in their listed build directories, nothing
+# else; and nm -u over the runtime's own compiled objects names none of the
+# list's forbidden symbols. Its test,
+# bench/harness/tests/test_audit_own_code.py, runs under `make bench-selftest`.
 .PHONY: audit-own-code
 ## examples: Build the C and Go example programs against the published interface and run each one whose model is fetched
 examples: build
