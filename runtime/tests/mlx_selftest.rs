@@ -1,23 +1,24 @@
-//! The MLX self-test of the experiment build (plan step 2): arrays made from
-//! Rust memory, one `mlx_addmm` and one `mlx_fast_layer_norm` through MLX's
-//! Metal kernels, the result read back and compared with a computation on the
-//! CPU; the gather, the cast to float16 and the reductions of the pooling
-//! beside them; one failing call shown to arrive as an [`Error`] and not as an
-//! exit of the process; and the metallib found where `libmlx.a` was built to
-//! look for it. The test exists only with the feature `mlx-experiment`
-//! (`required-features` in `runtime/Cargo.toml`) and needs a Metal GPU.
+//! The MLX self-test (experiment plan step 2, part of the shipped build since
+//! layer plan step 7): arrays made from Rust memory, one `mlx_addmm` and one
+//! `mlx_fast_layer_norm` through MLX's Metal kernels, the result read back
+//! and compared with a computation on the CPU; the gather, the cast to
+//! float16 and the reductions of the pooling beside them; one failing call
+//! shown to arrive as an [`Error`] and not as an exit of the process; and
+//! the shader library loaded from the location asirl sets. Needs a Metal
+//! GPU and the build of `make mlxc`.
 //!
-//! # The metallib
+//! # The shader library
 //!
-//! MLX's kernels are pre-built into `mlx.metallib`, and `libmlx.a` holds the
-//! absolute path of that file as the compile-time constant `METAL_PATH`
-//! (`bench/tools/build_mlxc.sh` passed `MLX_METAL_PATH`, the build record
-//! names it). The first GPU operation loads the library from there, and a
-//! wrong path fails that operation with "Failed to load the default
-//! metallib" before anything else can: so a GPU operation that returns the
-//! right numbers is the proof that the metallib was found, and the test
-//! also names the file it expects and its size, so that a failure reads as
-//! the path problem it is.
+//! MLX's kernels are pre-built into `mlx.metallib`, which `make mlxc`
+//! places in the build directory `runtime/foreign-libraries.json` names.
+//! Every test here sets that file as the process's shader library before its
+//! first stream ([`stream`]), as a load over the MLX path does with its
+//! option (`asirl::mlx`, `# The shader library`). The first GPU operation
+//! loads the library from there, and a file MLX cannot load fails that
+//! operation before anything else can: so a GPU operation that returns the
+//! right numbers is the proof that the set file was loaded, and the test
+//! also names the file and its size, so that a failure reads as the path
+//! problem it is.
 //!
 //! # Tolerances
 //!
@@ -28,10 +29,10 @@
 //! to half an ulp of binary16 (`2^-11` relative), the rounding the cast may
 //! do, plus `1e-6` for values near zero.
 
-use std::env;
 use std::path::PathBuf;
 
 use asirl::gpu::reference::f16_to_f32;
+use asirl::json::Value;
 use asirl::mlx::{self, Array, Dtype, Stream};
 use asirl::{Code, Error};
 
@@ -47,7 +48,10 @@ fn values(count: usize, salt: usize) -> Vec<f32> {
     (0..count).map(|index| pattern(index, salt)).collect()
 }
 
+/// The calling thread's default stream, with the shader library of the
+/// build directory set for the process first (module header).
 fn stream() -> Stream {
+    mlx::set_shader_library(Some(&metallib_path())).expect("the shader library of the mlx-c build");
     Stream::default_gpu().expect("MLX's default GPU stream: a Metal device and the Metal backend")
 }
 
@@ -62,23 +66,34 @@ fn assert_close(actual: &[f32], expected: &[f32], tolerance: f32, what: &str) {
     println!("mlx_selftest: {what}: {} values within {tolerance}, largest difference {worst}", actual.len());
 }
 
-fn metallib_path() -> PathBuf {
+/// A path of the mlx-c entry of `runtime/foreign-libraries.json` (`key`,
+/// `build_dir` or `checkout`), the one place the build names it, joined to
+/// the workspace.
+fn mlxc_path(key: &str) -> PathBuf {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("the workspace").to_path_buf();
-    env::var_os("ASIRL_MLXC_DIR")
-        .map_or_else(|| workspace.join("bench/vendor/mlx-c/build"), PathBuf::from)
-        .join("mlx.metallib")
+    let list =
+        Value::read_file(&workspace.join("runtime/foreign-libraries.json")).expect("the list of foreign libraries");
+    let projects = list.get("projects").and_then(Value::as_array).expect("the list's projects");
+    let mlxc = projects
+        .iter()
+        .find(|project| project.get("name").and_then(Value::as_str) == Some("mlx-c"))
+        .expect("the list's mlx-c entry");
+    workspace.join(mlxc.get(key).and_then(Value::as_str).unwrap_or_else(|| panic!("mlx-c's {key} in the list")))
+}
+
+fn metallib_path() -> PathBuf {
+    mlxc_path("build_dir").join(mlx::SHADER_LIBRARY_FILE)
 }
 
 #[test]
-fn the_metal_backend_is_available_and_the_metallib_lies_where_libmlx_looks() {
+fn the_metal_backend_is_available_and_the_shader_library_is_the_one_set() {
     let metallib = metallib_path();
     let size = std::fs::metadata(&metallib)
-        .unwrap_or_else(|error| {
-            panic!("{}: {error}; libmlx.a was built to load the metallib from this directory", metallib.display())
-        })
+        .unwrap_or_else(|error| panic!("{}: {error}; `make mlxc` places the shader library there", metallib.display()))
         .len();
     assert!(size > 0, "{} is empty", metallib.display());
     let _stream = stream();
+    assert_eq!(mlx::shader_library_in_force().expect("the location in force"), Some(metallib.clone()));
     let version = mlx::version().expect("mlx_version");
     println!("mlx_selftest: MLX {version}, metallib {} ({size} bytes)", metallib.display());
     assert!(version.starts_with("0.32.4"), "the linked MLX is {version}, the harness pins 0.32.4");

@@ -35,13 +35,13 @@ pub mod result;
 
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use crate::config::Head;
 use crate::error::{Code, Error};
 use crate::gpu::Device;
-use crate::model::{LoadOptions, Model};
+use crate::model::{Backend, LoadOptions, Model};
 
 /// The status of a call that succeeded: `ASIRL_OK` of the header.
 pub const ASIRL_OK: i32 = 0;
@@ -53,6 +53,16 @@ pub const ASIRL_KIND_EMBED: i32 = 1;
 pub const ASIRL_KIND_LABEL_TOKENS: i32 = 2;
 /// `ASIRL_KIND_LABEL_PAIRS` of the header, a sequence classifier.
 pub const ASIRL_KIND_LABEL_PAIRS: i32 = 3;
+
+/// `ASIRL_BACKEND_ROUTED` of the header: the load option `backend` unset,
+/// the load routed.
+pub const ASIRL_BACKEND_ROUTED: i32 = 0;
+/// `ASIRL_BACKEND_OWN` of the header: the own Metal path.
+pub const ASIRL_BACKEND_OWN: i32 = 1;
+/// `ASIRL_BACKEND_MLX` of the header: MLX through mlx-c.
+pub const ASIRL_BACKEND_MLX: i32 = 2;
+/// `ASIRL_BACKEND_LLAMACPP` of the header: llama.cpp.
+pub const ASIRL_BACKEND_LLAMACPP: i32 = 3;
 
 /// The kind of a model, by its head.
 fn kind_of(model: &Model) -> i32 {
@@ -116,15 +126,54 @@ impl asirl_error {
 
 /// `asirl_load_options` of the header.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct asirl_load_options {
     /// The memory limit in bytes; 0 for the machine's own figure.
     pub memory_limit: u64,
+    /// One of `ASIRL_BACKEND_*`; `ASIRL_BACKEND_ROUTED` (0) routes the load.
+    pub backend: i32,
+    /// The location of `mlx.metallib`; NULL for beside the executable.
+    pub shader_library: *const c_char,
+}
+
+impl Default for asirl_load_options {
+    fn default() -> Self {
+        asirl_load_options { memory_limit: 0, backend: ASIRL_BACKEND_ROUTED, shader_library: ptr::null() }
+    }
 }
 
 impl asirl_load_options {
-    fn to_options(self) -> LoadOptions {
-        LoadOptions { memory_limit: (self.memory_limit > 0).then_some(self.memory_limit), ..LoadOptions::default() }
+    /// The options as the loader takes them; an unknown backend number, or a
+    /// shader-library location that is not UTF-8, is an argument error.
+    ///
+    /// # Safety
+    ///
+    /// `shader_library` is NULL or a NUL-terminated string that outlives the
+    /// call.
+    unsafe fn to_options(self) -> Result<LoadOptions, Error> {
+        let backend = match self.backend {
+            ASIRL_BACKEND_ROUTED => None,
+            ASIRL_BACKEND_OWN => Some(Backend::Own),
+            ASIRL_BACKEND_MLX => Some(Backend::Mlx),
+            ASIRL_BACKEND_LLAMACPP => Some(Backend::LlamaCpp),
+            other => {
+                return Err(Error::argument(format!(
+                    "backend is {other}; it takes ASIRL_BACKEND_ROUTED (0), ASIRL_BACKEND_OWN (1), ASIRL_BACKEND_MLX (2) or ASIRL_BACKEND_LLAMACPP (3)"
+                )));
+            }
+        };
+        let shader_library = if self.shader_library.is_null() {
+            None
+        } else {
+            // SAFETY: the caller's contract above.
+            Some(PathBuf::from(unsafe { text_argument(self.shader_library, "shader_library") }?))
+        };
+        Ok(LoadOptions {
+            memory_limit: (self.memory_limit > 0).then_some(self.memory_limit),
+            backend,
+            shader_library,
+            ..LoadOptions::default()
+        })
     }
 }
 
@@ -232,7 +281,8 @@ pub extern "C" fn asirl_build() -> *const c_char {
 /// # Safety
 ///
 /// `dir` is a NUL-terminated string; `options` is NULL or points to a
-/// `asirl_load_options`; `out` is a valid pointer to write; `error` is NULL
+/// `asirl_load_options` whose `shader_library` is NULL or a NUL-terminated
+/// string; `out` is a valid pointer to write; `error` is NULL
 /// or one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn asirl_model_load(
@@ -249,8 +299,10 @@ pub unsafe extern "C" fn asirl_model_load(
         let dir = unsafe { text_argument(dir, "dir") }?;
         // SAFETY: the caller's contract above.
         let options = if options.is_null() { asirl_load_options::default() } else { unsafe { *options } };
+        // SAFETY: the caller's contract above covers the option's string.
+        let options = unsafe { options.to_options() }?;
         let device = Device::open()?;
-        let model = Model::load(Path::new(dir), device, &options.to_options())?;
+        let model = Model::load(Path::new(dir), device, &options)?;
         Ok(asirl_model { model })
     });
     match loaded {
@@ -386,6 +438,27 @@ pub unsafe extern "C" fn asirl_error_free(error: *mut asirl_error) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_load_options_carry_the_backend_and_the_shader_library() {
+        let routed = unsafe { asirl_load_options::default().to_options() }.expect("the defaults");
+        assert_eq!(routed, LoadOptions::default());
+        let location = c"/somewhere/mlx.metallib";
+        let named =
+            asirl_load_options { memory_limit: 7, backend: ASIRL_BACKEND_MLX, shader_library: location.as_ptr() };
+        let options = unsafe { named.to_options() }.expect("the options");
+        assert_eq!(options.memory_limit, Some(7));
+        assert_eq!(options.backend, Some(Backend::Mlx));
+        assert_eq!(options.shader_library, Some(PathBuf::from("/somewhere/mlx.metallib")));
+        for (number, backend) in [(ASIRL_BACKEND_OWN, Backend::Own), (ASIRL_BACKEND_LLAMACPP, Backend::LlamaCpp)] {
+            let options = asirl_load_options { backend: number, ..asirl_load_options::default() };
+            assert_eq!(unsafe { options.to_options() }.expect("a backend").backend, Some(backend));
+        }
+        let unknown = asirl_load_options { backend: 4, ..asirl_load_options::default() };
+        let error = unsafe { unknown.to_options() }.expect_err("an unknown backend");
+        assert_eq!(error.code(), Code::Argument);
+        assert!(error.to_string().contains("ASIRL_BACKEND_LLAMACPP"), "{error}");
+    }
 
     #[test]
     fn a_panic_becomes_an_internal_error_with_its_message() {

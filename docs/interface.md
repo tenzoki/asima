@@ -6,20 +6,24 @@ asirl is called from C through `runtime/include/asirl.h` and the static library 
 
 ## What the library is, and how it is linked
 
-The library is own code over Apple's system libraries. Its link line asks the consumer for `-lobjc -framework Foundation -framework Metal` beside the archive and the C library, nothing else (`make audit-own-code` reads the archive's `native-static-libs` line and holds it to that). `make build` writes the archive; `make examples` builds the four example programs against it, the C ones with the system clang and linker (`examples/c/embed.c`, `examples/c/labels.c`), the Go ones through the package (`examples/go/embed`, `examples/go/labels`), and runs each on its model where that model is fetched under `models/`. The deployment target is macOS 15.
+The library is own code over Apple's system libraries and the archives of the two foreign projects `runtime/foreign-libraries.json` lists. Its link line asks the consumer for `-lobjc -framework Foundation -framework Metal`, the mlx-c archives `-lmlxc -lmlx -ljaccl -lgguflib` from the build directory the list names (`bench/vendor/mlx-c/build`, built by `make mlxc`), and `-framework Accelerate -lc++`, which those archives need, beside the archive and the C library, nothing else (`make audit-own-code` reads the archive's `native-static-libs` line and holds it to that). `make build` writes the archive; `make examples` builds the four example programs against it, the C ones with the system clang and linker (`examples/c/embed.c`, `examples/c/labels.c`), the Go ones through the package (`examples/go/embed`, `examples/go/labels`), and runs each on its model where that model is fetched under `models/`.
 
 ```
-clang -std=c11 -I runtime/include examples/c/labels.c target/release/libasirl.a -lobjc -framework Foundation -framework Metal -o labels
+clang -std=c11 -mmacosx-version-min=27.0 -I runtime/include examples/c/labels.c target/release/libasirl.a -lobjc -framework Foundation -framework Metal -L bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++ -o labels
 ```
 
-The Go package requires no other module: its `go.mod` names the module and the Go version, and its cgo directives name the header directory and the archive by their paths in this repository, so `go build` and `go test` work from the tree as it lies with the module proxy switched off (`make test-go` runs them with `GOFLAGS=-mod=mod GOPROXY=off`). A consumer outside the repository points `CGO_CFLAGS` at its copy of the header and `CGO_LDFLAGS` at its copy of the archive and the three link flags above.
+**The minimum system is macOS 27.0.** The library, its Objective-C module and the foreign archives are built for that deployment target, the list's `deployment_target`; version 1 was tested on macOS 27.2 alone. The CPU code of the own objects is compiled for `apple-m1`, which `asirl_build()` names, and no shipped compilation names the build machine.
+
+**MLX's shader library ships beside the caller's executable.** A model that runs over MLX needs `mlx.metallib` (the file `make mlxc` places in the mlx-c build directory, 216 MB). By default the runtime looks for it beside the caller's executable, since a static library has no location of its own; the load option `shader_library` (Go: `LoadOptions.ShaderLibrary`) names another location. The runtime names the location to MLX before the first GPU operation of the process, on every load over MLX, so no load reaches the path MLX's build compiled into `libmlx.a`. MLX takes the location once per process: the first load over MLX sets it, a later load naming the same file runs, and one naming another file is refused with `ASIRL_ERROR_ARGUMENT` naming both. A missing file is `ASIRL_ERROR_MISSING` naming the path tried and the option, before any GPU operation; a file MLX cannot load fails the load with `ASIRL_ERROR_GPU` naming the path. A model that runs on the own path never reads the file. `runtime/tests/mlx_shader_library.rs` holds the runtime to this.
+
+The Go package requires no other module: its `go.mod` names the module and the Go version, and its cgo directives name the header directory and the archives by their paths in this repository, so `go build` and `go test` work from the tree as it lies with the module proxy switched off (`make test-go` runs them with `GOFLAGS=-mod=mod GOPROXY=off`). A consumer outside the repository points `CGO_CFLAGS` at its copy of the header and `CGO_LDFLAGS` at its copies of the archives and the link flags above.
 
 ## The C interface
 
 | Function | Does | Ownership |
 |---|---|---|
 | `asirl_version()` | The library's version: the crate version, `+`, and the build id, the first twelve characters of the git commit the library was built from, `.dirty` appended when the library's inputs differed from that commit, `unknown` where git could not say | A static string; never freed |
-| `asirl_build()` | The build in words: the full commit, whether the inputs matched it, the cargo profile and the deployment target | A static string; never freed |
+| `asirl_build()` | The build in words: the full commit, whether the inputs matched it, the cargo profile, the deployment target and the CPU target | A static string; never freed |
 | `asirl_model_load(dir, options, &model, &error)` | Loads the model of a directory as the publisher ships it (`config.json`, `tokenizer.json`, the sentence-transformers files of an embedder, the safetensors files or the checkpoint archive) on the default GPU; `options` may be NULL | The caller owns `model` and releases it with `asirl_model_release` |
 | `asirl_model_release(model)` | Releases the model and every GPU resource it holds | Accepts NULL; never while a call on the model is in flight |
 | `asirl_model_kind(model)` | Which call the model answers: `ASIRL_KIND_EMBED` (1), `ASIRL_KIND_LABEL_TOKENS` (2) or `ASIRL_KIND_LABEL_PAIRS` (3) | Read from the model; 0 for NULL |
@@ -59,6 +63,8 @@ The Go package requires no other module: its `go.mod` names the module and the G
 | Struct | Field | Meaning |
 |---|---|---|
 | `asirl_load_options` | `memory_limit` | Bytes; the bar the memory check before any GPU buffer exists is held to, below what the machine provides. 0: the machine's own figure |
+| | `backend` | The backend the model runs over, in place of the routed choice: `ASIRL_BACKEND_OWN` (1, the own Metal path), `ASIRL_BACKEND_MLX` (2, MLX through mlx-c) or `ASIRL_BACKEND_LLAMACPP` (3, llama.cpp). A backend without model code for the model's architecture is refused with `ASIRL_ERROR_UNSUPPORTED` naming both: today the MLX path serves the embedders of `model_type` `bert` and `xlm-roberta` without a head, and llama.cpp none yet. Another number is an argument error. 0 (`ASIRL_BACKEND_ROUTED`): routed; until the router exists the route is the own path, unless the environment variable `ASIRL_BACKEND` names `own`, `mlx` or `llamacpp` |
+| | `shader_library` | The path of MLX's `mlx.metallib`, read by a load over MLX (above). NULL: `mlx.metallib` beside the caller's executable |
 | `asirl_embed_options` | `prefix` | Put in front of every text before tokenisation: the query instruction or the passage prefix the model publishes for the text's role (below). NULL or "": none |
 | | `dimensions` | Keep the first n values of every vector, scaled to unit length again (the published cut of a model that allows one). 0: the whole vector; more than the width is an argument error |
 | | `token_limit` | Hold every text to this many tokens, special tokens included. 0: the model's own limit; more than the position table is an argument error |
@@ -85,7 +91,7 @@ The Go package requires no other module: its `go.mod` names the module and the G
 ```go
 import "asirl.local/go/asirl"
 
-model, err := asirl.Load("models/multilingual-e5-base", nil)   // *asirl.LoadOptions{MemoryLimit}
+model, err := asirl.Load("models/multilingual-e5-base", nil)   // *asirl.LoadOptions{MemoryLimit, Backend, ShaderLibrary}
 defer model.Close()
 switch model.Kind() { case asirl.KindEmbed, asirl.KindLabelTokens, asirl.KindLabelPairs: }
 queries, err := model.Embed(texts, &asirl.EmbedOptions{Prefix: "query: "})
@@ -101,7 +107,7 @@ pairs, err := classifier.LabelPairs([]asirl.Pair{{First: premise, Second: hypoth
 for _, p := range pairs.Pairs { _ = p.Label; _ = p.Probabilities; _ = p.Shortened; _ = p.Tokens }
 ```
 
-`Load`, `(*Model).Close`, `(*Model).Kind`, `(*Model).Embed`, `(*Model).LabelTokens`, `(*Model).LabelPairs`, `(*Model).Dimension`, `(*Model).TokenLimit`, `(*Model).LoadSeconds`, `Version()` and `Build()` mirror the C functions; `EmbedOptions` and `LabelOptions` mirror the two option structs field by field, with Go booleans for the flags (`RefuseOverLimit`, `LastWindowRemainder`, `DropSpecialPositions`), and `Kind` mirrors `ASIRL_KIND_*` (`KindEmbed`, `KindLabelTokens`, `KindLabelPairs`, printed as the harness's kind names). A failure is an `*asirl.Error` with `Code` (`asirl.CodeIO` to `asirl.CodeInternal`, the numbers above) and `Message`; `errors.Is(err, &asirl.Error{Code: asirl.CodeArgument})` tests the code. The three calls copy their results out of the runtime before they return, so a result needs no release; `Close` releases the model's GPU resources, waits for calls in flight, and is the one thing the garbage collector does not do, so every `Load` is paired with a `Close`. A call on a closed model returns an error of `CodeArgument`, and `Kind`, `Dimension`, `TokenLimit` and `LoadSeconds` return 0. A string holding a NUL character and a negative option are refused with `CodeArgument` before the call, because the C interface takes NUL-terminated strings and unsigned sizes.
+`Load`, `(*Model).Close`, `(*Model).Kind`, `(*Model).Embed`, `(*Model).LabelTokens`, `(*Model).LabelPairs`, `(*Model).Dimension`, `(*Model).TokenLimit`, `(*Model).LoadSeconds`, `Version()` and `Build()` mirror the C functions; `LoadOptions`, `EmbedOptions` and `LabelOptions` mirror the three option structs field by field, `Backend` mirrors `ASIRL_BACKEND_*` (`BackendRouted`, `BackendOwn`, `BackendMLX`, `BackendLlamaCpp`), an empty `ShaderLibrary` stands for NULL, with Go booleans for the flags (`RefuseOverLimit`, `LastWindowRemainder`, `DropSpecialPositions`), and `Kind` mirrors `ASIRL_KIND_*` (`KindEmbed`, `KindLabelTokens`, `KindLabelPairs`, printed as the harness's kind names). A failure is an `*asirl.Error` with `Code` (`asirl.CodeIO` to `asirl.CodeInternal`, the numbers above) and `Message`; `errors.Is(err, &asirl.Error{Code: asirl.CodeArgument})` tests the code. The three calls copy their results out of the runtime before they return, so a result needs no release; `Close` releases the model's GPU resources, waits for calls in flight, and is the one thing the garbage collector does not do, so every `Load` is paired with a `Close`. A call on a closed model returns an error of `CodeArgument`, and `Kind`, `Dimension`, `TokenLimit` and `LoadSeconds` return 0. A string holding a NUL character and a negative option are refused with `CodeArgument` before the call, because the C interface takes NUL-terminated strings and unsigned sizes.
 
 ## Thread safety
 
@@ -112,6 +118,7 @@ A loaded model may be used from several threads or goroutines at once, as the pi
 - `runtime/tests/capi_layout.rs`: the header and the Rust declarations name the same functions with the same signatures, the same option structs with the same fields in the same order, the same handles, and the same constants.
 - `runtime/src/capi/`, unit tests: NULL arguments, a NUL in a text, the panic guard, and the codes a missing directory, a damaged, an incomplete and an unsupported `config.json` give (scratch files under the system's temporary directory, never under `models/`).
 - `runtime/tests/capi_models.rs` and `go/asirl/asirl_test.go`, under `ASIRL_MODELS` (`make test`, `make test-go`): every encoder model of the Makefile's `CLOSENESS_ENCODERS` loaded and called through the call its kind names, a model that is not fetched skipped by name; the memory refusal; a text, a labelled text and a pair over the limit shortened by default and refused on request; sixteen threads or goroutines on one model.
+- `runtime/tests/mlx_shader_library.rs` (`make test`): the shader library is the one the load names, each case in a process of its own, with the file MLX compiled into `libmlx.a` present: a missing file is refused before MLX is called, a file that is no metallib fails the load naming it, a copy runs, and a second load takes the same file and refuses another; and a backend override without model code is refused naming the backend and the architecture.
 - `make examples`: the four example programs built against the published interface and run on their models where fetched.
 
 ## What is not here yet

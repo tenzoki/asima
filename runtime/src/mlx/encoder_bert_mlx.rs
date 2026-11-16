@@ -1,9 +1,12 @@
 //! The XLM-RoBERTa forward over MLX's kernels, through mlx-c: the model path
-//! of the asirl experiment (plan
+//! the asirl experiment built (plan
 //! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
-//! step 3). It exists only in the experiment build (the cargo feature
-//! `mlx-experiment`) and is selected by `ASIRL_BACKEND=mlx` at load
-//! (`crate::model::Model::load`); the shipped build compiles none of it.
+//! step 3), part of the shipped build since layer plan step 7. It is
+//! selected at load by the backend of the load options or by
+//! `ASIRL_BACKEND=mlx` (`crate::model::Model::load`), which sets MLX's
+//! shader library before the stream below is made (`crate::mlx`, `# The
+//! shader library`). The measurements below were run in the experiment
+//! build, with the cargo feature `mlx-experiment` that step 7 retired.
 //!
 //! # The seam, provisionally
 //!

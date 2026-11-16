@@ -60,8 +60,9 @@
 //! runs of 2026-11-13 in which the system ended the longer command buffers
 //! and threadgroups).
 //!
-//! With `ASIRL_BACKEND=mlx` set in the build with `FEATURES=mlx-experiment`
-//! (the experiment switch of `runtime/src/model/mod.rs`), both tests run the
+//! With `ASIRL_BACKEND=mlx` set (the backend variable of
+//! `runtime/src/model/mod.rs`; the shader library is the one `make` places
+//! beside the test binary), both tests run the
 //! MLX path of `runtime/src/mlx/encoder_bert_mlx.rs` in place of the own
 //! path, and `every_text` gates on C7 through it as it does through the own
 //! path; `ASIRL_MLX_MASK_FORM` selects the attention's mask form for the
@@ -327,11 +328,9 @@ fn path_from_env() -> Option<PathOptions> {
 }
 
 /// The path in words for the report line: the options, and on the MLX path
-/// of the experiment (`ASIRL_BACKEND=mlx`, the build with
-/// `FEATURES=mlx-experiment`) its mask form and the linked MLX's version.
+/// (`ASIRL_BACKEND=mlx`) its mask form and the linked MLX's version.
 fn describe(model: &Model) -> String {
     let path = model.path();
-    #[cfg(feature = "mlx-experiment")]
     if let asirl::model::ModelPath::EncoderBertMlx(mlx) = path {
         return format!(
             "{} over MLX {}, mask form {}",

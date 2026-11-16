@@ -51,36 +51,36 @@ help:
 	@echo '  PART=encoders|generation          one part of the model set'
 	@echo '  PROJECT=asirl|ort|ollama|llamacpp|mlx   one project of the harness'
 	@echo '  DRY=1                             dry run'
-	@echo '  FEATURES=mlx-experiment           the experiment build: build, test, lint and asirl-go link mlx-c from bench/vendor/mlx-c (experiment plan step 2); not the shipped configuration'
 
-# FEATURES names cargo features of the runtime crate; build, test, lint,
-# asirl-go and examples pass them to cargo. Cargo at the root of a virtual
-# workspace takes a feature only as <package>/<feature> (a bare name is
-# refused with "none of the selected packages contains this feature"), so
-# the variable is spelled out per feature here. The experiment feature also
-# selects the Go build tag asirl_mlx, under which go/asirl/link_mlx.go adds
-# the mlx-c archives to the cgo line, and the C examples' link line gains
-# the same archives and libraries (ASIRL_MLX_LINK_LIBS).
-CARGO_FEATURES = $(if $(FEATURES),--features $(foreach feature,$(FEATURES),asirl/$(feature)))
-GO_TAGS = $(if $(filter mlx-experiment,$(FEATURES)),-tags asirl_mlx)
+# MLX's shader library, which `make mlxc` places in the mlx-c build
+# directory of runtime/foreign-libraries.json. The MLX path loads it from
+# beside the running program unless a load names its location (spec C10), so
+# every rule that builds and runs a program places a symbolic link to it
+# beside that program: the test binaries of both cargo profiles, the
+# examples and the timing runner. LINK_METALLIB places the link in the
+# directory $(1).
+MLX_METALLIB = $(CURDIR)/bench/vendor/mlx-c/build/mlx.metallib
+LINK_METALLIB = mkdir -p $(1) && ln -sfn $(MLX_METALLIB) $(1)/mlx.metallib
 
 ## check: Run build, tests, lint, examples, Go tests and the own-code audit
 
 ##@ Runtime and interfaces
 ## build: Build the runtime library
 build:
-	cargo build --workspace --release --offline $(CARGO_FEATURES)
+	cargo build --workspace --release --offline
 # rust-toolchain.toml pins the compiler, .cargo/config.toml sets the
-# deployment target and keeps cargo offline; runtime/build.rs compiles the
-# Objective-C Metal host module with the system clang. With
-# FEATURES=mlx-experiment build.rs also links the mlx-c archives from
-# bench/vendor/mlx-c/build (or ASIRL_MLXC_DIR); without the variable the
-# build is the shipped configuration and links nothing from bench/vendor/.
+# deployment target (macOS 27.0) and the CPU target (apple-m1) and keeps
+# cargo offline; runtime/build.rs compiles the Objective-C Metal host module
+# with the system clang for the same two targets and links the mlx-c
+# archives from the build directory runtime/foreign-libraries.json names,
+# failing with a pointer to `make mlxc` when they are missing.
 .PHONY: build
 ## test: Run the runtime tests that need no model, units and GPU routines, then the C-interface walk over the fetched models
 test:
-	cargo test --workspace --offline $(CARGO_FEATURES)
-	ASIRL_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models $(CARGO_FEATURES)
+	$(call LINK_METALLIB,target/debug/deps)
+	$(call LINK_METALLIB,target/release/deps)
+	cargo test --workspace --offline
+	ASIRL_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models
 # runtime/tests/gpu_selftest.rs runs every function of the Metal host module
 # on the device, so the target needs a GPU of the Apple7 family or later.
 # The second command is runtime/tests/capi_models.rs (plan step 42): every
@@ -88,18 +88,21 @@ test:
 # interface, the error paths that need a model, and one model from sixteen
 # threads; a model that is not fetched is skipped by name. It runs in
 # release, because the tokenisation of nine models is slow in debug, and
-# shares the library build of `make build`. With FEATURES=mlx-experiment the
-# first command also runs runtime/tests/mlx_layout.rs (every declaration of
-# runtime/src/mlx/ffi.rs held to the mlx-c headers) and
-# runtime/tests/mlx_selftest.rs (two ops through MLX's kernels); cargo
-# builds neither without the feature.
+# shares the library build of `make build`. The first command also runs
+# the MLX tests: runtime/tests/mlx_layout.rs (every declaration of
+# runtime/src/mlx/ffi.rs held to the mlx-c headers),
+# runtime/tests/mlx_selftest.rs (MLX's kernels against the CPU) and
+# runtime/tests/mlx_shader_library.rs (the shader library is the one the
+# load sets, each case in a process of its own, against the compiled-in
+# path of the newest mlx-c build record). The shader library is linked
+# beside the test binaries of both profiles first.
 .PHONY: test
 ## lint: Check formatting and run the linter with warnings as errors
 lint:
 	cargo fmt --all --check
-	cargo clippy --workspace --all-targets --offline $(CARGO_FEATURES) -- -D warnings
+	cargo clippy --workspace --all-targets --offline -- -D warnings
 .PHONY: lint
-## audit-own-code: Confirm that the runtime uses no third-party package, links only system libraries and the archives runtime/foreign-libraries.json lists, and that its own objects reference no symbol that list forbids
+## audit-own-code: Confirm that the runtime uses no third-party package, links only system libraries and the archives runtime/foreign-libraries.json lists, that its own objects reference no symbol that list forbids, and that its build settings name the list's deployment target and an admitted CPU target
 audit-own-code:
 	python3 -B runtime/audit_own_code.py
 # The script's header says what it checks: the dependency tree and Cargo.lock
@@ -108,16 +111,20 @@ audit-own-code:
 # frameworks and libraries, the build's own objects and the archives of
 # runtime/foreign-libraries.json in their listed build directories, nothing
 # else; and nm -u over the runtime's own compiled objects names none of the
-# list's forbidden symbols. Its test,
+# list's forbidden symbols; and the own build settings (.cargo/config.toml,
+# runtime/build.rs, every -mmacosx-version-min of this file and of
+# go/asirl/*.go) name the list's deployment target and a CPU target of its
+# cpu_targets, and none names the build machine. Its test,
 # bench/harness/tests/test_audit_own_code.py, runs under `make bench-selftest`.
 .PHONY: audit-own-code
 ## examples: Build the C and Go example programs against the published interface and run each one whose model is fetched
 examples: build
 	mkdir -p build/examples
-	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/embed.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/embed-c
-	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/labels.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/labels-c
-	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/examples/embed-go .
-	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/examples/labels-go .
+	$(call LINK_METALLIB,build/examples)
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=27.0 -I runtime/include examples/c/embed.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/embed-c
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=27.0 -I runtime/include examples/c/labels.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/labels-c
+	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build -o $(CURDIR)/build/examples/embed-go .
+	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build -o $(CURDIR)/build/examples/labels-go .
 	$(call RUN_EXAMPLE,embed-c,$(EXAMPLE_EMBED_MODEL))
 	$(call RUN_EXAMPLE,embed-go,$(EXAMPLE_EMBED_MODEL))
 	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_TOKENS_MODEL))
@@ -125,11 +132,12 @@ examples: build
 	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_PAIRS_MODEL))
 	$(call RUN_EXAMPLE,labels-go,$(EXAMPLE_PAIRS_MODEL))
 # The C examples (examples/c/embed.c, examples/c/labels.c) are compiled with
-# the system clang against runtime/include/asirl.h and linked with the
-# system linker against the static library and the frameworks of its
-# native-static-libs line, which `make audit-own-code` reads. The Go
+# the system clang for macOS 27.0 against runtime/include/asirl.h and linked
+# with the system linker against the static library and what its
+# native-static-libs line asks for, which `make audit-own-code` reads: the
+# frameworks, the mlx-c archives and the libraries those need. The Go
 # examples (examples/go/embed, examples/go/labels) use the Go package
-# go/asirl, whose cgo directives name the same archive and frameworks. Each
+# go/asirl, whose cgo directives name the same archives and frameworks. Each
 # loads a model from a path argument:
 #     build/examples/embed-c models/all-MiniLM-L6-v2 "A sentence."
 #     build/examples/labels-go models/sat-3l-sm "Ein Satz. Und noch einer."
@@ -139,12 +147,9 @@ examples: build
 # whose model is not fetched under models/ is skipped with a line saying so.
 # A Go binary is removed before its build, because the Go build cache does
 # not read the archive's content: with the output in place a rebuilt
-# libasirl.a would not be linked again. Under FEATURES=mlx-experiment the C
-# link line gains what that build of the library asks its consumers for,
-# the same flags go/asirl/link_mlx.go carries, and the Go builds take the
-# tag asirl_mlx.
-ASIRL_LINK_LIBS = -lobjc -framework Foundation -framework Metal $(if $(filter mlx-experiment,$(FEATURES)),$(ASIRL_MLX_LINK_LIBS))
-ASIRL_MLX_LINK_LIBS = -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
+# libasirl.a would not be linked again. The shader library is linked beside
+# the four programs, so that a program run over MLX finds it.
+ASIRL_LINK_LIBS = -lobjc -framework Foundation -framework Metal -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
 EXAMPLE_EMBED_MODEL = all-MiniLM-L6-v2
 EXAMPLE_TOKENS_MODEL = sat-3l-sm
 EXAMPLE_PAIRS_MODEL = bge-m3-zeroshot-v2.0-c
@@ -200,7 +205,8 @@ tok-check:
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:
 	@test -n "$(CLOSENESS_MODELS)" || { echo "MODEL=<name> or PART=encoders is required: a model directory under models/, for example all-MiniLM-L6-v2, or the encoder models brought up so far" >&2; exit 2; }
-	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIRL_MODELS=models ASIRL_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test layers_exact -- --ignored --nocapture || exit 1; ASIRL_MODELS=models ASIRL_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test closeness -- --ignored --nocapture every_text || exit 1; done
+	$(call LINK_METALLIB,target/release/deps)
+	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIRL_MODELS=models ASIRL_MODEL=$$m cargo test --offline --release --test layers_exact -- --ignored --nocapture || exit 1; ASIRL_MODELS=models ASIRL_MODEL=$$m cargo test --offline --release --test closeness -- --ignored --nocapture every_text || exit 1; done
 # The runtime's bring-up test (plan step 30), which records nothing; the
 # harness's `configurations` target writes the closeness record later. Per
 # model, two ignored tests in release (the GPU work is the same in debug,
@@ -214,10 +220,11 @@ closeness:
 # the record's kind and holds a label model to the token-label or pair-label
 # bar of C7 in the same way. PART=encoders takes every encoder model brought
 # up so far, the list below, which the steps that bring up a model extend.
-# With FEATURES=mlx-experiment and ASIRL_BACKEND=mlx in the environment both
-# tests run the MLX path of the experiment (runtime/src/mlx/encoder_bert_mlx.rs):
-# the layer test reports its per-level maxima without gating and gates on the
-# own path as before, the check set gates on C7 through it.
+# With ASIRL_BACKEND=mlx in the environment both tests run the MLX path
+# (runtime/src/mlx/encoder_bert_mlx.rs), with the shader library linked
+# beside the test binaries: the layer test reports its per-level maxima
+# without gating and gates on the own path as before, the check set gates on
+# C7 through it.
 CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3 sat-3l-sm xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c snowflake-arctic-embed-m-v2.0 Qwen3-Embedding-0.6B
 CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
 .PHONY: closeness
@@ -337,22 +344,28 @@ mlxc:
 # record carries the deployment target, the minos of every archive member,
 # the metallib's size and the compiled-in default metallib path; the script
 # writes a record with status failed, and exits 1, when the build fails or a
-# member carries another minos. One record per build; a run that builds
-# nothing writes none. The script's header names the pins it reads, the
-# version check against the harness's wheel, how the configure options reach
-# MLX and the tools it needs, the Metal compiler of Xcode among them. The
-# experiment build (FEATURES=mlx-experiment) links these archives.
+# member carries another minos. The record also states the CPU target the
+# archives' CPU code was compiled for, read from the tree's
+# compile_commands.json, and is failed when a command names the build
+# machine. The stamp is written only after a built record is on disk, so a
+# failed record leaves the tree to be built anew. One record per build; a
+# run that builds nothing writes none, and `bench/tools/build_mlxc.sh
+# record` records the tree that is there without building. The script's
+# header names the pins it reads, the version check against the harness's
+# wheel, how the configure options reach MLX and the tools it needs, the
+# Metal compiler of Xcode among them. The runtime links these archives
+# (runtime/build.rs).
 .PHONY: mlxc
 ## asirl-go: Build the timing runner bench/asirl-go into build/asirl-go/ against the Go package and the runtime library
 asirl-go: build
-	mkdir -p build/asirl-go && rm -f build/asirl-go/asirl-runner && cd bench/asirl-go && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/asirl-go/asirl-runner .
+	$(call LINK_METALLIB,build/asirl-go)
+	rm -f build/asirl-go/asirl-runner && cd bench/asirl-go && $(GO_ENV) go build -o $(CURDIR)/build/asirl-go/asirl-runner .
 # The runner uses the Go package go/asirl alone (plan step 31, "asirl as a
 # project of the harness"); the adapter bench/harness/adapters/asirl.py
 # starts it as its child. It depends on `build` so that the archive it links
 # is the current one, and the binary is removed first for the reason the
-# `examples` rule states. FEATURES=mlx-experiment builds the library with
-# the feature and the runner with the tag asirl_mlx, so that the runner
-# links the experiment build.
+# `examples` rule states. The shader library is linked beside the runner,
+# where the MLX path of a load it makes looks for it.
 .PHONY: asirl-go
 # The ONNX Runtime and llama.cpp runners are built first when PROJECT names
 # their project or every project; asirl's runner when PROJECT names asirl

@@ -44,11 +44,20 @@
 # it from. CMAKE_ARCHIVE_OUTPUT_DIRECTORY puts every static archive into the
 # build directory, which is the one directory the runtime's link line names.
 #
-# The stamp. A built tree carries `.build-stamp`, which names the commits, the
-# deployment target and that no metallib path was passed. A tree whose stamp
-# differs (the experiment's tree among them, built with MLX_METAL_PATH and for
-# the host's macOS) was configured otherwise: CMake's cache would keep its
-# old variables, so the tree is removed and built anew.
+# The stamp. A built and recorded tree carries `.build-stamp`, which names the
+# commits, the deployment target and that no metallib path was passed. A tree
+# whose stamp differs (the experiment's tree among them, built with
+# MLX_METAL_PATH and for the host's macOS) was configured otherwise: CMake's
+# cache would keep its old variables, so the tree is removed and built anew.
+# `build` writes no stamp; `record` writes it once a `built` record is on
+# disk and removes it whenever the record it writes is `failed` (layer plan
+# step 7, as build_llamacpp.sh does since step 6). A tree whose build failed
+# its record (an off-target minos, a build-machine CPU target) is therefore
+# unstamped, and the next run builds it anew. `record` alone records the tree
+# that is there without building: it refuses a tree whose stamp names
+# another configuration, and accepts one stamped by an earlier version of
+# this script, since the stamp's text, not the time it was written, is what
+# is compared.
 #
 # The record (bench/results/mlxc-build/<session>.json, the session id in the
 # harness's form YYYYMMDDTHHMMSSZ): status `built`, the tags and commits, every
@@ -59,11 +68,17 @@
 # compiled-in default path, every archive under the build tree with its byte
 # size, SHA-256 and, from `otool -l`, the minos of every member (LC_BUILD_VERSION,
 # or the version of LC_VERSION_MIN_MACOSX), whether libmlx.a has undefined
-# symbols naming jaccl, the toolchain and the wall seconds of the build. The
-# script refuses to write a `built` record when any member of any archive
-# carries a minos other than the deployment target. A configure or build
-# that fails, and a minos that is not the target, write a record with status
-# `failed`, the stage and the end of the log instead, and the script exits 1:
+# symbols naming jaccl, the toolchain, the wall seconds of the build, and the
+# CPU target (spec C8): read from the tree's compile_commands.json, every
+# `-mcpu`, `-march` and `-mtune` its commands pass; where none passes one,
+# the target is clang's default `apple-m1`, recorded with `flags` empty,
+# `default_of` the clang version and the number of commands read. The script
+# refuses to write a `built` record when any member of any archive carries a
+# minos other than the deployment target, and when a command names the build
+# machine (`native`), names several targets, or names one outside the list's
+# `cpu_targets`. A configure or build that fails, a minos that is not the
+# target, and such a CPU target write a record with status `failed`, the
+# stage and the end of the log or the reason instead, and the script exits 1:
 # the step's stop clause, which goes to the user and is never answered by
 # another target. Every record is machine output and is committed as
 # written. A run that built nothing writes no record.
@@ -187,8 +202,14 @@ if wrong:
 EOF
 }
 
+# The tree holds what the build leaves, recorded or not.
+has_build() {
+    [ -f "$BUILD/libmlxc.a" ] && [ -f "$BUILD/libmlx.a" ] && [ -f "$BUILD/mlx.metallib" ]
+}
+
+# The tree was built in this configuration and recorded as built.
 is_built() {
-    [ -f "$BUILD/libmlxc.a" ] && [ -f "$BUILD/libmlx.a" ] && [ -f "$BUILD/mlx.metallib" ] && [ "$(cat "$BUILD/.build-stamp" 2>/dev/null)" = "$STAMP" ]
+    has_build && [ "$(cat "$BUILD/.build-stamp" 2>/dev/null)" = "$STAMP" ]
 }
 
 # Writes the record of a run that stopped: $1 the stage, $2 the reason.
@@ -231,7 +252,6 @@ build() {
         fi
     done
     cp "$kernels_metallib" "$BUILD/mlx.metallib"
-    echo "$STAMP" > "$BUILD/.build-stamp"
     BUILD_SECONDS=$(( $(date +%s) - started ))
     BUILT=1
     echo "release build done in $BUILD_SECONDS s: $(stat -f %z "$BUILD/libmlxc.a") bytes libmlxc.a, $(stat -f %z "$BUILD/libmlx.a") bytes libmlx.a, $(stat -f %z "$BUILD/mlx.metallib") bytes mlx.metallib"
@@ -239,8 +259,11 @@ build() {
 
 # Writes the record: $1 the status (built | failed), $2 the stage that
 # failed, $3 the reason. For `built` it reads every archive's members with
-# otool and, when one carries another minos than the target, writes a
-# `failed` record at the stage `minos` instead and exits 3.
+# otool and the CPU target from compile_commands.json and, when a member
+# carries another minos than the target or the CPU target is not admitted,
+# writes a `failed` record at the stage `minos` or `cpu_target` instead and
+# exits 3. The stamp follows the record: written after a `built` record is
+# on disk, removed whenever the record is `failed`.
 write_record() {
     mkdir -p "$RESULTS"
     session=$(date -u +%Y%m%dT%H%M%SZ)
@@ -334,6 +357,34 @@ def log_tail(lines=40):
     except OSError:
         return []
 
+def cpu_target(clang_version):
+    """The CPU target the tree's CPU code was compiled for (module header):
+    the `-mcpu`, `-march` and `-mtune` flags of compile_commands.json, or
+    clang's default where none is passed; with the reason it is not
+    admitted, or None."""
+    commands_file = os.path.join(build, "compile_commands.json")
+    with open(commands_file, encoding="utf-8") as handle:
+        commands = json.load(handle)
+    flags = set()
+    for entry in commands:
+        arguments = entry["arguments"] if "arguments" in entry else shlex.split(entry["command"])
+        flags.update(argument for argument in arguments if argument.startswith(("-mcpu=", "-march=", "-mtune=")))
+    admitted = json.load(open(os.environ["LIST"], encoding="utf-8"))["cpu_targets"]
+    entry = {"commands_read": len(commands), "source": relative(commands_file), "admitted": admitted}
+    if not flags:
+        entry.update({"target": "apple-m1", "flags": [], "default_of": clang_version})
+        reason = None if "apple-m1" in admitted else f"the default apple-m1 is not among the list's cpu_targets {admitted}"
+        return entry, reason
+    values = sorted({flag.split("=", 1)[1] for flag in flags})
+    entry.update({"target": values[0] if len(values) == 1 else values, "flags": sorted(flags), "default_of": None})
+    if any(value == "native" or value.startswith("native+") for value in values):
+        return entry, f"a compile command names the build machine: {', '.join(sorted(flags))}"
+    if len(values) != 1:
+        return entry, f"the compile commands name {len(values)} CPU targets: {', '.join(values)}"
+    if values[0] not in admitted:
+        return entry, f"the CPU target {values[0]} is not among the list's cpu_targets {admitted}"
+    return entry, None
+
 def compiled_in_metallib(libmlx):
     """The METAL_PATH MLX compiled into libmlx.a: the absolute path among its
     strings that ends in mlx.metallib."""
@@ -375,11 +426,17 @@ if status == "built":
     record["libjaccl"] = {"present": any(entry["name"] == "libjaccl.a" for entry in record["archives"]), "referenced_by_libmlx": any("jaccl" in line.lower() for line in undefined.splitlines())}
     seconds = os.environ["BUILD_SECONDS"]
     record["build_seconds"] = None if seconds == "null" else int(seconds)
+    record["cpu_target"], cpu_reason = cpu_target(record["toolchain"]["clang"])
     off_target = [f"{entry['path']}({member['member']}): {member['minos']}" for entry in record["archives"] for member in entry["members"] if member["minos"] != target]
     if off_target:
         # The script refuses a `built` record whose archives carry another minos.
         record["status"] = "failed"
         record["failure"] = {"stage": "minos", "reason": f"{len(off_target)} archive members carry a minos other than {target}", "members": off_target[:200]}
+        exit_code = 3
+    elif cpu_reason:
+        # ... and one whose CPU code is compiled for a target the list does not admit.
+        record["status"] = "failed"
+        record["failure"] = {"stage": "cpu_target", "reason": cpu_reason}
         exit_code = 3
 else:
     record["failure"] = {"stage": os.environ["STAGE"], "reason": os.environ["REASON"], "log": relative(os.environ["LOG"]), "log_tail": log_tail()}
@@ -392,14 +449,21 @@ EOF
     code=$?
     set -e
     if [ "$code" != 0 ] && [ "$code" != 3 ]; then
-        rm -f "$out.partial"
+        rm -f "$out.partial" "$BUILD/.build-stamp"
         echo "the record could not be written (exit $code)" >&2
         exit 1
     fi
     mv "$out.partial" "$out"
     echo "wrote $out"
+    if [ "$1" = built ] && [ "$code" = 0 ]; then
+        # The stamp follows a `built` record on disk, and only that.
+        echo "$STAMP" > "$BUILD/.build-stamp"
+    else
+        rm -f "$BUILD/.build-stamp"
+    fi
     if [ "$code" = 3 ]; then
-        echo "archive members carry a minos other than $DEPLOYMENT_TARGET; the record is written with status failed (stage minos). This is the step's stop clause: no other target is tried" >&2
+        stage=$(python3 -B -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["failure"]["stage"])' "$out")
+        echo "the record is written with status failed at the stage $stage (minos: archive members carry a minos other than $DEPLOYMENT_TARGET; cpu_target: the CPU code is compiled for a target the list does not admit). This is the step's stop clause: no other target is tried" >&2
         exit 1
     fi
 }
@@ -409,8 +473,13 @@ record() {
         echo "nothing was built in this run; no record written"
         return
     fi
-    if ! is_built; then
-        echo "$BUILD is not built for macOS $DEPLOYMENT_TARGET; nothing to record" >&2
+    if ! has_build; then
+        echo "$BUILD holds no build (libmlxc.a, libmlx.a, mlx.metallib); nothing to record" >&2
+        exit 1
+    fi
+    stamp=$(cat "$BUILD/.build-stamp" 2>/dev/null || true)
+    if [ "$BUILT" = 0 ] && [ -n "$stamp" ] && [ "$stamp" != "$STAMP" ]; then
+        echo "$BUILD was configured otherwise (stamp '$stamp', not '$STAMP'); build it anew with $0 before recording it" >&2
         exit 1
     fi
     write_record built

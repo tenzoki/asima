@@ -37,26 +37,32 @@
 //! [`Code::Argument`](crate::error::Code::Argument) naming the call the
 //! model takes.
 //!
-//! # The experiment switch
+//! # The backend
 //!
-//! In the experiment build (the cargo feature `mlx-experiment`) a fourth
-//! variant exists, `ModelPath::EncoderBertMlx`
-//! (`crate::mlx::encoder_bert_mlx`): the same embedders of the BERT family
-//! run over MLX's kernels through mlx-c, with no head. It is selected by the
-//! [`Backend`] of [`LoadOptions`] where a caller sets one, else by the
-//! environment variable `ASIRL_BACKEND`, read here and nowhere else: `mlx`
-//! selects it, unset selects the own path, any other value is refused
-//! naming the two. The variable is an experiment switch, not the router of
-//! the layer the spec revision designs; the build without the feature never
-//! reads it. On that path the weight files stay mapped and are wrapped as
+//! A fourth variant, `ModelPath::EncoderBertMlx`
+//! (`crate::mlx::encoder_bert_mlx`), runs the embedders of the BERT family
+//! over MLX's kernels through mlx-c, with no head. Which [`Backend`] a load
+//! takes is the caller's override in [`LoadOptions::backend`] where set;
+//! unset, the load is routed, and until the router of layer plan step 14
+//! exists the route is the own path unless the environment variable
+//! `ASIRL_BACKEND`, read here and nowhere else, names another backend
+//! (`own`, `mlx` or `llamacpp`; any other value is refused naming the
+//! three). A backend without model code for the configuration is refused as
+//! [`Code::Unsupported`](crate::error::Code::Unsupported) naming the backend
+//! and the architecture (spec C6): the own path serves every architecture
+//! built so far, the MLX path the BERT-family embedders without a head, and
+//! the llama.cpp path none yet. On the MLX path the shader library's
+//! location is set before any MLX operation, from
+//! [`LoadOptions::shader_library`] or beside the executable (`crate::mlx`,
+//! `# The shader library`); the weight files stay mapped and are wrapped as
 //! no GPU buffer, since every parameter is copied into MLX arrays, and the
 //! budget check runs before the copy as it runs before any Metal buffer.
-//! Two variables beside it are read here for that path alone:
-//! `ASIRL_MLX_MASK_FORM` selects the attention's mask form, and
-//! `ASIRL_MLX_CACHE_LIMIT` the limit of MLX's buffer cache, a byte count or
-//! the word `budget`, resolved against the same `Need` the budget check
-//! used (`crate::mlx::encoder_bert_mlx`, `# The cache limit`); unset sets
-//! no limit.
+//! Two variables are read here for that path alone: `ASIRL_MLX_MASK_FORM`
+//! selects the attention's mask form, and `ASIRL_MLX_CACHE_LIMIT` the limit
+//! of MLX's buffer cache, a byte count or the word `budget`, resolved
+//! against the same `Need` the budget check used
+//! (`crate::mlx::encoder_bert_mlx`, `# The cache limit`); unset sets no
+//! limit.
 
 pub mod decoder_qwen3;
 pub mod encoder_bert;
@@ -71,7 +77,6 @@ use crate::error::Error;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
-#[cfg(feature = "mlx-experiment")]
 use crate::mlx::encoder_bert_mlx::{CacheLimit, EncoderBertMlx, MaskForm};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
@@ -85,16 +90,15 @@ use encoder_bert::{
 use encoder_gte::EncoderGte;
 use heads::HeadPath;
 
-/// The code the model path runs on (module header, `# The experiment
-/// switch`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The code the model path runs on (module header, `# The backend`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
-    /// The own Metal routines: the shipped runtime.
-    #[default]
+    /// The own Metal routines.
     Own,
-    /// MLX's kernels through mlx-c, in the experiment build alone; without
-    /// the feature the load refuses it as unsupported.
+    /// MLX's kernels through mlx-c.
     Mlx,
+    /// llama.cpp as a linked library; no model code runs on it yet.
+    LlamaCpp,
 }
 
 impl Backend {
@@ -102,20 +106,57 @@ impl Backend {
     /// backend.
     pub const VARIABLE: &str = "ASIRL_BACKEND";
 
-    /// The backend `word` names: `mlx`, the one value the variable takes.
-    pub fn parse(word: &str) -> Result<Backend, Error> {
-        match word {
-            "mlx" => Ok(Backend::Mlx),
-            other => Err(Error::argument(format!(
-                "{} is \"{other}\"; the experiment switch takes mlx, and unset selects the own path",
-                Self::VARIABLE
-            ))),
+    /// The backend's name in errors and in the variable.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Own => "own",
+            Backend::Mlx => "mlx",
+            Backend::LlamaCpp => "llamacpp",
         }
+    }
+
+    /// The backend `word` names: `own`, `mlx` or `llamacpp`.
+    pub fn parse(word: &str) -> Result<Backend, Error> {
+        [Backend::Own, Backend::Mlx, Backend::LlamaCpp].into_iter().find(|backend| backend.name() == word).ok_or_else(
+            || {
+                Error::argument(format!(
+                    "{} is \"{word}\"; it takes own, mlx or llamacpp, and unset routes the load",
+                    Self::VARIABLE
+                ))
+            },
+        )
+    }
+
+    /// Whether the backend has model code for `config` (module header, `#
+    /// The backend`): `Ok` where it has, else the error naming both.
+    pub fn serves(self, config: &ModelConfig) -> Result<(), Error> {
+        let served = match self {
+            Backend::Own => true,
+            Backend::Mlx => {
+                matches!(config.architecture, Architecture::Bert(_) | Architecture::XlmRoberta(_))
+                    && config.head == Head::None
+            }
+            Backend::LlamaCpp => false,
+        };
+        if served {
+            return Ok(());
+        }
+        let what = match self {
+            Backend::Mlx => "the embedders of model_type bert and xlm-roberta without a head",
+            Backend::Own | Backend::LlamaCpp => "no architecture yet",
+        };
+        Err(Error::unsupported(format!(
+            "the backend {} has no model code for model_type {} (class {}); it serves {what}",
+            self.name(),
+            config.model_type,
+            config.class
+        )))
     }
 }
 
 /// What a caller may set when loading.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoadOptions {
     /// Lowers the memory the model may take below what the machine
     /// provides, in bytes; the budget check of step 27 is held to it.
@@ -124,11 +165,13 @@ pub struct LoadOptions {
     /// ones ([`PathOptions::measured`]); the tests set it from `ASIRL_PATH`
     /// to compare the paths, a caller leaves it unset.
     pub path: Option<PathOptions>,
-    /// The backend, in place of what `ASIRL_BACKEND` selects (module header,
-    /// `# The experiment switch`); the layer test sets it to gate on the own
-    /// path while the variable selects the MLX path, a caller leaves it
-    /// unset.
+    /// The backend the caller names in place of the route (module header,
+    /// `# The backend`); unset, the load is routed.
     pub backend: Option<Backend>,
+    /// The location of MLX's shader library `mlx.metallib`; unset, beside
+    /// the caller's executable (`crate::mlx`, `# The shader library`). Read
+    /// by a load over the MLX path alone.
+    pub shader_library: Option<PathBuf>,
 }
 
 /// What the sentence-transformers files of an embedder prescribe:
@@ -253,11 +296,10 @@ pub enum ModelPath {
     EncoderGte(EncoderGte),
     /// Qwen3 as an embedder, from step 41.
     DecoderQwen3(DecoderQwen3),
-    /// The BERT-family embedders over MLX's kernels: the asirl experiment
-    /// (module header, `# The experiment switch`). The pipelines run this
+    /// The BERT-family embedders over MLX's kernels (module header, `# The
+    /// backend`). The pipelines run this
     /// variant through its own methods and not through the Metal pipelines
     /// below (`crate::pipeline::embed`).
-    #[cfg(feature = "mlx-experiment")]
     EncoderBertMlx(EncoderBertMlx),
 }
 
@@ -269,7 +311,6 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.shape(),
             ModelPath::EncoderGte(path) => path.shape(),
             ModelPath::DecoderQwen3(path) => path.shape(),
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(path) => path.shape(),
         }
     }
@@ -281,7 +322,6 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.options(),
             ModelPath::EncoderGte(path) => path.options(),
             ModelPath::DecoderQwen3(path) => path.options(),
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(path) => path.options(),
         }
     }
@@ -291,9 +331,7 @@ impl ModelPath {
     pub fn head(&self) -> Option<&HeadPath> {
         match self {
             ModelPath::EncoderBert(path) => path.head(),
-            ModelPath::EncoderGte(_) | ModelPath::DecoderQwen3(_) => None,
-            #[cfg(feature = "mlx-experiment")]
-            ModelPath::EncoderBertMlx(_) => None,
+            ModelPath::EncoderGte(_) | ModelPath::DecoderQwen3(_) | ModelPath::EncoderBertMlx(_) => None,
         }
     }
 
@@ -305,14 +343,12 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.own_weight_bytes(),
             ModelPath::EncoderGte(path) => path.own_weight_bytes(),
             ModelPath::DecoderQwen3(path) => path.own_weight_bytes(),
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(path) => path.own_weight_bytes(),
         }
     }
 
     /// The error of a Metal-pipeline method called on the MLX path, which
     /// the pipelines run through the variant's own methods instead.
-    #[cfg(feature = "mlx-experiment")]
     fn no_metal_pipelines() -> Error {
         Error::internal(
             "the MLX path has no Metal pipelines; crate::pipeline runs it through EncoderBertMlx and never reaches this",
@@ -338,7 +374,6 @@ impl ModelPath {
             ModelPath::DecoderQwen3(path) => path.columns(),
             // The encoder's columns, for the budget's figure; no workspace
             // is made for this path.
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(path) => {
                 let shape = path.shape();
                 WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: shape.intermediate }
@@ -354,7 +389,6 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.buffers(files),
             ModelPath::EncoderGte(path) => path.buffers(files),
             ModelPath::DecoderQwen3(path) => path.buffers(files),
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(_) => files,
         }
     }
@@ -366,10 +400,8 @@ impl ModelPath {
     #[must_use]
     pub fn long_batch_scratch_bytes(&self, sequences: u32, max_length: u32) -> usize {
         match self {
-            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) => 0,
+            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::EncoderBertMlx(_) => 0,
             ModelPath::DecoderQwen3(path) => path.long_batch_scratch_bytes(sequences, max_length),
-            #[cfg(feature = "mlx-experiment")]
-            ModelPath::EncoderBertMlx(_) => 0,
         }
     }
 
@@ -383,7 +415,6 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
             ModelPath::DecoderQwen3(path) => path.pipelines(libraries, pooling),
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(_) => Err(Self::no_metal_pipelines()),
         }
     }
@@ -395,7 +426,6 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
             ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
             ModelPath::DecoderQwen3(path) => path.encode(run, batch, sink),
-            #[cfg(feature = "mlx-experiment")]
             ModelPath::EncoderBertMlx(_) => Err(Self::no_metal_pipelines()),
         }
     }
@@ -457,6 +487,15 @@ impl Model {
         let usable = positions.saturating_sub(position_offset as usize).max(1);
         let token_limit = modules.as_ref().and_then(|modules| modules.max_seq_length).unwrap_or(usable).min(usable);
 
+        // The backend, refused where it has no model code for the
+        // configuration; on the MLX path the shader library is located and
+        // checked before any MLX operation (module header, `# The backend`).
+        let backend = backend_of(options)?;
+        backend.serves(&config).map_err(|error| error.in_file(dir))?;
+        if backend == Backend::Mlx {
+            crate::mlx::set_shader_library(options.shader_library.as_deref())?;
+        }
+
         // The budget check, before any GPU buffer exists.
         let need = Need::estimate(&config, weights.file_bytes(), positions);
         let mut budget = Budget::of_machine()?;
@@ -467,7 +506,7 @@ impl Model {
 
         let mut weights = weights;
         let libraries = Libraries::compile(&device)?;
-        let path = match backend_of(options)? {
+        let path = match backend {
             Backend::Own => {
                 weights.wrap(&device)?;
                 let path = match &config.architecture {
@@ -500,13 +539,11 @@ impl Model {
                 path
             }
             // The files stay mapped and unwrapped: the MLX path copies every
-            // parameter (module header, `# The experiment switch`).
-            #[cfg(feature = "mlx-experiment")]
+            // parameter (module header, `# The backend`).
             Backend::Mlx => {
                 load_mlx_path(&config, position_offset, &weights, options, &need).map_err(|error| error.in_file(dir))?
             }
-            #[cfg(not(feature = "mlx-experiment"))]
-            Backend::Mlx => unreachable!("refused by backend_of"),
+            Backend::LlamaCpp => unreachable!("refused by Backend::serves"),
         };
 
         Ok(Model {
@@ -680,37 +717,24 @@ fn not_yet(config: &ModelConfig, step: &str) -> Error {
     ))
 }
 
-/// The backend a load takes: the option where set, else what `ASIRL_BACKEND`
-/// names in the experiment build (module header, `# The experiment switch`).
-/// The shipped build reads no variable and refuses the MLX backend as
-/// unsupported.
+/// The backend a load takes: the option where set, else the route, which
+/// until the router exists is what `ASIRL_BACKEND` names, the own path when
+/// it names nothing (module header, `# The backend`).
 fn backend_of(options: &LoadOptions) -> Result<Backend, Error> {
-    #[cfg(feature = "mlx-experiment")]
-    let backend = match options.backend {
-        Some(backend) => backend,
+    match options.backend {
+        Some(backend) => Ok(backend),
         None => match std::env::var(Backend::VARIABLE) {
-            Ok(word) if !word.is_empty() => Backend::parse(&word)?,
-            _ => Backend::Own,
+            Ok(word) if !word.is_empty() => Backend::parse(&word),
+            _ => Ok(Backend::Own),
         },
-    };
-    #[cfg(not(feature = "mlx-experiment"))]
-    let backend = options.backend.unwrap_or_default();
-    #[cfg(not(feature = "mlx-experiment"))]
-    if backend == Backend::Mlx {
-        return Err(Error::unsupported(
-            "the MLX backend exists only in the experiment build (FEATURES=mlx-experiment); this build has the own path alone",
-        ));
     }
-    Ok(backend)
 }
 
-/// The MLX path of `config` (module header, `# The experiment switch`): the
-/// embedders of the BERT family and no head; any other architecture, a
-/// head, or the own path's options are refused naming the path. The mask
-/// form is `ASIRL_MLX_MASK_FORM`'s where set, the cache limit
-/// `ASIRL_MLX_CACHE_LIMIT`'s resolved against `need`, the estimate the
-/// budget check admitted (module header, `# The experiment switch`).
-#[cfg(feature = "mlx-experiment")]
+/// The MLX path of `config`, an embedder of the BERT family that
+/// `Backend::serves` admitted; the own path's options are refused naming
+/// the path. The mask form is `ASIRL_MLX_MASK_FORM`'s where set, the cache
+/// limit `ASIRL_MLX_CACHE_LIMIT`'s resolved against `need`, the estimate the
+/// budget check admitted (module header, `# The backend`).
 fn load_mlx_path(
     config: &ModelConfig,
     position_offset: u32,
@@ -720,18 +744,7 @@ fn load_mlx_path(
 ) -> Result<ModelPath, Error> {
     let encoder = match &config.architecture {
         Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) if config.head == Head::None => encoder,
-        Architecture::Bert(_) | Architecture::XlmRoberta(_) => {
-            return Err(Error::unsupported(format!(
-                "the MLX path (ASIRL_BACKEND=mlx) serves the embedders of the BERT family and no head; {} carries one",
-                config.class
-            )));
-        }
-        _ => {
-            return Err(Error::unsupported(format!(
-                "the MLX path (ASIRL_BACKEND=mlx) serves model_type bert and xlm-roberta, not {}",
-                config.model_type
-            )));
-        }
+        _ => return Err(Backend::Mlx.serves(config).err().unwrap_or_else(|| Error::internal("served and refused"))),
     };
     if options.path.is_some() {
         return Err(Error::argument(
@@ -811,21 +824,17 @@ mod tests {
     }
 
     #[test]
-    fn the_backend_switch_takes_mlx_and_names_the_variable_otherwise() {
+    fn the_backend_variable_takes_the_three_names_and_names_itself_otherwise() {
         assert_eq!(Backend::parse("mlx").unwrap(), Backend::Mlx);
+        assert_eq!(Backend::parse("own").unwrap(), Backend::Own);
+        assert_eq!(Backend::parse("llamacpp").unwrap(), Backend::LlamaCpp);
         let error = Backend::parse("metal").unwrap_err();
         assert_eq!(error.code(), crate::error::Code::Argument);
         assert!(error.to_string().contains("ASIRL_BACKEND"), "{error}");
         assert_eq!(LoadOptions::default().backend, None);
-        assert_eq!(
-            backend_of(&LoadOptions { backend: Some(Backend::Own), ..LoadOptions::default() }).unwrap(),
-            Backend::Own
-        );
-        #[cfg(not(feature = "mlx-experiment"))]
-        {
-            let error = backend_of(&LoadOptions { backend: Some(Backend::Mlx), ..LoadOptions::default() }).unwrap_err();
-            assert_eq!(error.code(), crate::error::Code::Unsupported);
-            assert!(error.to_string().contains("mlx-experiment"), "{error}");
+        assert_eq!(LoadOptions::default().shader_library, None);
+        for backend in [Backend::Own, Backend::Mlx, Backend::LlamaCpp] {
+            assert_eq!(backend_of(&LoadOptions { backend: Some(backend), ..LoadOptions::default() }).unwrap(), backend);
         }
     }
 

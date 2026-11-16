@@ -1,9 +1,9 @@
-//! MLX through mlx-c, for the asirl experiment (plan
+//! MLX through mlx-c: the MLX path of the shipped runtime. The asirl
+//! experiment built it (plan
 //! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
-//! step 2). The module exists only in the build with the cargo feature
-//! `mlx-experiment`, which `FEATURES=mlx-experiment` selects on make; the
-//! shipped runtime compiles no line of it and links none of the archives
-//! `build.rs` adds for it.
+//! step 2) behind a cargo feature, which layer plan step 7 retired; `build.rs`
+//! links the mlx-c archives from the directory `runtime/foreign-libraries.json`
+//! names.
 //!
 //! `ffi` holds the declarations read from the headers; this file wraps them so
 //! that the forward of step 3 is written against owned handles and `Result`:
@@ -58,16 +58,42 @@
 //! undefined behaviour. Neither is `Sync`, since evaluating an array writes
 //! into it; a type that shares them across threads brings its own lock.
 //!
+//! # The shader library
+//!
+//! MLX's kernels are pre-built into `mlx.metallib`, a file the caller places
+//! (spec C10). MLX reads the location once, when it first opens the device,
+//! and looks in six places in order: a path set through
+//! `mlx_metal_set_metallib_path` first, then beside the running binary,
+//! bundle resources, and last the path the `CMake` build of MLX compiled into `libmlx.a`
+//! (`mlx/backend/metal/device.cpp`, `load_default_library`, at the pinned
+//! commit); a set path that fails to load throws, and the later places are
+//! never tried. The build records under `bench/results/mlxc-build/` name the
+//! compiled-in path, and on the build machine a file lies there.
+//!
+//! So asirl never leaves the path unset. [`set_shader_library`] is called by
+//! every load over the MLX path with the load option `shader_library`: unset,
+//! the location is `mlx.metallib` beside the caller's executable
+//! ([`shader_library_location`]). The first call of the process checks that
+//! the file exists and is readable, a missing one being [`Code::Missing`]
+//! naming the backend, the path tried and the option that sets it, and only
+//! then hands the path to MLX; a later call naming the same path does
+//! nothing, and one naming another is [`Code::Argument`] naming both,
+//! because MLX takes the path once per process. Every wrapper below that can
+//! reach the device first calls [`ready`], which sets the default location
+//! where no load has set one, so that no call of this module reaches MLX's
+//! device with the path unset and none can load the compiled-in file.
+//!
 //! `encoder_bert_mlx` (step 3) is the XLM-RoBERTa forward written over these
-//! wrappers: the model path the experiment measures.
+//! wrappers.
 
 pub mod encoder_bert_mlx;
 pub mod ffi;
 
 use std::cell::RefCell;
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 
 use crate::{Code, Error};
 
@@ -91,14 +117,117 @@ unsafe extern "C" fn store_error(msg: *const c_char, _data: *mut c_void) {
     LAST_ERROR.with(|slot| *slot.borrow_mut() = Some(text));
 }
 
-/// Installs the error handler that turns an MLX error into an [`Error`]. Every
-/// constructor here calls it; a caller that reaches `ffi` directly calls it
+/// Installs the error handler that turns an MLX error into an [`Error`].
+/// [`ready`] calls it; a caller that reaches `ffi` directly calls [`ready`]
 /// first, or an error exits the process through mlx-c's default handler.
 pub fn install_error_handler() {
     HANDLER.call_once(|| {
         // SAFETY: the handler is a plain function with no data to free.
         unsafe { ffi::mlx_set_error_handler(Some(store_error), ptr::null_mut(), None) };
     });
+}
+
+/// Prepares the process for a call that can reach MLX's device: the error
+/// handler installed, and the shader library's location set, the default
+/// beside the executable where no load has set one (module header, `# The
+/// shader library`). Every wrapper here that can open the device calls it.
+pub fn ready() -> Result<(), Error> {
+    install_error_handler();
+    let mut slot = SHADER_LIBRARY.lock().map_err(|_| poisoned())?;
+    if slot.is_none() {
+        set_in(&mut slot, None)?;
+    }
+    Ok(())
+}
+
+// --- The shader library ----------------------------------------------------------
+
+/// The file name of MLX's shader library, and of the default location.
+pub const SHADER_LIBRARY_FILE: &str = "mlx.metallib";
+/// The load option that names the location, as the C interface spells it.
+pub const SHADER_LIBRARY_OPTION: &str = "shader_library";
+
+/// The location handed to MLX in this process, once set.
+static SHADER_LIBRARY: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn poisoned() -> Error {
+    Error::internal("mlx: the lock of the shader library's location is poisoned")
+}
+
+/// The location a load names: `option` where set, else
+/// [`SHADER_LIBRARY_FILE`] beside the caller's executable, since a static
+/// library has no run-time location of its own (spec C10).
+pub fn shader_library_location(option: Option<&Path>) -> Result<PathBuf, Error> {
+    if let Some(path) = option {
+        return Ok(path.to_path_buf());
+    }
+    let executable = std::env::current_exe().map_err(|error| {
+        Error::new(
+            Code::Missing,
+            format!(
+                "mlx: the shader library's default location is beside the executable, which the system does not name ({error}); set its location with the load option {SHADER_LIBRARY_OPTION}"
+            ),
+        )
+    })?;
+    let directory = executable.parent().unwrap_or_else(|| Path::new("/"));
+    Ok(directory.join(SHADER_LIBRARY_FILE))
+}
+
+/// The location in force in this process, `None` before the first load or
+/// call over MLX.
+pub fn shader_library_in_force() -> Result<Option<PathBuf>, Error> {
+    Ok(SHADER_LIBRARY.lock().map_err(|_| poisoned())?.clone())
+}
+
+/// Sets the shader library's location for the process before the first GPU
+/// operation (module header, `# The shader library`): the location of
+/// `option`, checked and handed to MLX on the first call, compared with the
+/// one in force on every later call. Returns the location in force.
+pub fn set_shader_library(option: Option<&Path>) -> Result<PathBuf, Error> {
+    install_error_handler();
+    let mut slot = SHADER_LIBRARY.lock().map_err(|_| poisoned())?;
+    set_in(&mut slot, option)
+}
+
+/// [`set_shader_library`] under the lock the caller holds, so that the check
+/// and the setting are one step for every thread.
+fn set_in(slot: &mut Option<PathBuf>, option: Option<&Path>) -> Result<PathBuf, Error> {
+    let wanted = shader_library_location(option)?;
+    let named_by = if option.is_some() { "the load option" } else { "the default, beside the executable," };
+    if let Some(in_force) = slot.as_ref() {
+        if *in_force == wanted {
+            return Ok(wanted);
+        }
+        return Err(Error::argument(format!(
+            "mlx: the shader library is {} in this process, and {named_by} {SHADER_LIBRARY_OPTION} names {}; MLX takes the location once per process",
+            in_force.display(),
+            wanted.display()
+        )));
+    }
+    let unusable = |reason: String, code: Code| {
+        Error::new(
+            code,
+            format!(
+                "mlx: the shader library {} {reason}; set its location with the load option {SHADER_LIBRARY_OPTION}, or place {SHADER_LIBRARY_FILE} beside the executable",
+                wanted.display()
+            ),
+        )
+    };
+    match std::fs::metadata(&wanted) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(unusable("is not a file".to_string(), Code::Missing)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(unusable("does not exist".to_string(), Code::Missing));
+        }
+        Err(error) => return Err(unusable(format!("cannot be read ({error})"), Code::Io)),
+    }
+    std::fs::File::open(&wanted).map_err(|error| unusable(format!("cannot be read ({error})"), Code::Io))?;
+    let text = wanted.to_str().ok_or_else(|| unusable("is not a UTF-8 path".to_string(), Code::Argument))?;
+    let c_text = CString::new(text).map_err(|_| unusable("holds a NUL character".to_string(), Code::Argument))?;
+    // SAFETY: a NUL-terminated string that outlives the call; MLX copies it.
+    status(unsafe { ffi::mlx_metal_set_metallib_path(c_text.as_ptr()) }, "mlx_metal_set_metallib_path")?;
+    *slot = Some(wanted.clone());
+    Ok(wanted)
 }
 
 fn take_error(what: &str) -> Error {
@@ -167,7 +296,7 @@ unsafe impl Send for Stream {}
 
 impl Stream {
     fn metal_available() -> Result<(), Error> {
-        install_error_handler();
+        ready()?;
         let mut available = false;
         // SAFETY: a plain out-parameter.
         status(unsafe { ffi::mlx_metal_is_available(&raw mut available) }, "mlx_metal_is_available")?;
@@ -280,7 +409,7 @@ impl Array {
     }
 
     fn from_data(data: *const c_void, count: usize, shape: &[usize], dtype: Dtype) -> Result<Self, Error> {
-        install_error_handler();
+        ready()?;
         let elements: usize = shape.iter().product();
         if elements != count {
             return Err(Error::new(
@@ -444,7 +573,7 @@ pub fn async_eval(arrays: &[&Array]) -> Result<(), Error> {
 
 /// Sets MLX's buffer-cache limit in bytes and returns the previous one.
 pub fn set_cache_limit(limit: usize) -> Result<usize, Error> {
-    install_error_handler();
+    ready()?;
     let mut previous = 0usize;
     // SAFETY: a plain out-parameter.
     status(unsafe { ffi::mlx_set_cache_limit(&raw mut previous, limit) }, "mlx_set_cache_limit")?;
@@ -453,7 +582,7 @@ pub fn set_cache_limit(limit: usize) -> Result<usize, Error> {
 
 /// Sets MLX's memory limit in bytes and returns the previous one.
 pub fn set_memory_limit(limit: usize) -> Result<usize, Error> {
-    install_error_handler();
+    ready()?;
     let mut previous = 0usize;
     // SAFETY: a plain out-parameter.
     status(unsafe { ffi::mlx_set_memory_limit(&raw mut previous, limit) }, "mlx_set_memory_limit")?;
@@ -462,7 +591,7 @@ pub fn set_memory_limit(limit: usize) -> Result<usize, Error> {
 
 /// The peak of MLX's active memory in bytes.
 pub fn peak_memory() -> Result<usize, Error> {
-    install_error_handler();
+    ready()?;
     let mut peak = 0usize;
     // SAFETY: a plain out-parameter.
     status(unsafe { ffi::mlx_get_peak_memory(&raw mut peak) }, "mlx_get_peak_memory")?;
@@ -471,7 +600,7 @@ pub fn peak_memory() -> Result<usize, Error> {
 
 /// Frees MLX's buffer cache.
 pub fn clear_cache() -> Result<(), Error> {
-    install_error_handler();
+    ready()?;
     // SAFETY: no arguments.
     status(unsafe { ffi::mlx_clear_cache() }, "mlx_clear_cache")
 }
@@ -740,4 +869,18 @@ pub fn fast_scaled_dot_product_attention(
             s.0,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shader_library_lies_beside_the_executable_unless_the_option_names_it() {
+        let executable = std::env::current_exe().expect("the test binary's path");
+        let default = shader_library_location(None).expect("a default location");
+        assert_eq!(default, executable.parent().expect("a directory").join(SHADER_LIBRARY_FILE));
+        let named = Path::new("/somewhere/else/mlx.metallib");
+        assert_eq!(shader_library_location(Some(named)).expect("the named location"), named);
+    }
 }

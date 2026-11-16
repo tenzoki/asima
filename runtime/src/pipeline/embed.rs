@@ -30,19 +30,18 @@
 //! [`Trace`] sink, a command buffer per level, and returns the hidden state
 //! after every level: the layer test's input.
 //!
-//! In the experiment build the MLX path (`crate::mlx::encoder_bert_mlx`,
+//! The MLX path (`crate::mlx::encoder_bert_mlx`,
 //! `ModelPath::EncoderBertMlx`) takes stages 3 and 4 as one call per packed
 //! batch ([`pooled_rows_mlx`]): the same ids and extents the Metal path
 //! uploads, the pooled rows back in float32, nothing of stages 1, 2 and 5
 //! changed. Stage timers are not implemented for it; a timed call on that
-//! path is refused as an argument error naming the experiment.
+//! path is refused as an argument error naming the path.
 
 use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::Operand;
 use crate::gpu::routines::pool::PoolOptions;
-#[cfg(feature = "mlx-experiment")]
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, timers_not_implemented};
 use crate::model::encoder_bert::{BatchInputs, BatchOutput, PoolOutput, Run, Trace};
 use crate::model::{Model, ModelPath};
@@ -119,7 +118,6 @@ fn embed_with(
     });
 
     let path = model.path();
-    #[cfg(feature = "mlx-experiment")]
     let rows = match path {
         ModelPath::EncoderBertMlx(mlx) => {
             if timers.is_some() {
@@ -129,8 +127,6 @@ fn embed_with(
         }
         _ => pooled_rows_metal(model, path, &plan, &encodings, modules.pooling(), dimension, &mut timers)?,
     };
-    #[cfg(not(feature = "mlx-experiment"))]
-    let rows = pooled_rows_metal(model, path, &plan, &encodings, modules.pooling(), dimension, &mut timers)?;
     let embeddings = timed(&mut timers, CpuStage::Reorder, || {
         let rows = unsort(&plan.order, rows);
         encodings
@@ -189,7 +185,6 @@ fn pooled_rows_metal(
 /// ids of its sequences in the plan's order and its extent table, handed to
 /// `EncoderBertMlx::encode_batch`, whose pooled rows come back in float32;
 /// one vector of `dimension` per sequence in the plan's order.
-#[cfg(feature = "mlx-experiment")]
 fn pooled_rows_mlx(
     path: &EncoderBertMlx,
     plan: &Plan,
@@ -217,7 +212,6 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
         )));
     }
     let path = model.path();
-    #[cfg(feature = "mlx-experiment")]
     if let ModelPath::EncoderBertMlx(mlx) = path {
         return mlx.hidden_states(ids);
     }

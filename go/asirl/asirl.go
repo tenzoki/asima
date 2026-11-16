@@ -6,10 +6,15 @@
 // The package wraps the C interface of runtime/include/asirl.h through cgo
 // and nothing else; docs/interface.md describes both. It requires no other
 // Go module. The link line names the static library target/release/libasirl.a
-// (`make build`) and the two system frameworks the library calls into, so
-// the package builds from this repository as it lies; a consumer elsewhere
-// sets CGO_CFLAGS and CGO_LDFLAGS to its copies of the header and the
-// archive.
+// (`make build`), the mlx-c archives the library's MLX path runs on, from
+// the build directory runtime/foreign-libraries.json names (`make mlxc`),
+// and the system frameworks and libraries the two call into, so the package
+// builds from this repository as it lies; a consumer elsewhere sets
+// CGO_CFLAGS and CGO_LDFLAGS to its copies of the header and the archives.
+// The package is built for macOS 27.0, the minimum system, the deployment
+// target of the list. A model loaded over MLX needs MLX's shader library
+// mlx.metallib beside the executable, or where LoadOptions.ShaderLibrary
+// names it.
 //
 // A text over the token limit is shortened to it by default and its entry
 // says so (Shortened); with RefuseOverLimit set in the options the call
@@ -30,8 +35,9 @@
 package asirl
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/../../runtime/include -mmacosx-version-min=15.0
+#cgo CFLAGS: -I${SRCDIR}/../../runtime/include -mmacosx-version-min=27.0
 #cgo LDFLAGS: -L${SRCDIR}/../../target/release -lasirl -lobjc -framework Foundation -framework Metal
+#cgo LDFLAGS: -L${SRCDIR}/../../bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
 #include <stdlib.h>
 #include "asirl.h"
 */
@@ -149,7 +155,7 @@ func Version() string {
 }
 
 // Build returns the build in words: the full commit, whether the inputs
-// matched it, the cargo profile and the deployment target.
+// matched it, the cargo profile, the deployment target and the CPU target.
 func Build() string {
 	return C.GoString(C.asirl_build())
 }
@@ -165,6 +171,22 @@ func takeError(status C.int32_t, raw *C.asirl_error) error {
 	return err
 }
 
+// Backend is the backend a model runs over, the integer of the C
+// interface's ASIRL_BACKEND_* constants.
+type Backend int32
+
+// The backends of the C interface, by number.
+const (
+	// BackendRouted: the runtime chooses the backend.
+	BackendRouted Backend = 0
+	// BackendOwn: the own Metal path.
+	BackendOwn Backend = 1
+	// BackendMLX: MLX through mlx-c.
+	BackendMLX Backend = 2
+	// BackendLlamaCpp: llama.cpp as a linked library.
+	BackendLlamaCpp Backend = 3
+)
+
 // LoadOptions is what a caller may set when loading. The zero value sets
 // nothing.
 type LoadOptions struct {
@@ -172,6 +194,16 @@ type LoadOptions struct {
 	// machine provides, in bytes; the memory check before any GPU buffer
 	// exists is held to it. 0: the machine's own figure.
 	MemoryLimit uint64
+	// Backend names the backend the model runs over in place of the routed
+	// choice. A backend without model code for the model's architecture is
+	// refused with CodeUnsupported naming both. BackendRouted: routed.
+	Backend Backend
+	// ShaderLibrary is the path of MLX's shader library mlx.metallib, read
+	// by a load over MLX. A missing file is CodeMissing naming the path and
+	// the option, before any GPU operation; MLX takes the location once per
+	// process, so a later load naming another file is CodeArgument naming
+	// both. Empty: mlx.metallib beside the executable.
+	ShaderLibrary string
 }
 
 // Model is a loaded model on the default GPU.
@@ -192,6 +224,15 @@ func Load(dir string, options *LoadOptions) (*Model, error) {
 	var cOptions C.asirl_load_options
 	if options != nil {
 		cOptions.memory_limit = C.uint64_t(options.MemoryLimit)
+		cOptions.backend = C.int32_t(options.Backend)
+		if options.ShaderLibrary != "" {
+			if strings.ContainsRune(options.ShaderLibrary, 0) {
+				return nil, &Error{Code: CodeArgument, Message: "ShaderLibrary holds a NUL character"}
+			}
+			cShaderLibrary := C.CString(options.ShaderLibrary)
+			defer C.free(unsafe.Pointer(cShaderLibrary))
+			cOptions.shader_library = cShaderLibrary
+		}
 	}
 	var handle *C.asirl_model
 	var raw *C.asirl_error

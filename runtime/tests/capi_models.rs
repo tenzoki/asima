@@ -352,7 +352,9 @@ fn a_memory_limit_the_model_does_not_fit_is_refused_with_the_memory_code() {
         println!("skipped: no encoder model of the set is fetched");
         return;
     };
-    let (code, message) = load(&dir, Some(asirl_load_options { memory_limit: 1 })).err().expect("one byte is refused");
+    let (code, message) = load(&dir, Some(asirl_load_options { memory_limit: 1, ..asirl_load_options::default() }))
+        .err()
+        .expect("one byte is refused");
     assert_eq!(code, Code::Memory.number(), "{message}");
     assert!(message.contains("limited by the caller to"), "{message}");
     println!("memory: {message}");

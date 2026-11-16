@@ -44,6 +44,8 @@ class ForeignListTest(unittest.TestCase):
         self.assertEqual([component["name"] for component in llamacpp["components"]], ["llamafile-sgemm", "yarn"])
         self.assertTrue(all(component["commit"] == llamacpp["commit"] for component in llamacpp["components"]))
         self.assertEqual(data["deployment_target"], "27.0")
+        self.assertEqual(listed.deployment_target, "27.0")
+        self.assertEqual(listed.cpu_targets, ["apple-m1", "apple-m2"])
         self.assertEqual(listed.projects_of["libmlx.a"], "mlx")
         self.assertEqual(listed.projects_of["libgguflib.a"], "gguflib")
         self.assertEqual(listed.archives["libmlx.a"], (ROOT / "bench/vendor/mlx-c/build").resolve())
@@ -194,6 +196,69 @@ class LinkLineTest(unittest.TestCase):
         self.assertEqual(self.classify("-lmlx", listed_by_name=True)["foreign"], [])
         self.assertEqual(len(self.classify("-lfoo", listed_by_name=True)["foreign"]), 1)
         self.assertEqual(len(self.classify("-lmlx")["foreign"]), 1)
+
+
+class TargetTest(unittest.TestCase):
+    """The fourth check over a fake tree of the four kinds of build settings:
+    the list's deployment target and an admitted CPU target pass; another
+    version in the Makefile, a build-machine target and a target above the
+    ceiling fail."""
+
+    CONFIG = '[build]\nrustflags = ["-C", "target-cpu=apple-m1"]\n\n[env]\nMACOSX_DEPLOYMENT_TARGET = "27.0"\n'
+    BUILD_RS = 'const CPU_TARGET: &str = "apple-m1";\nfn main() {}\n'
+    MAKEFILE = "examples:\n\tclang -mmacosx-version-min=27.0 -c a.c\n"
+    GO = "package asirl\n\n/*\n#cgo CFLAGS: -mmacosx-version-min=27.0\n*/\nimport \"C\"\n"
+
+    def findings_for(self, config: str = CONFIG, build_rs: str = BUILD_RS, makefile: str = MAKEFILE, go: str = GO) -> list[str]:
+        listed = audit.ForeignList(deployment_target="27.0", cpu_targets=["apple-m1", "apple-m2"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".cargo").mkdir()
+            (root / "runtime").mkdir()
+            (root / "go/asirl").mkdir(parents=True)
+            (root / ".cargo/config.toml").write_text(config, encoding="utf-8")
+            (root / "runtime/build.rs").write_text(build_rs, encoding="utf-8")
+            (root / "Makefile").write_text(makefile, encoding="utf-8")
+            (root / "go/asirl/asirl.go").write_text(go, encoding="utf-8")
+            findings: list[str] = []
+            audit.check_targets(root, listed, findings)
+        return findings
+
+    def test_the_lists_targets_pass(self):
+        self.assertEqual(self.findings_for(), [])
+
+    def test_a_makefile_line_at_another_version_fails(self):
+        findings = self.findings_for(makefile=self.MAKEFILE + "\tclang -mmacosx-version-min=15.0 -c b.c\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("Makefile passes -mmacosx-version-min=15.0", findings[0])
+
+    def test_a_go_line_or_the_cargo_setting_at_another_version_fails(self):
+        findings = self.findings_for(go=self.GO.replace("27.0", "26.0"))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("go/asirl/asirl.go passes -mmacosx-version-min=26.0", findings[0])
+        findings = self.findings_for(config=self.CONFIG.replace('"27.0"', '"15.0"'))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("MACOSX_DEPLOYMENT_TARGET", findings[0])
+
+    def test_a_build_machine_target_fails(self):
+        native = "-".join(["target", "cpu=native"])
+        findings = self.findings_for(config=self.CONFIG.replace("target-cpu=apple-m1", native))
+        self.assertTrue(any("names the build machine" in finding for finding in findings), findings)
+        self.assertTrue(any("not among the list's cpu_targets" in finding for finding in findings), findings)
+        clang_native = "".join(["-mcpu", "=native"])
+        findings = self.findings_for(makefile=self.MAKEFILE + f"\tclang {clang_native} -c b.c\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("Makefile names the build machine", findings[0])
+
+    def test_a_target_above_the_ceiling_fails(self):
+        findings = self.findings_for(config=self.CONFIG.replace("apple-m1", "apple-m3"), build_rs=self.BUILD_RS.replace("apple-m1", "apple-m3"))
+        self.assertEqual(len(findings), 2)
+        self.assertTrue(all("apple-m3, which is not among the list's cpu_targets" in finding for finding in findings), findings)
+
+    def test_the_rust_and_the_clang_target_must_agree(self):
+        findings = self.findings_for(build_rs=self.BUILD_RS.replace("apple-m1", "apple-m2"))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("built for apple-m1 and the Objective-C object for apple-m2", findings[0])
 
 
 @unittest.skipUnless(shutil.which("clang") and shutil.which("nm"), "needs the system clang and nm")

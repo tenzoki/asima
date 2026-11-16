@@ -1,13 +1,25 @@
 //! Compiles the Objective-C Metal host module with the system clang and links
 //! it, with the frameworks it needs, into every crate that uses this library;
-//! and bakes the build's identity into the library for `asirl_version` and
+//! links the archives of the mlx-c build that the MLX path runs on; and bakes
+//! the build's identity into the library for `asirl_version` and
 //! `asirl_build` of the C interface (plan step 31).
 //!
 //! The build uses the standard library only: clang is called through
 //! `std::process`, the object is archived with `ar`, and no build crate stands
-//! between cargo and the compiler. The deployment target is read from
-//! `MACOSX_DEPLOYMENT_TARGET`, which `.cargo/config.toml` sets to macOS 15 for
-//! rustc and for this script alike.
+//! between cargo and the compiler.
+//!
+//! # The targets
+//!
+//! The deployment target is read from `MACOSX_DEPLOYMENT_TARGET`, which
+//! `.cargo/config.toml` sets to macOS 27.0 for rustc and for this script
+//! alike; where the variable is unset, the script takes the
+//! `deployment_target` of `runtime/foreign-libraries.json`, the one value of
+//! the target. The CPU target is [`CPU_TARGET`], which the script passes to
+//! clang as `-mcpu`; the Rust objects take theirs from the `rustflags` of
+//! `.cargo/config.toml`, and the script refuses a build in which the two
+//! differ, so the Objective-C object and the Rust objects are compiled for
+//! one CPU (spec C8, the M2 floor: apple-m1, the first entry of the list's
+//! `cpu_targets`). `make audit-own-code` holds both settings to the list.
 //!
 //! # The build identity
 //!
@@ -23,8 +35,8 @@
 //! - `ASIRL_BUILD_ID`: the first twelve characters of the commit, with
 //!   `.dirty` appended when the inputs differ, the build-metadata part of
 //!   the version string `<crate version>+<build id>`;
-//! - `ASIRL_BUILD_DESCRIPTION`: the commit, the tree state, the profile and
-//!   the deployment target in words.
+//! - `ASIRL_BUILD_DESCRIPTION`: the commit, the tree state, the profile, the
+//!   deployment target and the CPU target in words.
 //!
 //! The git calls run with `GIT_OPTIONAL_LOCKS=0`, so they never take the
 //! index lock and a build never races a commit. The script reruns when a
@@ -32,26 +44,26 @@
 //! identity follows the tree; the Objective-C compile inside it is skipped
 //! while the object is newer than its source and header.
 //!
-//! # The experiment build
+//! # The mlx-c archives
 //!
-//! With the cargo feature `mlx-experiment` (plan
-//! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
-//! step 2) the script also links the archives `bench/tools/build_mlxc.sh`
-//! built: [`MLXC_ARCHIVES`] from the directory `ASIRL_MLXC_DIR` names, by
-//! default `bench/vendor/mlx-c/build` under the workspace root, plus the
-//! frameworks and libraries their undefined symbols need. Those were read off
-//! the archives with `nm -g -u` on 2026-11-14 and matched against the SDK's
-//! stubs, not copied from the wheel's `otool -L`: Metal (`MTLCreateSystemDefaultDevice`
-//! and 31 more), Foundation (the `NS*` error keys, 20), Accelerate (`cblas_sgemm`
-//! and the `simd_*` math, 27), libc++ with libc++abi (274), libobjc (4) and
-//! libSystem; `QuartzCore`, which the wheel's dynamic library links, is needed by
-//! no symbol of the static archives and is not linked. The archives are linked
-//! with the `-bundle` modifier, so `libasirl.a` keeps holding the build's own
-//! objects only and a consumer of the experiment build names them itself
-//! (`go/asirl/link_mlx.go`, the `examples` target under `FEATURES`); the
-//! `native-static-libs` line says so, which is what makes
-//! `make audit-own-code` fail on the experiment build by construction. The
-//! shipped build without the feature emits none of these lines.
+//! The script links the archives `bench/tools/build_mlxc.sh` built
+//! (`make mlxc`): [`MLXC_ARCHIVES`] from the `build_dir` that
+//! `runtime/foreign-libraries.json` names for mlx-c, plus the frameworks and
+//! libraries their undefined symbols need. Those were read off the archives
+//! with `nm -g -u` on 2026-11-14 and matched against the SDK's stubs, not
+//! copied from the wheel's `otool -L`: Metal (`MTLCreateSystemDefaultDevice`
+//! and 31 more), Foundation (the `NS*` error keys, 20), Accelerate
+//! (`cblas_sgemm` and the `simd_*` math, 27), libc++ with libc++abi (274),
+//! libobjc (4) and libSystem; `QuartzCore`, which the wheel's dynamic library
+//! links, is needed by no symbol of the static archives and is not linked. A
+//! missing archive fails the build, naming it and `make mlxc`. The archives
+//! are linked with the `-bundle` modifier, so `libasirl.a` keeps holding the
+//! build's own objects only and a consumer names the archives itself
+//! (`go/asirl/asirl.go`, the `examples` target): the `native-static-libs`
+//! line says so, and `make audit-own-code` admits each by its listed name.
+//! MLX's shader library `mlx.metallib` is not linked: the caller places it,
+//! and the MLX path names its location to MLX before the first GPU
+//! operation (`crate::mlx`, `# The shader library`).
 
 use std::env;
 use std::fs;
@@ -63,17 +75,16 @@ const HOST_HEADER: &str = "gpu/host/metal_host.h";
 const ARCHIVE_NAME: &str = "metal_host";
 
 /// The archives of the mlx-c build, by the names `-l` takes, each a static
-/// library in `ASIRL_MLXC_DIR`: the C wrapper, MLX itself, the distributed
-/// backend `libmlx.a` has seven undefined symbols from, and MLX's GGUF loader,
-/// which its build leaves as an archive of its own (the build record
-/// `bench/results/mlxc-build/20261114T140400Z.json`).
+/// library in the build directory of the list: the C wrapper, MLX itself,
+/// the distributed backend `libmlx.a` has seven undefined symbols from, and
+/// MLX's GGUF loader, which its build leaves as an archive of its own (the
+/// build records under `bench/results/mlxc-build/`).
 const MLXC_ARCHIVES: &[&str] = &["mlxc", "mlx", "jaccl", "gguflib"];
-/// The default of `ASIRL_MLXC_DIR`, relative to the workspace root.
-const MLXC_DEFAULT_DIR: &str = "bench/vendor/mlx-c/build";
-/// The pre-built shader library beside the archives, whose absolute path MLX
-/// compiled into `libmlx.a` as `METAL_PATH`; a change to it reruns the script
-/// as a change to an archive does.
-const MLXC_METALLIB: &str = "mlx.metallib";
+/// The list of admitted foreign archives, relative to the workspace root.
+const FOREIGN_LIST: &str = "runtime/foreign-libraries.json";
+/// The CPU target of the own objects (module header, `# The targets`); the
+/// `target-cpu` of `.cargo/config.toml` names the same.
+const CPU_TARGET: &str = "apple-m1";
 
 /// What goes into the library, relative to the workspace root: the paths
 /// whose change makes the tree dirty for the build identity and reruns
@@ -88,6 +99,7 @@ const LIBRARY_INPUTS: &[&str] = &[
     "Cargo.lock",
     "rust-toolchain.toml",
     ".cargo",
+    "runtime/foreign-libraries.json",
 ];
 
 fn main() {
@@ -100,9 +112,17 @@ fn main() {
         println!("cargo:rerun-if-changed={}", workspace.join(input).display());
     }
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
 
-    let deployment_target = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "15.0".to_string());
-    let object = out_dir.join("metal_host.o");
+    let list_path = workspace.join(FOREIGN_LIST);
+    let list =
+        fs::read_to_string(&list_path).unwrap_or_else(|error| panic!("cannot read {}: {error}", list_path.display()));
+    let deployment_target = env::var("MACOSX_DEPLOYMENT_TARGET")
+        .unwrap_or_else(|_| list_string(&list, None, "deployment_target", &list_path));
+    check_rust_cpu_target();
+    // The object's name carries both targets, so that a change of either
+    // compiles it anew rather than finding an object newer than its source.
+    let object = out_dir.join(format!("metal_host-macos{deployment_target}-{CPU_TARGET}.o"));
     let archive = out_dir.join(format!("lib{ARCHIVE_NAME}.a"));
 
     if !up_to_date(&object, &[&source, &header]) || !archive.exists() {
@@ -118,32 +138,65 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=Metal");
 
-    if env::var_os("CARGO_FEATURE_MLX_EXPERIMENT").is_some() {
-        link_mlxc(&workspace);
-    }
+    link_mlxc(&workspace.join(list_string(&list, Some("mlx-c"), "build_dir", &list_path)));
 
     build_identity(&workspace, &deployment_target);
 }
 
-/// Emits the link line of the experiment build: the mlx-c archives from
-/// `ASIRL_MLXC_DIR` and what their undefined symbols need beyond the
-/// frameworks the shipped build links already (the module header says how
-/// the list was read). Fails the build when an archive is missing, naming
-/// the directory and the target that builds it, rather than leaving the
+/// The string value of `key` in the list's text: the first occurrence, or
+/// with `project` the first after that project's `"name"` entry. The list is
+/// the build configuration this script and the audit share; a value that is
+/// not there fails the build naming the file.
+fn list_string(text: &str, project: Option<&str>, key: &str, path: &Path) -> String {
+    let start = project.map_or(Some(0), |name| text.find(&format!("\"name\": \"{name}\"")));
+    let value = start.and_then(|start| {
+        let rest = &text[start..];
+        let after_key = &rest[rest.find(&format!("\"{key}\""))? + key.len() + 2..];
+        let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+        Some(after_colon[..after_colon.find('"')?].to_string())
+    });
+    value.unwrap_or_else(|| {
+        panic!(
+            "{} names no string \"{key}\"{}",
+            path.display(),
+            project.map(|name| format!(" for {name}")).unwrap_or_default()
+        )
+    })
+}
+
+/// Refuses a build whose Rust objects are compiled for another CPU than
+/// [`CPU_TARGET`]: cargo hands the script the flags it passes rustc, and
+/// `.cargo/config.toml` names the target there (module header, `# The
+/// targets`). A `RUSTFLAGS` in the environment replaces that setting, and
+/// the build then stops here rather than compile the Rust code for another
+/// target than the Objective-C object.
+fn check_rust_cpu_target() {
+    let flags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+    let targets: Vec<&str> = flags
+        .split('\u{1f}')
+        .filter_map(|flag| flag.strip_prefix("-C").unwrap_or(flag).strip_prefix("target-cpu="))
+        .collect();
+    assert!(
+        targets == [CPU_TARGET],
+        "the Rust objects are compiled for the CPU target(s) {targets:?}, not {CPU_TARGET}, which build.rs passes to clang; .cargo/config.toml sets `-C target-cpu={CPU_TARGET}` in rustflags, and a RUSTFLAGS in the environment replaces it"
+    );
+}
+
+/// Emits the link line of the mlx-c archives in `directory` and what their
+/// undefined symbols need beyond the frameworks linked already (the module
+/// header says how the list was read). Fails the build when an archive is
+/// missing, naming it and the target that builds it, rather than leaving the
 /// linker to report an unknown library.
-fn link_mlxc(workspace: &Path) {
-    println!("cargo:rerun-if-env-changed=ASIRL_MLXC_DIR");
-    let directory = env::var_os("ASIRL_MLXC_DIR").map_or_else(|| workspace.join(MLXC_DEFAULT_DIR), PathBuf::from);
+fn link_mlxc(directory: &Path) {
     for name in MLXC_ARCHIVES {
         let archive = directory.join(format!("lib{name}.a"));
         println!("cargo:rerun-if-changed={}", archive.display());
         assert!(
             archive.is_file(),
-            "the feature mlx-experiment needs {} (run `make mlxc`, or point ASIRL_MLXC_DIR at the directory holding the mlx-c archives)",
+            "{} is missing; the MLX path links the mlx-c archives from the build directory {FOREIGN_LIST} names (run `make mlxc`)",
             archive.display()
         );
     }
-    println!("cargo:rerun-if-changed={}", directory.join(MLXC_METALLIB).display());
     println!("cargo:rustc-link-search=native={}", directory.display());
     for name in MLXC_ARCHIVES {
         println!("cargo:rustc-link-lib=static:-bundle={name}");
@@ -175,6 +228,7 @@ fn compile(source: &Path, object: &Path, deployment_target: &str) {
         .arg("-Wextra")
         .arg("-Werror")
         .arg(format!("-mmacosx-version-min={deployment_target}"))
+        .arg(format!("-mcpu={CPU_TARGET}"))
         .arg(source)
         .arg("-o")
         .arg(object)
@@ -262,8 +316,9 @@ fn build_identity(workspace: &Path, deployment_target: &str) {
         (_, Some(false)) => "the library's inputs are those of the commit",
         (_, None) => "whether the inputs differ from the commit is unknown",
     };
-    let description =
-        format!("commit {commit_text}; {tree}; profile {profile}; deployment target macOS {deployment_target}");
+    let description = format!(
+        "commit {commit_text}; {tree}; profile {profile}; deployment target macOS {deployment_target}; CPU target {CPU_TARGET}"
+    );
     println!("cargo:rustc-env=ASIRL_BUILD_COMMIT={commit_text}");
     println!("cargo:rustc-env=ASIRL_BUILD_ID={build_id}");
     println!("cargo:rustc-env=ASIRL_BUILD_DESCRIPTION={description}");

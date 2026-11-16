@@ -38,18 +38,17 @@
 //! and the error object, every panic caught at the boundary. The Go package
 //! `go/asirl` wraps that interface and nothing else.
 //!
-//! `mlx` exists only in the experiment build (the cargo feature
-//! `mlx-experiment`, `FEATURES=mlx-experiment` on make): hand-written
-//! bindings to mlx-c and safe wrappers over them, for the asirl experiment
-//! that runs own model code over MLX's kernels. The shipped build compiles
-//! none of it and links none of its archives.
+//! `mlx` is the MLX path: hand-written bindings to mlx-c and safe wrappers
+//! over them, the shader-library location set once per process before the
+//! first GPU operation, and own model code over MLX's kernels. The archives
+//! of the mlx-c build are linked from the directory
+//! `runtime/foreign-libraries.json` names (`build.rs`).
 
 pub mod capi;
 pub mod config;
 pub mod error;
 pub mod gpu;
 pub mod json;
-#[cfg(feature = "mlx-experiment")]
 pub mod mlx;
 pub mod model;
 pub mod pipeline;

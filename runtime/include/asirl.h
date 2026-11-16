@@ -12,10 +12,17 @@
  * here stands on one line, ending in `);`, and a constant on one line as
  * `#define ASIRL_<NAME> <integer>`.
  *
- * Linking. The library is own code over Apple's system libraries and asks
- * its consumer for nothing else: beside the archive, the link line names
- * `-lobjc -framework Foundation -framework Metal` (and the C library, which
- * every link has). `make audit-own-code` holds it to that.
+ * Linking. The library is own code over Apple's system libraries and the
+ * archives of the two foreign projects runtime/foreign-libraries.json
+ * lists. Beside the archive, the link line names `-lobjc -framework
+ * Foundation -framework Metal`, the mlx-c archives `-lmlxc -lmlx -ljaccl
+ * -lgguflib` from the build directory the list names (`make mlxc`), and
+ * `-framework Accelerate -lc++`, which those archives need (and the C
+ * library, which every link has). `make audit-own-code` holds it to that.
+ * The library and the archives are built for macOS 27.0, the minimum
+ * system. A model that runs over MLX needs MLX's shader library
+ * `mlx.metallib` at run time: beside the caller's executable, or where the
+ * load option `shader_library` names it.
  *
  * Types. Every type is ABI stable: the opaque handles, the option structs
  * and the pair struct of fixed-width integers, `float` and pointers,
@@ -120,6 +127,17 @@ extern "C" {
 /* A sequence classifier: answers `asirl_label_pairs`. */
 #define ASIRL_KIND_LABEL_PAIRS 3
 
+/* --- Backends, what the load option `backend` takes ----------------------- */
+
+/* The load is routed: the runtime chooses the backend. */
+#define ASIRL_BACKEND_ROUTED 0
+/* The own Metal path. */
+#define ASIRL_BACKEND_OWN 1
+/* MLX through mlx-c. */
+#define ASIRL_BACKEND_MLX 2
+/* llama.cpp as a linked library. */
+#define ASIRL_BACKEND_LLAMACPP 3
+
 /* --- Opaque handles --------------------------------------------------------- */
 
 /* A loaded model; `asirl_model_load` makes one, `asirl_model_release` ends it. */
@@ -139,6 +157,17 @@ typedef struct asirl_load_options {
      * provides; the memory check before any GPU buffer exists is held to it.
      * 0: the machine's own figure. */
     uint64_t memory_limit;
+    /* The backend the model runs over, one of `ASIRL_BACKEND_*`, in place of
+     * the routed choice. A backend without model code for the model's
+     * architecture is refused with `ASIRL_ERROR_UNSUPPORTED` naming both;
+     * another number is `ASIRL_ERROR_ARGUMENT`. 0: routed. */
+    int32_t backend;
+    /* The path of MLX's shader library `mlx.metallib`, read by a load over
+     * MLX. A missing file is `ASIRL_ERROR_MISSING` naming the path and this
+     * option, before any GPU operation. MLX takes the location once per
+     * process: a later load naming another file is `ASIRL_ERROR_ARGUMENT`
+     * naming both. NULL: `mlx.metallib` beside the caller's executable. */
+    const char *shader_library;
 } asirl_load_options;
 
 /* What a caller may set for an embedding call. NULL or zero means "not set". */
@@ -210,7 +239,8 @@ typedef struct asirl_pair {
  * could not say). A static string; never freed. */
 const char *asirl_version(void);
 /* The build in words: the full commit, whether the inputs matched it, the
- * cargo profile and the deployment target. A static string; never freed. */
+ * cargo profile, the deployment target and the CPU target. A static
+ * string; never freed. */
 const char *asirl_build(void);
 
 /* --- Models ----------------------------------------------------------------- */

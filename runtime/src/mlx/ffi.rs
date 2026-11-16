@@ -181,6 +181,11 @@ unsafe extern "C" {
 
     /// Whether the Metal backend is built in and a device is present.
     pub fn mlx_metal_is_available(res: *mut bool) -> c_int;
+    /// Sets the path MLX loads its shader library from, the first place its
+    /// lookup tries; a set path that fails to load is an error and never
+    /// falls through to the later places. Read once, when MLX first opens
+    /// the device.
+    pub fn mlx_metal_set_metallib_path(path: *const c_char) -> c_int;
 
     // --- memory.h --------------------------------------------------------------
 

@@ -531,14 +531,14 @@ func details(o options) map[string]any {
 	}
 }
 
-// The experiment switch of the runtime (runtime/src/model/mod.rs, "The
-// experiment switch"): ASIRL_BACKEND=mlx selects the MLX path in a library
-// built with FEATURES=mlx-experiment, ASIRL_MLX_MASK_FORM its attention
-// mask form, ASIRL_MLX_CACHE_LIMIT the cache limit of plan step 6. The
-// library has no call that reports the path it took (asirl.h is unchanged
-// by the experiment), so this program reports what the environment told the
-// library, which is what the adapter bench/harness/adapters/asirl.py put
-// there for the configuration it runs.
+// The backend variable of the runtime (runtime/src/model/mod.rs, "The
+// backend"): ASIRL_BACKEND=mlx selects the MLX path of a routed load,
+// ASIRL_MLX_MASK_FORM its attention mask form, ASIRL_MLX_CACHE_LIMIT the
+// cache limit of plan step 6. The MLX path reads its shader library from
+// mlx.metallib beside this program, where `make asirl-go` places it. The
+// library has no call that reports the path it took, so this program
+// reports what the environment told the library, which is what the adapter
+// bench/harness/adapters/asirl.py put there for the configuration it runs.
 const (
 	backendVariable   = "ASIRL_BACKEND"
 	backendMLX        = "mlx"

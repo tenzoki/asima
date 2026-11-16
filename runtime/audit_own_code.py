@@ -28,6 +28,15 @@ the build:
    which holds its Rust codegen units and the Objective-C host object, and any
    archive the build wrote under `target/`; never a foreign archive) names
    none of the list's `forbidden_symbols`.
+4. The own build settings name the list's targets (spec C8). The
+   `MACOSX_DEPLOYMENT_TARGET` of `.cargo/config.toml` and every
+   `-mmacosx-version-min=` in the `Makefile` and in `go/asirl/*.go` equal the
+   list's `deployment_target`, so the list stays the one value of the target.
+   The `target-cpu` of `.cargo/config.toml`'s rustflags and the `CPU_TARGET`
+   that `runtime/build.rs` passes to clang are equal and among the list's
+   `cpu_targets`; and none of `.cargo/config.toml`, `runtime/build.rs`, the
+   `Makefile` and `go/asirl/*.go` names the build machine as a CPU target
+   (`-mcpu`, `-march`, `-mtune` or `target-cpu` set to `native`).
 
 The list itself is read first. Each project and each of its components (what
 the project's build fetches and compiles into the listed archives, header-only
@@ -107,6 +116,9 @@ class ForeignList:
     projects_of: dict[str, str] = field(default_factory=dict)
     # Symbol name without the Mach-O underscore to the criterion it serves.
     forbidden: dict[str, str] = field(default_factory=dict)
+    # The macOS version and the admitted CPU targets of the shipped build.
+    deployment_target: str | None = None
+    cpu_targets: list[str] = field(default_factory=list)
 
     @property
     def build_dirs(self) -> list[Path]:
@@ -133,6 +145,8 @@ def load_foreign_list(path: Path, root: Path, findings: list[str]) -> ForeignLis
             check_compiled_into(entries, findings)
         for symbol, reason in data["forbidden_symbols"].items():
             listed.forbidden[symbol] = reason["criterion"]
+        listed.deployment_target = data.get("deployment_target")
+        listed.cpu_targets = list(data.get("cpu_targets", []))
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise AuditError(f"{path} cannot be read as the list of foreign libraries: {error!r}") from error
     return listed
@@ -402,10 +416,68 @@ def check_forbidden_symbols(objects: list[str], listed: ForeignList, findings: l
         findings.append(f"{where} references {name}, which {FOREIGN_LIST.name} forbids ({listed.forbidden[name]})")
 
 
+# --- Check 4: the own build settings name the list's targets -----------------------
+
+
+# A CPU target that names the build machine, in any of the spellings of clang
+# and rustc.
+NATIVE_TARGET = re.compile(r"(-m(cpu|arch|tune)|target-cpu)=native\b")
+VERSION_MIN = re.compile(r"-mmacosx-version-min=([0-9][0-9.]*)")
+
+
+def target_files(root: Path) -> dict[str, Path]:
+    """The own build settings the fourth check reads, by their names relative
+    to `root`; a Go file of the package is read wherever it is."""
+    files = {name: root / name for name in (".cargo/config.toml", "runtime/build.rs", "Makefile")}
+    for go_file in sorted((root / "go" / "asirl").glob("*.go")):
+        files[str(go_file.relative_to(root))] = go_file
+    return files
+
+
+def check_targets(root: Path, listed: ForeignList, findings: list[str]) -> None:
+    """The fourth check (module header) over the tree at `root`."""
+    texts: dict[str, str] = {}
+    for name, path in target_files(root).items():
+        try:
+            texts[name] = path.read_text(encoding="utf-8")
+        except OSError as error:
+            findings.append(f"{name} cannot be read for the target check: {error}")
+    target = listed.deployment_target
+    if not target:
+        findings.append(f"{FOREIGN_LIST.name} names no deployment_target")
+    if not listed.cpu_targets:
+        findings.append(f"{FOREIGN_LIST.name} names no cpu_targets")
+    config = texts.get(".cargo/config.toml", "")
+    deployment = re.findall(r'^\s*MACOSX_DEPLOYMENT_TARGET\s*=\s*"([^"]*)"', config, flags=re.MULTILINE)
+    if deployment != [target]:
+        findings.append(f".cargo/config.toml sets MACOSX_DEPLOYMENT_TARGET to {deployment or 'nothing'}, not the list's deployment target {target}")
+    for name, text in texts.items():
+        if name in ("Makefile",) or name.startswith("go/"):
+            for version in VERSION_MIN.findall(text):
+                if version != target:
+                    findings.append(f"{name} passes -mmacosx-version-min={version}, not the list's deployment target {target}")
+        for match in NATIVE_TARGET.finditer(text):
+            findings.append(f"{name} names the build machine as a CPU target: {match.group(0)}")
+    rust_targets = sorted(set(re.findall(r"target-cpu=([A-Za-z0-9_.+-]+)", "\n".join(line for line in config.splitlines() if not line.lstrip().startswith("#")))))
+    clang_targets = re.findall(r'^const CPU_TARGET: &str = "([^"]*)";', texts.get("runtime/build.rs", ""), flags=re.MULTILINE)
+    if len(rust_targets) != 1:
+        findings.append(f".cargo/config.toml names {len(rust_targets)} CPU targets in its rustflags ({', '.join(rust_targets) or 'none'}), not one")
+    if len(clang_targets) != 1:
+        findings.append(f"runtime/build.rs declares {len(clang_targets)} CPU_TARGET constants, not one")
+    if len(rust_targets) == 1 and len(clang_targets) == 1:
+        if rust_targets != clang_targets:
+            findings.append(f"the Rust objects are built for {rust_targets[0]} and the Objective-C object for {clang_targets[0]}")
+        for where, cpu in ((".cargo/config.toml", rust_targets[0]), ("runtime/build.rs", clang_targets[0])):
+            if cpu not in listed.cpu_targets:
+                findings.append(f"{where} names the CPU target {cpu}, which is not among the list's cpu_targets {listed.cpu_targets}")
+    print(f"targets: deployment target {target}, CPU target of the own objects {', '.join(rust_targets) or 'none'} (admitted: {', '.join(listed.cpu_targets)}); read {', '.join(texts)}")
+
+
 def main() -> int:
     findings: list[str] = []
     try:
         listed = load_foreign_list(FOREIGN_LIST, ROOT, findings)
+        check_targets(ROOT, listed, findings)
         check_packages(findings)
         check_link_line(listed, findings)
     except AuditError as error:
@@ -415,7 +487,7 @@ def main() -> int:
         print(f"audit-own-code: {finding}", file=sys.stderr)
     if findings:
         return 1
-    print(f"audit-own-code: the workspace holds no external package, the link line names only system libraries, frameworks and archives {FOREIGN_LIST.name} lists, and no own object references a forbidden symbol")
+    print(f"audit-own-code: the workspace holds no external package, the link line names only system libraries, frameworks and archives {FOREIGN_LIST.name} lists, no own object references a forbidden symbol, and the own build settings name the list's targets")
     return 0
 
 

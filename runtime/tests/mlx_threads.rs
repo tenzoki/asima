@@ -25,10 +25,11 @@
 //!    or the model is not fetched; `make test` does not set the variable for
 //!    this test, so it is run by hand, in release, for the load's sake:
 //!
-//!        ASIRL_MODELS=models cargo test --offline --release --features asirl/mlx-experiment --test mlx_threads -- --nocapture
+//!        ASIRL_MODELS=models cargo test --offline --release --test mlx_threads -- --nocapture
 //!
-//! The test exists only with the feature `mlx-experiment` (`required-features`
-//! in `runtime/Cargo.toml`) and needs a Metal GPU.
+//! Every test sets the shader library of the mlx-c build for the process
+//! before its first stream or load ([`shader_library`]), and needs a Metal
+//! GPU.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -36,6 +37,7 @@ use std::thread;
 
 use asirl::Code;
 use asirl::gpu::Device;
+use asirl::json::Value;
 use asirl::mlx::{self, Array, Stream};
 use asirl::model::{Backend, LoadOptions, Model};
 use asirl::pipeline::EmbedOptions;
@@ -177,6 +179,7 @@ fn a_default_stream_evaluates_on_its_own_thread_alone() {
     // while the first is alive.
     let (error, after) = created_then_used_elsewhere(
         || {
+            shader_library();
             let stream = Stream::default_gpu().expect("the creating thread's default GPU stream");
             let inputs = inputs();
             let lazy = sequence(&inputs, &stream).expect("the operations are recorded without evaluating");
@@ -204,6 +207,7 @@ fn a_thread_unsafe_stream_evaluates_on_any_thread() {
     let expected = sequence_on_the_cpu();
     let (first, second, third) = created_then_used_elsewhere(
         || {
+            shader_library();
             let stream = Stream::thread_unsafe_gpu().expect("a thread-unsafe GPU stream");
             let inputs = inputs();
             let first = sequence(&inputs, &stream).expect("the sequence").to_f32().expect("evaluated on the creator");
@@ -230,6 +234,28 @@ fn a_thread_unsafe_stream_evaluates_on_any_thread() {
 
 /// The directory of multilingual-e5-base under `ASIRL_MODELS`, or the reason
 /// the model test is skipped.
+/// A path of the mlx-c entry of `runtime/foreign-libraries.json` (`key`,
+/// `build_dir` or `checkout`), the one place the build names it, joined to
+/// the workspace.
+fn mlxc_path(key: &str) -> PathBuf {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("the workspace").to_path_buf();
+    let list =
+        Value::read_file(&workspace.join("runtime/foreign-libraries.json")).expect("the list of foreign libraries");
+    let projects = list.get("projects").and_then(Value::as_array).expect("the list's projects");
+    let mlxc = projects
+        .iter()
+        .find(|project| project.get("name").and_then(Value::as_str) == Some("mlx-c"))
+        .expect("the list's mlx-c entry");
+    workspace.join(mlxc.get(key).and_then(Value::as_str).unwrap_or_else(|| panic!("mlx-c's {key} in the list")))
+}
+
+/// The shader library of the mlx-c build, set for the process (`asirl::mlx`,
+/// `# The shader library`); a load names the same file through its option.
+fn shader_library() -> PathBuf {
+    let path = mlxc_path("build_dir").join(mlx::SHADER_LIBRARY_FILE);
+    mlx::set_shader_library(Some(&path)).expect("the shader library of the mlx-c build")
+}
+
 fn model_dir() -> Result<PathBuf, String> {
     let root = std::env::var_os("ASIRL_MODELS").ok_or("ASIRL_MODELS does not name the models directory")?;
     let root = PathBuf::from(root);
@@ -265,7 +291,11 @@ fn a_model_loaded_on_one_thread_embeds_first_on_another() {
     let (first, second) = created_then_used_elsewhere(
         move || {
             let device = Device::open().expect("a Metal device");
-            let options = LoadOptions { backend: Some(Backend::Mlx), ..LoadOptions::default() };
+            let options = LoadOptions {
+                backend: Some(Backend::Mlx),
+                shader_library: Some(shader_library()),
+                ..LoadOptions::default()
+            };
             let model = Model::load(&dir, device, &options).expect("the MLX path of multilingual-e5-base");
             println!("mlx_threads: loaded {MODEL} on the MLX path in {:.3} s", model.load_seconds());
             model

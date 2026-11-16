@@ -35,18 +35,17 @@
 //! both: with it set, the test gates on that path alone under the tolerance
 //! of its activation type and prints no second line.
 //!
-//! # The MLX path of the experiment
+//! # The MLX path
 //!
-//! With `ASIRL_BACKEND=mlx` set (the experiment switch of
-//! `runtime/src/model/mod.rs`, in the build with `FEATURES=mlx-experiment`)
+//! With `ASIRL_BACKEND=mlx` set (the backend variable of
+//! `runtime/src/model/mod.rs`)
 //! the test loads the model a third time under that variable, which selects
 //! the MLX path (`runtime/src/mlx/encoder_bert_mlx.rs`), and **prints** its
 //! per-level maxima under the fp16 tolerance as a reported line that gates
 //! nothing, as it does for the measured own path; the gate stays on the own
 //! `f32,fuse` path, which the test selects through `LoadOptions::backend`
 //! while the variable stands. The MLX path is held to the closeness bar of
-//! C7 by `closeness.rs` through the same variable. In a build without the
-//! feature the line says the path is absent. Measured on 2026-11-14 on
+//! C7 by `closeness.rs` through the same variable. Measured on 2026-11-14 on
 //! multilingual-e5-base: see the module header of `encoder_bert_mlx.rs`.
 //!
 //! # Tolerance
@@ -338,7 +337,6 @@ const GATING_PATH: &str = "f32,fuse";
 /// its mask form.
 fn describe(model: &Model) -> String {
     let path = model.path();
-    #[cfg(feature = "mlx-experiment")]
     if let asirl::model::ModelPath::EncoderBertMlx(mlx) = path {
         return format!("{} over MLX, mask form {}", path.options().describe(), mlx.mask_form().name());
     }
@@ -470,13 +468,7 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
         report_not_gating(&models, &reference, dir, own, selected, "measured path:");
         if mlx_selected {
             // The MLX path, reported and not gating, under the variable.
-            if cfg!(feature = "mlx-experiment") {
-                report_not_gating(&models, &reference, dir, None, selected, "MLX path:");
-            } else {
-                println!(
-                    "layers {dir}: MLX path: skipped, this build has no MLX path (FEATURES=mlx-experiment builds it)"
-                );
-            }
+            report_not_gating(&models, &reference, dir, None, selected, "MLX path:");
         }
     }
     assert!(compared_models > 0, "no model could be loaded");

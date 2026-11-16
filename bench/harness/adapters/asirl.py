@@ -68,9 +68,11 @@ it when `ASIRL_MLX_CACHE_LIMIT` is set as well (step 6 applies the limit in
 the runtime; the name is wired here); `create` accepts those names and
 refuses `default` while the variable stands, and the runner's environment
 carries the variable, with the limit for the cache configuration and
-without it for the other, so that the runtime built with
-`FEATURES=mlx-experiment` takes its MLX path (`runtime/src/model/mod.rs`,
-"The experiment switch"). The result record's `settings` then carry the
+without it for the other, so that the runtime takes its MLX path
+(`runtime/src/model/mod.rs`, "The backend"; the MLX path is part of every
+build since layer plan step 7, and its shader library is the `mlx.metallib`
+that `make asirl-go` places beside the runner). The result record's
+`settings` then carry the
 backend, the mask form the runner reports from the environment, the load
 (every floating-point parameter copied into MLX arrays as fp16, the three
 projections fused), the pooling and the normalisation in the words the MLX
@@ -156,7 +158,6 @@ CACHE_LIMIT_VARIABLE = "ASIRL_MLX_CACHE_LIMIT"
 MLX_CONFIGURATION = "mlx-f16"
 MLX_CACHE_CONFIGURATION = "mlx-f16-cache"
 MLX_CONFIGURATIONS = (MLX_CONFIGURATION, MLX_CACHE_CONFIGURATION)
-MLX_BUILD_TARGET = "make asirl-go FEATURES=mlx-experiment"
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
 
 # The cache limit (module header): the word the variable takes beside a byte
@@ -312,8 +313,7 @@ def create(context: AdapterContext) -> Adapter:
         )
     runner = root / RUNNER
     if not runner.is_file():
-        target = MLX_BUILD_TARGET if configuration in MLX_CONFIGURATIONS else BUILD_TARGET
-        raise AdapterError(f"{runner} is missing; build it with {target}")
+        raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
     cache_limit, cache_limit_source = (None, None)
     if configuration == MLX_CACHE_CONFIGURATION:
         cache_limit, cache_limit_source = cache_limit_bytes(os.environ.get(CACHE_LIMIT_VARIABLE, ""), model_dir)
@@ -534,7 +534,7 @@ class AsirlAdapter(Adapter):
         build record."""
         reported = details.get("backend")
         if not isinstance(reported, Mapping):
-            raise AdapterError(f"{PROJECT}: the runner reports no backend details; rebuild it with {MLX_BUILD_TARGET}")
+            raise AdapterError(f"{PROJECT}: the runner reports no backend details; rebuild it with {BUILD_TARGET}")
         if reported.get("backend") != BACKEND_MLX:
             raise AdapterError(
                 f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_MLX} and the runner "

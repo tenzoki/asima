@@ -4,10 +4,10 @@
 //! the same parameters (count, names and type spelling) and the same return
 //! type; every `#[repr(C)]` handle struct is a header typedef around one
 //! `void* ctx`; and every enumerator constant carries the position the
-//! header's enum gives it. The test exists only in the experiment build
-//! (`required-features` in `runtime/Cargo.toml`), and it is skipped by name
-//! when the checkout's headers are absent, so that a build against archives
-//! placed elsewhere through `ASIRL_MLXC_DIR` stays green and says why.
+//! header's enum gives it. The headers are read from the mlx-c checkout
+//! `runtime/foreign-libraries.json` names, the one the archives were built
+//! in; the test fails, naming `make mlxc`, when they are absent, since the
+//! build links that checkout's archives.
 //!
 //! # The parser, and what it asks of the two sides
 //!
@@ -40,31 +40,39 @@
 //! with the raw prefix (`r#type`) is compared without it.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use asirl::json::Value;
 
 fn workspace_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").to_path_buf()
 }
 
-/// The directory of the headers, `mlx/c` of the checkout the archives were
-/// built in: the parent of `ASIRL_MLXC_DIR`, or the default checkout. `None`
-/// when it is absent, after saying so.
-fn headers_dir() -> Option<PathBuf> {
-    let build_dir =
-        env::var_os("ASIRL_MLXC_DIR").map_or_else(|| workspace_dir().join("bench/vendor/mlx-c/build"), PathBuf::from);
-    let headers = build_dir.parent().map(|checkout| checkout.join("mlx").join("c"));
-    match headers {
-        Some(headers) if headers.join("array.h").is_file() => Some(headers),
-        _ => {
-            eprintln!(
-                "mlx_layout: skipped, the mlx-c headers are absent at {} (run `make mlxc`, or point ASIRL_MLXC_DIR at a build directory beside the checkout's mlx/c)",
-                headers.as_deref().unwrap_or(&build_dir).display()
-            );
-            None
-        }
-    }
+/// A path of the mlx-c entry of `runtime/foreign-libraries.json` (`key`,
+/// `build_dir` or `checkout`), the one place the build names it, joined to
+/// the workspace.
+fn mlxc_path(key: &str) -> PathBuf {
+    let workspace = workspace_dir();
+    let list =
+        Value::read_file(&workspace.join("runtime/foreign-libraries.json")).expect("the list of foreign libraries");
+    let projects = list.get("projects").and_then(Value::as_array).expect("the list's projects");
+    let mlxc = projects
+        .iter()
+        .find(|project| project.get("name").and_then(Value::as_str) == Some("mlx-c"))
+        .expect("the list's mlx-c entry");
+    workspace.join(mlxc.get(key).and_then(Value::as_str).unwrap_or_else(|| panic!("mlx-c's {key} in the list")))
+}
+
+/// The directory of the headers, `mlx/c` of the checkout the list names.
+fn headers_dir() -> PathBuf {
+    let headers = mlxc_path("checkout").join("mlx").join("c");
+    assert!(
+        headers.join("array.h").is_file(),
+        "the mlx-c headers are absent at {} (run `make mlxc`)",
+        headers.display()
+    );
+    headers
 }
 
 fn read(path: &Path) -> String {
@@ -394,7 +402,7 @@ fn rust_side() -> RustSide {
 
 #[test]
 fn every_function_of_ffi_is_declared_in_the_headers_with_the_same_signature() {
-    let Some(dir) = headers_dir() else { return };
+    let dir = headers_dir();
     let headers = headers(&dir);
     let rust = rust_side();
     assert!(!rust.functions.is_empty(), "ffi.rs declares functions");
@@ -443,7 +451,7 @@ fn every_function_of_ffi_is_declared_in_the_headers_with_the_same_signature() {
 
 #[test]
 fn every_handle_struct_of_ffi_is_one_opaque_pointer_in_the_headers() {
-    let Some(dir) = headers_dir() else { return };
+    let dir = headers_dir();
     let headers = headers(&dir);
     let rust = rust_side();
     assert!(!rust.structs.is_empty(), "ffi.rs declares handle structs");
@@ -456,7 +464,7 @@ fn every_handle_struct_of_ffi_is_one_opaque_pointer_in_the_headers() {
 
 #[test]
 fn every_enumerator_constant_of_ffi_has_the_headers_position() {
-    let Some(dir) = headers_dir() else { return };
+    let dir = headers_dir();
     let headers = headers(&dir);
     let rust = rust_side();
     assert!(!rust.constants.is_empty(), "ffi.rs declares enumerator constants");

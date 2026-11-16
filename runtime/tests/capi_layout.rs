@@ -300,6 +300,11 @@ fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     expected.insert("ASIRL_KIND_EMBED".to_string(), i64::from(asirl::capi::ASIRL_KIND_EMBED));
     expected.insert("ASIRL_KIND_LABEL_TOKENS".to_string(), i64::from(asirl::capi::ASIRL_KIND_LABEL_TOKENS));
     expected.insert("ASIRL_KIND_LABEL_PAIRS".to_string(), i64::from(asirl::capi::ASIRL_KIND_LABEL_PAIRS));
+    // The backends the load option `backend` takes (layer plan step 7).
+    expected.insert("ASIRL_BACKEND_ROUTED".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_ROUTED));
+    expected.insert("ASIRL_BACKEND_OWN".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_OWN));
+    expected.insert("ASIRL_BACKEND_MLX".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_MLX));
+    expected.insert("ASIRL_BACKEND_LLAMACPP".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_LLAMACPP));
     assert_eq!(header.constants, expected, "the header's constants and the Rust side differ");
     // The numbers are the sequence 1.. with no gap, and 0 is never a code.
     let mut numbers: Vec<i32> = CODES.iter().map(|code| code.number()).collect();
@@ -373,6 +378,15 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
     for (name, fields) in &header.structs {
         assert_eq!(fields, &rust.repr_c[name], "{name}: the fields differ");
     }
+    // The load options of layer plan step 7: the backend override and the
+    // shader library's location beside the memory limit.
+    let load_fields: Vec<(&str, &str)> =
+        header.structs["asirl_load_options"].iter().map(|(name, kind)| (name.as_str(), kind.as_str())).collect();
+    assert_eq!(
+        load_fields,
+        [("memory_limit", "uint64_t"), ("backend", "int32_t"), ("shader_library", "constchar*")],
+        "the fields of asirl_load_options"
+    );
 }
 
 #[test]

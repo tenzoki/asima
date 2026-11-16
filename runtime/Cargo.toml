@@ -17,29 +17,6 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 # None, by the rule of CLAUDE.md. `make audit-own-code` checks it.
 
-[features]
-# The experiment build of the asirl plan (step 2 of
-# 261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md): it
-# compiles `src/mlx/` and links the mlx-c archives of bench/vendor/mlx-c, which
-# build.rs finds under ASIRL_MLXC_DIR. It is selected by `FEATURES=mlx-experiment`
-# on make and by nothing else; the build without it is the shipped runtime and
-# compiles no line behind the feature. The feature adds no dependency.
-mlx-experiment = []
-
-# The three tests of the experiment build exist only with the feature: without
-# the archives there is nothing to link, so cargo does not build them.
-[[test]]
-name = "mlx_layout"
-required-features = ["mlx-experiment"]
-
-[[test]]
-name = "mlx_selftest"
-required-features = ["mlx-experiment"]
-
-[[test]]
-name = "mlx_threads"
-required-features = ["mlx-experiment"]
-
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 missing_docs = "warn"

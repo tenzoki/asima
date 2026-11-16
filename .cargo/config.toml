@@ -6,9 +6,24 @@
 [net]
 offline = true
 
-# The build target is macOS 15 (the user's ruling of 2026-11-12; only 27.2 is
-# tested). rustc reads the variable when it links, build.rs passes the same
-# version to clang, so the Rust objects and the Objective-C object agree and
-# the linker has no version to warn about.
+# The CPU target of every Rust object (spec C8, the M2 floor): apple-m1, the
+# first of the admitted targets of runtime/foreign-libraries.json
+# (`cpu_targets`). The own objects stay below the M2 ceiling because the
+# refusal of a Mac below the M2 is own code that has to execute on an M1.
+# runtime/build.rs passes the same target to clang for the Objective-C host
+# module and refuses a build whose Rust target differs; the build identity
+# (`asirl_build`) names it. `make audit-own-code` holds this value and
+# build.rs's to the list, and refuses a build-machine target anywhere in the
+# build settings.
+[build]
+rustflags = ["-C", "target-cpu=apple-m1"]
+
+# The build target is macOS 27.0, the minimum system of version 1 (the user's
+# ruling of 2026-11-16; only 27.2 is tested), the `deployment_target` of
+# runtime/foreign-libraries.json, which the foreign archives are built for as
+# well. rustc reads the variable when it links, build.rs passes the same
+# version to clang, so the Rust objects, the Objective-C object and the
+# archives agree and the linker has no version to warn about.
+# `make audit-own-code` holds this value to the list.
 [env]
-MACOSX_DEPLOYMENT_TARGET = "15.0"
+MACOSX_DEPLOYMENT_TARGET = "27.0"
