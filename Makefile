@@ -307,17 +307,25 @@ bench/vendor/ort/libtokenizers.a:
 bench/vendor/ort/onnxruntime_arm64.dylib:
 	mkdir -p bench/vendor/ort && cd bench/ort-go && $(ORT_GO_ENV) go mod download && cp $(CURDIR)/bench/vendor/go-mod/github.com/yalue/onnxruntime_go@v1.28.0/test_data/onnxruntime_arm64.dylib $(CURDIR)/$@ && chmod u+w $(CURDIR)/$@ && echo "$(ORT_LIBRARY_SHA256)  $@" | shasum -a 256 -c -
 .PHONY: ort-go
-## llamacpp: Clone llama.cpp at the pinned release into bench/vendor/llama.cpp, build it with Metal, build the runner bench/llamacpp into build/llamacpp/ and convert the encoder originals to GGUF under bench/vendor/gguf/ (plan step 14)
+## llamacpp: Clone llama.cpp at the pin of runtime/foreign-libraries.json into bench/vendor/llama.cpp, build the comparison build with Metal, the runner bench/llamacpp and the GGUF files under bench/vendor/gguf/ (plan steps 14, 15), and the library build for the list's deployment target into install-lib/ with its build record under bench/results/llamacpp-build/ (layer plan step 6)
 llamacpp:
 	bench/tools/build_llamacpp.sh
 # Every step is skipped when its result is there: the checkout at the pinned
-# commit, the static libraries installed under bench/vendor/llama.cpp/install,
-# llama-quantize and the common library in the checkout's build tree, the
-# runner, one GGUF file per encoder model and output type, and per generative
-# model the bf16 file and the ladder llama-quantize builds from it (plan step
-# 15: q8_0 and q4_k_m). The script's header names the pins and the two
-# directories it stages before converting. Needs the harness environment of
-# `make venv` for the converter.
+# commit, the comparison build's static libraries installed under
+# bench/vendor/llama.cpp/install, llama-quantize and the common library in the
+# checkout's build tree, the runner, one GGUF file per encoder model and
+# output type, per generative model the bf16 file and the ladder
+# llama-quantize builds from it (plan step 15: q8_0 and q4_k_m), and the
+# library build the shipped runtime links: build-lib/ installed to
+# install-lib/, static, Metal with the embedded library, without the common
+# library and the tools, for the list's deployment target, with the stamp
+# naming its commit and target. A library tree built otherwise is removed and
+# built anew; its record carries the minos of every archive member, and the
+# script writes a record with status failed, and exits 1, when the build
+# fails or a member carries another minos. The script's header names the
+# pins it reads, the components it checks and the two directories it stages
+# before converting. Needs the harness environment of `make venv` for the
+# converter.
 .PHONY: llamacpp
 ## mlxc: Clone mlx-c at the pin of runtime/foreign-libraries.json into bench/vendor/mlx-c, build it with MLX in release for the list's deployment target without a chosen metallib path, and write the build record under bench/results/mlxc-build/ (layer plan step 5)
 mlxc:

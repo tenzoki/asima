@@ -1,0 +1,6 @@
+Copied from YaRN as adapted in llama.cpp v0.9.0 at commit cd959bae99ff4bed22bef2604f45241c09bbb8c8, the comment above rope_yarn in ggml/src/ggml-cpu/ops.cpp (line 6169) and ggml/src/ggml-metal/kernels/rope.metal (line 11) of bench/vendor/llama.cpp, identical in both files.
+
+YaRN algorithm based on LlamaYaRNScaledRotaryEmbedding.py from https://github.com/jquesnelle/yarn
+MIT licensed. Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
+
+This notice is all the checkout carries for this code: it names the MIT licence and its copyright holders and holds no copy of the licence text. The upstream repository https://github.com/jquesnelle/yarn was not fetched (layer plan step 6 fetches nothing).

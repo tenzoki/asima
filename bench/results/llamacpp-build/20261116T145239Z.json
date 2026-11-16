@@ -1,0 +1,748 @@
+{
+  "schema": 1,
+  "date": "2026-11-16T14:52:40Z",
+  "status": "built",
+  "llama_cpp": {
+    "tag": "v0.9.0",
+    "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+    "found": "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+  },
+  "deployment_target": "27.0",
+  "build_dir": "bench/vendor/llama.cpp/build-lib",
+  "install_dir": "bench/vendor/llama.cpp/install-lib",
+  "configure": {
+    "library": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_C_COMPILER=/usr/bin/clang",
+      "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
+      "-DGGML_METAL=ON",
+      "-DGGML_METAL_EMBED_LIBRARY=ON",
+      "-DBUILD_SHARED_LIBS=OFF",
+      "-DLLAMA_BUILD_IS_DEV=OFF",
+      "-DLLAMA_BUILD_TESTS=OFF",
+      "-DLLAMA_BUILD_EXAMPLES=OFF",
+      "-DLLAMA_BUILD_SERVER=OFF",
+      "-DLLAMA_BUILD_APP=OFF",
+      "-DLLAMA_OPENSSL=OFF",
+      "-DLLAMA_CURL=OFF",
+      "-DLLAMA_BUILD_TOOLS=OFF",
+      "-DLLAMA_BUILD_COMMON=OFF",
+      "-DCMAKE_OSX_DEPLOYMENT_TARGET=27.0",
+      "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+      "-DCMAKE_INSTALL_PREFIX=/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/llama.cpp/install-lib"
+    ]
+  },
+  "fetched": [],
+  "fetched_note": "the library build compiles the checkout alone; FETCHCONTENT_FULLY_DISCONNECTED makes any FetchContent fail, and the script refuses a build tree with a _deps directory",
+  "components": [
+    {
+      "name": "llamafile-sgemm",
+      "version": "as vendored in llama.cpp v0.9.0",
+      "licence": "MIT",
+      "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+      "found": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+      "files": [
+        "ggml/src/ggml-cpu/llamafile/sgemm.cpp",
+        "ggml/src/ggml-cpu/llamafile/sgemm.h"
+      ],
+      "unchanged": true,
+      "compiled_into": [
+        "libggml-cpu.a"
+      ]
+    },
+    {
+      "name": "yarn",
+      "version": "as adapted in llama.cpp v0.9.0",
+      "licence": "MIT",
+      "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+      "found": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+      "files": [
+        "ggml/src/ggml-cpu/ops.cpp",
+        "ggml/src/ggml-metal/kernels/rope.metal"
+      ],
+      "unchanged": true,
+      "compiled_into": [
+        "libggml-cpu.a",
+        "libggml-metal.a"
+      ]
+    }
+  ],
+  "toolchain": {
+    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "sdk": "27.2",
+    "sdk_path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk",
+    "cmake": "cmake version 4.2.3"
+  },
+  "archives": [
+    {
+      "name": "libggml-base.a",
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-base.a",
+      "bytes": 1077760,
+      "sha256": "b3b53843bc0364e215a4160b72f0104c52ecef466bd92fd47b3842685fcfa024",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "ggml-alloc.c.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-backend-meta.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-backend.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-opt.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-quants.c.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-threading.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml.c.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gguf.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libggml-blas.a",
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-blas.a",
+      "bytes": 21136,
+      "sha256": "c5b956fe7ee60888e1facd618b37fb9686a908f67eb2accf2785f5c261864f1d",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "ggml-blas.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libggml-cpu.a",
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-cpu.a",
+      "bytes": 1223264,
+      "sha256": "a77b38e05e1a89ddf61829783f30262b53987cf74da5a75ffef13bc3a491f316",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "amx.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "binary-ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-cpu.c.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-cpu.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "hbm.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "mmq.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "quants.c.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "repack.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "sgemm.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "tiled-kernel.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "tiled.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "traits.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unary-ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "vec.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libggml-metal.a",
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-metal.a",
+      "bytes": 5749384,
+      "sha256": "b75b1492a61f85830b3a483c2d4f2f628bbac34ed085c12c7e31b8cb429c09d1",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "ggml-metal-common.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-context.m.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-device.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-device.m.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-argsort.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-binbcast.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-conv.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_aux.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_f16.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_f32.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_q4_0.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_q4_1.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_q5_0.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_q5_1.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_q8_0.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_tensor.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_f16.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_f32.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_q4_0.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_q4_1.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_q5_0.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_q5_1.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-fa_vec_q8_0.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-gated_delta_net.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-misc.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-mul_mm.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-mul_mv.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-mul_mv_mma.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-norm.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-pool.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-quantize.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-reduce.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-rope.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-softmax.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-solve_tri.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-ssm.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-tri.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-unary.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-upscale.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-embed-wkv.s.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-fusion.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal-tuning.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-metal.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libggml.a",
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml.a",
+      "bytes": 41248,
+      "sha256": "1880806e70517466c20230049fddd890c4175567dd71d8d4382496897ff84b41",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "ggml-backend-dl.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ggml-backend-reg.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libllama.a",
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libllama.a",
+      "bytes": 6613712,
+      "sha256": "69f535a4b62de09043a2b589160959767bb237edc80ca60ff91b2b13d25093f8",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "llama-adapter.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-arch.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-batch.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-chat.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-context.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-cparams.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-grammar.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-graph.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-hparams.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-impl.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-io.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-kv-cache-dsa-iswa.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-kv-cache-dsa.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-kv-cache-dsv4.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-kv-cache-iswa.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-kv-cache-msa.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-kv-cache.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-memory-hybrid-idx.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-memory-hybrid-iswa.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-memory-hybrid.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-memory-recurrent.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-memory.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-mmap.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-model-loader.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-model-saver.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-model.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-moe-cache.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-quant.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-sampler.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama-vocab.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "llama.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unicode-data.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unicode.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_0_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_10_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_1_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_2_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_3_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_4_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_5_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_6_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_7_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_8_cxx.cxx.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unity_9_cxx.cxx.o",
+          "minos": "27.0"
+        }
+      ]
+    }
+  ],
+  "headers": [
+    {
+      "name": "ggml-alloc.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-alloc.h",
+      "sha256": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d"
+    },
+    {
+      "name": "ggml-backend.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-backend.h",
+      "sha256": "34464da4b46314c710cd634626578c6f2a6811431d41eddaf5e8aa77082fea2a"
+    },
+    {
+      "name": "ggml-blas.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-blas.h",
+      "sha256": "e76cb8594dc9866d99e7d63191b9fff6ab8b50244b4a28ce3af0f962964a6b5b"
+    },
+    {
+      "name": "ggml-cann.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cann.h",
+      "sha256": "2cdb134f27fe5c4ec19d52f1eb58f5355aa42b8f54bf385f0e487501c5df7362"
+    },
+    {
+      "name": "ggml-cpp.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cpp.h",
+      "sha256": "bc15ba002c68685df23faae42df0d2b3d58032011f88b649021ab92485862c72"
+    },
+    {
+      "name": "ggml-cpu.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cpu.h",
+      "sha256": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e"
+    },
+    {
+      "name": "ggml-cuda.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cuda.h",
+      "sha256": "9cbfcea49f6da4d07f41dc22fa8dbf870825faaa2a68e34e65fe30ea6c41e042"
+    },
+    {
+      "name": "ggml-metal.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-metal.h",
+      "sha256": "322f36cd30f3e9e7aad7b5b9bc63078012fd0b7706ac4e24f5721b604f3d8980"
+    },
+    {
+      "name": "ggml-openvino.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-openvino.h",
+      "sha256": "c2e3f301e28ad815b4285888aad6130808a77e6acb4e8b558de63a648cf9743e"
+    },
+    {
+      "name": "ggml-opt.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-opt.h",
+      "sha256": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2"
+    },
+    {
+      "name": "ggml-rpc.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-rpc.h",
+      "sha256": "cffb226def0ac6bb77de273ff609aa852c7c7cff952e0e18af07613c2f2faa47"
+    },
+    {
+      "name": "ggml-sycl.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-sycl.h",
+      "sha256": "728e4f15d0853d63feb95dd596821c750181c26995fff57fe035e964e70fd85f"
+    },
+    {
+      "name": "ggml-virtgpu.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-virtgpu.h",
+      "sha256": "ed231e7db3f0f58b84073f5ee67f9ec9d63046d1a7ed091c36a6cfe9f685a463"
+    },
+    {
+      "name": "ggml-vulkan.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-vulkan.h",
+      "sha256": "7eae5dad2cc7bb4d3eca828539f441816d5fd59fdc7b224d49aa229fc7b7248c"
+    },
+    {
+      "name": "ggml-webgpu.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-webgpu.h",
+      "sha256": "a91d855313a9e85e75ba597ff869a267247dea936a2c0faef03aeb7f1ea6e79c"
+    },
+    {
+      "name": "ggml-zendnn.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-zendnn.h",
+      "sha256": "2cb034b842438281616ce647232d922fb224450323f0d422d2af567c334aa8ff"
+    },
+    {
+      "name": "ggml.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml.h",
+      "sha256": "1aef7a5f465b1c19de305dd6f9a0c303f88e485133a94b9a0ee1cce6345c9101"
+    },
+    {
+      "name": "gguf.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/gguf.h",
+      "sha256": "e56714aab702e5ce62ee587a409643c08f7e93e8fbb77f48ef7cc85075f96fa4"
+    },
+    {
+      "name": "llama-cpp.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/llama-cpp.h",
+      "sha256": "26175c5711004432b5678d6b14ce711a79388ff96eeff46dab3c9f8a3694521d"
+    },
+    {
+      "name": "llama.h",
+      "path": "bench/vendor/llama.cpp/install-lib/include/llama.h",
+      "sha256": "f07ffbabd3fbe9ef21d97b4d4ce8328d9c2a123ccbf5266f04a3146d70ce4f91"
+    }
+  ],
+  "embedded_shader_library": {
+    "archive": "bench/vendor/llama.cpp/install-lib/lib/libggml-metal.a",
+    "kinds": [
+      "argsort",
+      "binbcast",
+      "conv",
+      "fa_aux",
+      "fa_f16",
+      "fa_f32",
+      "fa_q4_0",
+      "fa_q4_1",
+      "fa_q5_0",
+      "fa_q5_1",
+      "fa_q8_0",
+      "fa_tensor",
+      "fa_vec_f16",
+      "fa_vec_f32",
+      "fa_vec_q4_0",
+      "fa_vec_q4_1",
+      "fa_vec_q5_0",
+      "fa_vec_q5_1",
+      "fa_vec_q8_0",
+      "gated_delta_net",
+      "misc",
+      "mul_mm",
+      "mul_mv",
+      "mul_mv_mma",
+      "norm",
+      "pool",
+      "quantize",
+      "reduce",
+      "rope",
+      "softmax",
+      "solve_tri",
+      "ssm",
+      "tri",
+      "unary",
+      "upscale",
+      "wkv"
+    ]
+  },
+  "build_seconds": 22
+}
