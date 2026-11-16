@@ -1,5 +1,6 @@
 {
-  "about": "The one list of what the shipped runtime may link beside its own code and Apple's system libraries: the static archives of exactly two foreign projects at their pinned commits, the system frameworks and libraries those archives need, and the symbols asirl's own objects must not reference. `make audit-own-code` (runtime/audit_own_code.py) holds the link line and the own objects to it. A change to this file is a change to the spec (261115-1226-spec-asirl-three-backend-layer-v1.md, C10). Paths are relative to the workspace root.",
+  "about": "The one list of what the shipped runtime may link beside its own code and Apple's system libraries: the static archives of exactly two foreign projects at their pinned commits (a component fetched as a release archive, which carries no commit, is pinned by the archive's SHA-256, and code vendored in another component's tree by that tree's commit), with every component their build fetches and compiles into those archives, the system frameworks and libraries those archives need, and the symbols asirl's own objects must not reference. `make audit-own-code` (runtime/audit_own_code.py) holds the link line and the own objects to it. A change to this file is a change to the spec (261115-1226-spec-asirl-three-backend-layer-v1.md, C10). `deployment_target` is the macOS version every listed archive is built for; the build scripts read it and their pins from here. Paths are relative to the workspace root.",
+  "deployment_target": "27.0",
   "projects": [
     {
       "name": "mlx-c",
@@ -23,7 +24,73 @@
           "licence_file": "LICENSES/mlx.txt",
           "checkout": "bench/vendor/mlx-c/build/_deps/mlx-src",
           "fetched_by": "mlx-c's CMakeLists.txt through FetchContent, at the tag above",
-          "archives": ["libmlx.a", "libjaccl.a", "libgguflib.a"]
+          "archives": ["libmlx.a", "libjaccl.a"]
+        },
+        {
+          "name": "gguflib",
+          "version": "gguf-tools at 8fa6eb65",
+          "commit": "8fa6eb65236618e28fd7710a0fba565f7faa1848",
+          "licence": "MIT",
+          "licence_file": "LICENSES/gguflib.txt",
+          "source": "https://github.com/antirez/gguf-tools/",
+          "checkout": "bench/vendor/mlx-c/build/_deps/gguflib-src",
+          "fetched_by": "MLX's mlx/io/CMakeLists.txt through FetchContent, at the commit above",
+          "archives": ["libgguflib.a"],
+          "note": "fp16.c and gguflib.c compiled into an archive of their own"
+        },
+        {
+          "name": "fmt",
+          "version": "12.1.0",
+          "tag": "12.1.0",
+          "commit": "407c905e45ad75fc29bf0f9bb7c5c2fd3475976f",
+          "licence": "MIT (with the {fmt} exception for embedded object code)",
+          "licence_file": "LICENSES/fmt.txt",
+          "source": "https://github.com/fmtlib/fmt.git",
+          "checkout": "bench/vendor/mlx-c/build/_deps/fmt-src",
+          "fetched_by": "MLX's CMakeLists.txt through FetchContent, at the tag above, linked as fmt::fmt-header-only",
+          "archives": [],
+          "compiled_into": ["libmlx.a"],
+          "note": "header-only; its templates are instantiated into the objects of libmlx.a"
+        },
+        {
+          "name": "nlohmann-json",
+          "version": "3.11.3",
+          "licence": "MIT",
+          "licence_file": "LICENSES/nlohmann-json.txt",
+          "source": "https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz",
+          "archive_sha256": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d",
+          "download": "bench/vendor/mlx-c/build/_deps/json-subbuild/json-populate-prefix/src/json.tar.xz",
+          "checkout": "bench/vendor/mlx-c/build/_deps/json-src",
+          "fetched_by": "MLX's CMakeLists.txt through FetchContent (and JACCL's), from the release archive above, which carries no commit",
+          "archives": [],
+          "compiled_into": ["libmlx.a", "libjaccl.a"],
+          "note": "header-only; compiled into the objects that include it"
+        },
+        {
+          "name": "metal-cpp",
+          "version": "macOS 26 (metal-cpp_26.zip)",
+          "licence": "Apache-2.0",
+          "licence_file": "LICENSES/metal-cpp.txt",
+          "source": "https://developer.apple.com/metal/cpp/files/metal-cpp_26.zip",
+          "archive_sha256": "4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4",
+          "download": "bench/vendor/mlx-c/build/_deps/metal_cpp-subbuild/metal_cpp-populate-prefix/src/metal-cpp_26.zip",
+          "checkout": "bench/vendor/mlx-c/build/_deps/metal_cpp-src",
+          "fetched_by": "MLX's CMakeLists.txt through FetchContent, from Apple's archive above, which carries no commit",
+          "archives": [],
+          "compiled_into": ["libmlx.a"],
+          "note": "header-only; its inline wrappers and selector tables are compiled into the objects of libmlx.a"
+        },
+        {
+          "name": "pocketfft",
+          "version": "as vendored in MLX v0.32.4",
+          "commit": "36969c094354086e15d2a327a9c50feb20b9cf11",
+          "licence": "BSD-3-Clause",
+          "licence_file": "LICENSES/pocketfft.txt",
+          "checkout": "bench/vendor/mlx-c/build/_deps/mlx-src/mlx/3rdparty/pocketfft.h",
+          "fetched_by": "vendored in MLX's tree as mlx/3rdparty/pocketfft.h and fetched with MLX, so MLX's commit above pins it",
+          "archives": [],
+          "compiled_into": ["libmlx.a"],
+          "note": "header-only; MLX's CPU FFT compiles its templates into the objects of libmlx.a"
         }
       ]
     },

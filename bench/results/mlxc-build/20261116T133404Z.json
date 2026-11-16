@@ -1,0 +1,645 @@
+{
+  "schema": 2,
+  "date": "2026-11-16T13:34:04Z",
+  "status": "built",
+  "mlx_c": {
+    "tag": "v0.8.0",
+    "commit": "a26f2d584a14ec619ae8db9a09be03becd47598a"
+  },
+  "mlx": {
+    "tag": "v0.32.4",
+    "commit": "36969c094354086e15d2a327a9c50feb20b9cf11"
+  },
+  "deployment_target": "27.0",
+  "configure": {
+    "release": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_C_COMPILER=/usr/bin/clang",
+      "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
+      "-DCMAKE_OSX_DEPLOYMENT_TARGET=27.0",
+      "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx-c/build"
+    ]
+  },
+  "metal_path": null,
+  "fetched_directories": [
+    "fmt-build",
+    "fmt-src",
+    "fmt-subbuild",
+    "gguflib-build",
+    "gguflib-src",
+    "gguflib-subbuild",
+    "json-build",
+    "json-src",
+    "json-subbuild",
+    "metal_cpp-build",
+    "metal_cpp-src",
+    "metal_cpp-subbuild",
+    "mlx-build",
+    "mlx-src",
+    "mlx-subbuild"
+  ],
+  "fetched": [
+    {
+      "name": "mlx",
+      "version": "0.32.4",
+      "licence": "MIT",
+      "commit": "36969c094354086e15d2a327a9c50feb20b9cf11",
+      "found": "36969c094354086e15d2a327a9c50feb20b9cf11"
+    },
+    {
+      "name": "gguflib",
+      "version": "gguf-tools at 8fa6eb65",
+      "licence": "MIT",
+      "commit": "8fa6eb65236618e28fd7710a0fba565f7faa1848",
+      "found": "8fa6eb65236618e28fd7710a0fba565f7faa1848"
+    },
+    {
+      "name": "fmt",
+      "version": "12.1.0",
+      "licence": "MIT (with the {fmt} exception for embedded object code)",
+      "commit": "407c905e45ad75fc29bf0f9bb7c5c2fd3475976f",
+      "found": "407c905e45ad75fc29bf0f9bb7c5c2fd3475976f"
+    },
+    {
+      "name": "nlohmann-json",
+      "version": "3.11.3",
+      "licence": "MIT",
+      "archive_sha256": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d",
+      "found": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d"
+    },
+    {
+      "name": "metal-cpp",
+      "version": "macOS 26 (metal-cpp_26.zip)",
+      "licence": "Apache-2.0",
+      "archive_sha256": "4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4",
+      "found": "4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4"
+    },
+    {
+      "name": "pocketfft",
+      "version": "as vendored in MLX v0.32.4",
+      "licence": "BSD-3-Clause",
+      "commit": "36969c094354086e15d2a327a9c50feb20b9cf11",
+      "file": "bench/vendor/mlx-c/build/_deps/mlx-src/mlx/3rdparty/pocketfft.h",
+      "found": "36969c094354086e15d2a327a9c50feb20b9cf11"
+    }
+  ],
+  "metal_version": "410",
+  "nax_kernels": true,
+  "toolchain": {
+    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "sdk": "27.2",
+    "metal": "Apple metal version 32023.922 (metalfe-32023.922.4)",
+    "cmake": "cmake version 4.2.3"
+  },
+  "metallib": {
+    "path": "bench/vendor/mlx-c/build/mlx.metallib",
+    "bytes": 215960800,
+    "sha256": "35038e2f4c6f9b4d7e3f0db675eed1009bcd1e9e06af55aac341ea3263220986",
+    "copied_from": "bench/vendor/mlx-c/build/_deps/mlx-build/mlx/backend/metal/kernels/mlx.metallib"
+  },
+  "compiled_in_metallib_path": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx-c/build/_deps/mlx-build/mlx/backend/metal/kernels//mlx.metallib",
+      "file_exists": true
+    }
+  ],
+  "archives": [
+    {
+      "name": "libgguflib.a",
+      "path": "bench/vendor/mlx-c/build/libgguflib.a",
+      "bytes": 31752,
+      "sha256": "1f832362a194bc1ef92e3b3b3127dadee00c93d0ebc1fe3c444ff35b93426dbf",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "fp16.c.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gguflib.c.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libjaccl.a",
+      "path": "bench/vendor/mlx-c/build/libjaccl.a",
+      "bytes": 3183216,
+      "sha256": "f41a424c55cc52de6e9d571c5cf7d7996a93b58466535f6f9fdd13de2cd14b30",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "jaccl.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "mesh.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "rdma.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ring.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "tcp.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libmlx.a",
+      "path": "bench/vendor/mlx-c/build/libmlx.a",
+      "bytes": 33480832,
+      "sha256": "a8b542de35dbc5ced0a6619cce757777a91858e70235da14070a54023120127e",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "allocator.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "arg_reduce.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "array.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "binary.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "binary_ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "bnns.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "broadcasting.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "cblas.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "cholesky.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "common.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "compile.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "compiled.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "compiled_preamble.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "conv.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "copy.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "cross_entropy.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "custom_kernel.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "device.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "device_info.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "distributed.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "dtype.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "dtype_utils.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "eig.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "eigh.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "einsum.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "encoder.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "eval.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "event.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "export.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "fast.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "fence.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "fft.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gated_delta_update.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gather.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gather_axis.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gather_front.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gguf.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "gguf_quants.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "graph_utils.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "hadamard.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "indexing.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "inverse.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "jaccl.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "jit_compiler.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "linalg.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "load.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "logsumexp.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "luf.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "masked_mm.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "masked_scatter.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "matmul.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "memory.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "metal.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "metal_kernel.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "mpi.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "no_cuda.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "no_nccl.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "nojit_kernels.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "normalization.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "primitives.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "qrf.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "quantized.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "random.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "reduce.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "reduce_utils.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "resident.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ring.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "rope.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "safetensors.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "scaled_dot_product_attention.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "scan.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "scatter.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "scatter_axis.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "scheduler.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "select.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "slicing.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "softmax.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "sort.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "stream.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "svd.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ternary.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ternary_ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "threefry.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "transforms.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unary.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "unary_ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "utils.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "version.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    },
+    {
+      "name": "libmlxc.a",
+      "path": "bench/vendor/mlx-c/build/libmlxc.a",
+      "bytes": 1418016,
+      "sha256": "94ee9cfbe3a524cbd1478d04bf399a33420540c6798edde20105e50344ff4ffa",
+      "minos": [
+        "27.0"
+      ],
+      "members": [
+        {
+          "member": "array.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "closure.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "compile.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "cuda.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "device.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "distributed.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "distributed_group.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "error.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "export.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "fast.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "fft.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "graph_utils.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "io.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "io_types.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "linalg.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "map.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "memory.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "metal.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "ops.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "random.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "stream.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "string.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "transforms.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "transforms_impl.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "vector.cpp.o",
+          "minos": "27.0"
+        },
+        {
+          "member": "version.cpp.o",
+          "minos": "27.0"
+        }
+      ]
+    }
+  ],
+  "libjaccl": {
+    "present": true,
+    "referenced_by_libmlx": true
+  },
+  "build_seconds": 222
+}

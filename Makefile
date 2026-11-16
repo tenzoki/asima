@@ -319,17 +319,21 @@ llamacpp:
 # directories it stages before converting. Needs the harness environment of
 # `make venv` for the converter.
 .PHONY: llamacpp
-## mlxc: Clone mlx-c at the pinned tag into bench/vendor/mlx-c, build it with MLX at the pinned tag in release and once more with Metal JIT, and write the build record under bench/results/mlxc-build/ (experiment plan step 1)
+## mlxc: Clone mlx-c at the pin of runtime/foreign-libraries.json into bench/vendor/mlx-c, build it with MLX in release for the list's deployment target without a chosen metallib path, and write the build record under bench/results/mlxc-build/ (layer plan step 5)
 mlxc:
 	bench/tools/build_mlxc.sh
 # Every step is skipped when its result is there: the checkout at the pinned
-# commit, the release build (libmlxc.a, libmlx.a and mlx.metallib under
-# bench/vendor/mlx-c/build/) and the JIT build under build-jit/, which is
-# built for its sizes alone and never linked. One record per build; a run
-# that builds nothing writes none. The script's header names the pins, the
+# commit and the release build (libmlxc.a, libmlx.a and mlx.metallib under
+# bench/vendor/mlx-c/build/, with the stamp naming its commits, target and
+# configuration). A tree configured otherwise is removed and built anew. The
+# record carries the deployment target, the minos of every archive member,
+# the metallib's size and the compiled-in default metallib path; the script
+# writes a record with status failed, and exits 1, when the build fails or a
+# member carries another minos. One record per build; a run that builds
+# nothing writes none. The script's header names the pins it reads, the
 # version check against the harness's wheel, how the configure options reach
-# MLX and the tools it needs, the Metal compiler of Xcode among them. Nothing
-# from here is linked into any build of the runtime.
+# MLX and the tools it needs, the Metal compiler of Xcode among them. The
+# experiment build (FEATURES=mlx-experiment) links these archives.
 .PHONY: mlxc
 ## asirl-go: Build the timing runner bench/asirl-go into build/asirl-go/ against the Go package and the runtime library
 asirl-go: build

@@ -22,7 +22,7 @@ The two language lines above bind every session: replies in the chat are German;
 - `make build`: builds the runtime library; `rust-toolchain.toml` pins the compiler and `runtime/build.rs` compiles the Objective-C Metal host module with the system clang.
 - `make test`: runs the units and the GPU routines, which need no model (the GPU self-test on the device among them), then the model walk of `runtime/tests/capi_models.rs` in release over every encoder model fetched under `models/`, skipping a model that is not fetched by name; with `models/` filled the walk takes minutes.
 - `make lint`: rustfmt, then clippy with warnings as errors.
-- `make audit-own-code`: confirms that the workspace holds no external package and that the link line names only system libraries and frameworks.
+- `make audit-own-code`: confirms that the workspace holds no external package, that the link line names only system libraries, frameworks and the archives `runtime/foreign-libraries.json` lists in their listed build directories, that no object of asirl's own references a symbol that list forbids, and that every listed project and component has its licence under `LICENSES/` naming its pin.
 
 A change to the harness is validated with:
 

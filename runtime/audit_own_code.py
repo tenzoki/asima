@@ -29,8 +29,14 @@ the build:
    archive the build wrote under `target/`; never a foreign archive) names
    none of the list's `forbidden_symbols`.
 
-The list itself is read first: each project's licence text must lie at its
-`licence_file` and name the pinned commit in its first line.
+The list itself is read first. Each project and each of its components (what
+the project's build fetches and compiles into the listed archives, header-only
+code among it) must have its licence text at its `licence_file`, naming its
+pin in the first line: the commit, or for a component fetched as a release
+archive, which carries no commit, the archive's SHA-256; code vendored in
+another component's tree is pinned by that tree's commit. A component without
+archives of its own names in `compiled_into` the listed archives of its
+project that hold its code.
 
 Standard library only. Exit status 0 when every check passes, 1 otherwise, 2
 when a command the audit needs could not be run or the list cannot be read.
@@ -116,13 +122,15 @@ def load_foreign_list(path: Path, root: Path, findings: list[str]) -> ForeignLis
         listed = ForeignList()
         for project in data["projects"]:
             build_dir = (root / project["build_dir"]).resolve()
-            for entry in [project, *project.get("components", [])]:
+            entries = [project, *project.get("components", [])]
+            for entry in entries:
                 check_licence(entry, root, findings)
                 for archive in entry["archives"]:
                     if archive in listed.archives:
                         raise AuditError(f"{path.name} lists {archive} twice")
                     listed.archives[archive] = build_dir
                     listed.projects_of[archive] = entry["name"]
+            check_compiled_into(entries, findings)
         for symbol, reason in data["forbidden_symbols"].items():
             listed.forbidden[symbol] = reason["criterion"]
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -130,15 +138,45 @@ def load_foreign_list(path: Path, root: Path, findings: list[str]) -> ForeignLis
     return listed
 
 
+def pin_of(entry: dict) -> tuple[str, str] | None:
+    """The pin a licence's first line must name, with its kind: the commit of
+    a git checkout, else the SHA-256 of the release archive the build
+    fetched. None when the entry carries neither."""
+    if entry.get("commit"):
+        return "commit", entry["commit"]
+    if entry.get("archive_sha256"):
+        return "archive SHA-256", entry["archive_sha256"]
+    return None
+
+
 def check_licence(entry: dict, root: Path, findings: list[str]) -> None:
+    pin = pin_of(entry)
+    if pin is None:
+        findings.append(f"{entry['name']}: the list names neither a commit nor an archive_sha256 to pin it")
+        return
     licence = root / entry["licence_file"]
     if not licence.is_file():
         findings.append(f"{entry['name']}: the licence text {entry['licence_file']} is missing")
         return
     with licence.open(encoding="utf-8") as handle:
         first_line = handle.readline()
-    if entry["commit"] not in first_line:
-        findings.append(f"{entry['name']}: the first line of {entry['licence_file']} does not name the pinned commit {entry['commit']}")
+    kind, value = pin
+    if value not in first_line:
+        findings.append(f"{entry['name']}: the first line of {entry['licence_file']} does not name the pinned {kind} {value}")
+
+
+def check_compiled_into(entries: list[dict], findings: list[str]) -> None:
+    """A component without archives of its own (header-only code) must name
+    the archives of its project its code is compiled into, so that every
+    licensed entry reaches a linked archive."""
+    archives = {archive for entry in entries for archive in entry["archives"]}
+    for entry in entries:
+        compiled_into = entry.get("compiled_into", [])
+        if not entry["archives"] and not compiled_into:
+            findings.append(f"{entry['name']}: the list names neither archives nor compiled_into for it")
+        for archive in compiled_into:
+            if archive not in archives:
+                findings.append(f"{entry['name']}: compiled_into names {archive}, which its project does not list")
 
 
 # --- Check 1: no external package ------------------------------------------------
