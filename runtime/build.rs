@@ -1,7 +1,7 @@
 //! Compiles the Objective-C Metal host module with the system clang and links
 //! it, with the frameworks it needs, into every crate that uses this library;
-//! and bakes the build's identity into the library for `asima_version` and
-//! `asima_build` of the C interface (plan step 31).
+//! and bakes the build's identity into the library for `asirl_version` and
+//! `asirl_build` of the C interface (plan step 31).
 //!
 //! The build uses the standard library only: clang is called through
 //! `std::process`, the object is archived with `ar`, and no build crate stands
@@ -11,19 +11,19 @@
 //!
 //! # The build identity
 //!
-//! The harness records the runtime build as asima's project version, so
+//! The harness records the runtime build as asirl's project version, so
 //! that a closeness record and a result record of the same build can be
-//! joined (`bench/harness/adapters/asima.py`). The script asks git, from the
+//! joined (`bench/harness/adapters/asirl.py`). The script asks git, from the
 //! workspace root, for `HEAD` and for whether the library's inputs (the
 //! paths of [`LIBRARY_INPUTS`]) differ from it, untracked files included,
 //! and sets:
 //!
-//! - `ASIMA_BUILD_COMMIT`: the full commit, or `unknown` outside a git tree
+//! - `ASIRL_BUILD_COMMIT`: the full commit, or `unknown` outside a git tree
 //!   or without git;
-//! - `ASIMA_BUILD_ID`: the first twelve characters of the commit, with
+//! - `ASIRL_BUILD_ID`: the first twelve characters of the commit, with
 //!   `.dirty` appended when the inputs differ, the build-metadata part of
 //!   the version string `<crate version>+<build id>`;
-//! - `ASIMA_BUILD_DESCRIPTION`: the commit, the tree state, the profile and
+//! - `ASIRL_BUILD_DESCRIPTION`: the commit, the tree state, the profile and
 //!   the deployment target in words.
 //!
 //! The git calls run with `GIT_OPTIONAL_LOCKS=0`, so they never take the
@@ -37,7 +37,7 @@
 //! With the cargo feature `mlx-experiment` (plan
 //! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
 //! step 2) the script also links the archives `bench/tools/build_mlxc.sh`
-//! built: [`MLXC_ARCHIVES`] from the directory `ASIMA_MLXC_DIR` names, by
+//! built: [`MLXC_ARCHIVES`] from the directory `ASIRL_MLXC_DIR` names, by
 //! default `bench/vendor/mlx-c/build` under the workspace root, plus the
 //! frameworks and libraries their undefined symbols need. Those were read off
 //! the archives with `nm -g -u` on 2026-11-14 and matched against the SDK's
@@ -46,9 +46,9 @@
 //! and the `simd_*` math, 27), libc++ with libc++abi (274), libobjc (4) and
 //! libSystem; `QuartzCore`, which the wheel's dynamic library links, is needed by
 //! no symbol of the static archives and is not linked. The archives are linked
-//! with the `-bundle` modifier, so `libasima.a` keeps holding the build's own
+//! with the `-bundle` modifier, so `libasirl.a` keeps holding the build's own
 //! objects only and a consumer of the experiment build names them itself
-//! (`go/asima/link_mlx.go`, the `examples` target under `FEATURES`); the
+//! (`go/asirl/link_mlx.go`, the `examples` target under `FEATURES`); the
 //! `native-static-libs` line says so, which is what makes
 //! `make audit-own-code` fail on the experiment build by construction. The
 //! shipped build without the feature emits none of these lines.
@@ -63,12 +63,12 @@ const HOST_HEADER: &str = "gpu/host/metal_host.h";
 const ARCHIVE_NAME: &str = "metal_host";
 
 /// The archives of the mlx-c build, by the names `-l` takes, each a static
-/// library in `ASIMA_MLXC_DIR`: the C wrapper, MLX itself, the distributed
+/// library in `ASIRL_MLXC_DIR`: the C wrapper, MLX itself, the distributed
 /// backend `libmlx.a` has seven undefined symbols from, and MLX's GGUF loader,
 /// which its build leaves as an archive of its own (the build record
 /// `bench/results/mlxc-build/20261114T140400Z.json`).
 const MLXC_ARCHIVES: &[&str] = &["mlxc", "mlx", "jaccl", "gguflib"];
-/// The default of `ASIMA_MLXC_DIR`, relative to the workspace root.
+/// The default of `ASIRL_MLXC_DIR`, relative to the workspace root.
 const MLXC_DEFAULT_DIR: &str = "bench/vendor/mlx-c/build";
 /// The pre-built shader library beside the archives, whose absolute path MLX
 /// compiled into `libmlx.a` as `METAL_PATH`; a change to it reruns the script
@@ -126,20 +126,20 @@ fn main() {
 }
 
 /// Emits the link line of the experiment build: the mlx-c archives from
-/// `ASIMA_MLXC_DIR` and what their undefined symbols need beyond the
+/// `ASIRL_MLXC_DIR` and what their undefined symbols need beyond the
 /// frameworks the shipped build links already (the module header says how
 /// the list was read). Fails the build when an archive is missing, naming
 /// the directory and the target that builds it, rather than leaving the
 /// linker to report an unknown library.
 fn link_mlxc(workspace: &Path) {
-    println!("cargo:rerun-if-env-changed=ASIMA_MLXC_DIR");
-    let directory = env::var_os("ASIMA_MLXC_DIR").map_or_else(|| workspace.join(MLXC_DEFAULT_DIR), PathBuf::from);
+    println!("cargo:rerun-if-env-changed=ASIRL_MLXC_DIR");
+    let directory = env::var_os("ASIRL_MLXC_DIR").map_or_else(|| workspace.join(MLXC_DEFAULT_DIR), PathBuf::from);
     for name in MLXC_ARCHIVES {
         let archive = directory.join(format!("lib{name}.a"));
         println!("cargo:rerun-if-changed={}", archive.display());
         assert!(
             archive.is_file(),
-            "the feature mlx-experiment needs {} (run `make mlxc`, or point ASIMA_MLXC_DIR at the directory holding the mlx-c archives)",
+            "the feature mlx-experiment needs {} (run `make mlxc`, or point ASIRL_MLXC_DIR at the directory holding the mlx-c archives)",
             archive.display()
         );
     }
@@ -264,7 +264,7 @@ fn build_identity(workspace: &Path, deployment_target: &str) {
     };
     let description =
         format!("commit {commit_text}; {tree}; profile {profile}; deployment target macOS {deployment_target}");
-    println!("cargo:rustc-env=ASIMA_BUILD_COMMIT={commit_text}");
-    println!("cargo:rustc-env=ASIMA_BUILD_ID={build_id}");
-    println!("cargo:rustc-env=ASIMA_BUILD_DESCRIPTION={description}");
+    println!("cargo:rustc-env=ASIRL_BUILD_COMMIT={commit_text}");
+    println!("cargo:rustc-env=ASIRL_BUILD_ID={build_id}");
+    println!("cargo:rustc-env=ASIRL_BUILD_DESCRIPTION={description}");
 }

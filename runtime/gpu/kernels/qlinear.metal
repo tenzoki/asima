@@ -24,7 +24,7 @@
 // form MLX's `mx.quantize` writes (w = scale · q + bias, group size 64, 4 or
 // 8 bits), the one the baseline's q4_g64 and q8_g64 rungs were measured
 // with, so the closeness figures of those rungs (steps 15 and 17) predict
-// what asima's own conversion of step 54 will reach at the same bits; a
+// what asirl's own conversion of step 54 will reach at the same bits; a
 // symmetric form at 4 bits wastes one of sixteen levels on the sign. Why
 // fp16 and not bf16 for the parameters: the groups' scales and offsets of a
 // bf16 model lie inside fp16's range (|w| < 65 504, and a scale below

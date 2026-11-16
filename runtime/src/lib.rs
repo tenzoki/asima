@@ -1,4 +1,4 @@
-//! asima: an inference runtime for Apple Silicon Macs.
+//! asirl: an inference runtime for Apple Silicon Macs.
 //!
 //! The runtime is own code over Apple's system libraries and takes no
 //! third-party package. Its GPU layer is `gpu`: the Metal host module, written
@@ -33,10 +33,10 @@
 //! batch, pooled and normalised or labelled on the GPU, returned in the
 //! caller's order with the shortened flag).
 //!
-//! `capi` is the C interface over it, declared in `runtime/include/asima.h`
-//! and linked as the static library `libasima.a`: handles, option structs
+//! `capi` is the C interface over it, declared in `runtime/include/asirl.h`
+//! and linked as the static library `libasirl.a`: handles, option structs
 //! and the error object, every panic caught at the boundary. The Go package
-//! `go/asima` wraps that interface and nothing else.
+//! `go/asirl` wraps that interface and nothing else.
 //!
 //! `mlx` exists only in the experiment build (the cargo feature
 //! `mlx-experiment`, `FEATURES=mlx-experiment` on make): hand-written

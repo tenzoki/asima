@@ -1,10 +1,10 @@
 //! The GPU self-test: every function of the Metal host module runs once on the
-//! device, through the safe interface of `asima::gpu`. It needs a GPU of the
+//! device, through the safe interface of `asirl::gpu`. It needs a GPU of the
 //! Apple7 family or later and no model.
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 
-use asima::gpu::{Buffer, Constant, Device, Library, SELFTEST_SOURCE, page_size};
+use asirl::gpu::{Buffer, Constant, Device, Library, SELFTEST_SOURCE, page_size};
 
 const FILL_STRIDE: u32 = 7;
 const WORDS_PER_THREAD: u32 = 64;
@@ -161,7 +161,7 @@ fn an_unknown_function_is_an_error_and_a_cached_pipeline_is_the_same_handle() {
 fn set_bytes_refuses_more_than_metal_takes_inline() {
     let device = device();
     let mut pass = device.begin_pass().expect("a pass");
-    let too_large = [0u8; asima::gpu::MAX_INLINE_BYTES + 1];
+    let too_large = [0u8; asirl::gpu::MAX_INLINE_BYTES + 1];
     let error = pass.set_bytes(0, &too_large).expect_err("too many bytes");
     assert!(error.to_string().contains("exceed"), "{error}");
     // Dropping an uncommitted pass ends its encoder; nothing hangs.

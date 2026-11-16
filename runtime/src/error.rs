@@ -2,12 +2,12 @@
 //! reason in words.
 //!
 //! The code is what the C interface hands to a caller as the integer of
-//! `asima_error_code` (`crate::capi`, plan step 31), the reason what
-//! `asima_error_message` returns. The numbers of [`Code`] are therefore fixed
+//! `asirl_error_code` (`crate::capi`, plan step 31), the reason what
+//! `asirl_error_message` returns. The numbers of [`Code`] are therefore fixed
 //! here, never reordered, and a code added later takes the next number: the C
-//! header `runtime/include/asima.h` repeats them as `ASIMA_ERROR_*`, the test
+//! header `runtime/include/asirl.h` repeats them as `ASIRL_ERROR_*`, the test
 //! `runtime/tests/capi_layout.rs` holds the two lists together, and a Go
-//! caller compares against them. `0` is `ASIMA_OK` and never an error code.
+//! caller compares against them. `0` is `ASIRL_OK` and never an error code.
 //!
 //! A module that finds an error builds it with the constructor of its code and
 //! the reason; whoever knows the file adds it with [`Error::in_file`]. The

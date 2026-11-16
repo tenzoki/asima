@@ -1,5 +1,5 @@
 //! The `qlinear` routine against the dequantised product: the scalar f64
-//! reference of `asima::gpu::reference` run on the weights `dequantise`
+//! reference of `asirl::gpu::reference` run on the weights `dequantise`
 //! reconstructs from the layout, in the vector form (M = 1) and the matrix
 //! form (M > 1), at 8 and 4 bits, with and without a bias, every activation,
 //! odd shapes, the decoder widths, strides and offsets; the vector form on
@@ -20,13 +20,13 @@
 
 use std::fmt::Write as _;
 
-use asima::gpu::reference::{self, Quantised, f32_to_bf16, f32_to_f16};
-use asima::gpu::routines::Operand;
-use asima::gpu::routines::linear::{Activation, LinearShape, Tile, WeightDtype};
-use asima::gpu::routines::qlinear::{
+use asirl::gpu::reference::{self, Quantised, f32_to_bf16, f32_to_f16};
+use asirl::gpu::routines::Operand;
+use asirl::gpu::routines::linear::{Activation, LinearShape, Tile, WeightDtype};
+use asirl::gpu::routines::qlinear::{
     Form, MATRIX_TILES, QLinear, QLinearOperands, QLinearShape, VectorRows, WeightFormat,
 };
-use asima::gpu::{Buffer, Device, Library, QLINEAR_SOURCE};
+use asirl::gpu::{Buffer, Device, Library, QLINEAR_SOURCE};
 
 const ABSOLUTE_TOLERANCE: f32 = 1e-4;
 const RELATIVE_TOLERANCE: f32 = 1e-4;

@@ -2,7 +2,7 @@
 //! of the asirl experiment (plan
 //! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
 //! step 3). It exists only in the experiment build (the cargo feature
-//! `mlx-experiment`) and is selected by `ASIMA_BACKEND=mlx` at load
+//! `mlx-experiment`) and is selected by `ASIRL_BACKEND=mlx` at load
 //! (`crate::model::Model::load`); the shipped build compiles none of it.
 //!
 //! # The seam, provisionally
@@ -83,11 +83,11 @@
 //! Both pass the layer test and the check set of C7 (minimum cosine over
 //! the 224 texts 0.999958732 block-diagonal, 0.999960257 per-sequence, on
 //! 2026-11-14); the faster over the frozen request set is the default,
-//! measured with `ASIMA_BACKEND=mlx ASIMA_MODELS=models
-//! ASIMA_MODEL=multilingual-e5-base cargo test --offline --release
-//! --features asima/mlx-experiment --test closeness -- --ignored --nocapture
+//! measured with `ASIRL_BACKEND=mlx ASIRL_MODELS=models
+//! ASIRL_MODEL=multilingual-e5-base cargo test --offline --release
+//! --features asirl/mlx-experiment --test closeness -- --ignored --nocapture
 //! wall_time`, five timed passes after a warm-up, once per form through
-//! `ASIMA_MLX_MASK_FORM`. **Measured on 2026-11-14** on the reference
+//! `ASIRL_MLX_MASK_FORM`. **Measured on 2026-11-14** on the reference
 //! machine (Apple M2 Max, mains power, load average 2.26 at the start,
 //! under the harness's bar of 3.0; 40 requests, 1 456 texts, 176 604
 //! tokens):
@@ -107,7 +107,7 @@
 //! and had one pass of 12.4 s and 13.1 s in each form; it does not count,
 //! and the table is the run behind the bar. The slower form stays selectable
 //! through the variable for the record. Beside the figures: the MLX runner's
-//! figure of record on this set is 5.079 s (spread 0.417 s) and asima's own
+//! figure of record on this set is 5.079 s (spread 0.417 s) and asirl's own
 //! path's 5.918 s (0.106 s), both of 2026-11-13; step 5 of the plan takes
 //! the comparison under the protocol, and this header does not.
 //!
@@ -118,7 +118,7 @@
 //! the harness read a peak footprint of 22 991 719 928 bytes on this model
 //! on 2026-11-13, and this path in step 5's session 44.07 GB, both on a
 //! 64 GB machine, neither saying anything about a 16 GB one (finding 4 of
-//! the analysis). The environment variable `ASIMA_MLX_CACHE_LIMIT`, read in
+//! the analysis). The environment variable `ASIRL_MLX_CACHE_LIMIT`, read in
 //! `crate::model::Model::load` beside the two switches above, sets a limit
 //! ([`CacheLimit`]): a byte count, applied as given, or the word `budget`,
 //! which is the 12 GiB budget of the 16 GB tier of C8 less this model's
@@ -204,8 +204,8 @@ pub enum MaskForm {
 
 impl MaskForm {
     /// The environment variable that selects the form; the experiment's
-    /// switch beside `ASIMA_BACKEND`, read in `crate::model::Model::load`.
-    pub const VARIABLE: &str = "ASIMA_MLX_MASK_FORM";
+    /// switch beside `ASIRL_BACKEND`, read in `crate::model::Model::load`.
+    pub const VARIABLE: &str = "ASIRL_MLX_MASK_FORM";
 
     /// The form the path takes when the variable is unset: the faster of
     /// the two over the frozen request set of multilingual-e5-base,
@@ -247,8 +247,8 @@ pub enum CacheLimit {
 
 impl CacheLimit {
     /// The environment variable that sets the limit; the experiment's switch
-    /// beside `ASIMA_BACKEND`, read in `crate::model::Model::load`.
-    pub const VARIABLE: &str = "ASIMA_MLX_CACHE_LIMIT";
+    /// beside `ASIRL_BACKEND`, read in `crate::model::Model::load`.
+    pub const VARIABLE: &str = "ASIRL_MLX_CACHE_LIMIT";
 
     /// The word that selects [`CacheLimit::Budget`].
     pub const BUDGET_WORD: &str = "budget";
@@ -858,7 +858,7 @@ impl EncoderBertMlx {
 pub fn timers_not_implemented() -> Error {
     Error::new(
         Code::Argument,
-        "stage timers are not implemented for the MLX path of the asirl experiment (ASIMA_BACKEND=mlx): MLX's scheduler owns the command buffers, so no dispatch can be timed on its own; run the call without timers",
+        "stage timers are not implemented for the MLX path of the asirl experiment (ASIRL_BACKEND=mlx): MLX's scheduler owns the command buffers, so no dispatch can be timed on its own; run the call without timers",
     )
 }
 
@@ -872,7 +872,7 @@ mod tests {
         assert_eq!(MaskForm::parse("per-sequence").unwrap(), MaskForm::PerSequence);
         let error = MaskForm::parse("padded").unwrap_err();
         assert_eq!(error.code(), Code::Argument);
-        assert!(error.to_string().contains("ASIMA_MLX_MASK_FORM"), "{error}");
+        assert!(error.to_string().contains("ASIRL_MLX_MASK_FORM"), "{error}");
         assert_eq!(MaskForm::DEFAULT.name(), MaskForm::parse(MaskForm::DEFAULT.name()).unwrap().name());
     }
 
@@ -893,7 +893,7 @@ mod tests {
         for word in ["12GiB", "-1", "Budget", "1e9"] {
             let error = CacheLimit::parse(word).unwrap_err();
             assert_eq!(error.code(), Code::Argument, "{word}");
-            assert!(error.to_string().contains("ASIMA_MLX_CACHE_LIMIT"), "{error}");
+            assert!(error.to_string().contains("ASIRL_MLX_CACHE_LIMIT"), "{error}");
             assert!(error.to_string().contains("budget"), "{error}");
         }
     }
@@ -908,7 +908,7 @@ mod tests {
         assert_eq!(need.total(), 1_873_649_736);
         assert_eq!(CacheLimit::TIER_16_GB_BUDGET, 12_884_901_888);
         // The figure the harness resolves `budget` to for this model
-        // (`bench/harness/tests/test_asima.py`, the same subtraction).
+        // (`bench/harness/tests/test_asirl.py`, the same subtraction).
         assert_eq!(CacheLimit::Budget.resolve(&need).unwrap(), 11_011_252_152);
         assert_eq!(CacheLimit::Bytes(7).resolve(&need).unwrap(), 7);
 

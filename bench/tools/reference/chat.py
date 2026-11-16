@@ -7,7 +7,7 @@ through the published `chat_template.jinja`, for the two generative models.
 The template file the manifest names is rendered by transformers' own Jinja
 environment (`apply_chat_template` with the file's text passed as the
 template), so the reference is the engine the publishers' model cards run,
-with the file asima reads. The special tokens the template refers to
+with the file asirl reads. The special tokens the template refers to
 (`bos_token`, `eos_token`) come from `tokenizer_config.json`.
 
 Tokenizer. The tokenizer object is built from the manifest's `tokenizer.json`

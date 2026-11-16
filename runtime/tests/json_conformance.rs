@@ -6,16 +6,16 @@
 //! every accepted document is also walked as an event stream and rebuilt
 //! from the events, and every refused document is refused by the stream too.
 //!
-//! With `ASIMA_MODELS` set to the models directory, the ignored tests read
+//! With `ASIRL_MODELS` set to the models directory, the ignored tests read
 //! the real files: every `config.json` as a tree and every `tokenizer.json`
 //! both as a tree and as a stream that counts the vocabulary without building
-//! it. Run them with `ASIMA_MODELS=models cargo test --offline --test
+//! it. Run them with `ASIRL_MODELS=models cargo test --offline --test
 //! json_conformance -- --ignored`.
 
 use std::path::{Path, PathBuf};
 
-use asima::json::{Event, MAX_DEPTH, Number, Parser, Value};
-use asima::{Code, Error};
+use asirl::json::{Event, MAX_DEPTH, Number, Parser, Value};
+use asirl::{Code, Error};
 
 fn integer(value: i64) -> Value {
     Value::Number(Number::Integer(value))
@@ -372,11 +372,11 @@ fn count_vocabulary(bytes: &[u8]) -> Result<(Option<String>, usize), Error> {
     Ok((model_type, entries))
 }
 
-/// The model directories under `$ASIMA_MODELS` that hold `file`. A relative
+/// The model directories under `$ASIRL_MODELS` that hold `file`. A relative
 /// value is read from the workspace root, where `make` runs, not from the
 /// crate directory cargo runs the tests in.
 fn model_dirs_with(file: &str) -> Vec<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").join(root);
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
         .expect("the models directory is listed")
@@ -389,7 +389,7 @@ fn model_dirs_with(file: &str) -> Vec<PathBuf> {
 }
 
 #[test]
-#[ignore = "needs the downloaded models; run with ASIMA_MODELS=models and --ignored"]
+#[ignore = "needs the downloaded models; run with ASIRL_MODELS=models and --ignored"]
 fn every_config_of_the_model_set_is_an_object_naming_its_model_type() {
     for dir in model_dirs_with("config.json") {
         let path = dir.join("config.json");
@@ -401,7 +401,7 @@ fn every_config_of_the_model_set_is_an_object_naming_its_model_type() {
 }
 
 #[test]
-#[ignore = "needs the downloaded models; run with ASIMA_MODELS=models and --ignored"]
+#[ignore = "needs the downloaded models; run with ASIRL_MODELS=models and --ignored"]
 fn every_tokenizer_of_the_model_set_reads_as_a_stream_and_as_a_tree() {
     for dir in model_dirs_with("tokenizer.json") {
         let path = dir.join("tokenizer.json");

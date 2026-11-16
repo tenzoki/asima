@@ -1,4 +1,4 @@
-"""The memory run of plan step 43: asima's peak memory per model, held
+"""The memory run of plan step 43: asirl's peak memory per model, held
 against the budgets of C8, and the memory record it writes.
 
     python3 -B -m bench.harness.memory --part encoders
@@ -13,8 +13,8 @@ The user ruled on 2026-11-12 (work item
 4.6; option 6 of the report `261112-1144-is-a-lead-reachable.md`, `### 4.
 The memory reading`) that the figure held against the budgets of C8 is
 
-    the peak footprint of the asima process
-    + the bytes of the weight files asima has mapped and wrapped as GPU buffers.
+    the peak footprint of the asirl process
+    + the bytes of the weight files asirl has mapped and wrapped as GPU buffers.
 
 The two probes behind it (`bench/results/probes/readers.json`,
 `bench/results/probes/mapped_buffer.json`; the header of `readers.py`): the
@@ -26,7 +26,7 @@ adds the mapped files and nothing else, and where a later configuration
 copies weights into Metal buffers those bytes move into the footprint and the
 file term drops, so the rule stays right.
 
-**The invariant the file term rests on: asima maps each weight file once and
+**The invariant the file term rests on: asirl maps each weight file once and
 whole, never a range** (`runtime/src/weights/mod.rs`, `Weights::open` and
 `wrap`: the single `model.safetensors`, the shards an index names, or
 `pytorch_model.bin`, each mapped read-only from its page-aligned start and
@@ -60,8 +60,8 @@ run applied, null without one.
 The run
 -------
 
-One run per model and configuration through asima's adapter
-(`bench/harness/adapters/asima.py`, the runner `bench/asima-go` as its
+One run per model and configuration through asirl's adapter
+(`bench/harness/adapters/asirl.py`, the runner `bench/asirl-go` as its
 child): every candidate the adapter module's `candidates` names for the
 model gets its own record under one session id, so a module naming
 `mlx-f16` and `mlx-f16-cache` writes two, a module without `candidates` one
@@ -79,7 +79,7 @@ The estimate
 ------------
 
 `runtime/src/weights/budget.rs` estimates a model's need before any GPU
-buffer exists, and `Model::load` refuses with `ASIMA_ERROR_MEMORY` what does
+buffer exists, and `Model::load` refuses with `ASIRL_ERROR_MEMORY` what does
 not fit (C5.3). It estimates the same quantity the ruled reading measures,
 so the record holds the two side by side: an estimate below the reading is
 a defect of the estimate. The runtime publishes no accessor for its figure,
@@ -98,12 +98,12 @@ figure for the unbounded batch of sixteen sequences and no such field, and
 The record
 ----------
 
-One file per model and configuration, `<session id>-asima-<configuration>.json`
+One file per model and configuration, `<session id>-asirl-<configuration>.json`
 under `bench/results/memory/<model directory>/`, written once and never
 overwritten (the plan's `## Data Structures`, "Memory record"):
 
     {
-      "schema": 1, "model", "project": "asima", "configuration": "default",
+      "schema": 1, "model", "project": "asirl", "configuration": "default",
       "project_version", "date", "session": {"id"},
       "request_set": {"path", "sha256", "kind", "requests"},
       "machine": the machine report, "settings", "model_files",
@@ -149,7 +149,7 @@ from bench.harness.readers import ReaderError, SystemReaders
 from bench.harness.requests import RequestFileError
 
 SCHEMA = 1
-PROJECT = "asima"
+PROJECT = "asirl"
 
 MEMORY_ROOT = "bench/results/memory"
 MODELS_ROOT = "models"
@@ -168,11 +168,11 @@ VERDICT_OVER = "over"
 VERDICTS = (VERDICT_WITHIN, VERDICT_OVER)
 
 READING_RULE = (
-    "the peak footprint of the asima process plus the bytes of the weight files it mapped and wrapped "
+    "the peak footprint of the asirl process plus the bytes of the weight files it mapped and wrapped "
     "as GPU buffers (ruling 4.6 of 2026-11-12)"
 )
 FILE_TERM_RULE = (
-    "the weight files asima maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: "
+    "the weight files asirl maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: "
     "model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin"
 )
 # The two rules of a configuration that copies its weights (module header,
@@ -182,9 +182,19 @@ FILE_TERM_RULE_COPIED = (
     "no mapped file as a GPU buffer (ruling 4.6: the bytes move into the footprint and the file term drops)"
 )
 READING_RULE_COPIED = (
-    "the peak footprint of the asima process alone, the file term being zero for a configuration that copies "
+    "the peak footprint of the asirl process alone, the file term being zero for a configuration that copies "
     "its weights (ruling 4.6 of 2026-11-12)"
 )
+
+
+def _spellings(rule: str) -> set[str]:
+    """A rule as this module writes it and as the records written before the
+    project's rename carry it, the old name in place of the new
+    (`records.PROJECT_ALIASES`): those records are machine output and keep
+    their text, and the check reads them as it reads the new ones."""
+    return {rule} | {rule.replace(new, old) for old, new in records.PROJECT_ALIASES.items() if new == PROJECT}
+
+
 ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)"
 
 # The weight files as `Weights::open` looks for them, in its order.
@@ -205,7 +215,7 @@ class MemoryRecordError(records.RecordError):
 
 
 def weight_files(model_dir: Path) -> list[Path]:
-    """The files asima maps for the model in `model_dir`, by the rule of
+    """The files asirl maps for the model in `model_dir`, by the rule of
     `Weights::open` (module header, the invariant)."""
     single = model_dir / SINGLE_FILE
     if single.is_file():
@@ -227,13 +237,13 @@ def weight_files(model_dir: Path) -> list[Path]:
 
 
 def mapped_weight_files(model_dir: Path, recorded: Sequence[Mapping[str, str]]) -> list[dict]:
-    """Every weight file asima maps with its size on disk, each one a file
+    """Every weight file asirl maps with its size on disk, each one a file
     the adapter recorded and checked against the manifest."""
     known = {str(Path(entry["path"]).resolve()) for entry in recorded}
     files = []
     for path in weight_files(model_dir):
         if str(path.resolve()) not in known:
-            raise MemoryRunError(f"{path} is a weight file asima maps, and the adapter did not record it from the manifest")
+            raise MemoryRunError(f"{path} is a weight file asirl maps, and the adapter did not record it from the manifest")
         files.append({"path": str(path), "bytes": os.stat(path).st_size})
     return files
 
@@ -427,7 +437,7 @@ def run_model(
 ) -> list[Path]:
     """Run one model in every configuration the adapter module names and
     write one record each (module header, "The run"); an empty list where
-    asima cannot run the model, with the reason printed."""
+    asirl cannot run the model, with the reason printed."""
     request_set, _ = protocol.read_request_set(requests_root, model)
 
     def context(configuration: str | None) -> AdapterContext:
@@ -552,7 +562,11 @@ def problems(record: Any) -> list[str]:
     found: list[str] = []
     check = records._Check(record, found)
     check.equal("schema", SCHEMA)
-    check.equal("project", PROJECT)
+    # A record written before the rename names the project's old name and
+    # is held to the same layout (`records.PROJECT_ALIASES`).
+    project = record.get("project")
+    if not isinstance(project, str) or records.project_name(project) != PROJECT:
+        found.append(f"project is not {PROJECT!r}")
     for key in ("model", "configuration", "project_version", "date"):
         check.text(key)
     session = check.mapping("session")
@@ -634,7 +648,7 @@ def problems(record: Any) -> list[str]:
         inner = records._Check(reading, found, "reading.")
         inner.text("rule")
         inner.count("bytes", minimum=1)
-        if (reading.get("rule") == READING_RULE_COPIED) != copied:
+        if (reading.get("rule") in _spellings(READING_RULE_COPIED)) != copied:
             found.append("reading.rule does not follow from file_term.rule: the footprint alone goes with the zero file term")
         reading_bytes = reading.get("bytes")
         if type(footprint) is int and type(term_bytes) is int and reading_bytes != footprint + term_bytes:
@@ -750,7 +764,7 @@ def main(
     clock."""
     parser = argparse.ArgumentParser(
         prog="python3 -B -m bench.harness.memory",
-        description="Measure asima's peak memory per model against the budgets of C8, or check memory records.",
+        description="Measure asirl's peak memory per model against the budgets of C8, or check memory records.",
     )
     parser.add_argument("--check", nargs="+", metavar="PATH", help="memory records or directories to check")
     parser.add_argument("--frozen", default=FROZEN_REQUESTS, help="the frozen request sets, for --check")

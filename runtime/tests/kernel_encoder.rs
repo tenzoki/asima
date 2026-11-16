@@ -1,13 +1,13 @@
 //! The encoder routines of step 22, `attention_packed`, `norm_residual`,
 //! `embed_sum_norm` and `pool_normalise`, against the scalar f64 references
-//! of `asima::gpu::reference`: sequences of length one, mixed lengths in one
+//! of `asirl::gpu::reference`: sequences of length one, mixed lengths in one
 //! batch, the longest length each model of `bench/models.toml` allows (256,
 //! 512, 8 192, 32 768), both attention forms with and without rotary
 //! positions (step 38), every pooling and every norm; and `gated_activation`
 //! of step 38 over every activation. Needs a GPU of the Apple7 family or
 //! later and no model.
 //!
-//! With the environment variable `ASIMA_REPORT_ALL` set, a deviating element
+//! With the environment variable `ASIRL_REPORT_ALL` set, a deviating element
 //! is printed as a `DIFF` line instead of ending the test, so that a run
 //! shows every deviating row and head at once (that is how the barrier race
 //! named in the header of `attention.metal` was mapped).
@@ -41,15 +41,15 @@
 
 use std::fmt::Write as _;
 
-use asima::gpu::reference::{self, EmbedTables, f32_to_bf16, f32_to_f16};
-use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
-use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
-use asima::gpu::routines::gate::{Gate, GateShape};
-use asima::gpu::routines::linear::{Activation, WeightDtype};
-use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
-use asima::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
-use asima::gpu::routines::{Extent, Operand};
-use asima::gpu::{
+use asirl::gpu::reference::{self, EmbedTables, f32_to_bf16, f32_to_f16};
+use asirl::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
+use asirl::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
+use asirl::gpu::routines::gate::{Gate, GateShape};
+use asirl::gpu::routines::linear::{Activation, WeightDtype};
+use asirl::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
+use asirl::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
+use asirl::gpu::routines::{Extent, Operand};
+use asirl::gpu::{
     ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, GATE_SOURCE, Library, NORM_SOURCE, POOL_SOURCE, ROUTINE_SOURCES,
 };
 
@@ -127,7 +127,7 @@ fn read_floats(buffer: &Buffer) -> Vec<f32> {
 fn compare(label: &str, got: &[f32], want: &[f32]) -> f32 {
     assert_eq!(got.len(), want.len(), "{label}: lengths differ");
     let mut worst = 0.0f32;
-    let report_all = std::env::var_os("ASIMA_REPORT_ALL").is_some();
+    let report_all = std::env::var_os("ASIRL_REPORT_ALL").is_some();
     for (index, (got, want)) in got.iter().zip(want).enumerate() {
         let difference = (got - want).abs();
         if report_all && difference > ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * want.abs() {

@@ -1,6 +1,6 @@
-# asima
+# asirl
 
-asima is an inference runtime for Apple Silicon Macs, written by this project. Version 1 is specified to run a named set of encoder models and generative models on the GPU, to take text in and return embeddings, labels or generated text, and to be callable from C and from Go. The shipped runtime is to contain only code written in this project and calls into Apple's system libraries.
+asirl is an inference runtime for Apple Silicon Macs, written by this project. Version 1 is specified to run a named set of encoder models and generative models on the GPU, to take text in and return embeddings, labels or generated text, and to be callable from C and from Go. The shipped runtime is to contain only code written in this project and calls into Apple's system libraries.
 
 Version 1 succeeds on one measure. On the reference machine, an Apple M2 Max with 64 GB, it has to be faster than the fastest of ONNX Runtime, Ollama, llama.cpp and MLX for every model of its model set, while its results stay close to those of the uncompressed original models.
 
@@ -11,7 +11,7 @@ The table is the planned layout. The steps of the implementation plan create and
 | Path | Holds |
 |---|---|
 | `runtime/` | The runtime: model loading, tokenizers, chat templates, the encoder and generation pipelines, the GPU routines, and the C interface |
-| `go/asima/` | The Go package `asima`, built on the C interface |
+| `go/asirl/` | The Go package `asirl`, built on the C interface |
 | `examples/` | Example programs in C and Go that use only the published interfaces |
 | `bench/` | The measurement harness and its data, outside the shipped runtime. See `bench/README.md` |
 | `docs/` | The interface description, the measurement instructions, the hardware coverage and the list of steps kept on the CPU |

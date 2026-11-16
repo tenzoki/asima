@@ -1,4 +1,4 @@
-package asima
+package asirl
 
 import (
 	"errors"
@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The models the tests load when ASIMA_MODELS names the models directory,
+// The models the tests load when ASIRL_MODELS names the models directory,
 // under their manifest directory names: the first embedder of the plan, the
 // sentence-boundary model and the zero-shot classifier of step 37. The walk
 // over every encoder model (step 42) reads the list from the Makefile.
@@ -130,9 +130,9 @@ func TestADamagedAnIncompleteAndAnUnsupportedConfigEachGiveTheirCode(t *testing.
 }
 
 func TestAMemoryLimitTheModelDoesNotFitIsRefusedWithTheMemoryCode(t *testing.T) {
-	root := os.Getenv("ASIMA_MODELS")
+	root := os.Getenv("ASIRL_MODELS")
 	if root == "" {
-		t.Skip("ASIMA_MODELS does not name the models directory")
+		t.Skip("ASIRL_MODELS does not name the models directory")
 	}
 	dir := filepath.Join(root, testModel)
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
@@ -227,9 +227,9 @@ func encoderModels(t *testing.T) []string {
 }
 
 func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
-	root := os.Getenv("ASIMA_MODELS")
+	root := os.Getenv("ASIRL_MODELS")
 	if root == "" {
-		t.Skip("ASIMA_MODELS does not name the models directory")
+		t.Skip("ASIRL_MODELS does not name the models directory")
 	}
 	texts := []string{"The Commission shall adopt implementing acts laying down the rules.", "Ein kurzer Satz. Und noch einer, der weitergeht.", ""}
 	pairs := []Pair{
@@ -368,9 +368,9 @@ func TestLabelOptionsAreCheckedBeforeTheCall(t *testing.T) {
 
 func loadNamedModel(t *testing.T, name string) *Model {
 	t.Helper()
-	root := os.Getenv("ASIMA_MODELS")
+	root := os.Getenv("ASIRL_MODELS")
 	if root == "" {
-		t.Skip("ASIMA_MODELS does not name the models directory")
+		t.Skip("ASIRL_MODELS does not name the models directory")
 	}
 	dir := filepath.Join(root, name)
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {

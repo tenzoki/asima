@@ -49,20 +49,20 @@
 //! weights' values rounded to the path's weight type, so that the record
 //! carries the bound of the path that ships beside the fp32 bound. The
 //! routines' fp16 instantiations are the runtime's own, so the bound stays a
-//! bound of asima's kernels and of nothing else.
+//! bound of asirl's kernels and of nothing else.
 
 use std::time::Instant;
 
-use asima::gpu::reference::{f16_to_f32, f32_to_bf16, f32_to_f16};
-use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
-use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
-use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
-use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
-use asima::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
-use asima::gpu::routines::{Extent, Operand, Precision};
-use asima::gpu::{Buffer, Device, Error, Library, Pass, SubmittedPass};
-use asima::model::decoder_qwen3::DecoderQwen3;
-use asima::model::encoder_bert::{BertShape, PathOptions, WeightCopy};
+use asirl::gpu::reference::{f16_to_f32, f32_to_bf16, f32_to_f16};
+use asirl::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
+use asirl::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
+use asirl::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use asirl::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
+use asirl::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
+use asirl::gpu::routines::{Extent, Operand, Precision};
+use asirl::gpu::{Buffer, Device, Error, Library, Pass, SubmittedPass};
+use asirl::model::decoder_qwen3::DecoderQwen3;
+use asirl::model::encoder_bert::{BertShape, PathOptions, WeightCopy};
 
 use crate::json::Json;
 use crate::manifest::ModelEntry;
@@ -966,12 +966,12 @@ impl Libraries {
     /// Compiles every source once.
     pub fn compile(device: &Device) -> Result<Libraries, Error> {
         Ok(Libraries {
-            linear: device.compile(asima::gpu::LINEAR_SOURCE)?,
-            attention: device.compile(asima::gpu::ATTENTION_SOURCE)?,
-            norm: device.compile(asima::gpu::NORM_SOURCE)?,
-            embed: device.compile(asima::gpu::EMBED_SOURCE)?,
-            pool: device.compile(asima::gpu::POOL_SOURCE)?,
-            qlinear: device.compile(asima::gpu::QLINEAR_SOURCE)?,
+            linear: device.compile(asirl::gpu::LINEAR_SOURCE)?,
+            attention: device.compile(asirl::gpu::ATTENTION_SOURCE)?,
+            norm: device.compile(asirl::gpu::NORM_SOURCE)?,
+            embed: device.compile(asirl::gpu::EMBED_SOURCE)?,
+            pool: device.compile(asirl::gpu::POOL_SOURCE)?,
+            qlinear: device.compile(asirl::gpu::QLINEAR_SOURCE)?,
         })
     }
 }

@@ -10,14 +10,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use asima::config::ModelConfig;
-use asima::error::Code;
-use asima::gpu::{Constant, Device, SELFTEST_SOURCE, page_size};
-use asima::json::Value;
-use asima::pipeline::BATCH_TOKENS;
-use asima::weights::budget::{Budget, Need, machine_memory};
-use asima::weights::safetensors::{Dtype, MAX_HEADER_BYTES, PREFIX_BYTES};
-use asima::weights::{INDEX_FILE, SINGLE_FILE, Weights};
+use asirl::config::ModelConfig;
+use asirl::error::Code;
+use asirl::gpu::{Constant, Device, SELFTEST_SOURCE, page_size};
+use asirl::json::Value;
+use asirl::pipeline::BATCH_TOKENS;
+use asirl::weights::budget::{Budget, Need, machine_memory};
+use asirl::weights::safetensors::{Dtype, MAX_HEADER_BYTES, PREFIX_BYTES};
+use asirl::weights::{INDEX_FILE, SINGLE_FILE, Weights};
 
 /// A scratch directory for one test, empty.
 struct Scratch(PathBuf);
@@ -235,7 +235,7 @@ fn a_sharded_set_is_read_across_its_shards() {
 fn a_damaged_single_file_is_refused_naming_file_and_reason() {
     let scratch = Scratch::new("damaged");
     let path = scratch.path(SINGLE_FILE);
-    let refuse = |label: &str, text: &str, tensors: &[Spec<'_>]| -> asima::Error {
+    let refuse = |label: &str, text: &str, tensors: &[Spec<'_>]| -> asirl::Error {
         write_raw(&path, text, tensors);
         let error = Weights::open(&scratch.0).unwrap_err_or_else(label);
         assert_eq!(error.file(), Some(path.as_path()), "{label}");
@@ -430,11 +430,11 @@ fn the_gpu_reads_a_mapped_tensor_without_a_copy() {
 /// `unwrap_err` with the label of the case, for a result whose `Ok` has no
 /// `Debug`.
 trait UnwrapErrOrElse {
-    fn unwrap_err_or_else(self, label: &str) -> asima::Error;
+    fn unwrap_err_or_else(self, label: &str) -> asirl::Error;
 }
 
-impl UnwrapErrOrElse for Result<Weights, asima::Error> {
-    fn unwrap_err_or_else(self, label: &str) -> asima::Error {
+impl UnwrapErrOrElse for Result<Weights, asirl::Error> {
+    fn unwrap_err_or_else(self, label: &str) -> asirl::Error {
         match self {
             Ok(weights) => panic!("{label}: accepted {} tensors", weights.len()),
             Err(error) => error,

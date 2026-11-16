@@ -1,7 +1,7 @@
-// The Go example of the asima interface (plan step 31): loads the model of
+// The Go example of the asirl interface (plan step 31): loads the model of
 // the directory named on the command line, embeds one text and prints the
 // dimension and the first values of the vector. It uses the Go package
-// go/asima alone, which wraps the published C interface.
+// go/asirl alone, which wraps the published C interface.
 //
 //	make examples
 //	build/examples/embed-go models/all-MiniLM-L6-v2 "A sentence to embed."
@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"asima.local/go/asima"
+	"asirl.local/go/asirl"
 )
 
 func main() {
@@ -31,8 +31,8 @@ func main() {
 }
 
 func run(dir, text string) error {
-	fmt.Printf("asima %s\n", asima.Version())
-	model, err := asima.Load(dir, nil)
+	fmt.Printf("asirl %s\n", asirl.Version())
+	model, err := asirl.Load(dir, nil)
 	if err != nil {
 		return fmt.Errorf("load %s: %w", dir, err)
 	}

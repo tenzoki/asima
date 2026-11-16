@@ -1,4 +1,4 @@
-module asima.local/bench/ort-go
+module asirl.local/bench/ort-go
 
 go 1.26
 

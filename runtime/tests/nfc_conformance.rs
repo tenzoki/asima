@@ -15,7 +15,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use asima::unicode::nfc::nfc;
+use asirl::unicode::nfc::nfc;
 
 /// One data line: the five columns as strings, and the part it stands in.
 struct Line {

@@ -1,8 +1,8 @@
-//! Holds `runtime/include/asima.h` and the Rust declarations of
+//! Holds `runtime/include/asirl.h` and the Rust declarations of
 //! `runtime/src/capi/` together (plan step 31): the same functions with
 //! the same signatures, the same option structs with the same fields in
 //! the same order, the same opaque handles, and the error constants with
-//! the numbers of [`asima::Code`].
+//! the numbers of [`asirl::Code`].
 //!
 //! # The parser, and what it asks of the two sides
 //!
@@ -11,7 +11,7 @@
 //!
 //! - In the header, a function is one line that ends in `);`, outside a
 //!   struct, of the form `<return type> <name>(<parameters>);`; a constant
-//!   is `#define ASIMA_<NAME> <integer>`; an opaque handle is
+//!   is `#define ASIRL_<NAME> <integer>`; an opaque handle is
 //!   `typedef struct <name> <name>;`; an option struct is
 //!   `typedef struct <name> { <fields> } <name>;` with one field per line.
 //!   Comments (`/* ... */`) are removed first.
@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use asima::Code;
+use asirl::Code;
 
 fn runtime_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -105,7 +105,7 @@ fn parse_header(text: &str) -> Header {
             let mut parts = rest.split_whitespace();
             let name = parts.next().expect("a name").to_string();
             let Some(value) = parts.next() else {
-                assert_eq!(name, "ASIMA_H", "{line}: a define without a value is the include guard alone");
+                assert_eq!(name, "ASIRL_H", "{line}: a define without a value is the include guard alone");
                 continue;
             };
             let value = value.parse::<i64>().unwrap_or_else(|_| panic!("{line}: an integer"));
@@ -265,7 +265,7 @@ fn rust_side() -> RustSide {
 }
 
 fn header() -> Header {
-    parse_header(&read(&runtime_dir().join("include").join("asima.h")))
+    parse_header(&read(&runtime_dir().join("include").join("asirl.h")))
 }
 
 // --- The tests -------------------------------------------------------------------
@@ -274,14 +274,14 @@ fn header() -> Header {
 /// `Code`: a variant without a name here does not compile.
 fn header_name(code: Code) -> &'static str {
     match code {
-        Code::Io => "ASIMA_ERROR_IO",
-        Code::Format => "ASIMA_ERROR_FORMAT",
-        Code::Missing => "ASIMA_ERROR_MISSING",
-        Code::Unsupported => "ASIMA_ERROR_UNSUPPORTED",
-        Code::Memory => "ASIMA_ERROR_MEMORY",
-        Code::Gpu => "ASIMA_ERROR_GPU",
-        Code::Argument => "ASIMA_ERROR_ARGUMENT",
-        Code::Internal => "ASIMA_ERROR_INTERNAL",
+        Code::Io => "ASIRL_ERROR_IO",
+        Code::Format => "ASIRL_ERROR_FORMAT",
+        Code::Missing => "ASIRL_ERROR_MISSING",
+        Code::Unsupported => "ASIRL_ERROR_UNSUPPORTED",
+        Code::Memory => "ASIRL_ERROR_MEMORY",
+        Code::Gpu => "ASIRL_ERROR_GPU",
+        Code::Argument => "ASIRL_ERROR_ARGUMENT",
+        Code::Internal => "ASIRL_ERROR_INTERNAL",
     }
 }
 
@@ -292,14 +292,14 @@ const CODES: [Code; 8] =
 fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     let header = header();
     let mut expected = BTreeMap::new();
-    expected.insert("ASIMA_OK".to_string(), i64::from(asima::capi::ASIMA_OK));
+    expected.insert("ASIRL_OK".to_string(), i64::from(asirl::capi::ASIRL_OK));
     for code in CODES {
         expected.insert(header_name(code).to_string(), i64::from(code.number()));
     }
-    // The kinds a model answers `asima_model_kind` with (step 42).
-    expected.insert("ASIMA_KIND_EMBED".to_string(), i64::from(asima::capi::ASIMA_KIND_EMBED));
-    expected.insert("ASIMA_KIND_LABEL_TOKENS".to_string(), i64::from(asima::capi::ASIMA_KIND_LABEL_TOKENS));
-    expected.insert("ASIMA_KIND_LABEL_PAIRS".to_string(), i64::from(asima::capi::ASIMA_KIND_LABEL_PAIRS));
+    // The kinds a model answers `asirl_model_kind` with (step 42).
+    expected.insert("ASIRL_KIND_EMBED".to_string(), i64::from(asirl::capi::ASIRL_KIND_EMBED));
+    expected.insert("ASIRL_KIND_LABEL_TOKENS".to_string(), i64::from(asirl::capi::ASIRL_KIND_LABEL_TOKENS));
+    expected.insert("ASIRL_KIND_LABEL_PAIRS".to_string(), i64::from(asirl::capi::ASIRL_KIND_LABEL_PAIRS));
     assert_eq!(header.constants, expected, "the header's constants and the Rust side differ");
     // The numbers are the sequence 1.. with no gap, and 0 is never a code.
     let mut numbers: Vec<i32> = CODES.iter().map(|code| code.number()).collect();
@@ -323,31 +323,31 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
     // The functions of the encoder interface (plan steps 31, 37 and 42),
     // each by name; step 53 adds the generation and scoring calls here.
     for name in [
-        "asima_version",
-        "asima_build",
-        "asima_model_load",
-        "asima_model_release",
-        "asima_model_kind",
-        "asima_model_dimension",
-        "asima_model_token_limit",
-        "asima_model_load_seconds",
-        "asima_embed",
-        "asima_label_tokens",
-        "asima_label_pairs",
-        "asima_result_count",
-        "asima_result_dimension",
-        "asima_result_label_count",
-        "asima_result_label_name",
-        "asima_result_vector",
-        "asima_result_ids",
-        "asima_result_labels",
-        "asima_result_scores",
-        "asima_result_shortened",
-        "asima_result_tokens",
-        "asima_result_release",
-        "asima_error_code",
-        "asima_error_message",
-        "asima_error_free",
+        "asirl_version",
+        "asirl_build",
+        "asirl_model_load",
+        "asirl_model_release",
+        "asirl_model_kind",
+        "asirl_model_dimension",
+        "asirl_model_token_limit",
+        "asirl_model_load_seconds",
+        "asirl_embed",
+        "asirl_label_tokens",
+        "asirl_label_pairs",
+        "asirl_result_count",
+        "asirl_result_dimension",
+        "asirl_result_label_count",
+        "asirl_result_label_name",
+        "asirl_result_vector",
+        "asirl_result_ids",
+        "asirl_result_labels",
+        "asirl_result_scores",
+        "asirl_result_shortened",
+        "asirl_result_tokens",
+        "asirl_result_release",
+        "asirl_error_code",
+        "asirl_error_message",
+        "asirl_error_free",
     ] {
         assert!(header.functions.contains_key(name), "{name} is missing from the header");
     }
@@ -361,13 +361,13 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
         assert!(rust.structs.contains(handle), "the handle {handle} has no `pub struct {handle}` in src/capi");
         assert!(!rust.repr_c.contains_key(handle), "the handle {handle} is opaque and takes no #[repr(C)]");
     }
-    assert_eq!(header.opaque, ["asima_model", "asima_result", "asima_error"]);
+    assert_eq!(header.opaque, ["asirl_model", "asirl_result", "asirl_error"]);
     let header_structs: Vec<&String> = header.structs.keys().collect();
     let rust_structs: Vec<&String> = rust.repr_c.keys().collect();
     assert_eq!(header_structs, rust_structs, "the header's structs and the #[repr(C)] structs differ");
     assert_eq!(
         header_structs,
-        ["asima_embed_options", "asima_label_options", "asima_load_options", "asima_pair"],
+        ["asirl_embed_options", "asirl_label_options", "asirl_load_options", "asirl_pair"],
         "the option structs and the pair of steps 31 and 37"
     );
     for (name, fields) in &header.structs {
@@ -379,17 +379,17 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
 fn the_spelling_table_reads_pointers_from_the_inside_out() {
     assert_eq!(c_spelling("*const c_char"), "constchar*");
     assert_eq!(c_spelling("*const *const c_char"), "constchar*const*");
-    assert_eq!(c_spelling("*mut *mut asima_error"), "asima_error**");
-    assert_eq!(c_spelling("*const asima_load_options"), "constasima_load_options*");
-    assert_eq!(c_spelling("*mut asima_model"), "asima_model*");
+    assert_eq!(c_spelling("*mut *mut asirl_error"), "asirl_error**");
+    assert_eq!(c_spelling("*const asirl_load_options"), "constasirl_load_options*");
+    assert_eq!(c_spelling("*mut asirl_model"), "asirl_model*");
     assert_eq!(c_spelling("*const f32"), "constfloat*");
     assert_eq!(c_spelling("*const u32"), "constuint32_t*");
-    assert_eq!(c_spelling("*const asima_pair"), "constasima_pair*");
+    assert_eq!(c_spelling("*const asirl_pair"), "constasirl_pair*");
     assert_eq!(c_spelling("usize"), "size_t");
     assert_eq!(c_spelling(" i32"), "int32_t");
     assert_eq!(split_declaration("const char *const *texts"), ("texts".to_string(), "constchar*const*".to_string()));
     assert_eq!(split_declaration("size_t count"), ("count".to_string(), "size_t".to_string()));
-    let (name, function) = parse_c_function("const char *asima_version(void)");
-    assert_eq!(name, "asima_version");
+    let (name, function) = parse_c_function("const char *asirl_version(void)");
+    assert_eq!(name, "asirl_version");
     assert_eq!(function, Function { returns: "constchar*".to_string(), parameters: Vec::new() });
 }

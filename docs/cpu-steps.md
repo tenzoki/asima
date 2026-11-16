@@ -1,6 +1,6 @@
 # The CPU steps and the GPU use of the encoder part
 
-What C2.5 asks for: which steps of an encoder call stay on the CPU and what share of the wall time they take, and the evidence that the work runs on the GPU. The figures are the stage timers of the runtime (`runtime/src/pipeline/timers.rs`, `ASIMA_TIMERS=1`) over one pass of each model's frozen request set, and the GPU ratio of the newest interim session per model (`bench/results/interim/<model directory>/<session>-asima.json`, `gpu.ratio`). Plan step 43 wrote this page on 2026-11-13 at the library build `0.1.0+5dfacc628ae6.dirty`; no stage was moved for it, and the throughput work of step 44 is where a figure here changes.
+What C2.5 asks for: which steps of an encoder call stay on the CPU and what share of the wall time they take, and the evidence that the work runs on the GPU. The figures are the stage timers of the runtime (`runtime/src/pipeline/timers.rs`, `ASIRL_TIMERS=1`) over one pass of each model's frozen request set, and the GPU ratio of the newest interim session per model (`bench/results/interim/<model directory>/<session>-asima.json`, `gpu.ratio`). Plan step 43 wrote this page on 2026-11-13 at the library build `0.1.0+5dfacc628ae6.dirty`; no stage was moved for it, and the throughput work of step 44 is where a figure here changes.
 
 ## The stages an encoder call runs on the CPU
 
@@ -17,7 +17,7 @@ A call runs these stages in this order (`runtime/src/pipeline/mod.rs`, `# What t
 
 ## Shares of the wall time, per model
 
-One pass of the frozen request set with a command buffer per dispatch (`ASIMA_MODELS=models ASIMA_MODEL=<m> ASIMA_TIMERS=1 cargo test --offline --release --test closeness -- --ignored --nocapture wall_time`), which is why the timed wall time stands above the plain median of the same run. The timers exist on the embedding call (`Model::embed_timed`); the three label models have no timed call yet, so their rows carry the GPU ratio alone and the kernel bound's stage split (`bench/results/kernel-bounds/encoders.json`, `stages`) stands in for the GPU side.
+One pass of the frozen request set with a command buffer per dispatch (`ASIRL_MODELS=models ASIRL_MODEL=<m> ASIRL_TIMERS=1 cargo test --offline --release --test closeness -- --ignored --nocapture wall_time`), which is why the timed wall time stands above the plain median of the same run. The timers exist on the embedding call (`Model::embed_timed`); the three label models have no timed call yet, so their rows carry the GPU ratio alone and the kernel bound's stage split (`bench/results/kernel-bounds/encoders.json`, `stages`) stands in for the GPU side.
 
 | Model | Wall, timed pass | tokenise | pack | upload | gpu section | download | reorder | GPU ratio (session) |
 |---|---|---|---|---|---|---|---|---|

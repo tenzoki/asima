@@ -354,7 +354,7 @@ impl PathOptions {
     }
 
     /// Options from a specification of comma-separated words, the form the
-    /// tests take from `ASIMA_PATH`: `step30` (the whole of
+    /// tests take from `ASIRL_PATH`: `step30` (the whole of
     /// [`PathOptions::STEP_30`]), `f32` or `f16` (the activations), `aligned`
     /// or `copy-f16` (the weight copy), `fuse` (the fused projection).
     /// Words apply left to right over [`PathOptions::STEP_30`]; an unknown

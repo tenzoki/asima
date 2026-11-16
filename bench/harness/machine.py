@@ -8,7 +8,7 @@ bar is not reached while a session runs (step 12 waited out six of seven dry
 sessions on it, and step 14's screening waited ten minutes on it on
 2026-11-10), so the user ruled on 2026-11-10 that the load bar is a parameter
 with the default 3.0, a quarter of the twelve cores; the GPU bar stays at 5
-percent. The environment variable `ASIMA_BENCH_LOAD_MAX` overrides the
+percent. The environment variable `ASIRL_BENCH_LOAD_MAX` overrides the
 default (the `Makefile` passes `LOAD_MAX` through to it), and every machine
 record carries the bars in force (`load_max`, `gpu_max_percent`) so that a
 result record names the limit it ran under.
@@ -45,7 +45,7 @@ REPORT_MAX_LOAD_AVERAGE = 1.0
 # The bars in force unless the environment overrides the load bar.
 DEFAULT_MAX_LOAD_AVERAGE = 3.0
 MAX_IDLE_GPU_PERCENT = 5.0
-LOAD_MAX_VARIABLE = "ASIMA_BENCH_LOAD_MAX"
+LOAD_MAX_VARIABLE = "ASIRL_BENCH_LOAD_MAX"
 
 # The wait: one reading per second, three consecutive passing readings, at
 # most ten minutes.

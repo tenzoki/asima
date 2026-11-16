@@ -5,13 +5,13 @@ the frozen request set and a closeness record that passes.
 
     python3 -m bench.harness.baseline_check
     python3 -m bench.harness.baseline_check --part encoders
-    python3 -m bench.harness.baseline_check --results bench/results/compare-encoders --part encoders --project asima --project ort --project ollama --project llamacpp --project mlx --must-be-timed asima
+    python3 -m bench.harness.baseline_check --results bench/results/compare-encoders --part encoders --project asirl --project ort --project ollama --project llamacpp --project mlx --must-be-timed asirl
 
 The design is plan step 18, "The check behind `baseline-check`". The
 directories, the project names and the projects that have to be timed are
 arguments with defaults, so that the check of a comparison (plan step 32,
 `compare-check`, `python3 -m bench.harness.compare --check --part <part>`)
-calls the same module with the comparison directory and `asima` among the
+calls the same module with the comparison directory and `asirl` among the
 projects that have to be timed.
 
 What is read
@@ -55,7 +55,7 @@ holds to ten counted runs with median and spread, `cannot_meet_token_rule`,
 `cannot_run` or `does_not_take_part`; a `dry` record decides nothing. A pair
 without a record fails and is named.
 
-A project named by `--must-be-timed` (plan step 32: asima in a comparison)
+A project named by `--must-be-timed` (plan step 32: asirl in a comparison)
 has to show `timed`, and its closeness record is held to more than the
 others': it has to be measured through the project itself, never through a
 stand-in, so that the build check below applies; its verdict has to be
@@ -88,7 +88,7 @@ holds for that model's file, joined on the model name as above; when it was
 measured through the project itself and names another project version or
 other model files than the result record; when its verdict is `fail` and the
 record does not carry the flag that the configuration is taken as ax-k2-1
-runs it (ONNX Runtime and Ollama carry it, llama.cpp, MLX and asima do not);
+runs it (ONNX Runtime and Ollama carry it, llama.cpp, MLX and asirl do not);
 and when its status is `not_measurable` and the model is of an encoder kind.
 A record of generated text passes with the verdict `none`, and with the
 status `not_measurable`, whose reason the record check requires: the case
@@ -164,7 +164,8 @@ def check(models: Sequence[Mapping[str, Any]], inputs: Inputs) -> list[Finding]:
     by_pair = _read_results(inputs.results, findings)
     for model in models:
         for project in inputs.projects:
-            findings.extend(_check_pair(model, project, by_pair.get((model["name"], project), []), inputs))
+            found = by_pair.get((model["name"], records.project_name(project)), [])
+            findings.extend(_check_pair(model, project, found, inputs))
     return findings
 
 
@@ -181,8 +182,18 @@ def _read_results(results: Path, findings: list[Finding]) -> dict[tuple[str, str
         except (records.RecordError, OSError) as error:
             findings.append(Finding(str(path), "-", None, False, f"not a result record: {error}"))
             continue
-        by_pair.setdefault((record["model"], record["project"]), []).append(record)
+        by_pair.setdefault((record["model"], records.project_name(record["project"])), []).append(record)
     return by_pair
+
+
+def _files_of(directory: Path, project: str, suffix: str) -> list[Path]:
+    """The files in `directory` named `<session id>-<project><suffix>`
+    under any name the project has carried, so that a record written before a
+    rename is found beside the newer ones (`records.PROJECT_ALIASES`)."""
+    if not directory.is_dir():
+        return []
+    found = {path for spelling in records.project_spellings(project) for path in directory.glob(f"*-{spelling}{suffix}")}
+    return sorted(found)
 
 
 def _newest(found: Sequence[dict]) -> dict:
@@ -200,13 +211,13 @@ def _read_selection(
     session."""
     found = []
     directory = root / model["dir"]
-    for path in sorted(directory.glob(f"*-{project}.json")) if directory.is_dir() else []:
+    for path in _files_of(directory, project, ".json"):
         try:
             record = configurations.read(path)
         except (configurations.SelectionRecordError, OSError) as error:
             findings.append(Finding(model["name"], project, None, False, f"not a selection record: {error}"))
             continue
-        if record["model"] != model["name"] or record["project"] != project:
+        if record["model"] != model["name"] or records.project_name(record["project"]) != records.project_name(project):
             continue
         if not_after is not None and record["session"]["id"] <= not_after:
             found.append(record)
@@ -232,7 +243,7 @@ def _read_closeness(
     its session."""
     found = []
     directory = root / model["dir"]
-    for path in sorted(directory.glob(f"*-{project}-{configuration}.json")) if directory.is_dir() else []:
+    for path in _files_of(directory, project, f"-{configuration}.json"):
         try:
             record = closeness.read(path)
         except (closeness.ClosenessError, OSError) as error:
@@ -240,7 +251,7 @@ def _read_closeness(
             continue
         if (
             record["model"] == model["name"]
-            and record["project"] == project
+            and records.project_name(record["project"]) == records.project_name(project)
             and record["configuration"] == configuration
             and record["session"]["id"] <= not_after
         ):
@@ -356,9 +367,10 @@ def _closeness_problems(
     elif close["check_set"]["sha256"] != expected:
         problems.append("the closeness record's check set is not the frozen one for the model")
     through = close["measured_through"]["project"]
-    if timed and through != project:
+    through_itself = records.project_name(through) == records.project_name(project)
+    if timed and not through_itself:
         problems.append(f"the closeness record was measured through {through}, not through {project} itself")
-    if close["status"] == closeness.STATUS_MEASURED and through == project:
+    if close["status"] == closeness.STATUS_MEASURED and through_itself:
         if close["project_version"] != record["project_version"]:
             problems.append(
                 f"the closeness record names the project version {close['project_version']}, "

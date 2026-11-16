@@ -1,11 +1,11 @@
-// Package asima is the Go interface of the asima inference runtime for
+// Package asirl is the Go interface of the asirl inference runtime for
 // Apple Silicon Macs: a loaded model takes texts and returns embeddings
 // (Embed), token labels (LabelTokens) or pair labels (LabelPairs), the one
 // of the three its head answers, which Kind names.
 //
-// The package wraps the C interface of runtime/include/asima.h through cgo
+// The package wraps the C interface of runtime/include/asirl.h through cgo
 // and nothing else; docs/interface.md describes both. It requires no other
-// Go module. The link line names the static library target/release/libasima.a
+// Go module. The link line names the static library target/release/libasirl.a
 // (`make build`) and the two system frameworks the library calls into, so
 // the package builds from this repository as it lies; a consumer elsewhere
 // sets CGO_CFLAGS and CGO_LDFLAGS to its copies of the header and the
@@ -24,16 +24,16 @@
 // never as a crash. A Model may be used from several goroutines at once:
 // tokenisation runs outside any lock, and the GPU passes of one model run
 // one after another behind the model's own lock; the same texts give the
-// same bytes from sixteen goroutines as from one (asima_test.go holds it
+// same bytes from sixteen goroutines as from one (asirl_test.go holds it
 // to that). Close releases the GPU resources; the garbage collector does
 // not, so every Load is paired with a Close.
-package asima
+package asirl
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../runtime/include -mmacosx-version-min=15.0
-#cgo LDFLAGS: -L${SRCDIR}/../../target/release -lasima -lobjc -framework Foundation -framework Metal
+#cgo LDFLAGS: -L${SRCDIR}/../../target/release -lasirl -lobjc -framework Foundation -framework Metal
 #include <stdlib.h>
-#include "asima.h"
+#include "asirl.h"
 */
 import "C"
 
@@ -46,7 +46,7 @@ import (
 )
 
 // Code is the kind of failure, the integer of the C interface's
-// ASIMA_ERROR_* constants (runtime/src/error.rs fixes the numbers).
+// ASIRL_ERROR_* constants (runtime/src/error.rs fixes the numbers).
 type Code int32
 
 // The codes of the C interface, by number.
@@ -91,7 +91,7 @@ func (c Code) String() string {
 }
 
 // Kind is which call a model answers, the integer of the C interface's
-// ASIMA_KIND_* constants.
+// ASIRL_KIND_* constants.
 type Kind int32
 
 // The kinds of the C interface, by number.
@@ -145,23 +145,23 @@ func (e *Error) Is(target error) bool {
 // built from, `.dirty` appended when its inputs differed from that commit,
 // `unknown` where git could not say).
 func Version() string {
-	return C.GoString(C.asima_version())
+	return C.GoString(C.asirl_version())
 }
 
 // Build returns the build in words: the full commit, whether the inputs
 // matched it, the cargo profile and the deployment target.
 func Build() string {
-	return C.GoString(C.asima_build())
+	return C.GoString(C.asirl_build())
 }
 
 // takeError turns the error object of a failed call into an *Error and
 // frees it.
-func takeError(status C.int32_t, raw *C.asima_error) error {
+func takeError(status C.int32_t, raw *C.asirl_error) error {
 	if raw == nil {
 		return &Error{Code: Code(status), Message: "the runtime reported no reason"}
 	}
-	err := &Error{Code: Code(C.asima_error_code(raw)), Message: C.GoString(C.asima_error_message(raw))}
-	C.asima_error_free(raw)
+	err := &Error{Code: Code(C.asirl_error_code(raw)), Message: C.GoString(C.asirl_error_message(raw))}
+	C.asirl_error_free(raw)
 	return err
 }
 
@@ -177,7 +177,7 @@ type LoadOptions struct {
 // Model is a loaded model on the default GPU.
 type Model struct {
 	mu     sync.RWMutex
-	handle *C.asima_model
+	handle *C.asirl_model
 }
 
 // Load loads the model of the directory dir (config.json, tokenizer.json,
@@ -189,14 +189,14 @@ func Load(dir string, options *LoadOptions) (*Model, error) {
 	}
 	cDir := C.CString(dir)
 	defer C.free(unsafe.Pointer(cDir))
-	var cOptions C.asima_load_options
+	var cOptions C.asirl_load_options
 	if options != nil {
 		cOptions.memory_limit = C.uint64_t(options.MemoryLimit)
 	}
-	var handle *C.asima_model
-	var raw *C.asima_error
-	status := C.asima_model_load(cDir, &cOptions, &handle, &raw)
-	if status != C.ASIMA_OK {
+	var handle *C.asirl_model
+	var raw *C.asirl_error
+	status := C.asirl_model_load(cDir, &cOptions, &handle, &raw)
+	if status != C.ASIRL_OK {
 		return nil, takeError(status, raw)
 	}
 	return &Model{handle: handle}, nil
@@ -209,7 +209,7 @@ func (m *Model) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.handle != nil {
-		C.asima_model_release(m.handle)
+		C.asirl_model_release(m.handle)
 		m.handle = nil
 	}
 	return nil
@@ -225,7 +225,7 @@ func (m *Model) Kind() Kind {
 	if m.handle == nil {
 		return 0
 	}
-	return Kind(C.asima_model_kind(m.handle))
+	return Kind(C.asirl_model_kind(m.handle))
 }
 
 // Dimension returns the width of an uncut embedding, 0 after Close.
@@ -235,7 +235,7 @@ func (m *Model) Dimension() int {
 	if m.handle == nil {
 		return 0
 	}
-	return int(C.asima_model_dimension(m.handle))
+	return int(C.asirl_model_dimension(m.handle))
 }
 
 // TokenLimit returns the token limit a text is shortened to unless the
@@ -246,7 +246,7 @@ func (m *Model) TokenLimit() int {
 	if m.handle == nil {
 		return 0
 	}
-	return int(C.asima_model_token_limit(m.handle))
+	return int(C.asirl_model_token_limit(m.handle))
 }
 
 // LoadSeconds returns the seconds the load took, files to bound path, 0
@@ -257,7 +257,7 @@ func (m *Model) LoadSeconds() float64 {
 	if m.handle == nil {
 		return 0
 	}
-	return float64(C.asima_model_load_seconds(m.handle))
+	return float64(C.asirl_model_load_seconds(m.handle))
 }
 
 // EmbedOptions is what a caller may set for an embedding call. The zero
@@ -348,7 +348,7 @@ func (m *Model) Embed(texts []string, options *EmbedOptions) (*EmbedResult, erro
 	}
 	defer free()
 
-	var cOptions C.asima_embed_options
+	var cOptions C.asirl_embed_options
 	if options != nil {
 		if options.Prefix != "" {
 			cOptions.prefix = C.CString(options.Prefix)
@@ -361,27 +361,27 @@ func (m *Model) Embed(texts []string, options *EmbedOptions) (*EmbedResult, erro
 		}
 	}
 
-	var raw *C.asima_result
-	var rawError *C.asima_error
-	status := C.asima_embed(m.handle, textsPointer, C.size_t(len(texts)), &cOptions, &raw, &rawError)
-	if status != C.ASIMA_OK {
+	var raw *C.asirl_result
+	var rawError *C.asirl_error
+	status := C.asirl_embed(m.handle, textsPointer, C.size_t(len(texts)), &cOptions, &raw, &rawError)
+	if status != C.ASIRL_OK {
 		return nil, takeError(status, rawError)
 	}
-	defer C.asima_result_release(raw)
+	defer C.asirl_result_release(raw)
 
-	count := int(C.asima_result_count(raw))
-	dimension := int(C.asima_result_dimension(raw))
+	count := int(C.asirl_result_count(raw))
+	dimension := int(C.asirl_result_dimension(raw))
 	result := &EmbedResult{Dimension: dimension, Embeddings: make([]Embedding, count)}
 	for index := 0; index < count; index++ {
 		vector := make([]float32, dimension)
 		if dimension > 0 {
-			row := C.asima_result_vector(raw, C.size_t(index))
+			row := C.asirl_result_vector(raw, C.size_t(index))
 			copy(vector, unsafe.Slice((*float32)(unsafe.Pointer(row)), dimension))
 		}
 		result.Embeddings[index] = Embedding{
 			Vector:    vector,
-			Shortened: C.asima_result_shortened(raw, C.size_t(index)) != 0,
-			Tokens:    int(C.asima_result_tokens(raw, C.size_t(index))),
+			Shortened: C.asirl_result_shortened(raw, C.size_t(index)) != 0,
+			Tokens:    int(C.asirl_result_tokens(raw, C.size_t(index))),
 		}
 	}
 	return result, nil

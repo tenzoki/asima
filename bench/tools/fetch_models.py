@@ -56,7 +56,7 @@ from bench.harness import manifest as manifests
 from bench.harness.manifest import FileEntry, Manifest
 
 HUGGING_FACE = "https://huggingface.co"
-USER_AGENT = "asima-fetch/1"
+USER_AGENT = "asirl-fetch/1"
 PART_SUFFIX = ".part"
 CHUNK = 1 << 20
 TIMEOUT_SECONDS = 60

@@ -7,7 +7,7 @@
 //! (`bench/harness/closeness.py`), computed here in the same way, and the
 //! thresholds are the spec's C7:
 //!
-//! - `embed`: the cosine in f64 over the reference's and asima's vectors; a
+//! - `embed`: the cosine in f64 over the reference's and asirl's vectors; a
 //!   text the reference did not answer in full (its state `shortened`)
 //!   stays out of the figures and is printed beside them; the pass is every
 //!   compared cosine at least 0.999. The test prints the minimum, the first
@@ -18,11 +18,11 @@
 //!   per cut with the embedding call's `dimensions`, and the cosines
 //!   against the record's cut vectors are held to the same bar and printed
 //!   apart. The record cut the normalised vector and normalised again
-//!   (`cut_rule`); asima cuts the pooled row and scales it to unit length,
+//!   (`cut_rule`); asirl cuts the pooled row and scales it to unit length,
 //!   which is the same vector, because a cut commutes with a uniform
 //!   scaling.
 //! - `label_tokens`: the share of identical labels over all tokens of the
-//!   compared texts, labels compared by index where asima's token ids
+//!   compared texts, labels compared by index where asirl's token ids
 //!   equal the reference's, a text whose ids differ counting with all its
 //!   tokens as differing and listed; the pass is a share of at least 0.999.
 //!   The window settings are the record's: `stride` and `block_size`
@@ -36,12 +36,12 @@
 //!   mean difference of at most 0.01.
 //!
 //! The test records nothing: the harness's `configurations` target writes
-//! the closeness record later. Ignored unless `ASIMA_MODELS` names the
+//! the closeness record later. Ignored unless `ASIRL_MODELS` names the
 //! models directory; `make closeness MODEL=<name>` runs it for one model:
 //!
-//!     ASIMA_MODELS=models ASIMA_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test closeness -- --ignored --nocapture every_text
+//!     ASIRL_MODELS=models ASIRL_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test closeness -- --ignored --nocapture every_text
 //!
-//! `ASIMA_MODEL` names one model directory under `ASIMA_MODELS`, under
+//! `ASIRL_MODEL` names one model directory under `ASIRL_MODELS`, under
 //! `bench/checksets/closeness` and under `bench/reference`; without it the
 //! test takes every closeness record whose model the runtime can load and
 //! says which it skipped and why: an architecture without a path yet
@@ -60,11 +60,11 @@
 //! runs of 2026-11-13 in which the system ended the longer command buffers
 //! and threadgroups).
 //!
-//! With `ASIMA_BACKEND=mlx` set in the build with `FEATURES=mlx-experiment`
+//! With `ASIRL_BACKEND=mlx` set in the build with `FEATURES=mlx-experiment`
 //! (the experiment switch of `runtime/src/model/mod.rs`), both tests run the
 //! MLX path of `runtime/src/mlx/encoder_bert_mlx.rs` in place of the own
 //! path, and `every_text` gates on C7 through it as it does through the own
-//! path; `ASIMA_MLX_MASK_FORM` selects the attention's mask form for the
+//! path; `ASIRL_MLX_MASK_FORM` selects the attention's mask form for the
 //! wall-time measurement of the two forms, which that module's header
 //! records.
 //!
@@ -80,13 +80,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use asima::error::Code;
-use asima::gpu::Device;
-use asima::json::Value;
-use asima::model::encoder_bert::PathOptions;
-use asima::model::{LoadOptions, Model};
-use asima::pipeline::timers::Timers;
-use asima::pipeline::{EmbedOptions, LabelOptions};
+use asirl::error::Code;
+use asirl::gpu::Device;
+use asirl::json::Value;
+use asirl::model::encoder_bert::PathOptions;
+use asirl::model::{LoadOptions, Model};
+use asirl::pipeline::timers::Timers;
+use asirl::pipeline::{EmbedOptions, LabelOptions};
 
 /// Spec C7: every cosine at least this.
 const COSINE_MINIMUM: f64 = 0.999;
@@ -102,16 +102,16 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").to_path_buf()
 }
 
-/// The models directory `ASIMA_MODELS` names, read from the workspace root.
+/// The models directory `ASIRL_MODELS` names, read from the workspace root.
 fn models_root() -> PathBuf {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     workspace_root().join(root)
 }
 
-/// The model directories to check: `ASIMA_MODEL`, or every directory under
+/// The model directories to check: `ASIRL_MODEL`, or every directory under
 /// `bench/reference` with a closeness record.
 fn model_dirs(reference: &Path) -> (Vec<String>, bool) {
-    if let Some(model) = std::env::var_os("ASIMA_MODEL") {
+    if let Some(model) = std::env::var_os("ASIRL_MODEL") {
         return (vec![model.to_string_lossy().into_owned()], true);
     }
     let mut dirs: Vec<String> = std::fs::read_dir(reference)
@@ -321,30 +321,30 @@ fn first_percentile(values: &[f64]) -> f64 {
     ascending[(values.len().div_ceil(100)).saturating_sub(1)]
 }
 
-/// The path options `ASIMA_PATH` names, if set.
+/// The path options `ASIRL_PATH` names, if set.
 fn path_from_env() -> Option<PathOptions> {
-    std::env::var("ASIMA_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
+    std::env::var("ASIRL_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
 }
 
 /// The path in words for the report line: the options, and on the MLX path
-/// of the experiment (`ASIMA_BACKEND=mlx`, the build with
+/// of the experiment (`ASIRL_BACKEND=mlx`, the build with
 /// `FEATURES=mlx-experiment`) its mask form and the linked MLX's version.
 fn describe(model: &Model) -> String {
     let path = model.path();
     #[cfg(feature = "mlx-experiment")]
-    if let asima::model::ModelPath::EncoderBertMlx(mlx) = path {
+    if let asirl::model::ModelPath::EncoderBertMlx(mlx) = path {
         return format!(
             "{} over MLX {}, mask form {}",
             path.options().describe(),
-            asima::mlx::version().unwrap_or_else(|error| error.to_string()),
+            asirl::mlx::version().unwrap_or_else(|error| error.to_string()),
             mlx.mask_form().name()
         );
     }
     path.options().describe()
 }
 
-/// Loads `dir` with the options `ASIMA_PATH` names and on the backend
-/// `ASIMA_BACKEND` selects (`Model::load` reads it; unset is the own path).
+/// Loads `dir` with the options `ASIRL_PATH` names and on the backend
+/// `ASIRL_BACKEND` selects (`Model::load` reads it; unset is the own path).
 fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
     let device = Device::open().expect("a Metal device");
     let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
@@ -366,7 +366,7 @@ fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
     }
 }
 
-/// What asima answered for one text or pair, in the record's terms.
+/// What asirl answered for one text or pair, in the record's terms.
 struct Answer {
     request: String,
     index: u64,
@@ -467,7 +467,7 @@ fn compare_embeddings(dir: &str, what: &str, cosines: &[f64], seconds: f64, fail
     }
 }
 
-/// The cut vectors of the record against asima's embedding cut to each of
+/// The cut vectors of the record against asirl's embedding cut to each of
 /// the record's dimensions (module header): one more pass over the check
 /// set per cut, the texts the full comparison compared.
 fn compare_cuts(
@@ -487,7 +487,7 @@ fn compare_cuts(
             .iter()
             .map(|&index| {
                 let (answer, record) = (&answers[index], &reference.results[index]);
-                assert_eq!(answer.vector.len(), cut, "{dir}: asima's vector is cut to {cut}");
+                assert_eq!(answer.vector.len(), cut, "{dir}: asirl's vector is cut to {cut}");
                 assert_eq!(record.cut_vectors[position].len(), cut, "{dir}: the record's vector is cut to {cut}");
                 cosine(&answer.vector, &record.cut_vectors[position])
             })
@@ -507,7 +507,7 @@ fn compare_token_labels(dir: &str, compared: &[(&Answer, &RecordResult)], second
         total += record.labels.len();
         if answer.ids != record.ids {
             ids_differ.push(format!(
-                "{} {} (reference {} tokens, asima {})",
+                "{} {} (reference {} tokens, asirl {})",
                 record.request,
                 record.index,
                 record.ids.len(),
@@ -577,7 +577,7 @@ fn compare_pair_labels(dir: &str, compared: &[(&Answer, &RecordResult)], seconds
 }
 
 #[test]
-#[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --release --test closeness -- --ignored every_text"]
+#[ignore = "needs the downloaded models: ASIRL_MODELS=models cargo test --offline --release --test closeness -- --ignored every_text"]
 fn every_text_of_the_check_set_reaches_the_bar() {
     let models = models_root();
     let root = workspace_root();
@@ -612,7 +612,7 @@ fn every_text_of_the_check_set_reaches_the_bar() {
             let shortened_by_reference = record.state == "shortened";
             if answer.shortened != shortened_by_reference {
                 flags_differing.push(format!(
-                    "{} {}: asima {}, the reference {}",
+                    "{} {}: asirl {}, the reference {}",
                     record.request,
                     record.index,
                     if answer.shortened { "shortened" } else { "ok" },
@@ -624,7 +624,7 @@ fn every_text_of_the_check_set_reaches_the_bar() {
                 compared_indices.push(index);
             } else {
                 excluded.push(format!(
-                    "{} {} ({}, asima {} tokens{})",
+                    "{} {} ({}, asirl {} tokens{})",
                     record.request,
                     record.index,
                     record.state,
@@ -697,7 +697,7 @@ fn bound_and_baseline(root: &Path, dir: &str) -> Option<Beside> {
 }
 
 #[test]
-#[ignore = "a measurement: ASIMA_MODELS=models cargo test --offline --release --test closeness -- --ignored --nocapture wall_time"]
+#[ignore = "a measurement: ASIRL_MODELS=models cargo test --offline --release --test closeness -- --ignored --nocapture wall_time"]
 fn the_wall_time_over_the_frozen_request_set() {
     let models = models_root();
     let root = workspace_root();
@@ -735,7 +735,7 @@ fn the_wall_time_over_the_frozen_request_set() {
             "wall time {dir}: {} requests, {items} texts or pairs, {tokens} tokens; warm-up {warm_up:.3} s, timed passes {passes:?}; median {median:.3} s, spread {spread:.3} s; {beside}",
             requests.len()
         );
-        if std::env::var_os("ASIMA_TIMERS").is_some() {
+        if std::env::var_os("ASIRL_TIMERS").is_some() {
             let mut timers = Timers::new();
             for request in &requests {
                 match reference.kind.as_str() {

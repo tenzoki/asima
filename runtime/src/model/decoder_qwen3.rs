@@ -234,7 +234,7 @@ impl DecoderQwen3 {
     ///   `261113-1030-…`, option 2), and the layer test holds the fp32
     ///   path to its record.
     ///
-    /// The stage timers of the fp32 run (`ASIMA_TIMERS=1`, one command
+    /// The stage timers of the fp32 run (`ASIRL_TIMERS=1`, one command
     /// buffer per dispatch, 35.9 s of GPU time) put the products at 83.2
     /// percent (the fused gated block 30.9, the query-key-value projections
     /// 22.2, the down projection 18.0, the output projection 12.0), the

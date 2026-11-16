@@ -49,7 +49,7 @@ Decoding. Greedy: at every position the token with the highest score, the
 lowest id on an exact tie, and the continuation runs for exactly `max_tokens`
 tokens (256) whatever the model emits; an end token in the continuation is
 recorded by position and does not stop it, as the report's token rule fixes
-for every project. Under the recorded continuation, asima and the comparison
+for every project. Under the recorded continuation, asirl and the comparison
 projects read their own most likely token at every position (plan steps 15,
 17 and 53).
 

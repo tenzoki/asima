@@ -1,9 +1,9 @@
-// The Go example of the asima interface. Its one requirement is the Go
+// The Go example of the asirl interface. Its one requirement is the Go
 // package of this repository, taken from the tree beside it.
-module asima.local/examples/go/embed
+module asirl.local/examples/go/embed
 
 go 1.26
 
-require asima.local/go/asima v0.0.0
+require asirl.local/go/asirl v0.0.0
 
-replace asima.local/go/asima => ../../../go/asima
+replace asirl.local/go/asirl => ../../../go/asirl

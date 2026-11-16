@@ -2,9 +2,9 @@
 //! `261114-1630-the-mlx-path-binds-its-stream-to-the-loading-thread-so-a-run-on-another-os-thread-fails-with-no-stream-in-current-thread.md`):
 //! the C interface promises its caller no thread, so a model loaded on one
 //! OS thread has to run on any other. In MLX 0.32.4 a stream is bound to the
-//! thread that created it (`asima::mlx`, `# Streams and threads`), and the
+//! thread that created it (`asirl::mlx`, `# Streams and threads`), and the
 //! path takes a thread-unsafe stream, registered for every thread, instead
-//! of the thread's default stream (`asima::mlx::encoder_bert_mlx`,
+//! of the thread's default stream (`asirl::mlx::encoder_bert_mlx`,
 //! `# Threads`). Three tests, in that order of evidence:
 //!
 //! 1. The affinity as MLX has it: an operation scheduled on one thread's
@@ -21,11 +21,11 @@
 //!    thread's call returning the same vectors. In every test the creating
 //!    thread lives on while the others run, for the reason
 //!    [`created_then_used_elsewhere`] gives. Needs the model under
-//!    `ASIMA_MODELS` and skips, naming the reason, when the variable is unset
+//!    `ASIRL_MODELS` and skips, naming the reason, when the variable is unset
 //!    or the model is not fetched; `make test` does not set the variable for
 //!    this test, so it is run by hand, in release, for the load's sake:
 //!
-//!        ASIMA_MODELS=models cargo test --offline --release --features asima/mlx-experiment --test mlx_threads -- --nocapture
+//!        ASIRL_MODELS=models cargo test --offline --release --features asirl/mlx-experiment --test mlx_threads -- --nocapture
 //!
 //! The test exists only with the feature `mlx-experiment` (`required-features`
 //! in `runtime/Cargo.toml`) and needs a Metal GPU.
@@ -34,11 +34,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use asima::Code;
-use asima::gpu::Device;
-use asima::mlx::{self, Array, Stream};
-use asima::model::{Backend, LoadOptions, Model};
-use asima::pipeline::EmbedOptions;
+use asirl::Code;
+use asirl::gpu::Device;
+use asirl::mlx::{self, Array, Stream};
+use asirl::model::{Backend, LoadOptions, Model};
+use asirl::pipeline::EmbedOptions;
 
 const MODEL: &str = "multilingual-e5-base";
 const TOLERANCE: f32 = 1e-5;
@@ -78,7 +78,7 @@ fn inputs() -> Inputs {
 }
 
 /// `fast_layer_norm(addmm(bias, x, weight))` on `s`, lazily.
-fn sequence(inputs: &Inputs, s: &Stream) -> Result<Array, asima::Error> {
+fn sequence(inputs: &Inputs, s: &Stream) -> Result<Array, asirl::Error> {
     let product = mlx::addmm(&inputs.bias, &inputs.x, &inputs.weight, 1.0, 1.0, s)?;
     mlx::fast_layer_norm(&product, Some(&inputs.gamma), Some(&inputs.beta), 1e-5, s)
 }
@@ -228,10 +228,10 @@ fn a_thread_unsafe_stream_evaluates_on_any_thread() {
     assert_close(&third, &first, 0.0, "the sequence on a third thread");
 }
 
-/// The directory of multilingual-e5-base under `ASIMA_MODELS`, or the reason
+/// The directory of multilingual-e5-base under `ASIRL_MODELS`, or the reason
 /// the model test is skipped.
 fn model_dir() -> Result<PathBuf, String> {
-    let root = std::env::var_os("ASIMA_MODELS").ok_or("ASIMA_MODELS does not name the models directory")?;
+    let root = std::env::var_os("ASIRL_MODELS").ok_or("ASIRL_MODELS does not name the models directory")?;
     let root = PathBuf::from(root);
     let root = if root.is_absolute() { root } else { Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(root) };
     let dir = root.join(MODEL);

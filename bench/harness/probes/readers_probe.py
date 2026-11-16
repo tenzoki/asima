@@ -386,7 +386,7 @@ def _worker() -> int:
                 held.append(buffer)
                 reply(bytes=command["bytes"])
             elif action == "file_create":
-                directory = tempfile.mkdtemp(prefix="asima-readers-probe-")
+                directory = tempfile.mkdtemp(prefix="asirl-readers-probe-")
                 block = os.urandom(2**20)
                 with open(os.path.join(directory, "mapped.bin"), "wb") as file:
                     for _ in range(command["bytes"] // len(block)):

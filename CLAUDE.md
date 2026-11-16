@@ -1,9 +1,9 @@
-# asima
+# asirl
 
 **Language:** de
 **Artifact language:** en
 
-asima is an inference runtime for Apple Silicon Macs, written in this project, that runs the encoder and generative models of its model set on the GPU, takes text and returns embeddings, labels or generated text, and is callable from C and from Go. Version 1 succeeds only if, on the reference machine, it is faster than the fastest of ONNX Runtime, Ollama, llama.cpp and MLX for every model while its results stay close to those of the uncompressed originals.
+asirl is an inference runtime for Apple Silicon Macs, written in this project, that runs the encoder and generative models of its model set on the GPU, takes text and returns embeddings, labels or generated text, and is callable from C and from Go. Version 1 succeeds only if, on the reference machine, it is faster than the fastest of ONNX Runtime, Ollama, llama.cpp and MLX for every model while its results stay close to those of the uncompressed originals.
 
 The two language lines above bind every session: replies in the chat are German; every record and file (specs, plans, issues, decisions, commit messages, code, comments, READMEs) is English.
 

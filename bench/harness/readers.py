@@ -48,7 +48,7 @@ record carries both. One place combines them: the session-mode rule of
 `protocol` takes the larger.
 
 The case step 4 left out, a GPU buffer created without a copy over a mapped
-file, which is how asima holds its weights, was probed in step 20 on the same
+file, which is how asirl holds its weights, was probed in step 20 on the same
 machine on 2026-11-12 (`bench.harness.probes.mapped_buffer_probe`, result file
 `bench/results/probes/mapped_buffer.json`). Metal wraps a read-only private
 mapping of a file of 1 GiB without a copy, and a shader reads every word of
@@ -56,7 +56,7 @@ it (its checksum equals the CPU's). After that read neither figure counts the
 mapping: the footprint grew by 5 636 120 bytes and the resident size by
 5 226 496 bytes. A Metal buffer of 1 GiB filled on the GPU raised the
 footprint by 1 073 856 512 bytes and the resident size by 131 072 bytes, as in
-step 4. In asima's layout, both buffers touched by the GPU alone, the
+step 4. In asirl's layout, both buffers touched by the GPU alone, the
 footprint therefore counts the Metal buffers and not the mapped weights, the
 resident size counts neither, and the larger of the two and their sum both
 undercount by the weights. Once the CPU has read every word of both buffers,
@@ -67,7 +67,7 @@ file-backed pages apart: while only the GPU has read the mapping, `vmmap`
 lists "mapped file" as 1.1 GiB virtual and 528 KiB resident, and `footprint`
 lists the Metal buffer as 1029 MB dirty under "IOAccelerator (graphics)" and
 the mapped file as 528 KB clean. So no reading of the process counts weights
-the GPU alone reads: a figure for asima's layout takes them from the size of
+the GPU alone reads: a figure for asirl's layout takes them from the size of
 the mapped files, or from the virtual size of the "mapped file" regions
 `vmmap` reports, beside the footprint.
 

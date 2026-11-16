@@ -1,4 +1,4 @@
-# asima: build, test and measurement entry points.
+# asirl: build, test and measurement entry points.
 #
 # How this file documents itself:
 #   "##@ <heading>"               starts a group in the output of `make help`.
@@ -49,20 +49,20 @@ help:
 	@echo 'Variables'
 	@echo '  MODEL=<name>                      one model of the model set, for example all-MiniLM-L6-v2'
 	@echo '  PART=encoders|generation          one part of the model set'
-	@echo '  PROJECT=asima|ort|ollama|llamacpp|mlx   one project of the harness'
+	@echo '  PROJECT=asirl|ort|ollama|llamacpp|mlx   one project of the harness'
 	@echo '  DRY=1                             dry run'
-	@echo '  FEATURES=mlx-experiment           the experiment build: build, test, lint and asima-go link mlx-c from bench/vendor/mlx-c (experiment plan step 2); not the shipped configuration'
+	@echo '  FEATURES=mlx-experiment           the experiment build: build, test, lint and asirl-go link mlx-c from bench/vendor/mlx-c (experiment plan step 2); not the shipped configuration'
 
 # FEATURES names cargo features of the runtime crate; build, test, lint,
-# asima-go and examples pass them to cargo. Cargo at the root of a virtual
+# asirl-go and examples pass them to cargo. Cargo at the root of a virtual
 # workspace takes a feature only as <package>/<feature> (a bare name is
 # refused with "none of the selected packages contains this feature"), so
 # the variable is spelled out per feature here. The experiment feature also
-# selects the Go build tag asima_mlx, under which go/asima/link_mlx.go adds
+# selects the Go build tag asirl_mlx, under which go/asirl/link_mlx.go adds
 # the mlx-c archives to the cgo line, and the C examples' link line gains
-# the same archives and libraries (ASIMA_MLX_LINK_LIBS).
-CARGO_FEATURES = $(if $(FEATURES),--features $(foreach feature,$(FEATURES),asima/$(feature)))
-GO_TAGS = $(if $(filter mlx-experiment,$(FEATURES)),-tags asima_mlx)
+# the same archives and libraries (ASIRL_MLX_LINK_LIBS).
+CARGO_FEATURES = $(if $(FEATURES),--features $(foreach feature,$(FEATURES),asirl/$(feature)))
+GO_TAGS = $(if $(filter mlx-experiment,$(FEATURES)),-tags asirl_mlx)
 
 ## check: Run build, tests, lint, examples, Go tests and the own-code audit
 
@@ -74,13 +74,13 @@ build:
 # deployment target and keeps cargo offline; runtime/build.rs compiles the
 # Objective-C Metal host module with the system clang. With
 # FEATURES=mlx-experiment build.rs also links the mlx-c archives from
-# bench/vendor/mlx-c/build (or ASIMA_MLXC_DIR); without the variable the
+# bench/vendor/mlx-c/build (or ASIRL_MLXC_DIR); without the variable the
 # build is the shipped configuration and links nothing from bench/vendor/.
 .PHONY: build
 ## test: Run the runtime tests that need no model, units and GPU routines, then the C-interface walk over the fetched models
 test:
 	cargo test --workspace --offline $(CARGO_FEATURES)
-	ASIMA_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models $(CARGO_FEATURES)
+	ASIRL_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models $(CARGO_FEATURES)
 # runtime/tests/gpu_selftest.rs runs every function of the Metal host module
 # on the device, so the target needs a GPU of the Apple7 family or later.
 # The second command is runtime/tests/capi_models.rs (plan step 42): every
@@ -110,8 +110,8 @@ audit-own-code:
 ## examples: Build the C and Go example programs against the published interface and run each one whose model is fetched
 examples: build
 	mkdir -p build/examples
-	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/embed.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/embed-c
-	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/labels.c target/release/libasima.a $(ASIMA_LINK_LIBS) -o build/examples/labels-c
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/embed.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/embed-c
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=15.0 -I runtime/include examples/c/labels.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/labels-c
 	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/examples/embed-go .
 	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/examples/labels-go .
 	$(call RUN_EXAMPLE,embed-c,$(EXAMPLE_EMBED_MODEL))
@@ -121,11 +121,11 @@ examples: build
 	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_PAIRS_MODEL))
 	$(call RUN_EXAMPLE,labels-go,$(EXAMPLE_PAIRS_MODEL))
 # The C examples (examples/c/embed.c, examples/c/labels.c) are compiled with
-# the system clang against runtime/include/asima.h and linked with the
+# the system clang against runtime/include/asirl.h and linked with the
 # system linker against the static library and the frameworks of its
 # native-static-libs line, which `make audit-own-code` reads. The Go
 # examples (examples/go/embed, examples/go/labels) use the Go package
-# go/asima, whose cgo directives name the same archive and frameworks. Each
+# go/asirl, whose cgo directives name the same archive and frameworks. Each
 # loads a model from a path argument:
 #     build/examples/embed-c models/all-MiniLM-L6-v2 "A sentence."
 #     build/examples/labels-go models/sat-3l-sm "Ein Satz. Und noch einer."
@@ -135,12 +135,12 @@ examples: build
 # whose model is not fetched under models/ is skipped with a line saying so.
 # A Go binary is removed before its build, because the Go build cache does
 # not read the archive's content: with the output in place a rebuilt
-# libasima.a would not be linked again. Under FEATURES=mlx-experiment the C
+# libasirl.a would not be linked again. Under FEATURES=mlx-experiment the C
 # link line gains what that build of the library asks its consumers for,
-# the same flags go/asima/link_mlx.go carries, and the Go builds take the
-# tag asima_mlx.
-ASIMA_LINK_LIBS = -lobjc -framework Foundation -framework Metal $(if $(filter mlx-experiment,$(FEATURES)),$(ASIMA_MLX_LINK_LIBS))
-ASIMA_MLX_LINK_LIBS = -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
+# the same flags go/asirl/link_mlx.go carries, and the Go builds take the
+# tag asirl_mlx.
+ASIRL_LINK_LIBS = -lobjc -framework Foundation -framework Metal $(if $(filter mlx-experiment,$(FEATURES)),$(ASIRL_MLX_LINK_LIBS))
+ASIRL_MLX_LINK_LIBS = -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
 EXAMPLE_EMBED_MODEL = all-MiniLM-L6-v2
 EXAMPLE_TOKENS_MODEL = sat-3l-sm
 EXAMPLE_PAIRS_MODEL = bge-m3-zeroshot-v2.0-c
@@ -149,9 +149,9 @@ RUN_EXAMPLE = @if [ -f models/$(2)/config.json ]; then echo "build/examples/$(1)
 .PHONY: examples
 ## test-go: Run the tests of the Go package with the module proxy switched off
 test-go: build
-	cd go/asima && $(GO_ENV) go vet ./... && ASIMA_MODELS=$(CURDIR)/models $(GO_ENV) go test ./...
-# go/asima/asima_test.go loads all-MiniLM-L6-v2, sat-3l-sm and
-# bge-m3-zeroshot-v2.0-c under ASIMA_MODELS when they are fetched, and
+	cd go/asirl && $(GO_ENV) go vet ./... && ASIRL_MODELS=$(CURDIR)/models $(GO_ENV) go test ./...
+# go/asirl/asirl_test.go loads all-MiniLM-L6-v2, sat-3l-sm and
+# bge-m3-zeroshot-v2.0-c under ASIRL_MODELS when they are fetched, and
 # walks every model of CLOSENESS_ENCODERS through the package (plan step
 # 42), skipping a model that is not fetched by name; the error-path tests
 # over scratch files run without a model. GO_ENV keeps the module proxy off
@@ -183,7 +183,7 @@ unicode-tables:
 ## tok-check: Compare token ids with the reference tokenizer's for every text of the check set (MODEL)
 tok-check:
 	@test -n "$(MODEL)" || { echo "MODEL is required: a model directory under models/, for example all-MiniLM-L6-v2" >&2; exit 2; }
-	ASIMA_MODELS=models ASIMA_TOK_MODEL=$(MODEL) cargo test --offline --test tok_exact -- --ignored --nocapture
+	ASIRL_MODELS=models ASIRL_TOK_MODEL=$(MODEL) cargo test --offline --test tok_exact -- --ignored --nocapture
 # Reads models/<MODEL>/tokenizer.json with the runtime's tokenizer and
 # compares, for every text of bench/reference/<MODEL>/tokenizer.json (plan
 # step 10), the ids and the normalised form with the record's. The test
@@ -196,7 +196,7 @@ tok-check:
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:
 	@test -n "$(CLOSENESS_MODELS)" || { echo "MODEL=<name> or PART=encoders is required: a model directory under models/, for example all-MiniLM-L6-v2, or the encoder models brought up so far" >&2; exit 2; }
-	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test layers_exact -- --ignored --nocapture || exit 1; ASIMA_MODELS=models ASIMA_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test closeness -- --ignored --nocapture every_text || exit 1; done
+	@for m in $(CLOSENESS_MODELS); do echo "closeness $$m: the layer test, then the check set"; ASIRL_MODELS=models ASIRL_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test layers_exact -- --ignored --nocapture || exit 1; ASIRL_MODELS=models ASIRL_MODEL=$$m cargo test --offline --release $(CARGO_FEATURES) --test closeness -- --ignored --nocapture every_text || exit 1; done
 # The runtime's bring-up test (plan step 30), which records nothing; the
 # harness's `configurations` target writes the closeness record later. Per
 # model, two ignored tests in release (the GPU work is the same in debug,
@@ -210,7 +210,7 @@ closeness:
 # the record's kind and holds a label model to the token-label or pair-label
 # bar of C7 in the same way. PART=encoders takes every encoder model brought
 # up so far, the list below, which the steps that bring up a model extend.
-# With FEATURES=mlx-experiment and ASIMA_BACKEND=mlx in the environment both
+# With FEATURES=mlx-experiment and ASIRL_BACKEND=mlx in the environment both
 # tests run the MLX path of the experiment (runtime/src/mlx/encoder_bert_mlx.rs):
 # the layer test reports its per-level maxima without gating and gates on the
 # own path as before, the check set gates on C7 through it.
@@ -327,35 +327,35 @@ mlxc:
 # MLX and the tools it needs, the Metal compiler of Xcode among them. Nothing
 # from here is linked into any build of the runtime.
 .PHONY: mlxc
-## asima-go: Build the timing runner bench/asima-go into build/asima-go/ against the Go package and the runtime library
-asima-go: build
-	mkdir -p build/asima-go && rm -f build/asima-go/asima-runner && cd bench/asima-go && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/asima-go/asima-runner .
-# The runner uses the Go package go/asima alone (plan step 31, "asima as a
-# project of the harness"); the adapter bench/harness/adapters/asima.py
+## asirl-go: Build the timing runner bench/asirl-go into build/asirl-go/ against the Go package and the runtime library
+asirl-go: build
+	mkdir -p build/asirl-go && rm -f build/asirl-go/asirl-runner && cd bench/asirl-go && $(GO_ENV) go build $(GO_TAGS) -o $(CURDIR)/build/asirl-go/asirl-runner .
+# The runner uses the Go package go/asirl alone (plan step 31, "asirl as a
+# project of the harness"); the adapter bench/harness/adapters/asirl.py
 # starts it as its child. It depends on `build` so that the archive it links
 # is the current one, and the binary is removed first for the reason the
 # `examples` rule states. FEATURES=mlx-experiment builds the library with
-# the feature and the runner with the tag asima_mlx, so that the runner
+# the feature and the runner with the tag asirl_mlx, so that the runner
 # links the experiment build.
-.PHONY: asima-go
+.PHONY: asirl-go
 # The ONNX Runtime and llama.cpp runners are built first when PROJECT names
-# their project or every project; asima's runner when PROJECT names asima
+# their project or every project; asirl's runner when PROJECT names asirl
 # (`configurations` requires PROJECT, and `baseline` times the comparison
-# projects alone; `compare` names asima-go outright, because it times asima
+# projects alone; `compare` names asirl-go outright, because it times asirl
 # in every run). Make expands a prerequisite list when it reads the rule, so
 # the variables stand above the rules that use them.
 ORT_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter ort,$(PROJECT)),ort),ort-go)
 LLAMACPP_RUNNER_NEEDED = $(if $(if $(PROJECT),$(filter llamacpp,$(PROJECT)),llamacpp),llamacpp)
-ASIMA_RUNNER_NEEDED = $(if $(filter asima,$(PROJECT)),asima-go)
+ASIRL_RUNNER_NEEDED = $(if $(filter asirl,$(PROJECT)),asirl-go)
 ## configurations: Measure the closeness of a project's candidates, screen them and select what the protocol times (PROJECT; MODEL or PART; CANDIDATE; LOAD_MAX)
-configurations: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) $(ASIMA_RUNNER_NEEDED)
+configurations: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) $(ASIRL_RUNNER_NEEDED)
 	@test -n "$(PROJECT)" || { echo "PROJECT is required" >&2; exit 2; }
 	$(LOAD_MAX_ENV) python3 -B -m bench.harness.configurations --project $(PROJECT) $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(foreach name,$(CANDIDATE),--candidate $(name))
 # Writes one closeness record per candidate to bench/results/closeness/ and,
 # for a project with candidates, the selection record to
 # bench/results/selection/; the raw results go to build/closeness-raw/.
 # LOAD_MAX=<bar> sets the load bar of the machine check for this run.
-# PROJECT=asima measures the runtime through bench/asima-go, built first
+# PROJECT=asirl measures the runtime through bench/asirl-go, built first
 # against the current library, in its single configuration `default`.
 .PHONY: configurations
 ## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY, LOAD_MAX)
@@ -370,7 +370,7 @@ baseline: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED)
 # The load bar of the machine check (bench/harness/machine.py): 3.0 by default
 # by the user's ruling of 2026-11-10, where the report had 1.0. LOAD_MAX=<bar>
 # passes another bar through the environment variable the harness reads.
-LOAD_MAX_ENV = $(if $(LOAD_MAX),ASIMA_BENCH_LOAD_MAX=$(LOAD_MAX))
+LOAD_MAX_ENV = $(if $(LOAD_MAX),ASIRL_BENCH_LOAD_MAX=$(LOAD_MAX))
 ## ollama-serve: Restart the local Ollama server with the settings of ax-k2-1's class local-32gb, OLLAMA_CONTEXT_LENGTH=32768 and no other variable (plan step 13)
 ollama-serve:
 	$(OLLAMA_STOP)
@@ -413,7 +413,7 @@ baseline-check:
 # Reads bench/results/baseline/, bench/results/selection/ and
 # bench/results/closeness/ and joins them by model, project and configuration
 # (plan step 18). compare-check (step 32) calls the same module with the
-# comparison directory and --must-be-timed asima.
+# comparison directory and --must-be-timed asirl.
 .PHONY: baseline-check
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 kernel-bench:
@@ -424,7 +424,7 @@ kernel-bench:
 # path's and the measured path's (the activation and weight types the
 # runtime ships for the model, plan step 44), beside the fastest baseline
 # median and the fastest comparison project of the newest interim session.
-# The figure is a lower bound on asima's time per request set, not a
+# The figure is a lower bound on asirl's time per request set, not a
 # comparison: random weights, no tokenisation. PART=generation (step 24)
 # times the two generative models at bf16, 8 and 4 bits: the decoding step
 # as tokens per second (an upper bound) and the prompt pass over the set,
@@ -434,41 +434,41 @@ kernel-bench:
 # default; one costs minutes on the 14B model). The run takes no machine
 # check; it records the load average and the power source.
 .PHONY: kernel-bench
-## compare: Run asima and the comparison projects under the full protocol, one session per model, after asima's closeness and selection run (MODEL or PART; DRY, LOAD_MAX)
-compare: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) asima-go
+## compare: Run asirl and the comparison projects under the full protocol, one session per model, after asirl's closeness and selection run (MODEL or PART; DRY, LOAD_MAX)
+compare: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) asirl-go
 	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders|generation is required" >&2; exit 2; }
 	$(LOAD_MAX_ENV) python3 -B -m bench.harness.compare $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(if $(DRY),--dry)
 # Plan step 32. Per model the command first runs `make configurations
-# PROJECT=asima MODEL=<m>` (bench/harness/configurations.py), so that asima's
+# PROJECT=asirl MODEL=<m>` (bench/harness/configurations.py), so that asirl's
 # closeness record and selection record belong to the build that is timed,
-# then one session through the protocol runner over asima and the four
+# then one session through the protocol runner over asirl and the four
 # comparison projects, each in the configuration its newest selection record
 # names. MODEL=<m> writes to bench/results/interim/, PART=<part> to
-# bench/results/compare-<part>/, DRY=1 skips asima's closeness run and writes
+# bench/results/compare-<part>/, DRY=1 skips asirl's closeness run and writes
 # a dry session to bench/results/dry/ as `baseline` does; the module header
 # of bench/harness/compare.py states the three. Every runner is built first:
-# PROJECT is not read here, since every project takes part, and asima's
+# PROJECT is not read here, since every project takes part, and asirl's
 # runner is linked against the current library.
 .PHONY: compare
-## compare-check: Check the comparison records of one part: every model shows asima timed in its selected configuration with a closeness record of the same build that passes, and the four comparison projects as baseline-check holds them (PART)
+## compare-check: Check the comparison records of one part: every model shows asirl timed in its selected configuration with a closeness record of the same build that passes, and the four comparison projects as baseline-check holds them (PART)
 compare-check:
 	@test -n "$(PART)" || { echo "PART is required: encoders or generation" >&2; exit 2; }
 	python3 -B -m bench.harness.compare --check --part $(PART)
 # Calls bench/harness/baseline_check.py over bench/results/compare-<PART>/
-# with the projects asima, ort, ollama, llamacpp and mlx and asima as the
+# with the projects asirl, ort, ollama, llamacpp and mlx and asirl as the
 # project whose deciding record has to be timed; the directory and the
 # project list are bench/harness/compare.py's, so that they are spelled once.
 .PHONY: compare-check
-## mem: Measure asima's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; LOAD_MAX)
-mem: asima-go
+## mem: Measure asirl's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; LOAD_MAX)
+mem: asirl-go
 	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders is required" >&2; exit 2; }
 	$(LOAD_MAX_ENV) python3 -B -m bench.harness.memory $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART))
-# Plan step 43. Per model one run through asima's adapter on an idle machine
+# Plan step 43. Per model one run through asirl's adapter on an idle machine
 # behind the machine check: load, the frozen request set once as a warm-up
 # and once more, unload; no protocol session. The record under
-# bench/results/memory/<model>/<session>-asima-default.json carries both
+# bench/results/memory/<model>/<session>-asirl-default.json carries both
 # memory readings of the harness as peaks, the file term (the weight files
-# asima maps, summed), the ruled reading (footprint plus file term, the
+# asirl maps, summed), the ruled reading (footprint plus file term, the
 # user's ruling 4.6 of 2026-11-12) against the 12 GiB and 5 GiB budgets of
 # C8, and the estimate of runtime/src/weights/budget.rs beside it;
 # bench/harness/memory.py defines the layout and `python3 -B -m

@@ -60,6 +60,30 @@ RESIDENT_FROM_WAIT4 = "ru_maxrss from wait4 at the end of the process"
 RESIDENT_FROM_SAMPLES = "largest ri_resident_size read between runs"
 
 
+# The project names a record may carry for a project that has since been
+# renamed, mapped onto the name the project has now. The runtime was called
+# asima until the rename to asirl (layer plan step 3); the records written
+# before it name `asima` and are machine output, never edited, so they keep
+# pairing with the new ones only through this table (spec `## The name`).
+PROJECT_ALIASES = {"asima": "asirl"}
+
+
+def project_name(name: str) -> str:
+    """The name a project has now, for a name a record carries. Every reader
+    that joins records on a project name compares the names this returns, so
+    that a record written under an old name pairs with one written under the
+    new."""
+    return PROJECT_ALIASES.get(name, name)
+
+
+def project_spellings(project: str) -> tuple[str, ...]:
+    """Every name a record of `project` may carry in its file name: the name
+    the project has now first, then its old names. A reader that finds records
+    by file name globs each of these."""
+    current = project_name(project)
+    return (current, *sorted(old for old in PROJECT_ALIASES if project_name(old) == current))
+
+
 class RecordError(ValueError):
     """A record does not have the layout this module defines."""
 

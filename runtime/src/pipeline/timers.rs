@@ -25,7 +25,7 @@
 //!   printed beside it, never in its place.
 //!
 //! `make closeness` does not print them; the wall-time measurement of
-//! `runtime/tests/closeness.rs` prints one timed pass when `ASIMA_TIMERS=1`
+//! `runtime/tests/closeness.rs` prints one timed pass when `ASIRL_TIMERS=1`
 //! is set (its header says how).
 
 use std::fmt;

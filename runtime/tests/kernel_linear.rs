@@ -1,5 +1,5 @@
 //! The `linear` routine against two CPU references: the scalar f64 reference
-//! of `asima::gpu::reference` and Accelerate's `cblas_sgemm`, which this test
+//! of `asirl::gpu::reference` and Accelerate's `cblas_sgemm`, which this test
 //! binary alone links (the shipped library links Foundation and Metal only;
 //! `make audit-own-code` holds it to that). Every weight type, with and
 //! without a bias, every activation, every instantiated tile, and shapes that
@@ -20,10 +20,10 @@
 
 use std::fmt::Write as _;
 
-use asima::gpu::reference::{self, f32_to_bf16, f32_to_f16};
-use asima::gpu::routines::Operand;
-use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
-use asima::gpu::{Buffer, Device, LINEAR_SOURCE, Library};
+use asirl::gpu::reference::{self, f32_to_bf16, f32_to_f16};
+use asirl::gpu::routines::Operand;
+use asirl::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use asirl::gpu::{Buffer, Device, LINEAR_SOURCE, Library};
 
 #[link(name = "Accelerate", kind = "framework")]
 unsafe extern "C" {

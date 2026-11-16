@@ -14,7 +14,7 @@
 //!   `rope`), the type table has one row (`type_vocab_size` 1), and the
 //!   norm is the embedding's `LayerNorm` with the model's epsilon. The
 //!   rotary cosines and sines are computed here in the publisher's code and
-//!   handed to every layer; asima computes them inside the attention kernel.
+//!   handed to every layer; asirl computes them inside the attention kernel.
 //! - **Positions**: with `unpad_inputs` the positions of every sequence are
 //!   `0 .. length` (`torch.cat([self.position_ids[:l] for l in length])`),
 //!   and without it `0 .. seq_length` per padded row, the same numbering;

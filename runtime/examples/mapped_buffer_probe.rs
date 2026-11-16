@@ -30,7 +30,7 @@ use std::io::{self, BufRead, Write};
 use std::os::fd::AsRawFd;
 use std::process::ExitCode;
 
-use asima::gpu::{Buffer, Constant, Device, Error, Library, SELFTEST_SOURCE, page_size};
+use asirl::gpu::{Buffer, Constant, Device, Error, Library, SELFTEST_SOURCE, page_size};
 
 const WORDS_PER_THREAD: u32 = 256;
 const THREADGROUP: u32 = 256;

@@ -1,6 +1,6 @@
 [package]
 name = "kernel-bench"
-description = "Times a synthetic forward pass of the asima GPU routines with random weights: a bound on asima's time per request set, not a comparison"
+description = "Times a synthetic forward pass of the asirl GPU routines with random weights: a bound on asirl's time per request set, not a comparison"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ path = "src/main.rs"
 # The runtime and nothing else, by the rule of CLAUDE.md; `make audit-own-code`
 # checks it. The JSON reader and writer, the manifest reader and SHA-256 the
 # tool needs are its own modules.
-asima = { path = "../../runtime" }
+asirl = { path = "../../runtime" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

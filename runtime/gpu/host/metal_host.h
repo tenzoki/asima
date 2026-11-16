@@ -17,8 +17,8 @@
  *     thread. A pass is used from one thread at a time.
  */
 
-#ifndef ASIMA_METAL_HOST_H
-#define ASIMA_METAL_HOST_H
+#ifndef ASIRL_METAL_HOST_H
+#define ASIRL_METAL_HOST_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -118,4 +118,4 @@ void mh_pass_release(mh_pass *pass);
 }
 #endif
 
-#endif /* ASIMA_METAL_HOST_H */
+#endif /* ASIRL_METAL_HOST_H */

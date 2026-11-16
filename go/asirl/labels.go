@@ -1,8 +1,8 @@
-package asima
+package asirl
 
 /*
 #include <stdlib.h>
-#include "asima.h"
+#include "asirl.h"
 */
 import "C"
 
@@ -100,8 +100,8 @@ type LabelPairsResult struct {
 }
 
 // checkedLabelOptions refuses what the C interface refuses, before the call.
-func (o *LabelOptions) checked() (C.asima_label_options, error) {
-	var c C.asima_label_options
+func (o *LabelOptions) checked() (C.asirl_label_options, error) {
+	var c C.asirl_label_options
 	if o == nil {
 		return c, nil
 	}
@@ -127,11 +127,11 @@ func (o *LabelOptions) checked() (C.asima_label_options, error) {
 }
 
 // labelNames reads the head's names out of a result.
-func labelNames(raw *C.asima_result) []string {
-	count := int(C.asima_result_label_count(raw))
+func labelNames(raw *C.asirl_result) []string {
+	count := int(C.asirl_result_label_count(raw))
 	names := make([]string, count)
 	for label := 0; label < count; label++ {
-		names[label] = C.GoString(C.asima_result_label_name(raw, C.size_t(label)))
+		names[label] = C.GoString(C.asirl_result_label_name(raw, C.size_t(label)))
 	}
 	return names
 }
@@ -157,28 +157,28 @@ func (m *Model) LabelTokens(texts []string, options *LabelOptions) (*LabelTokens
 	}
 	defer free()
 
-	var raw *C.asima_result
-	var rawError *C.asima_error
-	status := C.asima_label_tokens(m.handle, cTexts, C.size_t(len(texts)), &cOptions, &raw, &rawError)
-	if status != C.ASIMA_OK {
+	var raw *C.asirl_result
+	var rawError *C.asirl_error
+	status := C.asirl_label_tokens(m.handle, cTexts, C.size_t(len(texts)), &cOptions, &raw, &rawError)
+	if status != C.ASIRL_OK {
 		return nil, takeError(status, rawError)
 	}
-	defer C.asima_result_release(raw)
+	defer C.asirl_result_release(raw)
 
-	count := int(C.asima_result_count(raw))
+	count := int(C.asirl_result_count(raw))
 	result := &LabelTokensResult{Names: labelNames(raw), Texts: make([]LabelledText, count)}
 	for index := 0; index < count; index++ {
-		tokens := int(C.asima_result_tokens(raw, C.size_t(index)))
+		tokens := int(C.asirl_result_tokens(raw, C.size_t(index)))
 		text := LabelledText{
 			IDs:       make([]uint32, tokens),
 			Labels:    make([]int, tokens),
 			Scores:    make([]float32, tokens),
-			Shortened: C.asima_result_shortened(raw, C.size_t(index)) != 0,
+			Shortened: C.asirl_result_shortened(raw, C.size_t(index)) != 0,
 		}
 		if tokens > 0 {
-			ids := C.asima_result_ids(raw, C.size_t(index))
-			labels := C.asima_result_labels(raw, C.size_t(index))
-			scores := C.asima_result_scores(raw, C.size_t(index))
+			ids := C.asirl_result_ids(raw, C.size_t(index))
+			labels := C.asirl_result_labels(raw, C.size_t(index))
+			scores := C.asirl_result_scores(raw, C.size_t(index))
 			copy(text.IDs, unsafe.Slice((*uint32)(unsafe.Pointer(ids)), tokens))
 			for position, label := range unsafe.Slice((*uint32)(unsafe.Pointer(labels)), tokens) {
 				text.Labels[position] = int(label)
@@ -211,7 +211,7 @@ func (m *Model) LabelPairs(pairs []Pair, options *LabelOptions) (*LabelPairsResu
 			return nil, &Error{Code: CodeArgument, Message: fmt.Sprintf("pairs[%d] holds a NUL character", index)}
 		}
 	}
-	cPairs := make([]C.asima_pair, len(pairs))
+	cPairs := make([]C.asirl_pair, len(pairs))
 	for index, pair := range pairs {
 		cPairs[index].first = C.CString(pair.First)
 		cPairs[index].second = C.CString(pair.Second)
@@ -222,31 +222,31 @@ func (m *Model) LabelPairs(pairs []Pair, options *LabelOptions) (*LabelPairsResu
 			C.free(unsafe.Pointer(pair.second))
 		}
 	}()
-	var pairsPointer *C.asima_pair
+	var pairsPointer *C.asirl_pair
 	if len(cPairs) > 0 {
 		pairsPointer = &cPairs[0]
 	}
 
-	var raw *C.asima_result
-	var rawError *C.asima_error
-	status := C.asima_label_pairs(m.handle, pairsPointer, C.size_t(len(pairs)), &cOptions, &raw, &rawError)
-	if status != C.ASIMA_OK {
+	var raw *C.asirl_result
+	var rawError *C.asirl_error
+	status := C.asirl_label_pairs(m.handle, pairsPointer, C.size_t(len(pairs)), &cOptions, &raw, &rawError)
+	if status != C.ASIRL_OK {
 		return nil, takeError(status, rawError)
 	}
-	defer C.asima_result_release(raw)
+	defer C.asirl_result_release(raw)
 
-	count := int(C.asima_result_count(raw))
+	count := int(C.asirl_result_count(raw))
 	names := labelNames(raw)
 	result := &LabelPairsResult{Names: names, Pairs: make([]LabelledPair, count)}
 	for index := 0; index < count; index++ {
 		pair := LabelledPair{
 			Probabilities: make([]float32, len(names)),
-			Shortened:     C.asima_result_shortened(raw, C.size_t(index)) != 0,
-			Tokens:        int(C.asima_result_tokens(raw, C.size_t(index))),
+			Shortened:     C.asirl_result_shortened(raw, C.size_t(index)) != 0,
+			Tokens:        int(C.asirl_result_tokens(raw, C.size_t(index))),
 		}
 		if len(names) > 0 {
-			pair.Label = int(*C.asima_result_labels(raw, C.size_t(index)))
-			scores := C.asima_result_scores(raw, C.size_t(index))
+			pair.Label = int(*C.asirl_result_labels(raw, C.size_t(index)))
+			scores := C.asirl_result_scores(raw, C.size_t(index))
 			copy(pair.Probabilities, unsafe.Slice((*float32)(unsafe.Pointer(scores)), len(names)))
 		}
 		result.Pairs[index] = pair

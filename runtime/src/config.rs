@@ -816,14 +816,14 @@ mod tests {
         assert_eq!(error.file(), Some(Path::new("/nonexistent/model/config.json")));
     }
 
-    /// Every `config.json` under `$ASIMA_MODELS` reads into a known
-    /// architecture. Run with `ASIMA_MODELS=models cargo test --offline config -- --ignored`.
+    /// Every `config.json` under `$ASIRL_MODELS` reads into a known
+    /// architecture. Run with `ASIRL_MODELS=models cargo test --offline config -- --ignored`.
     #[test]
-    #[ignore = "needs the downloaded models; run with ASIMA_MODELS=models and --ignored"]
+    #[ignore = "needs the downloaded models; run with ASIRL_MODELS=models and --ignored"]
     fn every_config_of_the_model_set_is_read() {
         // A relative value is read from the workspace root, where `make`
         // runs, not from the crate directory cargo runs the tests in.
-        let root = std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory");
+        let root = std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory");
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").join(root);
         let mut read = Vec::new();
         for entry in std::fs::read_dir(&root).expect("the models directory is listed") {

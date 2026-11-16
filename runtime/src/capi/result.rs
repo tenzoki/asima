@@ -1,4 +1,4 @@
-//! `asima_result` and its accessors: the one result handle of the three
+//! `asirl_result` and its accessors: the one result handle of the three
 //! encoder calls, over the result types of [`crate::pipeline`].
 //!
 //! A result is of the kind of the call that made it, and every accessor
@@ -6,7 +6,7 @@
 //! the others, so a caller reads a result the way it made it and never
 //! frees what an accessor hands out:
 //!
-//! | Accessor | `asima_embed` | `asima_label_tokens` | `asima_label_pairs` |
+//! | Accessor | `asirl_embed` | `asirl_label_tokens` | `asirl_label_pairs` |
 //! |---|---|---|---|
 //! | `count` | texts | texts | pairs |
 //! | `dimension` | the vector's length | 0 | 0 |
@@ -30,8 +30,8 @@ use crate::pipeline::{EmbedResult, LabelPairsResult, LabelTokensResult};
 
 use super::guarded;
 
-/// The result of one encoder call behind `asima_result *`.
-pub struct asima_result {
+/// The result of one encoder call behind `asirl_result *`.
+pub struct asirl_result {
     kind: Kind,
     /// The head's label names as C strings; empty for an embedding.
     names: Vec<CString>,
@@ -59,8 +59,8 @@ enum Kind {
     PairLabels { classes: usize },
 }
 
-impl asima_result {
-    pub(super) fn embed(result: EmbedResult) -> asima_result {
+impl asirl_result {
+    pub(super) fn embed(result: EmbedResult) -> asirl_result {
         let dimension = result.dimension;
         let count = result.embeddings.len();
         let mut values = Vec::with_capacity(count * dimension);
@@ -72,7 +72,7 @@ impl asima_result {
             shortened.push(embedding.shortened);
             tokens.push(embedding.tokens);
         }
-        asima_result {
+        asirl_result {
             kind: Kind::Embed { dimension },
             names: Vec::new(),
             values,
@@ -85,7 +85,7 @@ impl asima_result {
         }
     }
 
-    pub(super) fn token_labels(result: LabelTokensResult) -> asima_result {
+    pub(super) fn token_labels(result: LabelTokensResult) -> asirl_result {
         let count = result.texts.len();
         let mut values = Vec::new();
         let mut ids = Vec::new();
@@ -104,7 +104,7 @@ impl asima_result {
             values.extend_from_slice(&text.scores);
             shortened.push(text.shortened);
         }
-        asima_result {
+        asirl_result {
             kind: Kind::TokenLabels,
             names: c_names(&result.names),
             values,
@@ -117,7 +117,7 @@ impl asima_result {
         }
     }
 
-    pub(super) fn pair_labels(result: LabelPairsResult) -> asima_result {
+    pub(super) fn pair_labels(result: LabelPairsResult) -> asirl_result {
         let classes = result.names.len();
         let count = result.pairs.len();
         let mut values = Vec::with_capacity(count * classes);
@@ -131,7 +131,7 @@ impl asima_result {
             shortened.push(pair.shortened);
             tokens.push(pair.tokens);
         }
-        asima_result {
+        asirl_result {
             kind: Kind::PairLabels { classes },
             names: c_names(&result.names),
             values,
@@ -231,7 +231,7 @@ fn c_names(names: &[String]) -> Vec<CString> {
 /// # Safety
 ///
 /// `result` is NULL or a live handle.
-unsafe fn result_ref<'a>(result: *const asima_result) -> Result<&'a asima_result, Error> {
+unsafe fn result_ref<'a>(result: *const asirl_result) -> Result<&'a asirl_result, Error> {
     if result.is_null() {
         return Err(Error::argument("result is NULL"));
     }
@@ -239,42 +239,42 @@ unsafe fn result_ref<'a>(result: *const asima_result) -> Result<&'a asima_result
     Ok(unsafe { &*result })
 }
 
-/// The number of entries (header: `asima_result_count`); 0 for NULL.
+/// The number of entries (header: `asirl_result_count`); 0 for NULL.
 ///
 /// # Safety
 ///
 /// `result` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_count(result: *const asima_result) -> usize {
+pub unsafe extern "C" fn asirl_result_count(result: *const asirl_result) -> usize {
     // SAFETY: the caller's contract above.
-    guarded(|| unsafe { result_ref(result) }.map(asima_result::count)).unwrap_or(0)
+    guarded(|| unsafe { result_ref(result) }.map(asirl_result::count)).unwrap_or(0)
 }
 
-/// The length of every vector (header: `asima_result_dimension`); 0 for
+/// The length of every vector (header: `asirl_result_dimension`); 0 for
 /// NULL or a label result.
 ///
 /// # Safety
 ///
 /// `result` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_dimension(result: *const asima_result) -> usize {
+pub unsafe extern "C" fn asirl_result_dimension(result: *const asirl_result) -> usize {
     // SAFETY: the caller's contract above.
-    guarded(|| unsafe { result_ref(result) }.map(asima_result::dimension)).unwrap_or(0)
+    guarded(|| unsafe { result_ref(result) }.map(asirl_result::dimension)).unwrap_or(0)
 }
 
-/// The number of label names (header: `asima_result_label_count`); 0 for
+/// The number of label names (header: `asirl_result_label_count`); 0 for
 /// NULL or an embedding.
 ///
 /// # Safety
 ///
 /// `result` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_label_count(result: *const asima_result) -> usize {
+pub unsafe extern "C" fn asirl_result_label_count(result: *const asirl_result) -> usize {
     // SAFETY: the caller's contract above.
-    guarded(|| unsafe { result_ref(result) }.map(asima_result::label_count)).unwrap_or(0)
+    guarded(|| unsafe { result_ref(result) }.map(asirl_result::label_count)).unwrap_or(0)
 }
 
-/// The name of label `label` (header: `asima_result_label_name`); NULL for
+/// The name of label `label` (header: `asirl_result_label_name`); NULL for
 /// NULL, an embedding or a label out of range.
 ///
 /// # Safety
@@ -282,13 +282,13 @@ pub unsafe extern "C" fn asima_result_label_count(result: *const asima_result) -
 /// `result` is NULL or a live handle; the pointer returned is valid until
 /// the result is released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_label_name(result: *const asima_result, label: usize) -> *const c_char {
+pub unsafe extern "C" fn asirl_result_label_name(result: *const asirl_result, label: usize) -> *const c_char {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.label_name(label).map_or(ptr::null(), |name| name.as_ptr())))
         .unwrap_or(ptr::null())
 }
 
-/// The vector of text `index` (header: `asima_result_vector`); NULL for
+/// The vector of text `index` (header: `asirl_result_vector`); NULL for
 /// NULL, a label result or an index out of range.
 ///
 /// # Safety
@@ -296,13 +296,13 @@ pub unsafe extern "C" fn asima_result_label_name(result: *const asima_result, la
 /// `result` is NULL or a live handle; the pointer returned is valid until
 /// the result is released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_vector(result: *const asima_result, index: usize) -> *const f32 {
+pub unsafe extern "C" fn asirl_result_vector(result: *const asirl_result, index: usize) -> *const f32 {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.vector(index).map_or(ptr::null(), <[f32]>::as_ptr)))
         .unwrap_or(ptr::null())
 }
 
-/// The token ids of text `index` (header: `asima_result_ids`); NULL for
+/// The token ids of text `index` (header: `asirl_result_ids`); NULL for
 /// NULL, a result other than token labels or an index out of range.
 ///
 /// # Safety
@@ -310,13 +310,13 @@ pub unsafe extern "C" fn asima_result_vector(result: *const asima_result, index:
 /// `result` is NULL or a live handle; the pointer returned is valid until
 /// the result is released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_ids(result: *const asima_result, index: usize) -> *const u32 {
+pub unsafe extern "C" fn asirl_result_ids(result: *const asirl_result, index: usize) -> *const u32 {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.ids(index).map_or(ptr::null(), <[u32]>::as_ptr)))
         .unwrap_or(ptr::null())
 }
 
-/// The labels of entry `index` (header: `asima_result_labels`); NULL for
+/// The labels of entry `index` (header: `asirl_result_labels`); NULL for
 /// NULL, an embedding or an index out of range.
 ///
 /// # Safety
@@ -324,13 +324,13 @@ pub unsafe extern "C" fn asima_result_ids(result: *const asima_result, index: us
 /// `result` is NULL or a live handle; the pointer returned is valid until
 /// the result is released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_labels(result: *const asima_result, index: usize) -> *const u32 {
+pub unsafe extern "C" fn asirl_result_labels(result: *const asirl_result, index: usize) -> *const u32 {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.labels(index).map_or(ptr::null(), <[u32]>::as_ptr)))
         .unwrap_or(ptr::null())
 }
 
-/// The probabilities of entry `index` (header: `asima_result_scores`); NULL
+/// The probabilities of entry `index` (header: `asirl_result_scores`); NULL
 /// for NULL, an embedding or an index out of range.
 ///
 /// # Safety
@@ -338,43 +338,43 @@ pub unsafe extern "C" fn asima_result_labels(result: *const asima_result, index:
 /// `result` is NULL or a live handle; the pointer returned is valid until
 /// the result is released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_scores(result: *const asima_result, index: usize) -> *const f32 {
+pub unsafe extern "C" fn asirl_result_scores(result: *const asirl_result, index: usize) -> *const f32 {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.scores(index).map_or(ptr::null(), <[f32]>::as_ptr)))
         .unwrap_or(ptr::null())
 }
 
-/// Whether entry `index` was shortened (header: `asima_result_shortened`):
+/// Whether entry `index` was shortened (header: `asirl_result_shortened`):
 /// 1 or 0; 0 for NULL or an index out of range.
 ///
 /// # Safety
 ///
 /// `result` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_shortened(result: *const asima_result, index: usize) -> i32 {
+pub unsafe extern "C" fn asirl_result_shortened(result: *const asirl_result, index: usize) -> i32 {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.shortened(index))).map_or(0, i32::from)
 }
 
-/// The tokens of entry `index` (header: `asima_result_tokens`); 0 for NULL
+/// The tokens of entry `index` (header: `asirl_result_tokens`); 0 for NULL
 /// or an index out of range.
 ///
 /// # Safety
 ///
 /// `result` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_tokens(result: *const asima_result, index: usize) -> usize {
+pub unsafe extern "C" fn asirl_result_tokens(result: *const asirl_result, index: usize) -> usize {
     // SAFETY: the caller's contract above.
     guarded(|| Ok(unsafe { result_ref(result) }?.tokens(index))).unwrap_or(0)
 }
 
-/// Releases a result (header: `asima_result_release`).
+/// Releases a result (header: `asirl_result_release`).
 ///
 /// # Safety
 ///
 /// `result` is NULL or a pointer an encoder call handed out, released once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_result_release(result: *mut asima_result) {
+pub unsafe extern "C" fn asirl_result_release(result: *mut asirl_result) {
     if !result.is_null() {
         // SAFETY: the caller's contract above.
         drop(unsafe { Box::from_raw(result) });
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn an_embedding_result_lays_the_vectors_back_to_back_and_answers_out_of_range_with_nothing() {
-        let result = asima_result::embed(EmbedResult {
+        let result = asirl_result::embed(EmbedResult {
             dimension: 2,
             embeddings: vec![
                 Embedding { vector: vec![1.0, 2.0], shortened: false, tokens: 3 },
@@ -405,30 +405,30 @@ mod tests {
         let handle = Box::into_raw(Box::new(result));
         // SAFETY: a live handle, released below.
         unsafe {
-            assert_eq!(asima_result_count(handle), 2);
-            assert_eq!(asima_result_dimension(handle), 2);
-            assert_eq!(asima_result_label_count(handle), 0);
-            assert!(asima_result_label_name(handle, 0).is_null());
-            assert_eq!((*asima_result_vector(handle, 1)).to_bits(), 3.0f32.to_bits());
-            assert!(asima_result_vector(handle, 2).is_null());
-            assert!(asima_result_ids(handle, 0).is_null());
-            assert!(asima_result_labels(handle, 0).is_null());
-            assert!(asima_result_scores(handle, 0).is_null());
-            assert_eq!(asima_result_shortened(handle, 1), 1);
-            assert_eq!(asima_result_shortened(handle, 0), 0);
-            assert_eq!(asima_result_shortened(handle, 9), 0);
-            assert_eq!(asima_result_tokens(handle, 1), 8);
-            assert_eq!(asima_result_tokens(handle, 9), 0);
-            asima_result_release(handle);
-            assert_eq!(asima_result_count(ptr::null()), 0);
-            assert!(asima_result_vector(ptr::null(), 0).is_null());
-            asima_result_release(ptr::null_mut());
+            assert_eq!(asirl_result_count(handle), 2);
+            assert_eq!(asirl_result_dimension(handle), 2);
+            assert_eq!(asirl_result_label_count(handle), 0);
+            assert!(asirl_result_label_name(handle, 0).is_null());
+            assert_eq!((*asirl_result_vector(handle, 1)).to_bits(), 3.0f32.to_bits());
+            assert!(asirl_result_vector(handle, 2).is_null());
+            assert!(asirl_result_ids(handle, 0).is_null());
+            assert!(asirl_result_labels(handle, 0).is_null());
+            assert!(asirl_result_scores(handle, 0).is_null());
+            assert_eq!(asirl_result_shortened(handle, 1), 1);
+            assert_eq!(asirl_result_shortened(handle, 0), 0);
+            assert_eq!(asirl_result_shortened(handle, 9), 0);
+            assert_eq!(asirl_result_tokens(handle, 1), 8);
+            assert_eq!(asirl_result_tokens(handle, 9), 0);
+            asirl_result_release(handle);
+            assert_eq!(asirl_result_count(ptr::null()), 0);
+            assert!(asirl_result_vector(ptr::null(), 0).is_null());
+            asirl_result_release(ptr::null_mut());
         }
     }
 
     #[test]
     fn a_token_label_result_keeps_every_texts_ids_labels_and_scores() {
-        let result = asima_result::token_labels(LabelTokensResult {
+        let result = asirl_result::token_labels(LabelTokensResult {
             names: vec!["O".into(), "B-X".into()],
             texts: vec![
                 LabelledText {
@@ -459,20 +459,20 @@ mod tests {
         let handle = Box::into_raw(Box::new(result));
         // SAFETY: a live handle, released below.
         unsafe {
-            assert_eq!(CStr::from_ptr(asima_result_label_name(handle, 1)).to_bytes(), b"B-X");
-            assert!(asima_result_label_name(handle, 2).is_null());
-            assert_eq!(*asima_result_ids(handle, 1).add(1), 7);
-            assert_eq!(*asima_result_labels(handle, 1).add(2), 1);
-            assert_eq!((*asima_result_scores(handle, 1)).to_bits(), 0.6f32.to_bits());
-            assert!(asima_result_ids(handle, 2).is_null());
-            assert_eq!(asima_result_tokens(handle, 0), 3);
-            asima_result_release(handle);
+            assert_eq!(CStr::from_ptr(asirl_result_label_name(handle, 1)).to_bytes(), b"B-X");
+            assert!(asirl_result_label_name(handle, 2).is_null());
+            assert_eq!(*asirl_result_ids(handle, 1).add(1), 7);
+            assert_eq!(*asirl_result_labels(handle, 1).add(2), 1);
+            assert_eq!((*asirl_result_scores(handle, 1)).to_bits(), 0.6f32.to_bits());
+            assert!(asirl_result_ids(handle, 2).is_null());
+            assert_eq!(asirl_result_tokens(handle, 0), 3);
+            asirl_result_release(handle);
         }
     }
 
     #[test]
     fn a_pair_label_result_keeps_the_label_and_the_class_probabilities() {
-        let result = asima_result::pair_labels(LabelPairsResult {
+        let result = asirl_result::pair_labels(LabelPairsResult {
             names: vec!["entailment".into(), "not_entailment".into()],
             pairs: vec![
                 LabelledPair { label: 1, probabilities: vec![0.3, 0.7], shortened: false, tokens: 41 },
@@ -490,10 +490,10 @@ mod tests {
         let handle = Box::into_raw(Box::new(result));
         // SAFETY: a live handle, released below.
         unsafe {
-            assert_eq!(*asima_result_labels(handle, 0), 1);
-            assert_eq!((*asima_result_scores(handle, 0).add(1)).to_bits(), 0.7f32.to_bits());
-            assert_eq!(CStr::from_ptr(asima_result_label_name(handle, 0)).to_bytes(), b"entailment");
-            asima_result_release(handle);
+            assert_eq!(*asirl_result_labels(handle, 0), 1);
+            assert_eq!((*asirl_result_scores(handle, 0).add(1)).to_bits(), 0.7f32.to_bits());
+            assert_eq!(CStr::from_ptr(asirl_result_label_name(handle, 0)).to_bytes(), b"entailment");
+            asirl_result_release(handle);
         }
     }
 }

@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn a_file_is_mapped_in_full_and_an_absent_or_empty_one_is_refused() {
-        let dir = std::env::temp_dir().join(format!("asima-mmap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("asirl-mmap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch directory");
         let path = dir.join("bytes.bin");
         let content: Vec<u8> = (0..70_000u32).map(|i| i as u8).collect();

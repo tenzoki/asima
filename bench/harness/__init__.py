@@ -1,6 +1,6 @@
-"""Measurement harness of asima.
+"""Measurement harness of asirl.
 
-The harness times asima and the comparison projects under the measurement
+The harness times asirl and the comparison projects under the measurement
 protocol of the spec and stands outside the shipped runtime. Every module of
 this package imports the Python standard library only. The one exception is
 `bench.harness.probes.readers_probe`, whose worker process imports `mlx` to

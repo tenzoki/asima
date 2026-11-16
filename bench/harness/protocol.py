@@ -671,9 +671,16 @@ class Selected:
 
 def read_selected(selection_root: Path, model_dir: str, project: str) -> Selected:
     """The selected configurations of a project for a model, from its newest
-    selection record; `(None,)` where no record exists."""
+    selection record; `(None,)` where no record exists. A record written
+    under an old name of the project counts as the project's
+    (`records.PROJECT_ALIASES`); the file names begin with the session id, so
+    sorting them by name orders them by session whatever the spelling."""
     directory = selection_root / model_dir
-    files = sorted(directory.glob(f"*-{project}.json")) if directory.is_dir() else []
+    files = (
+        sorted(path for spelling in records.project_spellings(project) for path in directory.glob(f"*-{spelling}.json"))
+        if directory.is_dir()
+        else []
+    )
     if not files:
         return Selected(names=(None,))
     # `configurations` imports this module for the screening session, so the

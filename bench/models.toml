@@ -1,4 +1,4 @@
-# Model manifest of the asima measurement harness.
+# Model manifest of the asirl measurement harness.
 #
 # The single statement of which models the harness knows, where their files
 # come from and how each model is called. The format is fixed by

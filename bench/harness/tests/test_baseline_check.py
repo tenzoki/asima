@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from bench.harness import baseline_check, closeness, configurations, manifest, protocol, records
 from bench.harness.requests import KIND_EMBED, KIND_GENERATE
@@ -31,8 +32,12 @@ GENERATIVE = "tiny:1b"
 GENERATIVE_DIR = "tiny-1b"
 PROJECTS = ("ort", "ollama", "llamacpp", "mlx")
 FOUR_PROJECTS = ("ort", "ollama", "llamacpp", "mlx")
-ASIMA = "asima"
-COMPARISON_PROJECTS = (ASIMA, *FOUR_PROJECTS)
+ASIRL = "asirl"
+COMPARISON_PROJECTS = (ASIRL, *FOUR_PROJECTS)
+# The name asirl's records carried before the rename, and the model files
+# the fake adapter records for asirl.
+OLD_NAME = "asima"
+ASIRL_FILES = [{"path": f"models/{ASIRL}.bin", "sha256": "ab" * 32}]
 NOTE = "no route"
 
 EMBED_FIGURES_PASS = {
@@ -420,18 +425,18 @@ class BaselineCheckTest(unittest.TestCase):
         (self.closeness / EMBEDDER / "20261111T095959Z-llamacpp-f16-whole.json").write_text("[]", encoding="utf-8")
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "not a closeness record")
 
-    # --- A project that has to be timed: asima in a comparison (plan step 32) -------
+    # --- A project that has to be timed: asirl in a comparison (plan step 32) -------
 
-    def write_asima(self, configuration: str = "default", **closeness_arguments) -> None:
-        """asima's records for the embedder as a comparison run writes them:
+    def write_asirl(self, configuration: str = "default", **closeness_arguments) -> None:
+        """asirl's records for the embedder as a comparison run writes them:
         the selection record naming its configuration, the closeness record
-        measured through asima itself and then the timed result record."""
-        self.write_selection(EMBEDDER, ASIMA, [configuration])
-        self.write_measured(EMBEDDER, ASIMA, configuration, **closeness_arguments)
+        measured through asirl itself and then the timed result record."""
+        self.write_selection(EMBEDDER, ASIRL, [configuration])
+        self.write_measured(EMBEDDER, ASIRL, configuration, **closeness_arguments)
 
     def comparison_failures(self) -> list[str]:
         self.projects = COMPARISON_PROJECTS
-        self.must_be_timed = (ASIMA,)
+        self.must_be_timed = (ASIRL,)
         return self.failures(models=[self.models.model(EMBEDDER)])
 
     def assert_one_comparison_failure(self, *fragments: str):
@@ -439,70 +444,70 @@ class BaselineCheckTest(unittest.TestCase):
         self.assertEqual(len(failures), 1, failures)
         for fragment in fragments:
             self.assertIn(fragment, failures[0])
-        self.assertIn(f"{EMBEDDER}  {ASIMA}  ", failures[0])
+        self.assertIn(f"{EMBEDDER}  {ASIRL}  ", failures[0])
 
-    def test_a_comparison_with_asima_timed_and_passing_passes(self):
-        self.write_asima()
+    def test_a_comparison_with_asirl_timed_and_passing_passes(self):
+        self.write_asirl()
         self.assertEqual(self.comparison_failures(), [])
         self.assertIn(
-            f"ok      {EMBEDDER}  {ASIMA}  default  timed  closeness measured pass",
+            f"ok      {EMBEDDER}  {ASIRL}  default  timed  closeness measured pass",
             [finding.line() for finding in self.findings(models=[self.models.model(EMBEDDER)])],
         )
 
-    def test_asima_without_any_record_is_named(self):
+    def test_asirl_without_any_record_is_named(self):
         self.assert_one_comparison_failure("no result record")
 
-    def test_asimas_result_record_has_to_be_timed(self):
+    def test_asirls_result_record_has_to_be_timed(self):
         # A selection that selects nothing with the cannot_run record it asks
         # for passes the baseline and fails the comparison.
-        self.write_selection(EMBEDDER, ASIMA, [], reason="no candidate remains")
-        self.write_result(self.not_run_record(EMBEDDER, ASIMA))
-        self.assert_one_comparison_failure(f"{ASIMA} has to be timed", "cannot_run")
+        self.write_selection(EMBEDDER, ASIRL, [], reason="no candidate remains")
+        self.write_result(self.not_run_record(EMBEDDER, ASIRL))
+        self.assert_one_comparison_failure(f"{ASIRL} has to be timed", "cannot_run")
         self.must_be_timed = ()
         self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
 
-    def test_asimas_dry_record_decides_nothing(self):
-        self.write_asima()
-        self.write_result(self.dry_record(EMBEDDER, ASIMA))
+    def test_asirls_dry_record_decides_nothing(self):
+        self.write_asirl()
+        self.write_result(self.dry_record(EMBEDDER, ASIRL))
         self.assert_one_comparison_failure("the status dry decides nothing")
 
-    def test_asimas_result_record_has_to_be_of_the_build_of_its_closeness_record(self):
-        self.write_asima(version="0.1.0+other")
+    def test_asirls_result_record_has_to_be_of_the_build_of_its_closeness_record(self):
+        self.write_asirl(version="0.1.0+other")
         self.assert_one_comparison_failure("project version 0.1.0+other", "result record 1.2.3")
-        self.write_measured(EMBEDDER, ASIMA, model_files=[{"path": "models/other.safetensors", "sha256": "ab" * 32}])
+        self.write_measured(EMBEDDER, ASIRL, model_files=[{"path": "models/other.safetensors", "sha256": "ab" * 32}])
         self.assert_one_comparison_failure("other model files")
 
     def test_a_later_closeness_run_of_another_build_leaves_an_older_comparison_green(self):
-        # The case of 2026-11-14: `make compare MODEL=<m>` wrote asima's
+        # The case of 2026-11-14: `make compare MODEL=<m>` wrote asirl's
         # closeness record of a later build into the shared directory beside
         # the part comparison's result, which rests on the record before it.
-        self.write_asima()
-        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, version="0.1.0+later"))
+        self.write_asirl()
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIRL, version="0.1.0+later"))
         self.assertEqual(self.comparison_failures(), [])
-        self.write_result(self.session_record(EMBEDDER, ASIMA))
+        self.write_result(self.session_record(EMBEDDER, ASIRL))
         self.assert_one_comparison_failure("project version 0.1.0+later", "result record 1.2.3")
 
-    def test_asimas_closeness_verdict_has_to_be_pass(self):
-        self.write_asima(verdict="fail")
-        self.assert_one_comparison_failure(f"{ASIMA} has to pass the closeness test", "verdict fail")
-        self.write_measured(EMBEDDER, ASIMA, reason="the adapter returns no results")
+    def test_asirls_closeness_verdict_has_to_be_pass(self):
+        self.write_asirl(verdict="fail")
+        self.assert_one_comparison_failure(f"{ASIRL} has to pass the closeness test", "verdict fail")
+        self.write_measured(EMBEDDER, ASIRL, reason="the adapter returns no results")
         failures = self.comparison_failures()
         self.assertEqual(len(failures), 1, failures)
-        self.assertIn(f"{ASIMA} has to pass the closeness test; the record is not_measurable", failures[0])
+        self.assertIn(f"{ASIRL} has to pass the closeness test; the record is not_measurable", failures[0])
         self.assertIn("could not be measured: the adapter returns no results", failures[0])
 
-    def test_asimas_closeness_record_has_to_exist(self):
-        self.write_asima()
-        for path in (self.closeness / EMBEDDER).glob(f"*-{ASIMA}-default.json"):
+    def test_asirls_closeness_record_has_to_exist(self):
+        self.write_asirl()
+        for path in (self.closeness / EMBEDDER).glob(f"*-{ASIRL}-default.json"):
             path.unlink()
         self.assert_one_comparison_failure("no closeness record")
 
-    def test_asimas_closeness_record_has_to_be_measured_through_asima_itself(self):
-        self.write_asima(through="llamacpp")
-        self.assert_one_comparison_failure(f"measured through llamacpp, not through {ASIMA} itself")
+    def test_asirls_closeness_record_has_to_be_measured_through_asirl_itself(self):
+        self.write_asirl(through="llamacpp")
+        self.assert_one_comparison_failure(f"measured through llamacpp, not through {ASIRL} itself")
 
-    def test_asimas_closeness_record_must_not_carry_the_flag(self):
-        self.write_asima(flag=True)
+    def test_asirls_closeness_record_must_not_carry_the_flag(self):
+        self.write_asirl(flag=True)
         self.assert_one_comparison_failure("carries the flag that the verdict does not decide participation")
         # The same record under ONNX Runtime passes: the flag is that project's.
         self.write_measured(EMBEDDER, "ort", verdict="fail", flag=True)
@@ -510,45 +515,105 @@ class BaselineCheckTest(unittest.TestCase):
         self.projects = FOUR_PROJECTS
         self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
 
-    def test_a_selection_of_asima_in_force_without_its_configuration_is_named(self):
-        # A selection record written after asima's session is not in force
+    # --- Records written under the old name (records.PROJECT_ALIASES) ----------------
+
+    def test_an_asima_closeness_record_pairs_with_an_asirl_result(self):
+        # The closeness pairing: the closeness record of the session's build
+        # was written before the rename, the result record after it.
+        self.write_selection(EMBEDDER, ASIRL, ["default"])
+        self.write_closeness(self.closeness_record(EMBEDDER, OLD_NAME, model_files=ASIRL_FILES))
+        self.write_result(self.session_record(EMBEDDER, ASIRL))
+        self.assertEqual(self.comparison_failures(), [])
+        self.assertIn(
+            f"ok      {EMBEDDER}  {ASIRL}  default  timed  closeness measured pass",
+            [finding.line() for finding in self.findings(models=[self.models.model(EMBEDDER)])],
+        )
+        with mock.patch.dict(records.PROJECT_ALIASES, clear=True):
+            self.assert_one_comparison_failure("no closeness record")
+
+    def test_an_asima_selection_and_closeness_record_pair_with_an_asirl_result(self):
+        # The selection pairing: the selection in force names `fp16` and was
+        # written under the old name, so `fp16` decides although a later
+        # asirl record in `default`, which has no closeness record, is newer.
+        self.write_selection(EMBEDDER, OLD_NAME, ["fp16"])
+        self.write_closeness(self.closeness_record(EMBEDDER, OLD_NAME, "fp16", model_files=ASIRL_FILES))
+        self.write_result(self.session_record(EMBEDDER, ASIRL, "fp16"))
+        self.write_result(self.session_record(EMBEDDER, ASIRL, "default"))
+        self.assertEqual(self.comparison_failures(), [])
+        self.assertIn(
+            f"ok      {EMBEDDER}  {ASIRL}  fp16  timed  closeness measured pass",
+            [finding.line() for finding in self.findings(models=[self.models.model(EMBEDDER)])],
+        )
+        with mock.patch.dict(records.PROJECT_ALIASES, clear=True):
+            self.assert_one_comparison_failure(f"{EMBEDDER}  {ASIRL}  default", "no closeness record")
+
+    def test_a_comparison_written_entirely_under_asima_checks_green_under_asirl(self):
+        # The comparison check: the session of record under compare-encoders
+        # names the old name in every record, and the check runs with asirl as
+        # the project that has to be timed.
+        self.write_selection(EMBEDDER, OLD_NAME, ["default"])
+        self.write_closeness(self.closeness_record(EMBEDDER, OLD_NAME))
+        self.write_result(self.session_record(EMBEDDER, OLD_NAME))
+        self.assertEqual(self.comparison_failures(), [])
+        with mock.patch.dict(records.PROJECT_ALIASES, clear=True):
+            self.assert_one_comparison_failure(f"{EMBEDDER}  {ASIRL}  -", "no result record")
+
+    def test_the_session_runner_reads_an_asima_selection_as_asirls_until_a_newer_one(self):
+        # The protocol runner's selection reader, which picks the
+        # configurations a session times, follows the same table.
+        model_dir = self.models.model(EMBEDDER)["dir"]
+        self.write_selection(EMBEDDER, OLD_NAME, ["fp16"])
+        self.assertEqual(protocol.read_selected(self.selection, model_dir, ASIRL).names, ("fp16",))
+        self.write_selection(EMBEDDER, ASIRL, ["default"])
+        self.assertEqual(protocol.read_selected(self.selection, model_dir, ASIRL).names, ("default",))
+        with mock.patch.dict(records.PROJECT_ALIASES, clear=True):
+            self.assertEqual(protocol.read_selected(self.selection, model_dir, OLD_NAME).names, ("fp16",))
+
+    def test_a_closeness_record_measured_through_asima_counts_as_measured_through_asirl_itself(self):
+        self.write_selection(EMBEDDER, ASIRL, ["default"])
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIRL, through=OLD_NAME, model_files=ASIRL_FILES))
+        self.write_result(self.session_record(EMBEDDER, ASIRL))
+        self.assertEqual(self.comparison_failures(), [])
+
+    def test_a_selection_of_asirl_in_force_without_its_configuration_is_named(self):
+        # A selection record written after asirl's session is not in force
         # for it; a later session that times only the older configuration ran
         # under it, and the configuration it names has no result record.
-        self.write_asima()
-        self.write_selection(EMBEDDER, ASIMA, ["fp16"])
+        self.write_asirl()
+        self.write_selection(EMBEDDER, ASIRL, ["fp16"])
         self.assertEqual(self.comparison_failures(), [])
-        self.write_measured(EMBEDDER, ASIMA)
+        self.write_measured(EMBEDDER, ASIRL)
         self.assert_one_comparison_failure("fp16", "has no result record")
 
     def test_an_interim_selection_leaves_the_parts_comparison_green(self):
         # The case of 2026-11-14 (issue 261114-1631): an interim run screens
-        # an experiment configuration under the project name asima, writes
+        # an experiment configuration under the project name asirl, writes
         # its selection and closeness records into the shared directories and
         # its result record under bench/results/interim/, never into the
         # part's directory. The part's comparison keeps the selection its
         # session ran under, and the interim selection is a printed note.
-        self.write_asima()
-        self.write_selection(EMBEDDER, ASIMA, ["mlx-f16"])
-        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, "mlx-f16"))
-        records.write(self.session_record(EMBEDDER, ASIMA, "mlx-f16"), self.root / "interim" / EMBEDDER)
+        self.write_asirl()
+        self.write_selection(EMBEDDER, ASIRL, ["mlx-f16"])
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIRL, "mlx-f16"))
+        records.write(self.session_record(EMBEDDER, ASIRL, "mlx-f16"), self.root / "interim" / EMBEDDER)
         self.assertEqual(self.comparison_failures(), [])
         notes = self.notes(models=[self.models.model(EMBEDDER)])
         self.assertEqual(len(notes), 1, notes)
-        self.assertIn(f"note    {EMBEDDER}  {ASIMA}  -", notes[0])
+        self.assertIn(f"note    {EMBEDDER}  {ASIRL}  -", notes[0])
         self.assertIn("selects mlx-f16", notes[0])
         self.assertIn(
-            f"ok      {EMBEDDER}  {ASIMA}  default  timed  closeness measured pass",
+            f"ok      {EMBEDDER}  {ASIRL}  default  timed  closeness measured pass",
             [finding.line() for finding in self.findings(models=[self.models.model(EMBEDDER)])],
         )
         # The command line prints the note and counts only the pairs.
         projects = [argument for project in COMPARISON_PROJECTS for argument in ("--project", project)]
-        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIMA)
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIRL)
         self.assertEqual((code, errors), (0, ""), output)
-        self.assertIn(f"note    {EMBEDDER}  {ASIMA}  -", output)
+        self.assertIn(f"note    {EMBEDDER}  {ASIRL}  -", output)
         self.assertIn("5 passed, 0 failed", output)
 
     def test_the_four_comparison_projects_are_held_to_the_baseline_clauses_in_a_comparison(self):
-        self.write_asima()
+        self.write_asirl()
         self.write_measured(EMBEDDER, "llamacpp", "f16-whole", verdict="fail")
         failures = self.comparison_failures()
         self.assertEqual(len(failures), 1, failures)
@@ -601,16 +666,16 @@ class BaselineCheckTest(unittest.TestCase):
 
     def test_the_command_line_refuses_a_must_be_timed_project_it_does_not_check(self):
         with self.assertRaises(SystemExit):
-            self.run_cli("--project", "ort", "--must-be-timed", "asima")
+            self.run_cli("--project", "ort", "--must-be-timed", "asirl")
 
-    def test_the_command_line_checks_a_comparison_with_asima_timed(self):
+    def test_the_command_line_checks_a_comparison_with_asirl_timed(self):
         projects = [argument for project in COMPARISON_PROJECTS for argument in ("--project", project)]
-        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIMA)
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIRL)
         self.assertEqual(code, 1)
-        self.assertIn(f"FAILED  {EMBEDDER}  {ASIMA}  -: no result record", errors)
+        self.assertIn(f"FAILED  {EMBEDDER}  {ASIRL}  -: no result record", errors)
         self.assertIn("4 passed, 1 failed", output)
-        self.write_asima()
-        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIMA)
+        self.write_asirl()
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIRL)
         self.assertEqual((code, errors), (0, ""), output)
         self.assertIn("5 passed, 0 failed", output)
 

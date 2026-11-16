@@ -44,7 +44,7 @@
 //! (`crate::mlx::encoder_bert_mlx`): the same embedders of the BERT family
 //! run over MLX's kernels through mlx-c, with no head. It is selected by the
 //! [`Backend`] of [`LoadOptions`] where a caller sets one, else by the
-//! environment variable `ASIMA_BACKEND`, read here and nowhere else: `mlx`
+//! environment variable `ASIRL_BACKEND`, read here and nowhere else: `mlx`
 //! selects it, unset selects the own path, any other value is refused
 //! naming the two. The variable is an experiment switch, not the router of
 //! the layer the spec revision designs; the build without the feature never
@@ -52,8 +52,8 @@
 //! no GPU buffer, since every parameter is copied into MLX arrays, and the
 //! budget check runs before the copy as it runs before any Metal buffer.
 //! Two variables beside it are read here for that path alone:
-//! `ASIMA_MLX_MASK_FORM` selects the attention's mask form, and
-//! `ASIMA_MLX_CACHE_LIMIT` the limit of MLX's buffer cache, a byte count or
+//! `ASIRL_MLX_MASK_FORM` selects the attention's mask form, and
+//! `ASIRL_MLX_CACHE_LIMIT` the limit of MLX's buffer cache, a byte count or
 //! the word `budget`, resolved against the same `Need` the budget check
 //! used (`crate::mlx::encoder_bert_mlx`, `# The cache limit`); unset sets
 //! no limit.
@@ -100,7 +100,7 @@ pub enum Backend {
 impl Backend {
     /// The environment variable `Model::load` reads where no option names a
     /// backend.
-    pub const VARIABLE: &str = "ASIMA_BACKEND";
+    pub const VARIABLE: &str = "ASIRL_BACKEND";
 
     /// The backend `word` names: `mlx`, the one value the variable takes.
     pub fn parse(word: &str) -> Result<Backend, Error> {
@@ -121,10 +121,10 @@ pub struct LoadOptions {
     /// provides, in bytes; the budget check of step 27 is held to it.
     pub memory_limit: Option<u64>,
     /// The choices of step 32 for the model path, in place of the measured
-    /// ones ([`PathOptions::measured`]); the tests set it from `ASIMA_PATH`
+    /// ones ([`PathOptions::measured`]); the tests set it from `ASIRL_PATH`
     /// to compare the paths, a caller leaves it unset.
     pub path: Option<PathOptions>,
-    /// The backend, in place of what `ASIMA_BACKEND` selects (module header,
+    /// The backend, in place of what `ASIRL_BACKEND` selects (module header,
     /// `# The experiment switch`); the layer test sets it to gate on the own
     /// path while the variable selects the MLX path, a caller leaves it
     /// unset.
@@ -680,7 +680,7 @@ fn not_yet(config: &ModelConfig, step: &str) -> Error {
     ))
 }
 
-/// The backend a load takes: the option where set, else what `ASIMA_BACKEND`
+/// The backend a load takes: the option where set, else what `ASIRL_BACKEND`
 /// names in the experiment build (module header, `# The experiment switch`).
 /// The shipped build reads no variable and refuses the MLX backend as
 /// unsupported.
@@ -707,8 +707,8 @@ fn backend_of(options: &LoadOptions) -> Result<Backend, Error> {
 /// The MLX path of `config` (module header, `# The experiment switch`): the
 /// embedders of the BERT family and no head; any other architecture, a
 /// head, or the own path's options are refused naming the path. The mask
-/// form is `ASIMA_MLX_MASK_FORM`'s where set, the cache limit
-/// `ASIMA_MLX_CACHE_LIMIT`'s resolved against `need`, the estimate the
+/// form is `ASIRL_MLX_MASK_FORM`'s where set, the cache limit
+/// `ASIRL_MLX_CACHE_LIMIT`'s resolved against `need`, the estimate the
 /// budget check admitted (module header, `# The experiment switch`).
 #[cfg(feature = "mlx-experiment")]
 fn load_mlx_path(
@@ -722,20 +722,20 @@ fn load_mlx_path(
         Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) if config.head == Head::None => encoder,
         Architecture::Bert(_) | Architecture::XlmRoberta(_) => {
             return Err(Error::unsupported(format!(
-                "the MLX path (ASIMA_BACKEND=mlx) serves the embedders of the BERT family and no head; {} carries one",
+                "the MLX path (ASIRL_BACKEND=mlx) serves the embedders of the BERT family and no head; {} carries one",
                 config.class
             )));
         }
         _ => {
             return Err(Error::unsupported(format!(
-                "the MLX path (ASIMA_BACKEND=mlx) serves model_type bert and xlm-roberta, not {}",
+                "the MLX path (ASIRL_BACKEND=mlx) serves model_type bert and xlm-roberta, not {}",
                 config.model_type
             )));
         }
     };
     if options.path.is_some() {
         return Err(Error::argument(
-            "the MLX path runs fp16 with every parameter copied and the fused projection; the path options (ASIMA_PATH) do not apply to it",
+            "the MLX path runs fp16 with every parameter copied and the fused projection; the path options (ASIRL_PATH) do not apply to it",
         ));
     }
     let mask_form = match std::env::var(MaskForm::VARIABLE) {
@@ -763,7 +763,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("asima-model-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("asirl-model-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the scratch directory is made");
         dir
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(Backend::parse("mlx").unwrap(), Backend::Mlx);
         let error = Backend::parse("metal").unwrap_err();
         assert_eq!(error.code(), crate::error::Code::Argument);
-        assert!(error.to_string().contains("ASIMA_BACKEND"), "{error}");
+        assert!(error.to_string().contains("ASIRL_BACKEND"), "{error}");
         assert_eq!(LoadOptions::default().backend, None);
         assert_eq!(
             backend_of(&LoadOptions { backend: Some(Backend::Own), ..LoadOptions::default() }).unwrap(),

@@ -31,9 +31,9 @@
 use std::env;
 use std::path::PathBuf;
 
-use asima::gpu::reference::f16_to_f32;
-use asima::mlx::{self, Array, Dtype, Stream};
-use asima::{Code, Error};
+use asirl::gpu::reference::f16_to_f32;
+use asirl::mlx::{self, Array, Dtype, Stream};
+use asirl::{Code, Error};
 
 const PRODUCT_TOLERANCE: f32 = 1e-5;
 const NORM_TOLERANCE: f32 = 1e-5;
@@ -64,7 +64,7 @@ fn assert_close(actual: &[f32], expected: &[f32], tolerance: f32, what: &str) {
 
 fn metallib_path() -> PathBuf {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("the workspace").to_path_buf();
-    env::var_os("ASIMA_MLXC_DIR")
+    env::var_os("ASIRL_MLXC_DIR")
         .map_or_else(|| workspace.join("bench/vendor/mlx-c/build"), PathBuf::from)
         .join("mlx.metallib")
 }

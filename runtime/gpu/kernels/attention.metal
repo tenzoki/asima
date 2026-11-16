@@ -107,7 +107,7 @@
 // simdgroup_barrier was tried there first and left a race: single rows of
 // single heads came out wrong, differently from run to run, in both forms,
 // on the reference machine on 2026-11-12 (runtime/tests/kernel_encoder.rs
-// with ASIMA_REPORT_ALL set lists every deviating element); with threadgroup
+// with ASIRL_REPORT_ALL set lists every deviating element); with threadgroup
 // barriers the same runs are clean.
 //
 // The tiled form writes every score block of the query block into the

@@ -6,7 +6,7 @@ buffer created without a copy over a mapped file?
 The probe of step 4 (`readers_probe`) established that the peak footprint
 counts GPU allocations and leaves out the clean pages of a mapped file, and
 that the resident size counts those pages and leaves out a GPU buffer the CPU
-never touched. It left one case out, the one asima's weights are held in: a
+never touched. It left one case out, the one asirl's weights are held in: a
 file mapped read-only and wrapped as a GPU buffer without a copy. This probe
 measures that case and, for contrast, a buffer Metal allocates.
 
@@ -15,17 +15,17 @@ The child is the runtime's example program `mapped_buffer_probe`
 probe writes a file of 1 GiB under build/, starts the child on it and sends it
 one stage at a time: open the device, map the file, wrap the mapping as a GPU
 buffer, read every word of it on the GPU, allocate a Metal buffer of 1 GiB,
-fill it on the GPU. At that point the child holds asima's layout, both buffers
+fill it on the GPU. At that point the child holds asirl's layout, both buffers
 touched by the GPU alone. For contrast the CPU then reads every word of the
 mapping and every word of the Metal buffer. After each stage the probe takes
 the footprint and the resident size of the child with `bench.harness.readers`,
-and when the child ends its peak resident size from `wait4`. Once, in asima's
+and when the child ends its peak resident size from `wait4`. Once, in asirl's
 layout, it runs `footprint` and `vmmap --summary` on the child and records
 whether each works without `sudo` and what it reports for the mapped file and
 for the GPU buffer.
 
 The result file states per stage the growth of both figures against the sizes
-the stage is known to hold, and for asima's layout whether the footprint, the
+the stage is known to hold, and for asirl's layout whether the footprint, the
 resident size, the larger of the two and their sum match the known sizes,
 undercount them or overcount them; the same four readings are stated after
 the CPU reads. If the wrap of the read-only mapping fails, the failure is
@@ -83,10 +83,10 @@ STAGES = (
 )
 WRAP = "wrap"
 GPU_READ_MAPPING = "gpu_read_mapping"
-# The stage after which the child holds asima's layout: the mapping wrapped as
+# The stage after which the child holds asirl's layout: the mapping wrapped as
 # a GPU buffer and a Metal buffer, both touched by the GPU alone. The system
 # tools are run there.
-ASIMA_LAYOUT_AFTER = "gpu_fill"
+ASIRL_LAYOUT_AFTER = "gpu_fill"
 
 
 class ProbeError(RuntimeError):
@@ -250,7 +250,7 @@ class _Child:
 
 def build_program() -> None:
     """Builds the child with cargo, offline, in the release profile."""
-    command = ["cargo", "build", "--release", "--offline", "-p", "asima", "--example", "mapped_buffer_probe"]
+    command = ["cargo", "build", "--release", "--offline", "-p", "asirl", "--example", "mapped_buffer_probe"]
     try:
         completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     except OSError as error:
@@ -310,7 +310,7 @@ def probe(mapped_file_bytes: int = MAPPED_FILE_BYTES, gpu_buffer_bytes: int = GP
         raise ProbeError(f"the child exited {ended.returncode}")
     result["wait4_peak_resident_bytes"] = ended.peak_resident_bytes
 
-    layout = next(stage for stage in result["stages"] if stage["stage"] == ASIMA_LAYOUT_AFTER)
+    layout = next(stage for stage in result["stages"] if stage["stage"] == ASIRL_LAYOUT_AFTER)
     last = result["stages"][-1]
     return {
         "probe": "mapped_buffer",
@@ -323,7 +323,7 @@ def probe(mapped_file_bytes: int = MAPPED_FILE_BYTES, gpu_buffer_bytes: int = GP
         "mapped_file_bytes": mapped_file_bytes,
         "gpu_buffer_bytes": gpu_buffer_bytes,
         "wrap_of_read_only_mapping": result.pop("wrap"),
-        "asima_layout": {
+        "asirl_layout": {
             "description": "a read-only file mapping wrapped as a GPU buffer without a copy and read by the GPU, beside a Metal buffer of the same size filled by the GPU; the CPU has touched neither",
             "known_bytes": layout["known_bytes"]["total"],
             "readings": layout["growth_since_start"],
@@ -372,7 +372,7 @@ def _run_stages(child: _Child, mapped_file_bytes: int, gpu_buffer_bytes: int) ->
         after = readers.process_memory(child.pid)
         stages.append(stage_record(name, known, reply, error, start, before, after))
         before = after
-        if name == ASIMA_LAYOUT_AFTER:
+        if name == ASIRL_LAYOUT_AFTER:
             tools = system_tools(child.pid)
     return {"device": device, "wrap": wrap, "stages": stages, "system_tools": tools}
 
@@ -402,7 +402,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(
             f"{stage['stage']:<18}known {stage['known_bytes']['total']:>11}  footprint {readings['footprint']['growth_bytes']:>11} {readings['footprint']['verdict']:<11} resident {readings['resident']['growth_bytes']:>11} {readings['resident']['verdict']}"
         )
-    for key, label in (("asima_layout", "asima's layout, GPU reads only"), ("after_cpu_reads", "after the CPU reads")):
+    for key, label in (("asirl_layout", "asirl's layout, GPU reads only"), ("after_cpu_reads", "after the CPU reads")):
         readings = result[key]["readings"]
         print(f"{label}: " + ", ".join(f"{name} {reading['verdict']}" for name, reading in readings.items()))
     for name, tool in (result["system_tools"] or {}).items():

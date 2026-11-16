@@ -16,7 +16,7 @@ from bench.harness.tests.fakes import VALID_MANIFEST
 EMBEDDER_DIR = "tiny-embedder"
 LABELS_DIR = "tiny-labels"
 GENERATIVE_DIR = "tiny-1b"
-PROJECT_ARGUMENTS = [argument for project in ("asima", "ort", "ollama", "llamacpp", "mlx") for argument in ("--project", project)]
+PROJECT_ARGUMENTS = [argument for project in ("asirl", "ort", "ollama", "llamacpp", "mlx") for argument in ("--project", project)]
 
 
 class OutputDirectoryTest(unittest.TestCase):
@@ -31,8 +31,8 @@ class OutputDirectoryTest(unittest.TestCase):
         self.assertEqual(compare.output_directory(part=None, dry=True), "bench/results/dry")
         self.assertEqual(compare.output_directory(part="encoders", dry=True), "bench/results/dry")
 
-    def test_asima_is_added_to_the_comparison_projects(self):
-        self.assertEqual(compare.PROJECTS, ("asima", "ort", "ollama", "llamacpp", "mlx"))
+    def test_asirl_is_added_to_the_comparison_projects(self):
+        self.assertEqual(compare.PROJECTS, ("asirl", "ort", "ollama", "llamacpp", "mlx"))
 
 
 class CommandTest(unittest.TestCase):
@@ -68,12 +68,12 @@ class CommandTest(unittest.TestCase):
         self.output, self.errors = output.getvalue(), errors.getvalue()
         return code
 
-    def test_one_model_runs_asimas_closeness_then_one_session_into_the_interim_directory(self):
+    def test_one_model_runs_asirls_closeness_then_one_session_into_the_interim_directory(self):
         self.assertEqual(self.run_cli("--model", "tiny-embedder"), 0)
         self.assertEqual(
             self.calls,
             [
-                ("configurations", ["--manifest", str(self.manifest), "--project", "asima", "--model", EMBEDDER_DIR]),
+                ("configurations", ["--manifest", str(self.manifest), "--project", "asirl", "--model", EMBEDDER_DIR]),
                 (
                     "protocol",
                     ["--manifest", str(self.manifest), "--out", "bench/results/interim", "--model", EMBEDDER_DIR, *PROJECT_ARGUMENTS],
@@ -103,19 +103,19 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(arguments[arguments.index("--out") + 1], "bench/results/compare-encoders")
                 self.assertNotIn("--dry", arguments)
 
-    def test_a_dry_run_skips_asimas_closeness_and_takes_a_dry_session_into_the_dry_directory(self):
+    def test_a_dry_run_skips_asirls_closeness_and_takes_a_dry_session_into_the_dry_directory(self):
         self.assertEqual(self.run_cli("--model", "tiny-embedder", "--dry"), 0)
         self.assertEqual([name for name, _ in self.calls], ["protocol"])
         arguments = self.calls[0][1]
         self.assertIn("--dry", arguments)
         self.assertEqual(arguments[arguments.index("--out") + 1], "bench/results/dry")
-        self.assertIn("asima's closeness and selection are not measured", self.output)
+        self.assertIn("asirl's closeness and selection are not measured", self.output)
 
     def test_a_failing_closeness_run_stops_before_the_session(self):
         self.failing = {"configurations"}
         self.assertEqual(self.run_cli("--part", "encoders"), 1)
         self.assertEqual([name for name, _ in self.calls], ["configurations"])
-        self.assertIn("closeness and selection run of asima for tiny-embedder exited 1", self.errors)
+        self.assertIn("closeness and selection run of asirl for tiny-embedder exited 1", self.errors)
 
     def test_a_failing_session_stops_the_part(self):
         self.failing = {"protocol"}
@@ -135,7 +135,7 @@ class CommandTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.run_cli("--model", "tiny-embedder", "--part", "encoders")
 
-    def test_check_calls_the_baseline_check_over_the_parts_directory_with_asima_timed(self):
+    def test_check_calls_the_baseline_check_over_the_parts_directory_with_asirl_timed(self):
         self.assertEqual(self.run_cli("--check", "--part", "encoders"), 0)
         self.assertEqual(
             self.calls,
@@ -144,7 +144,7 @@ class CommandTest(unittest.TestCase):
                     "check",
                     [
                         "--manifest", str(self.manifest), "--results", "bench/results/compare-encoders", "--part", "encoders",
-                        *PROJECT_ARGUMENTS, "--must-be-timed", "asima",
+                        *PROJECT_ARGUMENTS, "--must-be-timed", "asirl",
                     ],
                 )
             ],

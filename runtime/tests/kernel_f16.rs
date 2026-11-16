@@ -17,15 +17,15 @@
 //! instantiations read and write their operands right, on shapes that do
 //! not fill a tile, with strides, offsets into a wide buffer, and in place.
 
-use asima::gpu::reference::{self, EmbedTables, f16_to_f32, f32_to_f16};
-use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
-use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
-use asima::gpu::routines::gate::{Gate, GateShape};
-use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
-use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
-use asima::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
-use asima::gpu::routines::{Extent, Operand, Precision};
-use asima::gpu::{
+use asirl::gpu::reference::{self, EmbedTables, f16_to_f32, f32_to_f16};
+use asirl::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
+use asirl::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
+use asirl::gpu::routines::gate::{Gate, GateShape};
+use asirl::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use asirl::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
+use asirl::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
+use asirl::gpu::routines::{Extent, Operand, Precision};
+use asirl::gpu::{
     ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, GATE_SOURCE, LINEAR_SOURCE, Library, NORM_SOURCE, POOL_SOURCE,
 };
 

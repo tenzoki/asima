@@ -5,11 +5,11 @@
 //! n) is compared with the recorded one. The test prints the largest
 //! deviation per level and names the first level that deviates beyond the
 //! tolerance with the position and the magnitude. Ignored unless
-//! `ASIMA_MODELS` names the models directory:
+//! `ASIRL_MODELS` names the models directory:
 //!
-//!     ASIMA_MODELS=models ASIMA_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test layers_exact -- --ignored --nocapture
+//!     ASIRL_MODELS=models ASIRL_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test layers_exact -- --ignored --nocapture
 //!
-//! `ASIMA_MODEL` names one model directory under `ASIMA_MODELS` and under
+//! `ASIRL_MODEL` names one model directory under `ASIRL_MODELS` and under
 //! `bench/reference`; without it the test takes every reference record
 //! whose model the runtime can load and says which it skipped and why: an
 //! architecture without a path yet (`Unsupported`), or a directory without
@@ -31,13 +31,13 @@
 //! (`PathOptions::measured`) and **prints** the measured path's maxima per
 //! level and whether they lie inside the tolerance of its activation type,
 //! a reported line that gates nothing: the measured path is held to the
-//! closeness bar of C7 by `closeness.rs`. `ASIMA_PATH` still overrides
+//! closeness bar of C7 by `closeness.rs`. `ASIRL_PATH` still overrides
 //! both: with it set, the test gates on that path alone under the tolerance
 //! of its activation type and prints no second line.
 //!
 //! # The MLX path of the experiment
 //!
-//! With `ASIMA_BACKEND=mlx` set (the experiment switch of
+//! With `ASIRL_BACKEND=mlx` set (the experiment switch of
 //! `runtime/src/model/mod.rs`, in the build with `FEATURES=mlx-experiment`)
 //! the test loads the model a third time under that variable, which selects
 //! the MLX path (`runtime/src/mlx/encoder_bert_mlx.rs`), and **prints** its
@@ -56,8 +56,8 @@
 //! routine tests (`kernel_encoder.rs`); `# bge-m3` below says why the
 //! absolute term moved. The reference ran the publisher's
 //! `BertModel` in float32 on the CPU with the `sdpa` attention
-//! (`encoders-record.json`, `producer`), asima runs float32 on the GPU, so
-//! the two differ in the order of the summations, in the GELU (asima's erf
+//! (`encoders-record.json`, `producer`), asirl runs float32 on the GPU, so
+//! the two differ in the order of the summations, in the GELU (asirl's erf
 //! is Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7,
 //! `linear_common.metal`) and in the shading language's `exp` and `rsqrt`
 //! under the Metal compiler's default fast math. A product over k = 384 or
@@ -89,7 +89,7 @@
 //! deviations of 1.0 at layer 1 while this tolerance was being set, and
 //! the test named it). The fp32 path is held to the tolerance above
 //! unchanged. The test picks the tolerance by the loaded path's activation
-//! type and prints which it used; `ASIMA_PATH` (`PathOptions::parse`)
+//! type and prints which it used; `ASIRL_PATH` (`PathOptions::parse`)
 //! chooses the path, the measured options apply without it.
 //!
 //! multilingual-e5-base (step 35, the XLM-RoBERTa variant: positions from
@@ -108,13 +108,13 @@
 //! text e-011 it grows from layer 12 on to 9.9e-4 after layer 20, on hidden
 //! states of magnitude up to about 30; the first element outside the old
 //! tolerance was one of magnitude 0.18 after layer 19, off by 1.4e-4. That
-//! growth is the model's and not asima's: a float64 run of the publisher's
+//! growth is the model's and not asirl's: a float64 run of the publisher's
 //! model on the same ids (`bench/.venv`, `XLMRobertaModel` in float64 with
 //! the eager attention) differs from the recorded float32 reference by the
 //! same profile, 1.3e-4 after layer 12 and 1.4e-3 after layer 20 on that
-//! text and 2e-5 on the two short ones, so asima is as close to the record
+//! text and 2e-5 on the two short ones, so asirl is as close to the record
 //! as the record is to float64, and the text's deep layers amplify every
-//! rounding by about a hundred. 3e-3 is three times asima's measured
+//! rounding by about a hundred. 3e-3 is three times asirl's measured
 //! maximum and twice the record's own distance from float64, and still two
 //! orders below what a wrong weight, offset or stage order produces. In
 //! fp16 the same amplification turns the half's rounding into deviations
@@ -176,12 +176,12 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use asima::error::Code;
-use asima::gpu::Device;
-use asima::gpu::routines::Precision;
-use asima::json::Value;
-use asima::model::encoder_bert::PathOptions;
-use asima::model::{Backend, LoadOptions, Model};
+use asirl::error::Code;
+use asirl::gpu::Device;
+use asirl::gpu::routines::Precision;
+use asirl::json::Value;
+use asirl::model::encoder_bert::PathOptions;
+use asirl::model::{Backend, LoadOptions, Model};
 
 const ABSOLUTE_TOLERANCE: f32 = 3e-3;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
@@ -196,9 +196,9 @@ fn tolerance(precision: Precision) -> (f32, f32) {
     }
 }
 
-/// The path options `ASIMA_PATH` names, if set.
+/// The path options `ASIRL_PATH` names, if set.
 fn path_from_env() -> Option<PathOptions> {
-    std::env::var("ASIMA_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
+    std::env::var("ASIRL_PATH").ok().map(|spec| PathOptions::parse(&spec).unwrap_or_else(|error| panic!("{error}")))
 }
 
 /// The workspace root, where `make` runs and the relative paths start.
@@ -206,16 +206,16 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").to_path_buf()
 }
 
-/// The models directory `ASIMA_MODELS` names, read from the workspace root.
+/// The models directory `ASIRL_MODELS` names, read from the workspace root.
 fn models_root() -> PathBuf {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     workspace_root().join(root)
 }
 
-/// The model directories to check: `ASIMA_MODEL`, or every directory under
+/// The model directories to check: `ASIRL_MODEL`, or every directory under
 /// `bench/reference` with a hidden-states record.
 fn model_dirs(reference: &Path) -> (Vec<String>, bool) {
-    if let Some(model) = std::env::var_os("ASIMA_MODEL") {
+    if let Some(model) = std::env::var_os("ASIRL_MODEL") {
         return (vec![model.to_string_lossy().into_owned()], true);
     }
     let mut dirs: Vec<String> = std::fs::read_dir(reference)
@@ -339,13 +339,13 @@ const GATING_PATH: &str = "f32,fuse";
 fn describe(model: &Model) -> String {
     let path = model.path();
     #[cfg(feature = "mlx-experiment")]
-    if let asima::model::ModelPath::EncoderBertMlx(mlx) = path {
+    if let asirl::model::ModelPath::EncoderBertMlx(mlx) = path {
         return format!("{} over MLX, mask form {}", path.options().describe(), mlx.mask_form().name());
     }
     path.options().describe()
 }
 
-/// Loads `dir` under `options` on `backend` (`None`: what `ASIMA_BACKEND`
+/// Loads `dir` under `options` on `backend` (`None`: what `ASIRL_BACKEND`
 /// selects) and compares every level of the three texts with the record:
 /// the per-level maxima over the texts and the first deviation outside the
 /// tolerance of the loaded path's activation type. `None` when the model is
@@ -399,7 +399,7 @@ fn compare_model(
                 let name = if level == 0 { "the embedding".to_string() } else { format!("layer {level}") };
                 let at = deviation.token * width + deviation.dimension;
                 first_failure = Some(format!(
-                    "{dir}: {role} {} index {}: the first deviating level is {name}, at token {} dimension {}: asima {} against the reference {} (|Δ| = {:.3e}, tolerance {absolute:e} + {relative:e} · |reference|)",
+                    "{dir}: {role} {} index {}: the first deviating level is {name}, at token {} dimension {}: asirl {} against the reference {} (|Δ| = {:.3e}, tolerance {absolute:e} + {relative:e} · |reference|)",
                     text.request,
                     text.index,
                     deviation.token,
@@ -437,7 +437,7 @@ fn report_not_gating(models: &Path, reference: &Path, dir: &str, backend: Option
 }
 
 #[test]
-#[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --release --test layers_exact -- --ignored"]
+#[ignore = "needs the downloaded models: ASIRL_MODELS=models cargo test --offline --release --test layers_exact -- --ignored"]
 fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     let models = models_root();
     let reference = workspace_root().join("bench").join("reference");
@@ -451,7 +451,7 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     // MLX path of the experiment`).
     let own = Some(Backend::Own);
     for dir in &dirs {
-        // The gating path: `ASIMA_PATH` where set, `f32,fuse` otherwise.
+        // The gating path: `ASIRL_PATH` where set, `f32,fuse` otherwise.
         let gating = overridden.or_else(|| Some(PathOptions::parse(GATING_PATH).expect("the gating path parses")));
         let Some((_, first_failure)) = compare_model(&models, &reference, dir, gating, own, selected, "gating path:")
         else {

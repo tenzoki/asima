@@ -3,7 +3,7 @@
 // either labels every token of one text (a token classifier such as
 // sat-3l-sm or the named-entity model) or labels one pair of texts (a
 // sequence classifier such as the zero-shot classifier). It uses the Go
-// package go/asima alone, which wraps the published C interface. A text
+// package go/asirl alone, which wraps the published C interface. A text
 // over the token limit is refused here (RefuseOverLimit), to show the
 // caller's choice; without the flag it would be shortened and Shortened
 // would say so.
@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"os"
 
-	"asima.local/go/asima"
+	"asirl.local/go/asirl"
 )
 
 func main() {
@@ -32,17 +32,17 @@ func main() {
 }
 
 func run(dir string, arguments []string) error {
-	fmt.Printf("asima %s\n", asima.Version())
-	model, err := asima.Load(dir, nil)
+	fmt.Printf("asirl %s\n", asirl.Version())
+	model, err := asirl.Load(dir, nil)
 	if err != nil {
 		return fmt.Errorf("load %s: %w", dir, err)
 	}
 	defer model.Close()
 	fmt.Printf("loaded in %.3f s: kind %v, token limit %d\n", model.LoadSeconds(), model.Kind(), model.TokenLimit())
 
-	options := &asima.LabelOptions{RefuseOverLimit: true}
+	options := &asirl.LabelOptions{RefuseOverLimit: true}
 	switch model.Kind() {
-	case asima.KindLabelTokens:
+	case asirl.KindLabelTokens:
 		text := "Das ist ein Satz. Und noch einer, der weitergeht."
 		if len(arguments) >= 1 {
 			text = arguments[0]
@@ -56,15 +56,15 @@ func run(dir string, arguments []string) error {
 		for i, id := range labelled.IDs {
 			fmt.Printf("  %6d  %-12s %.3f\n", id, result.Names[labelled.Labels[i]], labelled.Scores[i])
 		}
-	case asima.KindLabelPairs:
-		pair := asima.Pair{First: "The Commission shall adopt implementing acts.", Second: "This sentence imposes an obligation."}
+	case asirl.KindLabelPairs:
+		pair := asirl.Pair{First: "The Commission shall adopt implementing acts.", Second: "This sentence imposes an obligation."}
 		if len(arguments) >= 1 {
 			pair.First = arguments[0]
 		}
 		if len(arguments) == 2 {
 			pair.Second = arguments[1]
 		}
-		result, err := model.LabelPairs([]asima.Pair{pair}, options)
+		result, err := model.LabelPairs([]asirl.Pair{pair}, options)
 		if err != nil {
 			return err
 		}

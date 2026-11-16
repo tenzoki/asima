@@ -1,8 +1,8 @@
 //! The checkpoint-archive reader (plan step 36) on archives the test writes
-//! and, ignored unless `ASIMA_MODELS` names the models directory, on the two
+//! and, ignored unless `ASIRL_MODELS` names the models directory, on the two
 //! archives of the model set:
 //!
-//!     ASIMA_MODELS=models cargo test --offline --test weights_torch -- --ignored --nocapture
+//!     ASIRL_MODELS=models cargo test --offline --test weights_torch -- --ignored --nocapture
 //!
 //! The test has its own writer for both layers: a ZIP writer of stored
 //! entries, in the plain form (sizes in the local header, no ZIP64 record)
@@ -20,13 +20,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use asima::config::{Architecture, ModelConfig};
-use asima::error::Code;
-use asima::gpu::{Constant, Device, SELFTEST_SOURCE};
-use asima::weights::budget::{Budget, Need, gib};
-use asima::weights::pickle::StorageType;
-use asima::weights::safetensors::Dtype;
-use asima::weights::{TORCH_FILE, Weights};
+use asirl::config::{Architecture, ModelConfig};
+use asirl::error::Code;
+use asirl::gpu::{Constant, Device, SELFTEST_SOURCE};
+use asirl::weights::budget::{Budget, Need, gib};
+use asirl::weights::pickle::StorageType;
+use asirl::weights::safetensors::Dtype;
+use asirl::weights::{TORCH_FILE, Weights};
 
 /// A scratch directory for one test, empty.
 struct Scratch(PathBuf);
@@ -417,7 +417,7 @@ fn open(scratch: &Scratch, bytes: &[u8]) -> Weights {
     Weights::open(&scratch.0).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn refuse(scratch: &Scratch, bytes: &[u8]) -> asima::Error {
+fn refuse(scratch: &Scratch, bytes: &[u8]) -> asirl::Error {
     fs::write(scratch.archive(), bytes).expect("the archive is written");
     match Weights::open(&scratch.0) {
         Ok(weights) => panic!("accepted {} tensors", weights.len()),
@@ -649,9 +649,9 @@ fn a_directory_with_no_weight_file_names_all_three() {
 // ---------------------------------------------------------------------------
 // The two archives of the model set.
 
-/// The models directory `ASIMA_MODELS` names, read from the workspace root.
+/// The models directory `ASIRL_MODELS` names, read from the workspace root.
 fn models_root() -> PathBuf {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").join(root)
 }
 
@@ -661,7 +661,7 @@ const ARCHIVE_MODELS: [(&str, &str, Dtype); 2] =
     [("bge-m3", "", Dtype::F32), ("xlm-roberta-base-mapa_coarse-ner", "roberta.", Dtype::BF16)];
 
 #[test]
-#[ignore = "needs the downloaded models; run with ASIMA_MODELS=models and --ignored"]
+#[ignore = "needs the downloaded models; run with ASIRL_MODELS=models and --ignored"]
 fn the_two_archives_of_the_model_set_are_read_against_their_configuration() {
     const GIB: u64 = 1 << 30;
     let device = Device::open().expect("a Metal device");
@@ -780,7 +780,7 @@ fn the_two_archives_of_the_model_set_are_read_against_their_configuration() {
 /// The wrapping sum of a tensor's 32-bit words on the GPU, through its
 /// file's no-copy buffer at the tensor's offset, beside the CPU's sum of the
 /// same bytes through the mapping (`weights_synthetic.rs` does the same).
-fn sum_on_gpu(device: &Device, library: &asima::gpu::Library, tensor: &asima::weights::Tensor<'_>) -> (u32, u32) {
+fn sum_on_gpu(device: &Device, library: &asirl::gpu::Library, tensor: &asirl::weights::Tensor<'_>) -> (u32, u32) {
     let bytes = tensor.bytes();
     let words = u32::try_from(bytes.len() / 4).expect("fits");
     let expected = bytes

@@ -1,17 +1,17 @@
-// asima-runner runs one model through asima's Go package, for the
-// measurement harness (plan step 31, "asima as a project of the harness";
-// the label kinds from step 37). It uses the package go/asima and nothing
-// else of the runtime, so that asima is timed through its published
+// asirl-runner runs one model through asirl's Go package, for the
+// measurement harness (plan step 31, "asirl as a project of the harness";
+// the label kinds from step 37). It uses the package go/asirl and nothing
+// else of the runtime, so that asirl is timed through its published
 // interface as every comparison project is timed through its own.
 //
-// The harness adapter bench/harness/adapters/asima.py starts this program as
+// The harness adapter bench/harness/adapters/asirl.py starts this program as
 // its child, one process per model, with the model loaded once, and drives
 // it over standard input and output with one JSON object per line, the wire
 // shape of bench/ort-go (its header is the pattern; the ops and replies are
 // the same):
 //
 //	{"op": "load"}                       -> {"ok": true, "seconds": s}
-//	{"op": "info"}                       -> {"ok": true, "version": "<asima.Version()>", "settings": {...}, "details": {...}}
+//	{"op": "info"}                       -> {"ok": true, "version": "<asirl.Version()>", "settings": {...}, "details": {...}}
 //	{"op": "run", "requests": [...]}     -> {"ok": true, "seconds": s, "outcomes": [{"id": ...}, ...]}
 //	{"op": "single", "requests": [...]}  -> {"ok": true, "seconds": [s, ...]}
 //	{"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}
@@ -25,7 +25,7 @@
 // result, so the harness charges the project for no hop. "single" times
 // the first text or the first pair of each request as one call. "results"
 // returns one entry per text or pair in the layout of bench/harness/raw.py:
-// request, index, state ("ok", or "shortened" with a note where asima
+// request, index, state ("ok", or "shortened" with a note where asirl
 // shortened the text or pair to the limit), tokens, and by the kind the
 // vector at the model's full output dimension, the token ids with one
 // label per token, or the pair label with the class probabilities. A
@@ -57,7 +57,7 @@ import (
 	"runtime"
 	"time"
 
-	"asima.local/go/asima"
+	"asirl.local/go/asirl"
 )
 
 const (
@@ -143,7 +143,7 @@ type command struct {
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "asima-runner: %v\n", err)
+		fmt.Fprintf(os.Stderr, "asirl-runner: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -208,7 +208,7 @@ func run() error {
 				}
 				continue
 			}
-			if err := reply(map[string]any{"ok": true, "version": asima.Version(), "settings": model.settings(), "details": details(o)}); err != nil {
+			if err := reply(map[string]any{"ok": true, "version": asirl.Version(), "settings": model.settings(), "details": details(o)}); err != nil {
 				return err
 			}
 		case "run", "single", "results":
@@ -255,7 +255,7 @@ type group interface {
 }
 
 func newGroup(o options) (group, error) {
-	model, err := asima.Load(o.model, nil)
+	model, err := asirl.Load(o.model, nil)
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", o.model, err)
 	}
@@ -323,14 +323,14 @@ func firstOf(texts []string, firstOnly bool) []string {
 
 // shortenedNote is the note of a result the runtime shortened.
 func shortenedNote(what string, limit int) string {
-	return fmt.Sprintf("over the limit of %d; asima shortened the %s to its first %d tokens, special tokens kept", limit, what, limit)
+	return fmt.Sprintf("over the limit of %d; asirl shortened the %s to its first %d tokens, special tokens kept", limit, what, limit)
 }
 
 // --- The embedder ----------------------------------------------------------------
 
 type embedder struct {
 	o     options
-	model *asima.Model
+	model *asirl.Model
 }
 
 func (e *embedder) prefix(role string) (string, error) {
@@ -344,12 +344,12 @@ func (e *embedder) prefix(role string) (string, error) {
 }
 
 // embed is one call over texts under the role's prefix and the limit.
-func (e *embedder) embed(r request, texts []string) (*asima.EmbedResult, error) {
+func (e *embedder) embed(r request, texts []string) (*asirl.EmbedResult, error) {
 	prefix, err := e.prefix(r.Role)
 	if err != nil {
 		return nil, err
 	}
-	return e.model.Embed(texts, &asima.EmbedOptions{Prefix: prefix, TokenLimit: e.o.limit})
+	return e.model.Embed(texts, &asirl.EmbedOptions{Prefix: prefix, TokenLimit: e.o.limit})
 }
 
 func (e *embedder) compute(r request, firstOnly bool) error {
@@ -377,7 +377,7 @@ func (e *embedder) results(r request) ([]map[string]any, error) {
 func (e *embedder) settings() map[string]any {
 	return map[string]any{
 		"kind":           kindEmbed,
-		"interface":      "the Go package go/asima over the C interface runtime/include/asima.h, one Embed call per request",
+		"interface":      "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
 		"device":         "the default Metal device",
 		"batching":       "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
 		"pooling":        "as the model's sentence-transformers modules prescribe",
@@ -389,7 +389,7 @@ func (e *embedder) settings() map[string]any {
 		"passage_prefix": e.o.passagePrefix,
 		"tokenizer":      "the model's tokenizer.json, read by the runtime",
 		"memory_limit":   "the machine's own figure",
-		"build":          asima.Build(),
+		"build":          asirl.Build(),
 	}
 }
 
@@ -401,11 +401,11 @@ func (e *embedder) close() {
 
 type labeller struct {
 	o     options
-	model *asima.Model
+	model *asirl.Model
 }
 
-func (l *labeller) labelOptions() *asima.LabelOptions {
-	return &asima.LabelOptions{
+func (l *labeller) labelOptions() *asirl.LabelOptions {
+	return &asirl.LabelOptions{
 		TokenLimit:           l.o.limit,
 		Stride:               l.o.stride,
 		LastWindowRemainder:  l.o.lastWindow == "remainder",
@@ -439,7 +439,7 @@ func (l *labeller) results(r request) ([]map[string]any, error) {
 func (l *labeller) settings() map[string]any {
 	return map[string]any{
 		"kind":              kindLabelTokens,
-		"interface":         "the Go package go/asima over the C interface runtime/include/asima.h, one LabelTokens call per request",
+		"interface":         "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
 		"device":            "the default Metal device",
 		"batching":          "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
 		"window":            l.o.limit,
@@ -451,7 +451,7 @@ func (l *labeller) settings() map[string]any {
 		"over_window":       "windows advanced by the stride, scores averaged where they overlap",
 		"tokenizer":         "the model's tokenizer.json, read by the runtime",
 		"memory_limit":      "the machine's own figure",
-		"build":             asima.Build(),
+		"build":             asirl.Build(),
 	}
 }
 
@@ -463,13 +463,13 @@ func (l *labeller) close() {
 
 type classifier struct {
 	o     options
-	model *asima.Model
+	model *asirl.Model
 }
 
-func (c *classifier) pairs(r request, firstOnly bool) []asima.Pair {
-	pairs := make([]asima.Pair, 0, len(r.Pairs))
+func (c *classifier) pairs(r request, firstOnly bool) []asirl.Pair {
+	pairs := make([]asirl.Pair, 0, len(r.Pairs))
 	for _, pair := range r.Pairs {
-		pairs = append(pairs, asima.Pair{First: pair[0], Second: pair[1]})
+		pairs = append(pairs, asirl.Pair{First: pair[0], Second: pair[1]})
 		if firstOnly {
 			break
 		}
@@ -478,12 +478,12 @@ func (c *classifier) pairs(r request, firstOnly bool) []asima.Pair {
 }
 
 func (c *classifier) compute(r request, firstOnly bool) error {
-	_, err := c.model.LabelPairs(c.pairs(r, firstOnly), &asima.LabelOptions{TokenLimit: c.o.limit})
+	_, err := c.model.LabelPairs(c.pairs(r, firstOnly), &asirl.LabelOptions{TokenLimit: c.o.limit})
 	return err
 }
 
 func (c *classifier) results(r request) ([]map[string]any, error) {
-	result, err := c.model.LabelPairs(c.pairs(r, false), &asima.LabelOptions{TokenLimit: c.o.limit})
+	result, err := c.model.LabelPairs(c.pairs(r, false), &asirl.LabelOptions{TokenLimit: c.o.limit})
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +502,7 @@ func (c *classifier) results(r request) ([]map[string]any, error) {
 func (c *classifier) settings() map[string]any {
 	return map[string]any{
 		"kind":         kindLabelPairs,
-		"interface":    "the Go package go/asima over the C interface runtime/include/asima.h, one LabelPairs call per request",
+		"interface":    "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelPairs call per request",
 		"device":       "the default Metal device",
 		"batching":     "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
 		"limit":        c.o.limit,
@@ -510,7 +510,7 @@ func (c *classifier) settings() map[string]any {
 		"label_rule":   "argmax over the scores; probabilities are the softmax",
 		"tokenizer":    "the model's tokenizer.json, read by the runtime",
 		"memory_limit": "the machine's own figure",
-		"build":        asima.Build(),
+		"build":        asirl.Build(),
 	}
 }
 
@@ -522,29 +522,29 @@ func (c *classifier) close() {
 // the runtime takes.
 func details(o options) map[string]any {
 	return map[string]any{
-		"program":    "bench/asima-go",
+		"program":    "bench/asirl-go",
 		"go_version": runtime.Version(),
-		"version":    asima.Version(),
-		"build":      asima.Build(),
+		"version":    asirl.Version(),
+		"build":      asirl.Build(),
 		"model_dir":  o.model,
 		"backend":    backendDetails(),
 	}
 }
 
 // The experiment switch of the runtime (runtime/src/model/mod.rs, "The
-// experiment switch"): ASIMA_BACKEND=mlx selects the MLX path in a library
-// built with FEATURES=mlx-experiment, ASIMA_MLX_MASK_FORM its attention
-// mask form, ASIMA_MLX_CACHE_LIMIT the cache limit of plan step 6. The
-// library has no call that reports the path it took (asima.h is unchanged
+// experiment switch"): ASIRL_BACKEND=mlx selects the MLX path in a library
+// built with FEATURES=mlx-experiment, ASIRL_MLX_MASK_FORM its attention
+// mask form, ASIRL_MLX_CACHE_LIMIT the cache limit of plan step 6. The
+// library has no call that reports the path it took (asirl.h is unchanged
 // by the experiment), so this program reports what the environment told the
-// library, which is what the adapter bench/harness/adapters/asima.py put
+// library, which is what the adapter bench/harness/adapters/asirl.py put
 // there for the configuration it runs.
 const (
-	backendVariable   = "ASIMA_BACKEND"
+	backendVariable   = "ASIRL_BACKEND"
 	backendMLX        = "mlx"
 	backendOwn        = "own"
-	maskFormVariable  = "ASIMA_MLX_MASK_FORM"
-	cacheLimitVar     = "ASIMA_MLX_CACHE_LIMIT"
+	maskFormVariable  = "ASIRL_MLX_MASK_FORM"
+	cacheLimitVar     = "ASIRL_MLX_CACHE_LIMIT"
 	defaultMaskForm   = "per-sequence"
 	backendMLXLoadAid = "runtime/src/mlx/encoder_bert_mlx.rs"
 )

@@ -7,7 +7,7 @@
 //! header's enum gives it. The test exists only in the experiment build
 //! (`required-features` in `runtime/Cargo.toml`), and it is skipped by name
 //! when the checkout's headers are absent, so that a build against archives
-//! placed elsewhere through `ASIMA_MLXC_DIR` stays green and says why.
+//! placed elsewhere through `ASIRL_MLXC_DIR` stays green and says why.
 //!
 //! # The parser, and what it asks of the two sides
 //!
@@ -49,17 +49,17 @@ fn workspace_dir() -> PathBuf {
 }
 
 /// The directory of the headers, `mlx/c` of the checkout the archives were
-/// built in: the parent of `ASIMA_MLXC_DIR`, or the default checkout. `None`
+/// built in: the parent of `ASIRL_MLXC_DIR`, or the default checkout. `None`
 /// when it is absent, after saying so.
 fn headers_dir() -> Option<PathBuf> {
     let build_dir =
-        env::var_os("ASIMA_MLXC_DIR").map_or_else(|| workspace_dir().join("bench/vendor/mlx-c/build"), PathBuf::from);
+        env::var_os("ASIRL_MLXC_DIR").map_or_else(|| workspace_dir().join("bench/vendor/mlx-c/build"), PathBuf::from);
     let headers = build_dir.parent().map(|checkout| checkout.join("mlx").join("c"));
     match headers {
         Some(headers) if headers.join("array.h").is_file() => Some(headers),
         _ => {
             eprintln!(
-                "mlx_layout: skipped, the mlx-c headers are absent at {} (run `make mlxc`, or point ASIMA_MLXC_DIR at a build directory beside the checkout's mlx/c)",
+                "mlx_layout: skipped, the mlx-c headers are absent at {} (run `make mlxc`, or point ASIRL_MLXC_DIR at a build directory beside the checkout's mlx/c)",
                 headers.as_deref().unwrap_or(&build_dir).display()
             );
             None

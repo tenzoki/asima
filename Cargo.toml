@@ -1,4 +1,4 @@
-# The asima workspace. It holds no dependency: the runtime is own code over
+# The asirl workspace. It holds no dependency: the runtime is own code over
 # Apple's system libraries, and `make audit-own-code` holds it to that.
 [workspace]
 resolver = "3"

@@ -1,6 +1,6 @@
 //! A JSON reader over the standard library, for the model files: `config.json`
 //! of every model, `tokenizer.json` (17 MiB for the Unigram tokenizers), the
-//! header of a safetensors file (step 27) and the header of asima's own
+//! header of a safetensors file (step 27) and the header of asirl's own
 //! weight cache. It reads RFC 8259 JSON and nothing beside it: no comments, no
 //! trailing commas, no `NaN`, no byte-order mark.
 //!

@@ -1,7 +1,7 @@
-//! `kernel-bench`: times a synthetic forward pass of asima's GPU routines
+//! `kernel-bench`: times a synthetic forward pass of asirl's GPU routines
 //! with random weights at the shape of each model, over the token lengths of
 //! the model's frozen request set, and writes one bound per model. The
-//! figure is a lower bound on asima's time per request set, because
+//! figure is a lower bound on asirl's time per request set, because
 //! tokenisation and every other CPU stage are missing; it is not a
 //! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`); step 24
 //! (`PART=generation`, `generation.rs`) times the decoding step and the
@@ -33,7 +33,7 @@ mod sha256;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use asima::gpu::Device;
+use asirl::gpu::Device;
 
 use encoders::{
     AttentionRule, BatchBuffers, BatchNeeds, Failure, Forward, Layout, Libraries, Mode, ModelShape, PassTiming,
@@ -243,7 +243,7 @@ fn fastest_baseline(root: &Path, dir: &str) -> Result<Option<Json>, Failure> {
 /// The fastest comparison project of the newest interim session of a model
 /// (`bench/results/interim/<dir>/<session>-<project>.json`, plan step 32):
 /// the timed record of the smallest median among the projects other than
-/// asima, with its session; `None` without a session or a timed competitor.
+/// asirl, with its session; `None` without a session or a timed competitor.
 fn fastest_interim(root: &Path, dir: &str) -> Result<Option<Json>, Failure> {
     let directory = root.join("bench/results/interim").join(dir);
     let Ok(entries) = std::fs::read_dir(&directory) else { return Ok(None) };
@@ -265,7 +265,7 @@ fn fastest_interim(root: &Path, dir: &str) -> Result<Option<Json>, Failure> {
             continue;
         }
         let project = record.string("project")?;
-        if project == "asima" {
+        if project == "asirl" {
             continue;
         }
         let median_seconds = record.number("median_seconds")?;
@@ -585,7 +585,7 @@ fn run_encoders(options: &Options) -> Result<(), Failure> {
         (
             "reading",
             Json::from(
-                "asima cannot be faster than this with these kernels: each bound is the median wall time of a synthetic forward pass with random weights over the token lengths of the model's frozen request set, without tokenisation or any other CPU stage; bound is the fp32 path's (fp32 activations, the weights at the published precision) and bound_measured the path the runtime ships for the model (measured_path: the activation type and the weight type the runtime's own rule chooses, plan step 44); baseline_fastest is the fastest project's median under the full protocol of the baseline and interim_fastest the fastest comparison project of the newest interim session; bound_over_baseline, bound_over_interim and bound_measured_over_interim are the ratios",
+                "asirl cannot be faster than this with these kernels: each bound is the median wall time of a synthetic forward pass with random weights over the token lengths of the model's frozen request set, without tokenisation or any other CPU stage; bound is the fp32 path's (fp32 activations, the weights at the published precision) and bound_measured the path the runtime ships for the model (measured_path: the activation type and the weight type the runtime's own rule chooses, plan step 44); baseline_fastest is the fastest project's median under the full protocol of the baseline and interim_fastest the fastest comparison project of the newest interim session; bound_over_baseline, bound_over_interim and bound_measured_over_interim are the ratios",
             ),
         ),
         ("runtime_commit", Json::from(commit)),

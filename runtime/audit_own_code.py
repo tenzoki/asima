@@ -63,8 +63,8 @@ def run_or_fail(*command: str) -> str:
 def fresh_link(*cargo_arguments: str, print_what: str) -> subprocess.CompletedProcess:
     """Runs `cargo rustc` in the audit's target directory after removing the
     package's artifacts there, so that rustc links and prints what is asked."""
-    run_or_fail("cargo", "clean", "-p", "asima", "--release", "--offline", "--target-dir", str(TARGET_DIR))
-    completed = run("cargo", "rustc", "-p", "asima", "--release", "--offline", "--target-dir", str(TARGET_DIR), *cargo_arguments, "--", "--print", print_what)
+    run_or_fail("cargo", "clean", "-p", "asirl", "--release", "--offline", "--target-dir", str(TARGET_DIR))
+    completed = run("cargo", "rustc", "-p", "asirl", "--release", "--offline", "--target-dir", str(TARGET_DIR), *cargo_arguments, "--", "--print", print_what)
     if completed.returncode != 0:
         raise AuditError(f"cargo rustc --print {print_what} exited {completed.returncode}:\n{completed.stderr}")
     return completed

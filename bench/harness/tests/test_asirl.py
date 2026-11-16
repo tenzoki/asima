@@ -1,10 +1,10 @@
-"""The asima adapter without the runtime: the one candidate, the `create` paths (a kind the
+"""The asirl adapter without the runtime: the one candidate, the `create` paths (a kind the
 runner does not serve, a configuration other than default, a missing or
 altered model file under either hash, an architecture the runtime has no
 path for, a missing runner), the runner's flags per kind, and the child
 protocol against a fake child, a script that answers scripted replies for
 the three encoder kinds and echoes what it was started with. The experiment
-switch `ASIMA_BACKEND` (the MLX configurations in place of `default`, the
+switch `ASIRL_BACKEND` (the MLX configurations in place of `default`, the
 runner's environment, the record's settings) is tested with the variable
 set and cleared."""
 
@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from bench.harness import manifest, memory, raw
-from bench.harness.adapters import asima
+from bench.harness.adapters import asirl
 from bench.harness.adapters.base import (
     AdapterContext,
     AdapterContractError,
@@ -133,7 +133,7 @@ def write_model(root: Path, model: dict, content: dict[str, bytes] | None = None
 
 
 def write_runner(root: Path, script: str) -> Path:
-    runner = root / asima.RUNNER
+    runner = root / asirl.RUNNER
     runner.parent.mkdir(parents=True, exist_ok=True)
     runner.write_text("#!/usr/bin/env python3\n" + script, encoding="utf-8")
     runner.chmod(runner.stat().st_mode | stat.S_IXUSR)
@@ -147,7 +147,7 @@ def context(model: dict, root: Path, configuration: str | None = None, limit: in
     )
 
 
-# The fake child: the ops of bench/asima-go, answered with scripted figures.
+# The fake child: the ops of bench/asirl-go, answered with scripted figures.
 # "info" echoes the flags; "results" derives the vector, the ids and labels
 # or the pair label from the text, by the kind of the flags, and marks a
 # text or pair over the limit as shortened, as the runner does.
@@ -170,10 +170,10 @@ for line in sys.stdin:
     elif op == "info":
         import os
         backend = {"backend": "own", "mask_form": None, "cache_limit_bytes": None}
-        if os.environ.get("ASIMA_BACKEND") == "mlx":
+        if os.environ.get("ASIRL_BACKEND") == "mlx":
             # The runner reports a byte count as a number and any other value as its word.
-            limit = os.environ.get("ASIMA_MLX_CACHE_LIMIT") or None
-            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIMA_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": int(limit) if limit and limit.isdigit() else limit}
+            limit = os.environ.get("ASIRL_MLX_CACHE_LIMIT") or None
+            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": int(limit) if limit and limit.isdigit() else limit}
         reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
@@ -214,16 +214,16 @@ for line in sys.stdin:
 
 class CandidateTest(unittest.TestCase):
     def test_the_single_candidate_is_default_and_stands_in_for_nobody(self):
-        found = asima.candidates(context(model_entry(), Path("/nowhere")))
+        found = asirl.candidates(context(model_entry(), Path("/nowhere")))
         self.assertEqual([candidate.name for candidate in found], ["default"])
         self.assertIsNone(found[0].stands_in_for)
 
     def test_a_kind_the_runner_does_not_serve_has_no_candidate(self):
         with self.assertRaises(CannotRun) as caught:
-            asima.candidates(context(model_entry(kind="generate"), Path("/nowhere")))
+            asirl.candidates(context(model_entry(kind="generate"), Path("/nowhere")))
         self.assertIn("step 53", str(caught.exception))
         for entry in (token_model_entry(), pair_model_entry()):
-            self.assertEqual([candidate.name for candidate in asima.candidates(context(entry, Path("/nowhere")))], ["default"])
+            self.assertEqual([candidate.name for candidate in asirl.candidates(context(entry, Path("/nowhere")))], ["default"])
 
 
 class BackendSwitchTest(unittest.TestCase):
@@ -236,7 +236,7 @@ class BackendSwitchTest(unittest.TestCase):
         self.root = Path(self._directory.name)
         write_model(self.root, model_entry())
         write_runner(self.root, FAKE_RUNNER)
-        records = self.root / asima.MLXC_BUILD_RECORDS
+        records = self.root / asirl.MLXC_BUILD_RECORDS
         records.mkdir(parents=True)
         (records / "20261114T140400Z.json").write_text(json.dumps({"mlx_c": {"tag": "v0.8.0"}, "mlx": {"tag": "v0.32.4"}}), encoding="utf-8")
 
@@ -244,53 +244,53 @@ class BackendSwitchTest(unittest.TestCase):
         self._directory.cleanup()
 
     def test_the_candidates_follow_the_variable(self):
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx"}):
-            found = asima.candidates(context(model_entry(), self.root))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
+            found = asirl.candidates(context(model_entry(), self.root))
             self.assertEqual([candidate.name for candidate in found], ["mlx-f16"])
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
-            found = asima.candidates(context(model_entry(), self.root))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
+            found = asirl.candidates(context(model_entry(), self.root))
             self.assertEqual([candidate.name for candidate in found], ["mlx-f16", "mlx-f16-cache"])
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
-            self.assertEqual([candidate.name for candidate in asima.candidates(context(model_entry(), self.root))], ["default"])
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
+            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["default"])
         with mock.patch.dict(os.environ):
-            os.environ.pop("ASIMA_BACKEND", None)
-            self.assertEqual([candidate.name for candidate in asima.candidates(context(model_entry(), self.root))], ["default"])
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "metal"}):
+            os.environ.pop("ASIRL_BACKEND", None)
+            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["default"])
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "metal"}):
             with self.assertRaises(AdapterError) as caught:
-                asima.candidates(context(model_entry(), self.root))
-            self.assertIn("ASIMA_BACKEND", str(caught.exception))
+                asirl.candidates(context(model_entry(), self.root))
+            self.assertIn("ASIRL_BACKEND", str(caught.exception))
 
     def test_create_accepts_the_names_of_the_environment_and_refuses_the_others(self):
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx"}):
-            adapter = asima.create(context(model_entry(), self.root, "mlx-f16"))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16"))
             self.assertEqual(adapter.configuration, "mlx-f16")
-            self.assertEqual(asima.create(context(model_entry(), self.root)).configuration, "mlx-f16")
+            self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "mlx-f16")
             with self.assertRaises(CannotRun) as caught:
-                asima.create(context(model_entry(), self.root, "default"))
+                asirl.create(context(model_entry(), self.root, "default"))
             self.assertIn("mlx-f16", str(caught.exception))
             with self.assertRaises(CannotRun):
-                asima.create(context(model_entry(), self.root, "mlx-f16-cache"))
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
-            self.assertEqual(asima.create(context(model_entry(), self.root, "mlx-f16-cache")).configuration, "mlx-f16-cache")
+                asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "1073741824"}):
+            self.assertEqual(asirl.create(context(model_entry(), self.root, "mlx-f16-cache")).configuration, "mlx-f16-cache")
         with mock.patch.dict(os.environ):
-            os.environ.pop("ASIMA_BACKEND", None)
-            self.assertEqual(asima.create(context(model_entry(), self.root)).configuration, "default")
+            os.environ.pop("ASIRL_BACKEND", None)
+            self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "default")
             with self.assertRaises(CannotRun):
-                asima.create(context(model_entry(), self.root, "mlx-f16"))
+                asirl.create(context(model_entry(), self.root, "mlx-f16"))
 
     def test_the_runner_environment_carries_the_switch_per_configuration(self):
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
-            plain = asima.runner_environment("mlx-f16")
-            self.assertEqual(plain["ASIMA_BACKEND"], "mlx")
-            self.assertNotIn("ASIMA_MLX_CACHE_LIMIT", plain)
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
+            plain = asirl.runner_environment("mlx-f16")
+            self.assertEqual(plain["ASIRL_BACKEND"], "mlx")
+            self.assertNotIn("ASIRL_MLX_CACHE_LIMIT", plain)
             # The cache configuration carries the resolved byte count, never the word.
-            cached = asima.runner_environment("mlx-f16-cache", 11011252152)
-            self.assertEqual((cached["ASIMA_BACKEND"], cached["ASIMA_MLX_CACHE_LIMIT"]), ("mlx", "11011252152"))
+            cached = asirl.runner_environment("mlx-f16-cache", 11011252152)
+            self.assertEqual((cached["ASIRL_BACKEND"], cached["ASIRL_MLX_CACHE_LIMIT"]), ("mlx", "11011252152"))
             with self.assertRaises(AdapterContractError):
-                asima.runner_environment("mlx-f16-cache")
-            default = asima.runner_environment("default")
-            self.assertNotIn("ASIMA_BACKEND", default)
-            self.assertNotIn("ASIMA_MLX_CACHE_LIMIT", default)
+                asirl.runner_environment("mlx-f16-cache")
+            default = asirl.runner_environment("default")
+            self.assertNotIn("ASIRL_BACKEND", default)
+            self.assertNotIn("ASIRL_MLX_CACHE_LIMIT", default)
             self.assertEqual(default.get("PATH"), os.environ.get("PATH"))
 
     def test_the_cache_limit_is_a_byte_count_or_the_budget_less_the_estimated_need(self):
@@ -299,22 +299,22 @@ class BackendSwitchTest(unittest.TestCase):
         config = json.dumps(BERT_CONFIG).encode("ascii")
         content = {**MODEL_CONTENT, "config.json": config, "model.safetensors": b"w" * 1000}
         model_dir = write_model(self.root, model_entry(dir="estimated"), content)
-        self.assertEqual(asima.cache_limit_bytes("1073741824", model_dir), (1073741824, asima.CACHE_LIMIT_SOURCE_BYTES))
+        self.assertEqual(asirl.cache_limit_bytes("1073741824", model_dir), (1073741824, asirl.CACHE_LIMIT_SOURCE_BYTES))
         need = memory.estimate(BERT_CONFIG, 1000)["bytes"]
-        limit, source = asima.cache_limit_bytes("budget", model_dir)
-        self.assertEqual((limit, source), (12 * GIB - need, asima.CACHE_LIMIT_SOURCE_BUDGET))
+        limit, source = asirl.cache_limit_bytes("budget", model_dir)
+        self.assertEqual((limit, source), (12 * GIB - need, asirl.CACHE_LIMIT_SOURCE_BUDGET))
         self.assertGreater(limit, 0)
         for word in ("Budget", "12GiB", "-1", "1e9", ""):
             with self.assertRaises(AdapterError) as caught:
-                asima.cache_limit_bytes(word, model_dir)
-            self.assertIn("ASIMA_MLX_CACHE_LIMIT", str(caught.exception))
+                asirl.cache_limit_bytes(word, model_dir)
+            self.assertIn("ASIRL_MLX_CACHE_LIMIT", str(caught.exception))
         # A model the estimate cannot read, and one whose need fills the budget.
         with self.assertRaises(AdapterError) as caught:
-            asima.cache_limit_bytes("budget", self.root / "models" / "tiny-embedder")
+            asirl.cache_limit_bytes("budget", self.root / "models" / "tiny-embedder")
         self.assertIn("cannot be resolved", str(caught.exception))
         (model_dir / "config.json").write_text(json.dumps({**BERT_CONFIG, "vocab_size": 12 * GIB // 1024}), encoding="utf-8")
         with self.assertRaises(AdapterError) as caught:
-            asima.cache_limit_bytes("budget", model_dir)
+            asirl.cache_limit_bytes("budget", model_dir)
         self.assertIn("leaves no room for a cache", str(caught.exception))
         # multilingual-e5-base, the figure the runtime's unit test pins the
         # word to (runtime/src/mlx/encoder_bert_mlx.rs): 12 GiB less the
@@ -332,22 +332,22 @@ class BackendSwitchTest(unittest.TestCase):
         ]
         write_model(self.root, entry, content)
         expected = 12 * GIB - memory.estimate(BERT_CONFIG, 1000)["bytes"]
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "budget"}):
-            adapter = asima.create(context(entry, self.root, "mlx-f16-cache"))
-            self.assertEqual(adapter._environment["ASIMA_MLX_CACHE_LIMIT"], str(expected))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
+            adapter = asirl.create(context(entry, self.root, "mlx-f16-cache"))
+            self.assertEqual(adapter._environment["ASIRL_MLX_CACHE_LIMIT"], str(expected))
             adapter.load()
             try:
                 info = adapter.info()
             finally:
                 adapter.unload()
             self.assertEqual(info.settings["cache_limit_bytes"], expected)
-            self.assertEqual(info.settings["cache_limit_source"], asima.CACHE_LIMIT_SOURCE_BUDGET)
+            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_BUDGET)
             self.assertEqual(info.details["backend"]["cache_limit_bytes"], expected)
 
     def test_a_runner_reporting_another_limit_than_the_one_set_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
-            adapter = asima.create(context(model_entry(), self.root, "mlx-f16-cache"))
-            adapter._environment["ASIMA_MLX_CACHE_LIMIT"] = "7"
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "1073741824"}):
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
+            adapter._environment["ASIRL_MLX_CACHE_LIMIT"] = "7"
             adapter.load()
             try:
                 with self.assertRaises(AdapterError) as caught:
@@ -358,15 +358,15 @@ class BackendSwitchTest(unittest.TestCase):
             self.assertIn("7", str(caught.exception))
 
     def test_default_wraps_the_weight_files_and_the_mlx_configurations_copy_them(self):
-        self.assertTrue(asima.wraps_weight_files("default"))
-        self.assertFalse(asima.wraps_weight_files("mlx-f16"))
-        self.assertFalse(asima.wraps_weight_files("mlx-f16-cache"))
+        self.assertTrue(asirl.wraps_weight_files("default"))
+        self.assertFalse(asirl.wraps_weight_files("mlx-f16"))
+        self.assertFalse(asirl.wraps_weight_files("mlx-f16-cache"))
         with self.assertRaises(AdapterContractError):
-            asima.wraps_weight_files("mlx-f32")
+            asirl.wraps_weight_files("mlx-f32")
 
     def test_the_record_settings_of_an_mlx_configuration_carry_the_backend_facts(self):
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx", "ASIMA_MLX_CACHE_LIMIT": "1073741824"}):
-            adapter = asima.create(context(model_entry(), self.root, "mlx-f16-cache"))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "1073741824"}):
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
             adapter.load()
             try:
                 info = adapter.info()
@@ -377,13 +377,13 @@ class BackendSwitchTest(unittest.TestCase):
             self.assertEqual(info.settings["mask_form"], "per-sequence")
             self.assertEqual(info.settings["pooling"], "mean")
             self.assertEqual(info.settings["cache_limit_bytes"], 1073741824)
-            self.assertEqual(info.settings["cache_limit_source"], asima.CACHE_LIMIT_SOURCE_BYTES)
+            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_BYTES)
             self.assertEqual((info.settings["mlx_c_version"], info.settings["mlx_version"]), ("v0.8.0", "v0.32.4"))
             self.assertIn("fp16", info.settings["load"])
             self.assertIn("float32", info.settings["normalise"])
             self.assertEqual(info.details["backend"]["backend"], "mlx")
             # The plain MLX configuration runs without the limit.
-            adapter = asima.create(context(model_entry(), self.root, "mlx-f16"))
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16"))
             adapter.load()
             try:
                 info = adapter.info()
@@ -392,8 +392,8 @@ class BackendSwitchTest(unittest.TestCase):
             self.assertIsNone(info.settings["cache_limit_bytes"])
             self.assertIsNone(info.settings["cache_limit_source"])
         with mock.patch.dict(os.environ):
-            os.environ.pop("ASIMA_BACKEND", None)
-            adapter = asima.create(context(model_entry(), self.root))
+            os.environ.pop("ASIRL_BACKEND", None)
+            adapter = asirl.create(context(model_entry(), self.root))
             adapter.load()
             try:
                 info = adapter.info()
@@ -403,19 +403,19 @@ class BackendSwitchTest(unittest.TestCase):
             self.assertEqual(info.details["backend"]["backend"], "own")
 
     def test_a_runner_that_did_not_take_the_switch_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIMA_BACKEND": "mlx"}):
-            adapter = asima.create(context(model_entry(), self.root, "mlx-f16"))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16"))
             # The fake runner reads the variable from its environment; an
             # environment without it stands for a library built without the
             # feature, which ignores the variable.
-            adapter._environment.pop("ASIMA_BACKEND")
+            adapter._environment.pop("ASIRL_BACKEND")
             adapter.load()
             try:
                 with self.assertRaises(AdapterError) as caught:
                     adapter.info()
             finally:
                 adapter.unload()
-            self.assertIn("ASIMA_BACKEND", str(caught.exception))
+            self.assertIn("ASIRL_BACKEND", str(caught.exception))
 
 
 class CreateTest(unittest.TestCase):
@@ -423,7 +423,7 @@ class CreateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with self.assertRaises(CannotRun) as caught:
-                asima.create(context(model_entry(kind="generate"), root))
+                asirl.create(context(model_entry(kind="generate"), root))
             self.assertIn("step 53", str(caught.exception))
 
     def test_a_token_label_model_without_window_settings_cannot_run(self):
@@ -433,19 +433,19 @@ class CreateTest(unittest.TestCase):
             write_model(root, entry, TOKEN_CONTENT)
             write_runner(root, FAKE_RUNNER)
             with self.assertRaises(CannotRun) as caught:
-                asima.create(context(entry, root))
+                asirl.create(context(entry, root))
             self.assertIn("window settings", str(caught.exception))
 
     def test_a_configuration_other_than_default_cannot_run(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(CannotRun):
-                asima.create(context(model_entry(), Path(directory), "f16-whole"))
+                asirl.create(context(model_entry(), Path(directory), "f16-whole"))
 
     def test_a_missing_or_altered_file_is_named_under_either_hash(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with self.assertRaises(AdapterError) as caught:
-                asima.create(context(model_entry(), root))
+                asirl.create(context(model_entry(), root))
             self.assertIn("config.json", str(caught.exception))
             self.assertIn("make fetch-models", str(caught.exception))
 
@@ -454,17 +454,17 @@ class CreateTest(unittest.TestCase):
             altered = {**MODEL_CONTENT, "tokenizer.json": b'{"version": "1.0"}  '}
             write_model(root, model_entry(), altered)
             with self.assertRaises(AdapterError) as caught:
-                asima.create(context(model_entry(), root))
+                asirl.create(context(model_entry(), root))
             self.assertIn("bytes", str(caught.exception))
             altered = {**MODEL_CONTENT, "tokenizer.json": b'{"version": "1.1"}\n'}
             write_model(root, model_entry(), altered)
             with self.assertRaises(AdapterError) as caught:
-                asima.create(context(model_entry(), root))
+                asirl.create(context(model_entry(), root))
             self.assertIn("SHA-256", str(caught.exception))
             altered = {**MODEL_CONTENT, "config.json": b'{"model_type": "bert", "hidden_size": 8}\n'}
             write_model(root, model_entry(), altered)
             with self.assertRaises(AdapterError) as caught:
-                asima.create(context(model_entry(), root))
+                asirl.create(context(model_entry(), root))
             self.assertIn("git blob id", str(caught.exception))
 
     def test_an_architecture_the_runtime_has_no_path_for_cannot_run(self):
@@ -475,7 +475,7 @@ class CreateTest(unittest.TestCase):
             model["files"][0] = {"path": "config.json", "size": len(content["config.json"]), "git_oid": git_blob_id(content["config.json"])}
             write_model(root, model, content)
             with self.assertRaises(CannotRun) as caught:
-                asima.create(context(model, root))
+                asirl.create(context(model, root))
             self.assertIn("mistral3", str(caught.exception))
             self.assertIn("Model::load", str(caught.exception))
 
@@ -491,24 +491,24 @@ class CreateTest(unittest.TestCase):
                 model["files"][0] = {"path": "config.json", "size": len(content["config.json"]), "git_oid": git_blob_id(content["config.json"])}
                 write_model(root, model, content)
                 with self.assertRaises(AdapterError) as caught:
-                    asima.create(context(model, root))
-                self.assertIn(asima.BUILD_TARGET, str(caught.exception))
+                    asirl.create(context(model, root))
+                self.assertIn(asirl.BUILD_TARGET, str(caught.exception))
 
     def test_a_missing_runner_names_the_build_target(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write_model(root, model_entry())
             with self.assertRaises(AdapterError) as caught:
-                asima.create(context(model_entry(), root))
-            self.assertIn(asima.BUILD_TARGET, str(caught.exception))
+                asirl.create(context(model_entry(), root))
+            self.assertIn(asirl.BUILD_TARGET, str(caught.exception))
 
     def test_the_adapter_names_its_project_configuration_and_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             model_dir = write_model(root, model_entry())
             write_runner(root, FAKE_RUNNER)
-            adapter = asima.create(context(model_entry(), root))
-            self.assertEqual(adapter.project, "asima")
+            adapter = asirl.create(context(model_entry(), root))
+            self.assertEqual(adapter.project, "asirl")
             self.assertEqual(adapter.configuration, "default")
             self.assertEqual([Path(file.path).name for file in adapter._model_files], ["config.json", "tokenizer.json", "model.safetensors"])
             self.assertEqual(adapter._model_files[1].sha256, hashlib.sha256(MODEL_CONTENT["tokenizer.json"]).hexdigest())
@@ -517,30 +517,30 @@ class CreateTest(unittest.TestCase):
 
 class ArgumentTest(unittest.TestCase):
     def test_the_flags_carry_limit_dimension_and_prefixes(self):
-        arguments = asima.arguments(model_entry(), 256)
+        arguments = asirl.arguments(model_entry(), 256)
         flags = dict(zip(arguments[::2], arguments[1::2]))
         self.assertEqual(flags, {"--kind": "embed", "--limit": "256", "--dimension": "4", "--query-prefix": "query: ", "--passage-prefix": ""})
 
     def test_the_flags_of_a_token_label_model_are_the_window_settings_of_ax_k2_1(self):
         # The window is the limit, whatever the run names.
-        arguments = asima.arguments(token_model_entry(), 8192)
+        arguments = asirl.arguments(token_model_entry(), 8192)
         flags = dict(zip(arguments[::2], arguments[1::2]))
         self.assertEqual(
             flags,
             {"--kind": "label_tokens", "--limit": "512", "--stride": "256", "--last-window": "full", "--special-positions": "drop", "--threshold": "0.25"},
         )
-        arguments = asima.arguments(token_model_entry(name="xlm-roberta-base-mapa_coarse-ner"), 512)
+        arguments = asirl.arguments(token_model_entry(name="xlm-roberta-base-mapa_coarse-ner"), 512)
         flags = dict(zip(arguments[::2], arguments[1::2]))
         self.assertEqual(
             flags,
             {"--kind": "label_tokens", "--limit": "512", "--stride": "128", "--last-window": "remainder", "--special-positions": "keep"},
         )
         with self.assertRaises(CannotRun):
-            asima.arguments(token_model_entry(name="unknown"), 512)
+            asirl.arguments(token_model_entry(name="unknown"), 512)
 
     def test_the_flags_of_the_classifier_are_the_kind_and_the_limit(self):
-        self.assertEqual(asima.arguments(pair_model_entry(), 512), ["--kind", "label_pairs", "--limit", "512"])
-        self.assertEqual(asima.arguments(pair_model_entry(), 128), ["--kind", "label_pairs", "--limit", "128"])
+        self.assertEqual(asirl.arguments(pair_model_entry(), 512), ["--kind", "label_pairs", "--limit", "512"])
+        self.assertEqual(asirl.arguments(pair_model_entry(), 128), ["--kind", "label_pairs", "--limit", "128"])
 
     def test_a_timed_run_holds_to_the_cap_of_ax_k2_1_and_a_run_that_names_a_limit_to_that(self):
         capped = model_entry(token_limit=32768, token_cap=512)
@@ -557,7 +557,7 @@ class ArgumentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "f"
             path.write_bytes(b"hello\n")
-            self.assertEqual(asima.file_hashes(path), (hashlib.sha256(b"hello\n").hexdigest(), "ce013625030ba8dba906f756967f9e9ca394464a"))
+            self.assertEqual(asirl.file_hashes(path), (hashlib.sha256(b"hello\n").hexdigest(), "ce013625030ba8dba906f756967f9e9ca394464a"))
 
 
 class FakeChildTest(unittest.TestCase):
@@ -571,7 +571,7 @@ class FakeChildTest(unittest.TestCase):
 
     def test_the_child_protocol_from_load_to_exit(self):
         write_runner(self.root, FAKE_RUNNER)
-        adapter = asima.create(context(model_entry(), self.root))
+        adapter = asirl.create(context(model_entry(), self.root))
         self.assertEqual(adapter.load(), 0.25)
         self.assertGreater(adapter.process_id(), 0)
 
@@ -612,7 +612,7 @@ class FakeChildTest(unittest.TestCase):
         write_runner(self.root, FAKE_RUNNER)
         capped = model_entry(token_limit=8192, token_cap=6)
         for limit, states in ((None, {"shortened"}), (8192, set())):
-            adapter = asima.create(context(capped, self.root, limit=limit))
+            adapter = asirl.create(context(capped, self.root, limit=limit))
             adapter.load()
             try:
                 info = adapter.info()
@@ -624,7 +624,7 @@ class FakeChildTest(unittest.TestCase):
 
     def test_a_shortened_text_arrives_with_its_state_and_note(self):
         write_runner(self.root, FAKE_RUNNER)
-        adapter = asima.create(context(model_entry(token_limit=6), self.root))
+        adapter = asirl.create(context(model_entry(token_limit=6), self.root))
         adapter.load()
         try:
             results = adapter.results(embed_set().requests)
@@ -640,7 +640,7 @@ class FakeChildTest(unittest.TestCase):
         entry = token_model_entry()
         write_model(self.root, entry, TOKEN_CONTENT)
         write_runner(self.root, FAKE_RUNNER)
-        adapter = asima.create(context(entry, self.root))
+        adapter = asirl.create(context(entry, self.root))
         adapter.load()
         try:
             info = adapter.info()
@@ -666,7 +666,7 @@ class FakeChildTest(unittest.TestCase):
         entry = pair_model_entry()
         write_model(self.root, entry, TOKEN_CONTENT)
         write_runner(self.root, FAKE_RUNNER)
-        adapter = asima.create(context(entry, self.root))
+        adapter = asirl.create(context(entry, self.root))
         adapter.load()
         try:
             self.assertEqual(adapter.info().settings["kind"], "label_pairs")
@@ -685,7 +685,7 @@ class FakeChildTest(unittest.TestCase):
 
     def test_a_failure_of_the_child_is_an_adapter_error_with_its_message(self):
         write_runner(self.root, FAKE_RUNNER)
-        adapter = asima.create(context(model_entry(), self.root))
+        adapter = asirl.create(context(model_entry(), self.root))
         adapter.load()
         try:
             with self.assertRaises(AdapterError) as caught:
@@ -696,14 +696,14 @@ class FakeChildTest(unittest.TestCase):
 
     def test_a_child_that_dies_before_answering_is_an_adapter_error_with_its_exit_code(self):
         write_runner(self.root, "import sys\nsys.exit(3)\n")
-        adapter = asima.create(context(model_entry(), self.root))
+        adapter = asirl.create(context(model_entry(), self.root))
         with self.assertRaises(AdapterError) as caught:
             adapter.load()
         self.assertIn("exit code 3", str(caught.exception))
 
     def test_a_version_without_a_build_id_is_refused(self):
         write_runner(self.root, FAKE_RUNNER.replace('"0.1.0+abcdef012345.dirty"', '"0.1.0"'))
-        adapter = asima.create(context(model_entry(), self.root))
+        adapter = asirl.create(context(model_entry(), self.root))
         adapter.load()
         try:
             with self.assertRaises(AdapterError) as caught:

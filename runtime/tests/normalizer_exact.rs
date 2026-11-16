@@ -5,11 +5,11 @@
 //! `TokenizerFile::read_normalizer_stage`, which passes over the model and
 //! the pre-tokeniser, so a model whose tokenizer does not load as a whole
 //! yet (the XLM-R family before plan step 34) is still checked. Ignored
-//! unless `ASIMA_MODELS` names the models directory:
+//! unless `ASIRL_MODELS` names the models directory:
 //!
-//!     ASIMA_MODELS=models cargo test --offline --test normalizer_exact -- --ignored --nocapture
+//!     ASIRL_MODELS=models cargo test --offline --test normalizer_exact -- --ignored --nocapture
 //!
-//! `ASIMA_TOK_MODEL` restricts the run to one model directory, as in
+//! `ASIRL_TOK_MODEL` restricts the run to one model directory, as in
 //! `tok_exact`; a normaliser that does not load then fails the test.
 //! Without it the test takes every reference record whose normaliser the
 //! runtime can read, says which it skipped and why, and prints, per model,
@@ -20,25 +20,25 @@
 
 use std::path::{Path, PathBuf};
 
-use asima::error::Code;
-use asima::json::Value;
-use asima::tokenizer::TokenizerFile;
+use asirl::error::Code;
+use asirl::json::Value;
+use asirl::tokenizer::TokenizerFile;
 
 /// The workspace root, where `make` runs and the relative paths start.
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").to_path_buf()
 }
 
-/// The models directory `ASIMA_MODELS` names, read from the workspace root.
+/// The models directory `ASIRL_MODELS` names, read from the workspace root.
 fn models_root() -> PathBuf {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     workspace_root().join(root)
 }
 
-/// The model directories to check: `ASIMA_TOK_MODEL`, or every directory
+/// The model directories to check: `ASIRL_TOK_MODEL`, or every directory
 /// under `bench/reference` with a tokenizer record.
 fn model_dirs(reference: &Path) -> (Vec<String>, bool) {
-    if let Some(model) = std::env::var_os("ASIMA_TOK_MODEL") {
+    if let Some(model) = std::env::var_os("ASIRL_TOK_MODEL") {
         return (vec![model.to_string_lossy().into_owned()], true);
     }
     let mut dirs: Vec<String> = std::fs::read_dir(reference)
@@ -76,7 +76,7 @@ fn read_record(path: &Path) -> Vec<Entry> {
 }
 
 #[test]
-#[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --test normalizer_exact -- --ignored"]
+#[ignore = "needs the downloaded models: ASIRL_MODELS=models cargo test --offline --test normalizer_exact -- --ignored"]
 fn the_normalised_forms_equal_the_reference_record() {
     let models = models_root();
     let reference = workspace_root().join("bench").join("reference");
@@ -104,7 +104,7 @@ fn the_normalised_forms_equal_the_reference_record() {
                 differing += 1;
                 if first.is_none() {
                     first = Some(format!(
-                        "text {} differs:\n  text:       {:?}\n  normalised: asima     {:?}\n              reference {:?}",
+                        "text {} differs:\n  text:       {:?}\n  normalised: asirl     {:?}\n              reference {:?}",
                         text.id, text.text, ours, text.normalized
                     ));
                 }

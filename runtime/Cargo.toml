@@ -1,5 +1,5 @@
 [package]
-name = "asima"
+name = "asirl"
 description = "Inference runtime for Apple Silicon: encoder and generative models on the GPU, callable from C and Go"
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 build = "build.rs"
 
 [lib]
-name = "asima"
+name = "asirl"
 # The rlib serves the tests and examples of the workspace; the static library
 # is what the C interface and the Go package link (plan step 31).
 crate-type = ["rlib", "staticlib"]
@@ -21,7 +21,7 @@ crate-type = ["rlib", "staticlib"]
 # The experiment build of the asirl plan (step 2 of
 # 261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md): it
 # compiles `src/mlx/` and links the mlx-c archives of bench/vendor/mlx-c, which
-# build.rs finds under ASIMA_MLXC_DIR. It is selected by `FEATURES=mlx-experiment`
+# build.rs finds under ASIRL_MLXC_DIR. It is selected by `FEATURES=mlx-experiment`
 # on make and by nothing else; the build without it is the shipped runtime and
 # compiles no line behind the feature. The feature adds no dependency.
 mlx-experiment = []

@@ -1,13 +1,13 @@
 //! The tokenizers against the reference records of plan step 10,
 //! `bench/reference/<model>/tokenizer.json`: for every text of the check
-//! set, the ids asima produces must equal the record's, and the whole text
+//! set, the ids asirl produces must equal the record's, and the whole text
 //! through the normaliser must equal the record's `normalized`. Ignored
-//! unless `ASIMA_MODELS` names the models directory; `make tok-check
+//! unless `ASIRL_MODELS` names the models directory; `make tok-check
 //! MODEL=<name>` runs it for one model:
 //!
-//!     ASIMA_MODELS=models ASIMA_TOK_MODEL=all-MiniLM-L6-v2 cargo test --offline --test tok_exact -- --ignored --nocapture
+//!     ASIRL_MODELS=models ASIRL_TOK_MODEL=all-MiniLM-L6-v2 cargo test --offline --test tok_exact -- --ignored --nocapture
 //!
-//! `ASIMA_TOK_MODEL` names the model's directory under `ASIMA_MODELS` and
+//! `ASIRL_TOK_MODEL` names the model's directory under `ASIRL_MODELS` and
 //! under `bench/reference`. Without it the test takes every reference
 //! record whose tokenizer the runtime can load, and says which it skipped
 //! and why; with it, a tokenizer that does not load fails the test. The
@@ -24,25 +24,25 @@
 
 use std::path::{Path, PathBuf};
 
-use asima::error::Code;
-use asima::json::Value;
-use asima::tokenizer::{Decoder, Tokenizer};
+use asirl::error::Code;
+use asirl::json::Value;
+use asirl::tokenizer::{Decoder, Tokenizer};
 
 /// The workspace root, where `make` runs and the relative paths start.
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").to_path_buf()
 }
 
-/// The models directory `ASIMA_MODELS` names, read from the workspace root.
+/// The models directory `ASIRL_MODELS` names, read from the workspace root.
 fn models_root() -> PathBuf {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     workspace_root().join(root)
 }
 
-/// The model directories to check: `ASIMA_TOK_MODEL`, or every directory
+/// The model directories to check: `ASIRL_TOK_MODEL`, or every directory
 /// under `bench/reference` with a tokenizer record.
 fn model_dirs(reference: &Path) -> (Vec<String>, bool) {
-    if let Some(model) = std::env::var_os("ASIMA_TOK_MODEL") {
+    if let Some(model) = std::env::var_os("ASIRL_TOK_MODEL") {
         return (vec![model.to_string_lossy().into_owned()], true);
     }
     let mut dirs: Vec<String> = std::fs::read_dir(reference)
@@ -95,7 +95,7 @@ fn describe(text: &Entry, ours: &[u32], normalized: &str) -> String {
     let first_differing_id =
         ours.iter().zip(&text.ids).position(|(a, b)| a != b).unwrap_or(ours.len().min(text.ids.len()));
     format!(
-        "text {} differs:\n  text:       {:?}\n  normalised: asima     {:?}\n              reference {:?}\n  ids differ at index {first_differing_id} (asima {} ids, reference {} ids):\n              asima     {:?}\n              reference {:?}\n              reference tokens {:?}",
+        "text {} differs:\n  text:       {:?}\n  normalised: asirl     {:?}\n              reference {:?}\n  ids differ at index {first_differing_id} (asirl {} ids, reference {} ids):\n              asirl     {:?}\n              reference {:?}\n              reference tokens {:?}",
         text.id,
         text.text,
         normalized,
@@ -109,7 +109,7 @@ fn describe(text: &Entry, ours: &[u32], normalized: &str) -> String {
 }
 
 #[test]
-#[ignore = "needs the downloaded models: ASIMA_MODELS=models cargo test --offline --test tok_exact -- --ignored"]
+#[ignore = "needs the downloaded models: ASIRL_MODELS=models cargo test --offline --test tok_exact -- --ignored"]
 fn the_ids_and_normalised_forms_equal_the_reference_record() {
     let models = models_root();
     let reference = workspace_root().join("bench").join("reference");
@@ -149,7 +149,7 @@ fn the_ids_and_normalised_forms_equal_the_reference_record() {
                     decoded_differing += 1;
                     if first.is_none() {
                         first = Some(format!(
-                            "text {} decodes differently:\n  asima     {decoded:?}\n  reference {:?}",
+                            "text {} decodes differently:\n  asirl     {decoded:?}\n  reference {:?}",
                             text.id, text.normalized
                         ));
                     }

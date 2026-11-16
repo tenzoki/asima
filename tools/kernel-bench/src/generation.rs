@@ -14,7 +14,7 @@
 //! token's is encoded, because a decoding loop reads the logits before it
 //! can choose the next token; the figure is tokens per second over a run of
 //! [`DECODE_TOKENS`] tokens, the median over the timed passes. It is an
-//! upper bound on asima's decoding rate at that weight size: nothing on the
+//! upper bound on asirl's decoding rate at that weight size: nothing on the
 //! CPU (the choice of the token, decoding it to text, the streaming) is
 //! counted, and what [`DecoderShape::leaves_out`] lists is missing. The
 //! pass runs one norm more than the model: a norm before the first layer
@@ -59,13 +59,13 @@
 use std::path::Path;
 use std::time::Instant;
 
-use asima::gpu::reference::f32_to_f16;
-use asima::gpu::routines::Operand;
-use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
-use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
-use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
-use asima::gpu::routines::qlinear::{Form as QForm, QLinear, QLinearOperands, QLinearShape, WeightFormat};
-use asima::gpu::{Buffer, Device, Error};
+use asirl::gpu::reference::f32_to_f16;
+use asirl::gpu::routines::Operand;
+use asirl::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
+use asirl::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use asirl::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
+use asirl::gpu::routines::qlinear::{Form as QForm, QLinear, QLinearOperands, QLinearShape, WeightFormat};
+use asirl::gpu::{Buffer, Device, Error};
 
 use crate::encoders::{self, Encoder, Failure, Libraries, Mode, Random, Stage, median, spread};
 use crate::json::Json;
@@ -1403,7 +1403,7 @@ fn bound_size(run: &ModelRun<'_>, format: WeightFormat) -> Result<Json, Failure>
                 (
                     "how",
                     Json::from(
-                        "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asima's time per run at this weight size with these kernels",
+                        "the prompt passes of the set plus the generated tokens at the decoding bound: a lower bound on asirl's time per run at this weight size with these kernels",
                     ),
                 ),
             ]),
@@ -1575,7 +1575,7 @@ pub fn run(options: &Options) -> Result<(), Failure> {
         (
             "reading",
             Json::from(
-                "asima cannot decode faster than this with these kernels: per model and weight size, decode.tokens_per_second_median is the median rate of a synthetic decoding step with random weights that reads every weight once per token, an upper bound on the decoding rate; prompt_pass.set_seconds is the time of a synthetic prompt pass over every request of the frozen set, a lower bound on the prompt time with the exceptions each size's leaves_out names; baseline_fastest_at_rung is the fastest comparison project at the same bits per weight with the generation-only figures the step-19 report derived from its record",
+                "asirl cannot decode faster than this with these kernels: per model and weight size, decode.tokens_per_second_median is the median rate of a synthetic decoding step with random weights that reads every weight once per token, an upper bound on the decoding rate; prompt_pass.set_seconds is the time of a synthetic prompt pass over every request of the frozen set, a lower bound on the prompt time with the exceptions each size's leaves_out names; baseline_fastest_at_rung is the fastest comparison project at the same bits per weight with the generation-only figures the step-19 report derived from its record",
             ),
         ),
         ("runtime_commit", Json::from(commit)),

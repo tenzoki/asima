@@ -1,32 +1,32 @@
-"""asima through its Go package: the adapter of the project `asima` (plan
-step 31, "asima as a project of the harness").
+"""asirl through its Go package: the adapter of the project `asirl` (plan
+step 31, "asirl as a project of the harness").
 
-asima is the fifth project of the harness and is driven as the four
+asirl is the fifth project of the harness and is driven as the four
 comparison projects are: `create(context)` builds the adapter, `run` times
 the session, `results` serves the closeness measurement, and `make
-configurations PROJECT=asima MODEL=<m>` writes its closeness record and
+configurations PROJECT=asirl MODEL=<m>` writes its closeness record and
 selection record beside theirs. For every encoder model the project has the
 single configuration `default`, which `candidates` names as the one
 candidate: the command writes a selection record for a project with
 candidates only (`bench/harness/configurations.py`), the step asks for
-asima's selection record and the `compare-check` of step 32 reads it, and a
+asirl's selection record and the `compare-check` of step 32 reads it, and a
 single candidate is selected without a screening, so naming it costs no
 run. Step 54 adds the compression schemes of the generative models beside
-it. The closeness record of asima carries the flag "the verdict does not
-decide participation" unset, because asima's verdict decides.
+it. The closeness record of asirl carries the flag "the verdict does not
+decide participation" unset, because asirl's verdict decides.
 
-The adapter starts the Go program `build/asima-go/asima-runner`
-(`bench/asima-go/`, built by `make asima-go` against the runtime library of
+The adapter starts the Go program `build/asirl-go/asirl-runner`
+(`bench/asirl-go/`, built by `make asirl-go` against the runtime library of
 `make build`) as its child, one process per model with the model loaded
 once, and drives it over standard input and output with one JSON object per
 line, the wire shape of `bench/ort-go` (the protocol is in the runner's
-header). The runner uses the Go package `go/asima` alone, so asima is timed
+header). The runner uses the Go package `go/asirl` alone, so asirl is timed
 through its published interface, and it measures every time in its own
 process; this adapter forwards requests and figures and takes no time of its
 own.
 
 What the record carries as the project version is the runtime build the
-runner reports from the library itself (`asima.Version()`: the crate version,
+runner reports from the library itself (`asirl.Version()`: the crate version,
 `+` and the first twelve characters of the commit the library was built
 from, `.dirty` when its inputs differed from that commit), so that a
 closeness record and a result record of the same build can be joined; the
@@ -48,7 +48,7 @@ accepts; the steps that bring up an architecture extend both.
 Settings per model, taken from the manifest and passed to the runner as
 flags: the token limit a text or pair is held to (`base.token_limit`: the
 limit the run names, which the closeness run takes from the reference
-record so that asima answers in full what the reference answered in full,
+record so that asirl answers in full what the reference answered in full,
 else ax-k2-1's `token_cap` where it has one, else the model's `token_limit`,
 the rule the llama.cpp and MLX adapters apply through the same function);
 for an embedder the dimension the model must yield and the prefix per role;
@@ -62,9 +62,9 @@ one score. The runtime implements the windows itself
 
 The experiment switch (plan
 `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
-step 3). With `ASIMA_BACKEND=mlx` in the environment the adapter names the
+step 3). With `ASIRL_BACKEND=mlx` in the environment the adapter names the
 configuration `mlx-f16` in place of `default`, and `mlx-f16-cache` beside
-it when `ASIMA_MLX_CACHE_LIMIT` is set as well (step 6 applies the limit in
+it when `ASIRL_MLX_CACHE_LIMIT` is set as well (step 6 applies the limit in
 the runtime; the name is wired here); `create` accepts those names and
 refuses `default` while the variable stands, and the runner's environment
 carries the variable, with the limit for the cache configuration and
@@ -77,17 +77,17 @@ projections fused), the pooling and the normalisation in the words the MLX
 runner's record uses for the same facts, the cache limit, and the mlx-c
 and MLX versions the archives were built from, read from the newest build
 record under `bench/results/mlxc-build/` (step 1 wrote it; the runner
-cannot ask the library, since `asima.h` is unchanged). Unset, the adapter
+cannot ask the library, since `asirl.h` is unchanged). Unset, the adapter
 names `default` and nothing else changes; any other value of the variable
 is refused naming the accepted one.
 
-The cache limit (step 6). `ASIMA_MLX_CACHE_LIMIT` takes a byte count or the
+The cache limit (step 6). `ASIRL_MLX_CACHE_LIMIT` takes a byte count or the
 word `budget`, the 12 GiB budget of the 16 GB tier less the model's
 estimated need; the runtime resolves the word against `budget.rs`'s `Need`
 and applies the result through `mlx_set_cache_limit` at load
 (`runtime/src/mlx/encoder_bert_mlx.rs`, "The cache limit"). The record has
 to carry the limit as a byte count, and the library has no call that
-reports the value it applied (`asima.h` is unchanged), so this adapter
+reports the value it applied (`asirl.h` is unchanged), so this adapter
 resolves the word itself before it starts the runner, with
 `bench/harness/memory.py`'s transcription of the same formula, and hands
 the runner the byte count: the runner reports its environment's value in
@@ -129,10 +129,10 @@ from bench.harness.adapters.base import (
 from bench.harness.adapters.ort import TOKEN_LABEL_SETTINGS
 from bench.harness.requests import ENCODER_KINDS, KIND_EMBED, KIND_LABEL_PAIRS, KIND_LABEL_TOKENS, Request
 
-PROJECT = "asima"
+PROJECT = "asirl"
 
-RUNNER = Path("build/asima-go/asima-runner")
-BUILD_TARGET = "make asima-go"
+RUNNER = Path("build/asirl-go/asirl-runner")
+BUILD_TARGET = "make asirl-go"
 MODELS_ROOT = Path("models")
 
 # The architectures the runtime loads today: the `model_type` values
@@ -149,14 +149,14 @@ KINDS_NOT_YET = {"generate": "step 53"}
 # The experiment switch (module header): the variable the runtime and this
 # adapter read, its one accepted value, the variables the MLX path reads
 # beside it, and the configuration names of the MLX path.
-BACKEND_VARIABLE = "ASIMA_BACKEND"
+BACKEND_VARIABLE = "ASIRL_BACKEND"
 BACKEND_MLX = "mlx"
-MASK_FORM_VARIABLE = "ASIMA_MLX_MASK_FORM"
-CACHE_LIMIT_VARIABLE = "ASIMA_MLX_CACHE_LIMIT"
+MASK_FORM_VARIABLE = "ASIRL_MLX_MASK_FORM"
+CACHE_LIMIT_VARIABLE = "ASIRL_MLX_CACHE_LIMIT"
 MLX_CONFIGURATION = "mlx-f16"
 MLX_CACHE_CONFIGURATION = "mlx-f16-cache"
 MLX_CONFIGURATIONS = (MLX_CONFIGURATION, MLX_CACHE_CONFIGURATION)
-MLX_BUILD_TARGET = "make asima-go FEATURES=mlx-experiment"
+MLX_BUILD_TARGET = "make asirl-go FEATURES=mlx-experiment"
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
 
 # The cache limit (module header): the word the variable takes beside a byte
@@ -184,11 +184,11 @@ def _refuse_kind_not_served(model: Mapping[str, Any]) -> None:
     kind = model["kind"]
     if kind not in ENCODER_KINDS:
         later = KINDS_NOT_YET.get(kind, "a later step")
-        raise CannotRun(f"asima serves the kind {kind} from {later} on; this build serves the encoder kinds")
+        raise CannotRun(f"asirl serves the kind {kind} from {later} on; this build serves the encoder kinds")
 
 
 def backend() -> str | None:
-    """The backend `ASIMA_BACKEND` selects: `mlx`, or `None` when the
+    """The backend `ASIRL_BACKEND` selects: `mlx`, or `None` when the
     variable is unset or empty (the own path). Any other value is refused,
     as the runtime refuses it."""
     value = os.environ.get(BACKEND_VARIABLE, "")
@@ -224,7 +224,7 @@ def wraps_weight_files(configuration: str) -> bool:
 
 
 def cache_limit_bytes(value: str, model_dir: Path) -> tuple[int, str]:
-    """The byte count `ASIMA_MLX_CACHE_LIMIT`'s `value` resolves to for the
+    """The byte count `ASIRL_MLX_CACHE_LIMIT`'s `value` resolves to for the
     model in `model_dir`, with the source the record names (module header):
     a byte count as given, or for the word `budget` the 16 GB tier's budget
     less the model's estimated need, the estimate `memory.estimate` makes
@@ -281,7 +281,7 @@ def mlx_versions(root: Path) -> dict[str, str]:
 
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
     """The configuration `default`, or the MLX configurations while
-    `ASIMA_BACKEND=mlx` stands (module header)."""
+    `ASIRL_BACKEND=mlx` stands (module header)."""
     _refuse_kind_not_served(context.model)
     return [Candidate(name) for name in configuration_names()]
 
@@ -294,7 +294,7 @@ def create(context: AdapterContext) -> Adapter:
     configuration = names[0] if context.configuration is None else context.configuration
     if configuration not in names:
         raise CannotRun(
-            f"asima has the configuration{'s' if len(names) > 1 else ''} {', '.join(names)} under "
+            f"asirl has the configuration{'s' if len(names) > 1 else ''} {', '.join(names)} under "
             f"{BACKEND_VARIABLE}={os.environ.get(BACKEND_VARIABLE, '') or 'unset'}, not {configuration}"
         )
     root = context.repository_root
@@ -317,7 +317,7 @@ def create(context: AdapterContext) -> Adapter:
     cache_limit, cache_limit_source = (None, None)
     if configuration == MLX_CACHE_CONFIGURATION:
         cache_limit, cache_limit_source = cache_limit_bytes(os.environ.get(CACHE_LIMIT_VARIABLE, ""), model_dir)
-    return AsimaAdapter(
+    return AsirlAdapter(
         root=root,
         runner=runner,
         model_dir=model_dir,
@@ -404,7 +404,7 @@ def arguments(model: Mapping[str, Any], limit: int) -> list[str]:
     raise AdapterContractError(f"{PROJECT}: no flags for the kind {kind}")
 
 
-class AsimaAdapter(Adapter):
+class AsirlAdapter(Adapter):
     project = PROJECT
     configuration = DEFAULT_CONFIGURATION
 

@@ -5,7 +5,7 @@
 //!
 //! The user ruled on 2026-11-12 that the memory reading held against the
 //! budgets of C8 is the process's peak footprint plus the bytes of the files
-//! asima has mapped and wrapped as GPU buffers (work item
+//! asirl has mapped and wrapped as GPU buffers (work item
 //! `261109-1629-apple-silicon-inference-runtime-v1.md`, `## The user's
 //! words`, ruling 4.6; the probe of step 20 showed that no reading of the
 //! process counts weights the GPU alone reads). [`Need`] follows that

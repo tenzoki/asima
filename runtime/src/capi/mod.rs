@@ -1,5 +1,5 @@
 //! The C interface: the `extern "C"` functions behind
-//! `runtime/include/asima.h`, over the pipelines of [`crate::pipeline`]:
+//! `runtime/include/asirl.h`, over the pipelines of [`crate::pipeline`]:
 //! loading, the model's kind and figures, and the error object here; the
 //! three encoder calls in [`embed`] and [`labels`]; the one result handle
 //! in [`result`].
@@ -7,8 +7,8 @@
 //! The header is the contract and this module keeps to it; the test
 //! `runtime/tests/capi_layout.rs` reads both and refuses a function, a
 //! struct field or an error constant that one side has and the other has
-//! not. The declarations here use the header's names (`asima_model`,
-//! `asima_error`, `asima_load_options`), so that the two read alike.
+//! not. The declarations here use the header's names (`asirl_model`,
+//! `asirl_error`, `asirl_load_options`), so that the two read alike.
 //!
 //! # Three rules at the boundary
 //!
@@ -21,7 +21,7 @@
 //!    an `extern "C"` function would abort the process.
 //! 3. **Every failure is a code and an object.** A fallible function
 //!    returns the error's code and, when the caller passed an `error`
-//!    pointer, hands it the [`asima_error`] it owns.
+//!    pointer, hands it the [`asirl_error`] it owns.
 //!
 //! The ownership rules are the header's: `out` arguments hand ownership
 //! to the caller, plain pointers stay with the object they were read from,
@@ -43,61 +43,61 @@ use crate::error::{Code, Error};
 use crate::gpu::Device;
 use crate::model::{LoadOptions, Model};
 
-/// The status of a call that succeeded: `ASIMA_OK` of the header.
-pub const ASIMA_OK: i32 = 0;
+/// The status of a call that succeeded: `ASIRL_OK` of the header.
+pub const ASIRL_OK: i32 = 0;
 
-/// What `asima_model_kind` answers: `ASIMA_KIND_EMBED` of the header, an
+/// What `asirl_model_kind` answers: `ASIRL_KIND_EMBED` of the header, an
 /// embedder.
-pub const ASIMA_KIND_EMBED: i32 = 1;
-/// `ASIMA_KIND_LABEL_TOKENS` of the header, a token classifier.
-pub const ASIMA_KIND_LABEL_TOKENS: i32 = 2;
-/// `ASIMA_KIND_LABEL_PAIRS` of the header, a sequence classifier.
-pub const ASIMA_KIND_LABEL_PAIRS: i32 = 3;
+pub const ASIRL_KIND_EMBED: i32 = 1;
+/// `ASIRL_KIND_LABEL_TOKENS` of the header, a token classifier.
+pub const ASIRL_KIND_LABEL_TOKENS: i32 = 2;
+/// `ASIRL_KIND_LABEL_PAIRS` of the header, a sequence classifier.
+pub const ASIRL_KIND_LABEL_PAIRS: i32 = 3;
 
 /// The kind of a model, by its head.
 fn kind_of(model: &Model) -> i32 {
     match model.config().head {
-        Head::None => ASIMA_KIND_EMBED,
-        Head::TokenLabels(_) => ASIMA_KIND_LABEL_TOKENS,
-        Head::SequenceLabels(_) => ASIMA_KIND_LABEL_PAIRS,
+        Head::None => ASIRL_KIND_EMBED,
+        Head::TokenLabels(_) => ASIRL_KIND_LABEL_TOKENS,
+        Head::SequenceLabels(_) => ASIRL_KIND_LABEL_PAIRS,
     }
 }
 
-/// The library's version, as `asima_version` returns it: the crate
+/// The library's version, as `asirl_version` returns it: the crate
 /// version, `+`, and the build id `build.rs` computed (the commit's first
 /// twelve characters, `.dirty` when the inputs differed from it).
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIMA_BUILD_ID"));
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIRL_BUILD_ID"));
 
-/// The build in words, as `asima_build` returns it (`build.rs`).
-pub const BUILD: &str = env!("ASIMA_BUILD_DESCRIPTION");
+/// The build in words, as `asirl_build` returns it (`build.rs`).
+pub const BUILD: &str = env!("ASIRL_BUILD_DESCRIPTION");
 
 /// The full commit the library was built from, `unknown` where git could
 /// not say (`build.rs`).
-pub const BUILD_COMMIT: &str = env!("ASIMA_BUILD_COMMIT");
+pub const BUILD_COMMIT: &str = env!("ASIRL_BUILD_COMMIT");
 
-const VERSION_C: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIMA_BUILD_ID"), "\0");
-const BUILD_C: &str = concat!(env!("ASIMA_BUILD_DESCRIPTION"), "\0");
+const VERSION_C: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIRL_BUILD_ID"), "\0");
+const BUILD_C: &str = concat!(env!("ASIRL_BUILD_DESCRIPTION"), "\0");
 const EMPTY_C: &str = "\0";
 
-/// A loaded model behind `asima_model *`.
-pub struct asima_model {
+/// A loaded model behind `asirl_model *`.
+pub struct asirl_model {
     model: Model,
 }
 
-/// What went wrong behind `asima_error *`: the code and the reason, the
+/// What went wrong behind `asirl_error *`: the code and the reason, the
 /// file in front where one is known, as a C string.
-pub struct asima_error {
+pub struct asirl_error {
     code: Code,
     message: CString,
 }
 
-impl asima_error {
-    fn new(error: &Error) -> asima_error {
+impl asirl_error {
+    fn new(error: &Error) -> asirl_error {
         // A reason never holds a NUL; should one arrive, the text is kept
         // readable rather than cut at the first NUL.
         let text = error.to_string().replace('\0', "\u{FFFD}");
         let message = CString::new(text).expect("no NUL remains");
-        asima_error { code: error.code(), message }
+        asirl_error { code: error.code(), message }
     }
 
     /// The code.
@@ -114,15 +114,15 @@ impl asima_error {
     }
 }
 
-/// `asima_load_options` of the header.
+/// `asirl_load_options` of the header.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct asima_load_options {
+pub struct asirl_load_options {
     /// The memory limit in bytes; 0 for the machine's own figure.
     pub memory_limit: u64,
 }
 
-impl asima_load_options {
+impl asirl_load_options {
     fn to_options(self) -> LoadOptions {
         LoadOptions { memory_limit: (self.memory_limit > 0).then_some(self.memory_limit), ..LoadOptions::default() }
     }
@@ -150,10 +150,10 @@ pub(crate) fn guarded<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, E
 /// # Safety
 ///
 /// `error` is NULL or a valid pointer to write.
-pub(crate) unsafe fn fail(error: *mut *mut asima_error, failure: &Error) -> i32 {
+pub(crate) unsafe fn fail(error: *mut *mut asirl_error, failure: &Error) -> i32 {
     if !error.is_null() {
         // SAFETY: the caller's contract above.
-        unsafe { *error = Box::into_raw(Box::new(asima_error::new(failure))) };
+        unsafe { *error = Box::into_raw(Box::new(asirl_error::new(failure))) };
     }
     failure.code().number()
 }
@@ -164,7 +164,7 @@ pub(crate) unsafe fn fail(error: *mut *mut asima_error, failure: &Error) -> i32 
 /// # Safety
 ///
 /// `out` is a valid pointer to write; `error` is NULL or one.
-pub(crate) unsafe fn succeed<T>(out: *mut *mut T, error: *mut *mut asima_error, value: T) -> i32 {
+pub(crate) unsafe fn succeed<T>(out: *mut *mut T, error: *mut *mut asirl_error, value: T) -> i32 {
     // SAFETY: the caller's contract above.
     unsafe {
         *out = Box::into_raw(Box::new(value));
@@ -172,7 +172,7 @@ pub(crate) unsafe fn succeed<T>(out: *mut *mut T, error: *mut *mut asima_error, 
             *error = ptr::null_mut();
         }
     }
-    ASIMA_OK
+    ASIRL_OK
 }
 
 /// The text behind a C string the caller passed, as an argument error
@@ -214,32 +214,32 @@ pub(crate) unsafe fn texts_argument<'a>(
     Ok(borrowed)
 }
 
-/// The library's version (header: `asima_version`).
+/// The library's version (header: `asirl_version`).
 #[unsafe(no_mangle)]
-pub extern "C" fn asima_version() -> *const c_char {
+pub extern "C" fn asirl_version() -> *const c_char {
     VERSION_C.as_ptr().cast::<c_char>()
 }
 
-/// The build in words (header: `asima_build`).
+/// The build in words (header: `asirl_build`).
 #[unsafe(no_mangle)]
-pub extern "C" fn asima_build() -> *const c_char {
+pub extern "C" fn asirl_build() -> *const c_char {
     BUILD_C.as_ptr().cast::<c_char>()
 }
 
 /// Loads the model of directory `dir` on the default GPU (header:
-/// `asima_model_load`).
+/// `asirl_model_load`).
 ///
 /// # Safety
 ///
 /// `dir` is a NUL-terminated string; `options` is NULL or points to a
-/// `asima_load_options`; `out` is a valid pointer to write; `error` is NULL
+/// `asirl_load_options`; `out` is a valid pointer to write; `error` is NULL
 /// or one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_model_load(
+pub unsafe extern "C" fn asirl_model_load(
     dir: *const c_char,
-    options: *const asima_load_options,
-    out: *mut *mut asima_model,
-    error: *mut *mut asima_error,
+    options: *const asirl_load_options,
+    out: *mut *mut asirl_model,
+    error: *mut *mut asirl_error,
 ) -> i32 {
     let loaded = guarded(|| {
         if out.is_null() {
@@ -248,10 +248,10 @@ pub unsafe extern "C" fn asima_model_load(
         // SAFETY: the caller's contract above.
         let dir = unsafe { text_argument(dir, "dir") }?;
         // SAFETY: the caller's contract above.
-        let options = if options.is_null() { asima_load_options::default() } else { unsafe { *options } };
+        let options = if options.is_null() { asirl_load_options::default() } else { unsafe { *options } };
         let device = Device::open()?;
         let model = Model::load(Path::new(dir), device, &options.to_options())?;
-        Ok(asima_model { model })
+        Ok(asirl_model { model })
     });
     match loaded {
         // SAFETY: `out` was checked above; `error` by the caller's contract.
@@ -261,14 +261,14 @@ pub unsafe extern "C" fn asima_model_load(
     }
 }
 
-/// Releases a model (header: `asima_model_release`).
+/// Releases a model (header: `asirl_model_release`).
 ///
 /// # Safety
 ///
-/// `model` is NULL or a pointer `asima_model_load` handed out, released
+/// `model` is NULL or a pointer `asirl_model_load` handed out, released
 /// once and used by no other call afterwards or at the same time.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_model_release(model: *mut asima_model) {
+pub unsafe extern "C" fn asirl_model_release(model: *mut asirl_model) {
     if model.is_null() {
         return;
     }
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn asima_model_release(model: *mut asima_model) {
 /// # Safety
 ///
 /// `model` is NULL or a live handle.
-pub(crate) unsafe fn model_ref<'a>(model: *const asima_model) -> Result<&'a Model, Error> {
+pub(crate) unsafe fn model_ref<'a>(model: *const asirl_model) -> Result<&'a Model, Error> {
     if model.is_null() {
         return Err(Error::argument("model is NULL"));
     }
@@ -294,75 +294,75 @@ pub(crate) unsafe fn model_ref<'a>(model: *const asima_model) -> Result<&'a Mode
     Ok(unsafe { &(*model).model })
 }
 
-/// Which call the model answers (header: `asima_model_kind`): one of
-/// `ASIMA_KIND_*`; 0 for NULL.
+/// Which call the model answers (header: `asirl_model_kind`): one of
+/// `ASIRL_KIND_*`; 0 for NULL.
 ///
 /// # Safety
 ///
 /// `model` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_model_kind(model: *const asima_model) -> i32 {
+pub unsafe extern "C" fn asirl_model_kind(model: *const asirl_model) -> i32 {
     // SAFETY: the caller's contract above.
     guarded(|| unsafe { model_ref(model) }.map(kind_of)).unwrap_or(0)
 }
 
-/// The width of an uncut embedding (header: `asima_model_dimension`); 0 for
+/// The width of an uncut embedding (header: `asirl_model_dimension`); 0 for
 /// NULL.
 ///
 /// # Safety
 ///
 /// `model` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_model_dimension(model: *const asima_model) -> usize {
+pub unsafe extern "C" fn asirl_model_dimension(model: *const asirl_model) -> usize {
     // SAFETY: the caller's contract above.
     guarded(|| unsafe { model_ref(model) }.map(Model::width)).unwrap_or(0)
 }
 
 /// The token limit a text is shortened to unless the caller sets one
-/// (header: `asima_model_token_limit`); 0 for NULL.
+/// (header: `asirl_model_token_limit`); 0 for NULL.
 ///
 /// # Safety
 ///
 /// `model` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_model_token_limit(model: *const asima_model) -> usize {
+pub unsafe extern "C" fn asirl_model_token_limit(model: *const asirl_model) -> usize {
     // SAFETY: the caller's contract above.
     guarded(|| unsafe { model_ref(model) }.map(Model::token_limit)).unwrap_or(0)
 }
 
-/// The seconds the load took (header: `asima_model_load_seconds`); 0 for
+/// The seconds the load took (header: `asirl_model_load_seconds`); 0 for
 /// NULL.
 ///
 /// # Safety
 ///
 /// `model` is NULL or a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_model_load_seconds(model: *const asima_model) -> f64 {
+pub unsafe extern "C" fn asirl_model_load_seconds(model: *const asirl_model) -> f64 {
     // SAFETY: the caller's contract above.
     guarded(|| unsafe { model_ref(model) }.map(Model::load_seconds)).unwrap_or(0.0)
 }
 
-/// The code of an error (header: `asima_error_code`); 0 for NULL.
+/// The code of an error (header: `asirl_error_code`); 0 for NULL.
 ///
 /// # Safety
 ///
 /// `error` is NULL or a pointer a failing call handed out.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_error_code(error: *const asima_error) -> i32 {
+pub unsafe extern "C" fn asirl_error_code(error: *const asirl_error) -> i32 {
     if error.is_null() {
-        return ASIMA_OK;
+        return ASIRL_OK;
     }
     // SAFETY: the caller's contract above.
     unsafe { (*error).code }.number()
 }
 
-/// The reason of an error (header: `asima_error_message`); "" for NULL.
+/// The reason of an error (header: `asirl_error_message`); "" for NULL.
 ///
 /// # Safety
 ///
 /// `error` is NULL or a pointer a failing call handed out.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_error_message(error: *const asima_error) -> *const c_char {
+pub unsafe extern "C" fn asirl_error_message(error: *const asirl_error) -> *const c_char {
     if error.is_null() {
         return EMPTY_C.as_ptr().cast::<c_char>();
     }
@@ -370,13 +370,13 @@ pub unsafe extern "C" fn asima_error_message(error: *const asima_error) -> *cons
     unsafe { (*error).message.as_ptr() }
 }
 
-/// Frees an error (header: `asima_error_free`).
+/// Frees an error (header: `asirl_error_free`).
 ///
 /// # Safety
 ///
 /// `error` is NULL or a pointer a failing call handed out, freed once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_error_free(error: *mut asima_error) {
+pub unsafe extern "C" fn asirl_error_free(error: *mut asirl_error) {
     if !error.is_null() {
         // SAFETY: the caller's contract above.
         drop(unsafe { Box::from_raw(error) });
@@ -404,46 +404,46 @@ mod tests {
         assert!(BUILD.starts_with("commit "), "{BUILD}");
         assert!(BUILD_COMMIT == "unknown" || BUILD_COMMIT.len() == 40, "{BUILD_COMMIT}");
         // SAFETY: a static C string.
-        let text = unsafe { CStr::from_ptr(asima_version()) }.to_str().expect("UTF-8");
+        let text = unsafe { CStr::from_ptr(asirl_version()) }.to_str().expect("UTF-8");
         assert_eq!(text, VERSION);
     }
 
     #[test]
     fn a_missing_directory_gives_an_io_error_through_the_boundary() {
-        let dir = CString::new("/nowhere/asima-capi-test").expect("a C string");
-        let mut model: *mut asima_model = ptr::null_mut();
-        let mut error: *mut asima_error = ptr::null_mut();
+        let dir = CString::new("/nowhere/asirl-capi-test").expect("a C string");
+        let mut model: *mut asirl_model = ptr::null_mut();
+        let mut error: *mut asirl_error = ptr::null_mut();
         // SAFETY: valid pointers for every argument.
-        let status = unsafe { asima_model_load(dir.as_ptr(), ptr::null(), &raw mut model, &raw mut error) };
+        let status = unsafe { asirl_model_load(dir.as_ptr(), ptr::null(), &raw mut model, &raw mut error) };
         assert_eq!(status, Code::Io.number());
         assert!(model.is_null());
         assert!(!error.is_null());
         // SAFETY: the error the call handed out.
         unsafe {
-            assert_eq!(asima_error_code(error), Code::Io.number());
-            let message = CStr::from_ptr(asima_error_message(error)).to_str().expect("UTF-8");
+            assert_eq!(asirl_error_code(error), Code::Io.number());
+            let message = CStr::from_ptr(asirl_error_message(error)).to_str().expect("UTF-8");
             assert!(message.contains("config.json"), "{message}");
-            asima_error_free(error);
+            asirl_error_free(error);
         }
         // A NUL argument and a NULL error pointer: the code alone.
         // SAFETY: valid pointers, `error` NULL by design.
-        let status = unsafe { asima_model_load(ptr::null(), ptr::null(), &raw mut model, ptr::null_mut()) };
+        let status = unsafe { asirl_model_load(ptr::null(), ptr::null(), &raw mut model, ptr::null_mut()) };
         assert_eq!(status, Code::Argument.number());
         // SAFETY: NULL is accepted everywhere.
         unsafe {
-            assert_eq!(asima_error_code(ptr::null()), ASIMA_OK);
-            assert_eq!(CStr::from_ptr(asima_error_message(ptr::null())).to_bytes(), b"");
-            asima_error_free(ptr::null_mut());
-            asima_model_release(ptr::null_mut());
-            assert_eq!(asima_model_dimension(ptr::null()), 0);
-            assert_eq!(asima_model_kind(ptr::null()), 0);
+            assert_eq!(asirl_error_code(ptr::null()), ASIRL_OK);
+            assert_eq!(CStr::from_ptr(asirl_error_message(ptr::null())).to_bytes(), b"");
+            asirl_error_free(ptr::null_mut());
+            asirl_model_release(ptr::null_mut());
+            assert_eq!(asirl_model_dimension(ptr::null()), 0);
+            assert_eq!(asirl_model_kind(ptr::null()), 0);
         }
     }
 
     /// A scratch model directory holding one `config.json` of `text`, under
     /// the system's temporary directory and never under `models/`.
     fn scratch_config(name: &str, text: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("asima-capi-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("asirl-capi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the scratch directory is made");
         std::fs::write(dir.join("config.json"), text).expect("config.json is written");
@@ -453,17 +453,17 @@ mod tests {
     /// Loads `dir` through the boundary and returns the code and the message.
     fn load_failure(dir: &Path) -> (i32, String) {
         let dir = CString::new(dir.to_str().expect("UTF-8")).expect("a C string");
-        let mut model: *mut asima_model = ptr::null_mut();
-        let mut error: *mut asima_error = ptr::null_mut();
+        let mut model: *mut asirl_model = ptr::null_mut();
+        let mut error: *mut asirl_error = ptr::null_mut();
         // SAFETY: valid pointers for every argument.
-        let status = unsafe { asima_model_load(dir.as_ptr(), ptr::null(), &raw mut model, &raw mut error) };
+        let status = unsafe { asirl_model_load(dir.as_ptr(), ptr::null(), &raw mut model, &raw mut error) };
         assert!(model.is_null());
         assert!(!error.is_null());
         // SAFETY: the error the call handed out.
         let (code, message) = unsafe {
-            let message = CStr::from_ptr(asima_error_message(error)).to_str().expect("UTF-8").to_owned();
-            let code = asima_error_code(error);
-            asima_error_free(error);
+            let message = CStr::from_ptr(asirl_error_message(error)).to_str().expect("UTF-8").to_owned();
+            let code = asirl_error_code(error);
+            asirl_error_free(error);
             (code, message)
         };
         assert_eq!(status, code);

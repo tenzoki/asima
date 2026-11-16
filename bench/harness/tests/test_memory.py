@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from bench.harness import memory, records
 from bench.harness.adapters.base import Candidate, CannotRun, ModelFile, ProjectInfo
@@ -56,7 +57,7 @@ WEIGHT_BYTES = 1000
 
 class MemoryFakeAdapter(FakeAdapter):
     """The fake adapter with the model files of the temporary tree, as
-    asima's adapter records them from the manifest."""
+    asirl's adapter records them from the manifest."""
 
     def __init__(self, *arguments, files=(), **options):
         super().__init__(*arguments, **options)
@@ -177,7 +178,7 @@ class CommandTest(unittest.TestCase):
         self.errors = ""
 
     def module(self, memory_bytes=GIB, refuse=None, candidates=None, wraps=lambda configuration: True, settings=None):
-        """The fake asima module: without `candidates` the single
+        """The fake asirl module: without `candidates` the single
         configuration `default`; with them, one adapter per name, each
         reporting `settings`. `wraps` answers `wraps_weight_files`."""
 
@@ -189,7 +190,7 @@ class CommandTest(unittest.TestCase):
             else:
                 self.assertIn(context.configuration, candidates)
             adapter = MemoryFakeAdapter(
-                "asima",
+                "asirl",
                 self.log,
                 memory_bytes=memory_bytes,
                 configuration=context.configuration or "default",
@@ -230,12 +231,12 @@ class CommandTest(unittest.TestCase):
 
     def test_a_run_writes_the_record_with_the_ruled_reading_and_the_verdicts(self):
         self.assertEqual(self.run_cli(self.module(), "--model", "tiny-embedder"), 0, self.errors)
-        path = self.out / "tiny-embedder" / f"{SESSION}-asima-default.json"
+        path = self.out / "tiny-embedder" / f"{SESSION}-asirl-default.json"
         self.assertTrue(path.is_file())
         self.assertIn(str(path), self.output)
         record = memory.read(path)
         self.assertEqual(record["model"], "tiny-embedder")
-        self.assertEqual((record["project"], record["configuration"]), ("asima", "default"))
+        self.assertEqual((record["project"], record["configuration"]), ("asirl", "default"))
         self.assertEqual(record["session"]["id"], SESSION)
         self.assertEqual(record["request_set"]["path"], str(self.request_path))
         self.assertEqual(record["machine"]["checked"], True)
@@ -275,15 +276,15 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
         names = sorted(path.name for path in (self.out / "tiny-embedder").glob("*.json"))
         self.assertEqual(
-            names, [f"{SESSION}-asima-default.json", f"{SESSION}-asima-mlx-f16-cache.json", f"{SESSION}-asima-mlx-f16.json"]
+            names, [f"{SESSION}-asirl-default.json", f"{SESSION}-asirl-mlx-f16-cache.json", f"{SESSION}-asirl-mlx-f16.json"]
         )
         # Three adapters, each loaded, run twice and unloaded, one after the other.
         self.assertEqual([event for _, event, _ in self.log], ["load", "run", "run", "unload"] * 3)
-        default = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-default.json")
+        default = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-default.json")
         self.assertEqual(default["file_term"]["bytes"], WEIGHT_BYTES)
         self.assertEqual(default["reading"], {"rule": memory.READING_RULE, "bytes": GIB + WEIGHT_BYTES})
         for name in ("mlx-f16", "mlx-f16-cache"):
-            record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-{name}.json")
+            record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-{name}.json")
             self.assertEqual(record["configuration"], name)
             self.assertEqual(record["file_term"], {"rule": memory.FILE_TERM_RULE_COPIED, "files": [], "bytes": 0})
             self.assertEqual(record["reading"], {"rule": memory.READING_RULE_COPIED, "bytes": GIB})
@@ -295,7 +296,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.output.count("ok      "), 3)
 
         # The check holds a copying record to its own rules.
-        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-mlx-f16.json")
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-mlx-f16.json")
 
         def broken(**changes):
             copy = json.loads(json.dumps(record))
@@ -316,7 +317,7 @@ class CommandTest(unittest.TestCase):
         self.assertIn("settings.cache_limit_bytes is not an integer of at least 0", memory.problems(broken(settings__cache_limit_bytes="budget")))
         self.assertEqual(memory.problems(broken(settings__cache_limit_bytes=None)), [])
         # A wrapping record with the copying reading rule is refused too.
-        wrapping = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asima-default.json")
+        wrapping = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-default.json")
         wrapping["reading"]["rule"] = memory.READING_RULE_COPIED
         self.assertIn("reading.rule does not follow from file_term.rule", "; ".join(memory.problems(wrapping)))
 
@@ -330,7 +331,7 @@ class CommandTest(unittest.TestCase):
     def test_a_reading_over_a_budget_is_a_verdict_over_and_a_second_run_is_a_second_file(self):
         self.assertEqual(self.run_cli(self.module(memory_bytes=6 * GIB), "--model", "tiny-embedder"), 0, self.errors)
         files = sorted((self.out / "tiny-embedder").glob("*.json"))
-        self.assertEqual([file.name for file in files], [f"{SESSION}-asima-default.json"])
+        self.assertEqual([file.name for file in files], [f"{SESSION}-asirl-default.json"])
         record = memory.read(files[0])
         self.assertEqual([entry["verdict"] for entry in record["budgets"]], ["within", "over"])
         with self.assertRaises(FileExistsError):
@@ -342,15 +343,15 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.log, [])
         self.assertFalse(self.out.exists())
 
-    def test_a_model_asima_cannot_run_gets_no_record(self):
-        module = self.module(refuse=CannotRun("asima serves the kind generate from step 53 on"))
+    def test_a_model_asirl_cannot_run_gets_no_record(self):
+        module = self.module(refuse=CannotRun("asirl serves the kind generate from step 53 on"))
         self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
         self.assertIn("cannot run it", self.output)
         self.assertFalse(self.out.exists())
 
     def test_the_check_refuses_broken_arithmetic_and_a_hash_outside_the_freeze(self):
         self.assertEqual(self.run_cli(self.module(), "--model", "tiny-embedder"), 0, self.errors)
-        path = self.out / "tiny-embedder" / f"{SESSION}-asima-default.json"
+        path = self.out / "tiny-embedder" / f"{SESSION}-asirl-default.json"
         record = memory.read(path)
 
         def broken(**changes):
@@ -376,6 +377,38 @@ class CommandTest(unittest.TestCase):
         self.frozen.write_text(f"{'0' * 64}  other/requests.jsonl\n", encoding="utf-8")
         self.assertEqual(self.check_cli(str(path)), 1)
         self.assertIn("not named in FROZEN.sha256", self.errors)
+
+    def test_a_record_written_under_asima_passes_the_check_beside_an_asirl_one(self):
+        # The memory records of 2026-11-13 and 2026-11-14 name the project's
+        # old name; the check holds them to the layout through the alias table
+        # and refuses a record of another project.
+        self.assertEqual(self.run_cli(self.module(), "--model", "tiny-embedder"), 0, self.errors)
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-default.json")
+        old = json.loads(json.dumps(record))
+        old["project"] = "asima"
+        old["session"]["id"] = "20261113T170553Z"
+        self.assertEqual(memory.problems(old), [])
+        path = memory.write(old, self.out / "tiny-embedder")
+        self.assertEqual(path.name, "20261113T170553Z-asima-default.json")
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+        self.assertEqual(self.output.count("ok      "), 2)
+        old["project"] = "ort"
+        self.assertIn("project is not 'asirl'", memory.problems(old))
+        with mock.patch.dict(records.PROJECT_ALIASES, clear=True):
+            self.assertIn("project is not 'asirl'", memory.problems(json.loads(path.read_text(encoding="utf-8"))))
+
+    def test_a_copying_record_written_under_asima_keeps_its_reading_rule_text(self):
+        # The MLX records of 2026-11-14 carry the copying reading rule with the
+        # old name in its text; the check reads it as the copying rule.
+        module = self.module(candidates=["mlx-f16"], wraps=lambda configuration: False, settings={"cache_limit_bytes": None})
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        old = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-mlx-f16.json")
+        old["project"] = "asima"
+        old["reading"]["rule"] = memory.READING_RULE_COPIED.replace("asirl", "asima")
+        self.assertNotEqual(old["reading"]["rule"], memory.READING_RULE_COPIED)
+        self.assertEqual(memory.problems(old), [])
+        with mock.patch.dict(records.PROJECT_ALIASES, clear=True):
+            self.assertIn("reading.rule does not follow from file_term.rule", "; ".join(memory.problems(old)))
 
     def test_check_and_run_exclude_each_other(self):
         with self.assertRaises(SystemExit):

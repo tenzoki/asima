@@ -1,20 +1,20 @@
-//! `asima_label_tokens` and `asima_label_pairs` with their options (plan
+//! `asirl_label_tokens` and `asirl_label_pairs` with their options (plan
 //! steps 37 and 42), over [`crate::pipeline::label_tokens`] and
 //! [`crate::pipeline::label_pairs`]; the result they hand out is
-//! `asima_result` of [`super::result`].
+//! `asirl_result` of [`super::result`].
 
 use std::ffi::c_char;
 
 use crate::error::Error;
 use crate::pipeline::LabelOptions;
 
-use super::result::asima_result;
-use super::{asima_error, asima_model, fail, guarded, model_ref, succeed, text_argument, texts_argument};
+use super::result::asirl_result;
+use super::{asirl_error, asirl_model, fail, guarded, model_ref, succeed, text_argument, texts_argument};
 
-/// `asima_label_options` of the header.
+/// `asirl_label_options` of the header.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct asima_label_options {
+pub struct asirl_label_options {
     /// The window of a token-label call and the limit of a pair, special
     /// tokens included; 0 for the model's own.
     pub token_limit: usize,
@@ -35,9 +35,9 @@ pub struct asima_label_options {
     pub refuse_over_limit: i32,
 }
 
-impl Default for asima_label_options {
+impl Default for asirl_label_options {
     fn default() -> Self {
-        asima_label_options {
+        asirl_label_options {
             token_limit: 0,
             stride: 0,
             last_window_remainder: 0,
@@ -48,7 +48,7 @@ impl Default for asima_label_options {
     }
 }
 
-impl asima_label_options {
+impl asirl_label_options {
     fn to_options(self) -> Result<LabelOptions, Error> {
         if !(0.0..=1.0).contains(&self.threshold) || self.threshold.is_nan() {
             return Err(Error::argument(format!("a threshold of {}; it lies in 0 to 1", self.threshold)));
@@ -64,32 +64,32 @@ impl asima_label_options {
     }
 }
 
-/// `asima_pair` of the header: a premise and a hypothesis.
+/// `asirl_pair` of the header: a premise and a hypothesis.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct asima_pair {
+pub struct asirl_pair {
     /// The first text.
     pub first: *const c_char,
     /// The second text.
     pub second: *const c_char,
 }
 
-/// Labels every token of `count` texts (header: `asima_label_tokens`).
+/// Labels every token of `count` texts (header: `asirl_label_tokens`).
 ///
 /// # Safety
 ///
 /// `model` is a live handle; `texts` points to `count` NUL-terminated
 /// strings, or `count` is 0; `options` is NULL or points to an
-/// `asima_label_options`; `out` is a valid pointer to write; `error` is NULL
+/// `asirl_label_options`; `out` is a valid pointer to write; `error` is NULL
 /// or one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_label_tokens(
-    model: *mut asima_model,
+pub unsafe extern "C" fn asirl_label_tokens(
+    model: *mut asirl_model,
     texts: *const *const c_char,
     count: usize,
-    options: *const asima_label_options,
-    out: *mut *mut asima_result,
-    error: *mut *mut asima_error,
+    options: *const asirl_label_options,
+    out: *mut *mut asirl_result,
+    error: *mut *mut asirl_error,
 ) -> i32 {
     let labelled = guarded(|| {
         if out.is_null() {
@@ -100,8 +100,8 @@ pub unsafe extern "C" fn asima_label_tokens(
         // SAFETY: the caller's contract above.
         let borrowed = unsafe { texts_argument(texts, count, "texts") }?;
         // SAFETY: the caller's contract above.
-        let options = if options.is_null() { asima_label_options::default() } else { unsafe { *options } };
-        Ok(asima_result::token_labels(model.label_tokens(&borrowed, &options.to_options()?)?))
+        let options = if options.is_null() { asirl_label_options::default() } else { unsafe { *options } };
+        Ok(asirl_result::token_labels(model.label_tokens(&borrowed, &options.to_options()?)?))
     });
     match labelled {
         // SAFETY: `out` was checked above; `error` by the caller's contract.
@@ -111,22 +111,22 @@ pub unsafe extern "C" fn asima_label_tokens(
     }
 }
 
-/// Labels `count` pairs (header: `asima_label_pairs`).
+/// Labels `count` pairs (header: `asirl_label_pairs`).
 ///
 /// # Safety
 ///
 /// `model` is a live handle; `pairs` points to `count` pairs of
 /// NUL-terminated strings, or `count` is 0; `options` is NULL or points to
-/// an `asima_label_options`; `out` is a valid pointer to write; `error` is
+/// an `asirl_label_options`; `out` is a valid pointer to write; `error` is
 /// NULL or one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn asima_label_pairs(
-    model: *mut asima_model,
-    pairs: *const asima_pair,
+pub unsafe extern "C" fn asirl_label_pairs(
+    model: *mut asirl_model,
+    pairs: *const asirl_pair,
     count: usize,
-    options: *const asima_label_options,
-    out: *mut *mut asima_result,
-    error: *mut *mut asima_error,
+    options: *const asirl_label_options,
+    out: *mut *mut asirl_result,
+    error: *mut *mut asirl_error,
 ) -> i32 {
     let labelled = guarded(|| {
         if out.is_null() {
@@ -148,8 +148,8 @@ pub unsafe extern "C" fn asima_label_pairs(
             borrowed.push((first, second));
         }
         // SAFETY: the caller's contract above.
-        let options = if options.is_null() { asima_label_options::default() } else { unsafe { *options } };
-        Ok(asima_result::pair_labels(model.label_pairs(&borrowed, &options.to_options()?)?))
+        let options = if options.is_null() { asirl_label_options::default() } else { unsafe { *options } };
+        Ok(asirl_result::pair_labels(model.label_pairs(&borrowed, &options.to_options()?)?))
     });
     match labelled {
         // SAFETY: `out` was checked above; `error` by the caller's contract.
@@ -166,8 +166,8 @@ mod tests {
 
     #[test]
     fn the_options_map_zero_to_the_defaults_and_refuse_a_threshold_outside_the_unit_interval() {
-        assert_eq!(asima_label_options::default().to_options().unwrap(), LabelOptions::default());
-        let raw = asima_label_options {
+        assert_eq!(asirl_label_options::default().to_options().unwrap(), LabelOptions::default());
+        let raw = asirl_label_options {
             token_limit: 512,
             stride: 256,
             last_window_remainder: 0,
@@ -186,27 +186,27 @@ mod tests {
                 refuse_over_limit: true,
             }
         );
-        let error = asima_label_options { threshold: 1.5, ..asima_label_options::default() }.to_options().unwrap_err();
+        let error = asirl_label_options { threshold: 1.5, ..asirl_label_options::default() }.to_options().unwrap_err();
         assert_eq!(error.code(), crate::error::Code::Argument);
     }
 
     #[test]
     fn a_null_model_is_an_argument_error_through_both_calls() {
-        let mut out: *mut asima_result = ptr::null_mut();
-        let mut error: *mut asima_error = ptr::null_mut();
+        let mut out: *mut asirl_result = ptr::null_mut();
+        let mut error: *mut asirl_error = ptr::null_mut();
         // SAFETY: a NULL model with valid out and error pointers.
         let status =
-            unsafe { asima_label_tokens(ptr::null_mut(), ptr::null(), 0, ptr::null(), &raw mut out, &raw mut error) };
+            unsafe { asirl_label_tokens(ptr::null_mut(), ptr::null(), 0, ptr::null(), &raw mut out, &raw mut error) };
         assert_eq!(status, crate::error::Code::Argument.number());
         assert!(out.is_null());
         // SAFETY: the error the call handed out.
         unsafe {
             assert_eq!((*error).message(), "model is NULL");
-            super::super::asima_error_free(error);
+            super::super::asirl_error_free(error);
         }
         // SAFETY: as above.
         let status =
-            unsafe { asima_label_pairs(ptr::null_mut(), ptr::null(), 0, ptr::null(), &raw mut out, ptr::null_mut()) };
+            unsafe { asirl_label_pairs(ptr::null_mut(), ptr::null(), 0, ptr::null(), &raw mut out, ptr::null_mut()) };
         assert_eq!(status, crate::error::Code::Argument.number());
     }
 }

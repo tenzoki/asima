@@ -22,15 +22,15 @@
 
 use std::fmt::Write as _;
 
-use asima::gpu::reference::{self, EmbedTables, f16_to_f32, f32_to_bf16, f32_to_f16};
-use asima::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
-use asima::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
-use asima::gpu::routines::gate::{Gate, GateShape};
-use asima::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
-use asima::gpu::routines::mlp::GatedMlp;
-use asima::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
-use asima::gpu::routines::{Extent, Operand, Precision};
-use asima::gpu::{
+use asirl::gpu::reference::{self, EmbedTables, f16_to_f32, f32_to_bf16, f32_to_f16};
+use asirl::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
+use asirl::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
+use asirl::gpu::routines::gate::{Gate, GateShape};
+use asirl::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use asirl::gpu::routines::mlp::GatedMlp;
+use asirl::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
+use asirl::gpu::routines::{Extent, Operand, Precision};
+use asirl::gpu::{
     ATTENTION_SOURCE, Buffer, Device, EMBED_SOURCE, GATE_SOURCE, LINEAR_SOURCE, Library, MLP_SOURCE, NORM_SOURCE,
 };
 
@@ -690,7 +690,7 @@ fn measure_gated_mlp() {
         let up_product = Linear::new(&linear_library, dtype, false, Activation::None, tile).expect("a pipeline");
         let gate = Gate::new(&gate_library, Activation::None).expect("a pipeline");
         let shape = LinearShape::packed(m, n, k);
-        let fastest_of = |encode: &dyn Fn(&mut asima::gpu::Pass)| -> f64 {
+        let fastest_of = |encode: &dyn Fn(&mut asirl::gpu::Pass)| -> f64 {
             let mut seconds = f64::INFINITY;
             for pass_index in 0..WARM_UP_PASSES + TIMED_PASSES {
                 let mut pass = device.begin_pass().expect("a pass");

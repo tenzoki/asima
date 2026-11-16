@@ -1,7 +1,7 @@
-//! The weight readers on the downloaded models. Ignored unless `ASIMA_MODELS`
+//! The weight readers on the downloaded models. Ignored unless `ASIRL_MODELS`
 //! names the models directory:
 //!
-//!     ASIMA_MODELS=models cargo test --offline --test weights_models -- --ignored
+//!     ASIRL_MODELS=models cargo test --offline --test weights_models -- --ignored
 //!
 //! What the tests touch, per model: the header of every weight file (the
 //! 14B model's six shards are mapped in full and 26 GiB of data pages stay
@@ -14,23 +14,23 @@
 
 use std::path::{Path, PathBuf};
 
-use asima::config::{Architecture, ModelConfig};
-use asima::error::Code;
-use asima::gpu::{Constant, Device, SELFTEST_SOURCE};
-use asima::weights::budget::{Budget, Need, gib};
-use asima::weights::safetensors::Dtype;
-use asima::weights::{INDEX_FILE, SINGLE_FILE, Weights};
+use asirl::config::{Architecture, ModelConfig};
+use asirl::error::Code;
+use asirl::gpu::{Constant, Device, SELFTEST_SOURCE};
+use asirl::weights::budget::{Budget, Need, gib};
+use asirl::weights::safetensors::Dtype;
+use asirl::weights::{INDEX_FILE, SINGLE_FILE, Weights};
 
 const GIB: u64 = 1 << 30;
 /// The context ax-k2-1 runs the generative models under, the maximum length
 /// their budget is estimated at; an encoder's is its position table.
 const GENERATIVE_MAX_LENGTH: usize = 32_768;
 
-/// The model directories under `$ASIMA_MODELS` that hold a safetensors
+/// The model directories under `$ASIRL_MODELS` that hold a safetensors
 /// file or an index, sorted. A relative value is read from the workspace
 /// root, where `make` runs.
 fn model_dirs() -> Vec<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("ASIMA_MODELS").expect("ASIMA_MODELS names the models directory"));
+    let root = PathBuf::from(std::env::var_os("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crate lies in the workspace").join(root);
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
         .expect("the models directory is listed")
@@ -62,7 +62,7 @@ fn file_bytes_on_disk(weights: &Weights) -> u64 {
 }
 
 #[test]
-#[ignore = "needs the downloaded models; run with ASIMA_MODELS=models and --ignored"]
+#[ignore = "needs the downloaded models; run with ASIRL_MODELS=models and --ignored"]
 fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
     let machine = Budget::of_machine().unwrap_or_else(|error| panic!("{error}"));
     let capped = machine.cap(8 * GIB);
@@ -156,7 +156,7 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
 /// Wraps every file of every model and reads the smallest weight tensor of
 /// each on the GPU, comparing with the CPU's reading of the same bytes.
 #[test]
-#[ignore = "needs the downloaded models; run with ASIMA_MODELS=models and --ignored"]
+#[ignore = "needs the downloaded models; run with ASIRL_MODELS=models and --ignored"]
 fn the_gpu_reads_one_tensor_of_every_model_through_the_no_copy_buffer() {
     const WORDS_PER_THREAD: u32 = 64;
     let device = Device::open().expect("a Metal device");
