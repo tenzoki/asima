@@ -34,3 +34,5 @@ The router decided on 2026-11-15 reads a model's backend under its family, the `
 ## Recommendation
 
 Option 1. It adds the identity key the earlier record foresaw, at the cost that record weighed for it: a hash of `config.json` rather than of the weights. The family table keeps serving models outside the set unchanged. The layer plan proceeds under this recommendation in its revised steps 12 to 14. If the user answers otherwise, those steps change before step 12 starts, and no step before 12 depends on the answer.
+
+Answered: 261109-1629-apple-silicon-inference-runtime-v1.md, `## The user's words`, 2026-11-16 "1:1 2:1 3:1 4:1" — option 1: the SHA-256 of the model's `config.json`, member entry first, the family rule for a model outside the set; ruled by user, Kai Stalmann <ks@qantr.com>
