@@ -27,15 +27,28 @@ Which record decides
 
 Per model and project:
 
-- With a selection record under `--selection`, the newest one names the
-  configurations the pair has to show, and for each the newest result
-  record with that `configuration` decides. A selected configuration
-  without a result record fails.
-- A pair whose newest selection record selects nothing has to show
+- The selection record in force names the configurations the pair has to
+  show, and for each the newest result record with that `configuration`
+  decides. A selected configuration without a result record fails.
+- A pair whose selection record in force selects nothing has to show
   `cannot_run`: the newest result record of the pair decides and has to
   carry that status.
-- A pair without a selection record has one configuration: the newest
-  result record of the pair decides.
+- A pair without a selection record in force has one configuration: the
+  newest result record of the pair decides.
+
+The selection record in force is the newest one of the model and project
+whose session id is not later than the session id of the pair's newest
+result record: the selection the pair's last session ran under. It is the
+rule the closeness record below follows, for the same reason: a selection
+written after the session (a `make configurations` screening or an interim
+`MODEL=` run, which write into the shared `bench/results/selection/` and
+never into a part's directory) was not in force when the session ran, so it
+decides nothing for it. One rule covers old and new records alike and needs
+no field of its own. A selection record newer than every result record of
+the pair is reported as a `note` line naming its configurations, which the
+check prints and does not count or fail on; once a later session writes a
+result record of the pair, that selection is in force and a configuration it
+names without a result record fails.
 
 The status of a deciding record has to be `timed`, which the record check
 holds to ten counted runs with median and spread, `cannot_meet_token_rule`,
@@ -66,10 +79,8 @@ the result record's. A closeness record measured after the session was not
 in force when it ran (`make compare MODEL=<m>` writes one into the shared
 `bench/results/closeness/` beside an older part comparison's result), so it
 decides nothing for that result, and a result record that only later
-closeness records follow has none. The selection record keeps the newest
-rule above, because it states what the pair has to show and is held against
-the result set rather than against one record: a newer selection naming a
-configuration no session has timed fails, as it should.
+closeness records follow has none. The selection record follows the same
+rule, paired with the pair's newest result record (above).
 
 The check fails when no such closeness record exists; when the hash of its
 check set is not the one `--checksets-frozen` (`bench/checksets/FROZEN.sha256`)
@@ -123,9 +134,14 @@ class Finding:
     configuration: str | None
     passed: bool
     text: str
+    # A note is printed and neither passes nor fails: a selection record
+    # written after every session of the pair.
+    note: bool = False
 
     def line(self) -> str:
         where = f"{self.model}  {self.project}  {self.configuration or '-'}"
+        if self.note:
+            return f"note    {where}  {self.text}"
         return f"ok      {where}  {self.text}" if self.passed else f"FAILED  {where}: {self.text}"
 
 
@@ -173,8 +189,15 @@ def _newest(found: Sequence[dict]) -> dict:
     return max(found, key=lambda record: record["session"]["id"])
 
 
-def _read_selection(root: Path, model: Mapping[str, Any], project: str, findings: list[Finding]) -> dict | None:
-    """The newest selection record of the pair, or None where none exists."""
+def _read_selection(
+    root: Path, model: Mapping[str, Any], project: str, findings: list[Finding], *, not_after: str | None
+) -> dict | None:
+    """The selection record in force: the newest one of the pair whose
+    session id is not later than `not_after`, the session id of the pair's
+    newest result record, or None where none exists or the pair has no result
+    record. A selection record later than `not_after` is a note naming its
+    configurations; a file that fails its check is named whatever its
+    session."""
     found = []
     directory = root / model["dir"]
     for path in sorted(directory.glob(f"*-{project}.json")) if directory.is_dir() else []:
@@ -183,8 +206,20 @@ def _read_selection(root: Path, model: Mapping[str, Any], project: str, findings
         except (configurations.SelectionRecordError, OSError) as error:
             findings.append(Finding(model["name"], project, None, False, f"not a selection record: {error}"))
             continue
-        if record["model"] == model["name"] and record["project"] == project:
+        if record["model"] != model["name"] or record["project"] != project:
+            continue
+        if not_after is not None and record["session"]["id"] <= not_after:
             found.append(record)
+        else:
+            selected = ", ".join(record["selected"]) or "nothing"
+            findings.append(
+                Finding(
+                    model["name"], project, None, True,
+                    f"the selection record of session {record['session']['id']} selects {selected} and is later "
+                    f"than every result record of the pair, so it is not in force",
+                    note=True,
+                )
+            )
     return _newest(found) if found else None
 
 
@@ -219,7 +254,8 @@ def _read_closeness(
 def _check_pair(model: Mapping[str, Any], project: str, found: Sequence[dict], inputs: Inputs) -> list[Finding]:
     findings: list[Finding] = []
     name = model["name"]
-    selection = _read_selection(inputs.selection, model, project, findings)
+    newest_session = _newest(found)["session"]["id"] if found else None
+    selection = _read_selection(inputs.selection, model, project, findings, not_after=newest_session)
 
     if selection is None:
         if not found:
@@ -411,12 +447,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     findings = check(chosen_models, inputs)
     failed = 0
     for finding in findings:
-        if finding.passed:
+        if finding.note:
+            print(finding.line())
+        elif finding.passed:
             print(finding.line())
         else:
             failed += 1
             print(finding.line(), file=sys.stderr)
-    passed = len(findings) - failed
+    passed = sum(1 for finding in findings if finding.passed and not finding.note)
     print(f"{passed} passed, {failed} failed")
     return 1 if failed else 0
 

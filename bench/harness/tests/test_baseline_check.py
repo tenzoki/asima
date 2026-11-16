@@ -276,12 +276,29 @@ class BaselineCheckTest(unittest.TestCase):
 
     # --- Which record decides ------------------------------------------------------
 
-    def test_the_newest_selection_record_names_the_configurations(self):
-        # A newer selection of llama.cpp names another candidate, which has no record yet.
+    def notes(self, models=None) -> list[str]:
+        return [finding.line() for finding in self.findings(models) if finding.note]
+
+    def test_the_selection_in_force_names_the_configurations(self):
+        # A newer selection of llama.cpp names another candidate. It was not
+        # in force when the pair's last session ran, so the older selection
+        # decides, and the newer one is a note the check does not fail on.
         self.write_selection(EMBEDDER, "llamacpp", ["f32-whole"])
+        self.assertEqual(self.failures(), [])
+        notes = self.notes()
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn(f"note    {EMBEDDER}  llamacpp  -", notes[0])
+        self.assertIn("selects f32-whole", notes[0])
+        # A session after it that times the older configuration runs under the
+        # newer selection, which then names a configuration without a record.
+        self.write_measured(EMBEDDER, "llamacpp", "f16-whole")
         self.assert_one_failure(f"{EMBEDDER}  llamacpp  f32-whole", "has no result record")
+        self.assertEqual(self.notes(), [])
         self.write_measured(EMBEDDER, "llamacpp", "f32-whole")
         self.assertEqual(self.failures(), [])
+        lines = [finding.line() for finding in self.findings()]
+        self.assertIn(f"ok      {EMBEDDER}  llamacpp  f32-whole  timed  closeness measured pass", lines)
+        self.assertFalse([line for line in lines if f"{EMBEDDER}  llamacpp  f16-whole" in line], lines)
 
     def test_a_selection_that_selects_nothing_needs_cannot_run(self):
         self.write_result(self.session_record(EMBEDDER, "mlx", "f16-whole"))
@@ -493,12 +510,42 @@ class BaselineCheckTest(unittest.TestCase):
         self.projects = FOUR_PROJECTS
         self.assertEqual(self.failures(models=[self.models.model(EMBEDDER)]), [])
 
-    def test_a_stale_selection_of_asima_is_named(self):
-        # The newest selection record names a configuration no session has
-        # timed yet: the older timed record decides nothing for it.
+    def test_a_selection_of_asima_in_force_without_its_configuration_is_named(self):
+        # A selection record written after asima's session is not in force
+        # for it; a later session that times only the older configuration ran
+        # under it, and the configuration it names has no result record.
         self.write_asima()
         self.write_selection(EMBEDDER, ASIMA, ["fp16"])
+        self.assertEqual(self.comparison_failures(), [])
+        self.write_measured(EMBEDDER, ASIMA)
         self.assert_one_comparison_failure("fp16", "has no result record")
+
+    def test_an_interim_selection_leaves_the_parts_comparison_green(self):
+        # The case of 2026-11-14 (issue 261114-1631): an interim run screens
+        # an experiment configuration under the project name asima, writes
+        # its selection and closeness records into the shared directories and
+        # its result record under bench/results/interim/, never into the
+        # part's directory. The part's comparison keeps the selection its
+        # session ran under, and the interim selection is a printed note.
+        self.write_asima()
+        self.write_selection(EMBEDDER, ASIMA, ["mlx-f16"])
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIMA, "mlx-f16"))
+        records.write(self.session_record(EMBEDDER, ASIMA, "mlx-f16"), self.root / "interim" / EMBEDDER)
+        self.assertEqual(self.comparison_failures(), [])
+        notes = self.notes(models=[self.models.model(EMBEDDER)])
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn(f"note    {EMBEDDER}  {ASIMA}  -", notes[0])
+        self.assertIn("selects mlx-f16", notes[0])
+        self.assertIn(
+            f"ok      {EMBEDDER}  {ASIMA}  default  timed  closeness measured pass",
+            [finding.line() for finding in self.findings(models=[self.models.model(EMBEDDER)])],
+        )
+        # The command line prints the note and counts only the pairs.
+        projects = [argument for project in COMPARISON_PROJECTS for argument in ("--project", project)]
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIMA)
+        self.assertEqual((code, errors), (0, ""), output)
+        self.assertIn(f"note    {EMBEDDER}  {ASIMA}  -", output)
+        self.assertIn("5 passed, 0 failed", output)
 
     def test_the_four_comparison_projects_are_held_to_the_baseline_clauses_in_a_comparison(self):
         self.write_asima()
