@@ -1,0 +1,26 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "d421fa43-7ba8-4ede-b969-4105439079a1",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "decision",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/decisions/261116-2028-how-does-the-runtime-recognise-a-model-of-the-set-at-load-now-that-a-chip-class-entry-carries-a-kernel-variant-set-per-model.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "answer_ref": null,
+    "implementation_ref": null,
+    "superseded_by": null,
+    "deferral": null
+  }
+}

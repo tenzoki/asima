@@ -1,0 +1,70 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "27706928-362f-479a-b571-f1c3a3d3e071",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "plan",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/plans/261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "steps": [
+      {
+        "id": "28",
+        "state": "open"
+      },
+      {
+        "id": "29",
+        "state": "open"
+      },
+      {
+        "id": "30",
+        "state": "open"
+      },
+      {
+        "id": "31",
+        "state": "open"
+      },
+      {
+        "id": "32",
+        "state": "open"
+      },
+      {
+        "id": "33",
+        "state": "open"
+      },
+      {
+        "id": "34",
+        "state": "open"
+      },
+      {
+        "id": "35",
+        "state": "open"
+      },
+      {
+        "id": "36",
+        "state": "open"
+      },
+      {
+        "id": "37",
+        "state": "open"
+      },
+      {
+        "id": "38",
+        "state": "open"
+      }
+    ],
+    "criteria": [],
+    "acceptance": null
+  }
+}
