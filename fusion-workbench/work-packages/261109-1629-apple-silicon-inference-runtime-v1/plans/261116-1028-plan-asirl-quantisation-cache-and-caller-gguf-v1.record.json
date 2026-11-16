@@ -1,0 +1,42 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "b946d361-b594-4333-ae6f-2d488ae56416",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "plan",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/plans/261116-1028-plan-asirl-quantisation-cache-and-caller-gguf-v1.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "steps": [
+      {
+        "id": "24",
+        "state": "open"
+      },
+      {
+        "id": "25",
+        "state": "open"
+      },
+      {
+        "id": "26",
+        "state": "open"
+      },
+      {
+        "id": "27",
+        "state": "open"
+      }
+    ],
+    "criteria": [],
+    "acceptance": null
+  }
+}
