@@ -38,6 +38,11 @@
 //! and the error object, every panic caught at the boundary. The Go package
 //! `go/asirl` wraps that interface and nothing else.
 //!
+//! `device` holds the GPU floor and the chip class: the highest Apple GPU
+//! family of the device, below Apple8 (the M2's) refused naming the chip,
+//! Apple8 the M2 class, Apple9 and later the M3 class, run first in every
+//! load and cached for the process.
+//!
 //! `mlx` is the MLX path: hand-written bindings to mlx-c and safe wrappers
 //! over them, the shader-library location set once per process before the
 //! first GPU operation, and own model code over MLX's kernels. The archives
@@ -46,6 +51,7 @@
 
 pub mod capi;
 pub mod config;
+pub mod device;
 pub mod error;
 pub mod gpu;
 pub mod json;

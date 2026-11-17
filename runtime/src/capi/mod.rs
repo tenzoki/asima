@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use crate::config::Head;
+use crate::device::ChipClass;
 use crate::error::{Code, Error};
 use crate::gpu::Device;
 use crate::model::{Backend, LoadOptions, Model};
@@ -63,6 +64,11 @@ pub const ASIRL_BACKEND_OWN: i32 = 1;
 pub const ASIRL_BACKEND_MLX: i32 = 2;
 /// `ASIRL_BACKEND_LLAMACPP` of the header: llama.cpp.
 pub const ASIRL_BACKEND_LLAMACPP: i32 = 3;
+
+/// `ASIRL_CHIP_CLASS_M2` of the header: a GPU of the Apple8 family.
+pub const ASIRL_CHIP_CLASS_M2: i32 = ChipClass::M2 as i32;
+/// `ASIRL_CHIP_CLASS_M3` of the header: a GPU of the Apple9 family or later.
+pub const ASIRL_CHIP_CLASS_M3: i32 = ChipClass::M3 as i32;
 
 /// The kind of a model, by its head.
 fn kind_of(model: &Model) -> i32 {
@@ -301,6 +307,10 @@ pub unsafe extern "C" fn asirl_model_load(
         let options = if options.is_null() { asirl_load_options::default() } else { unsafe { *options } };
         // SAFETY: the caller's contract above covers the option's string.
         let options = unsafe { options.to_options() }?;
+        // The GPU floor before the device is opened, so that a Mac below the
+        // M2 is refused naming its chip (`crate::device`); `Model::load`
+        // takes the cached answer.
+        crate::device::chip_class()?;
         let device = Device::open()?;
         let model = Model::load(Path::new(dir), device, &options)?;
         Ok(asirl_model { model })
@@ -392,6 +402,43 @@ pub unsafe extern "C" fn asirl_model_token_limit(model: *const asirl_model) -> u
 pub unsafe extern "C" fn asirl_model_load_seconds(model: *const asirl_model) -> f64 {
     // SAFETY: the caller's contract above.
     guarded(|| unsafe { model_ref(model) }.map(Model::load_seconds)).unwrap_or(0.0)
+}
+
+/// The chip class of this machine (header: `asirl_device_chip_class`):
+/// `ASIRL_CHIP_CLASS_M2` or `ASIRL_CHIP_CLASS_M3`; 0 below the floor or
+/// without a GPU, with the error handed out through `error`.
+///
+/// # Safety
+///
+/// `error` is NULL or a valid pointer to write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_device_chip_class(error: *mut *mut asirl_error) -> i32 {
+    match guarded(crate::device::chip_class) {
+        Ok(class) => {
+            if !error.is_null() {
+                // SAFETY: the caller's contract above.
+                unsafe { *error = ptr::null_mut() };
+            }
+            class.number()
+        }
+        Err(failure) => {
+            // SAFETY: the caller's contract above.
+            unsafe { fail(error, &failure) };
+            0
+        }
+    }
+}
+
+/// The chip class the model's load ran under (header:
+/// `asirl_model_chip_class`); 0 for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_chip_class(model: *const asirl_model) -> i32 {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(|model| model.chip_class().number())).unwrap_or(0)
 }
 
 /// The code of an error (header: `asirl_error_code`); 0 for NULL.
@@ -511,6 +558,19 @@ mod tests {
             assert_eq!(asirl_model_dimension(ptr::null()), 0);
             assert_eq!(asirl_model_kind(ptr::null()), 0);
         }
+    }
+
+    #[test]
+    fn the_device_chip_class_is_the_m2_class_on_the_reference_machine_and_null_is_zero() {
+        let mut error: *mut asirl_error = ptr::null_mut();
+        // SAFETY: a valid pointer to write.
+        let class = unsafe { asirl_device_chip_class(&raw mut error) };
+        assert!(error.is_null(), "no error on a GPU at or above the floor");
+        assert!(class == ASIRL_CHIP_CLASS_M2 || class == ASIRL_CHIP_CLASS_M3, "a class, got {class}");
+        // SAFETY: NULL is accepted.
+        assert_eq!(unsafe { asirl_device_chip_class(ptr::null_mut()) }, class);
+        // SAFETY: NULL is accepted.
+        assert_eq!(unsafe { asirl_model_chip_class(ptr::null()) }, 0);
     }
 
     /// A scratch model directory holding one `config.json` of `text`, under

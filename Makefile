@@ -82,7 +82,8 @@ test:
 	cargo test --workspace --offline
 	ASIRL_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models
 # runtime/tests/gpu_selftest.rs runs every function of the Metal host module
-# on the device, so the target needs a GPU of the Apple7 family or later.
+# on the device, so the target needs a GPU of the Apple8 family or later,
+# asirl's floor (runtime/src/device.rs; runtime/tests/device.rs).
 # The second command is runtime/tests/capi_models.rs (plan step 42): every
 # encoder model of CLOSENESS_ENCODERS loaded and called through the C
 # interface, the error paths that need a model, and one model from sixteen

@@ -145,6 +145,26 @@ pub fn page_size() -> usize {
 
 // --- Device --------------------------------------------------------------------
 
+/// The highest Apple GPU family of the system's default GPU, by number (0
+/// when it supports none), and the GPU's name, read without opening a
+/// device: the floor check of [`crate::device`] runs on it first.
+pub fn default_gpu_family() -> Result<(u32, String), Error> {
+    let mut family: u32 = 0;
+    let mut name: *mut c_char = ptr::null_mut();
+    host_call!(|error| host::mh_device_family(&raw mut family, &raw mut name, error))?;
+    if name.is_null() {
+        return Err(Error("the host module reported a GPU family without the GPU's name".to_string()));
+    }
+    // SAFETY: on success the module wrote a NUL-terminated string it
+    // allocated, which is freed here and nowhere else.
+    let text = unsafe {
+        let text = CStr::from_ptr(name).to_string_lossy().into_owned();
+        host::mh_string_free(name);
+        text
+    };
+    Ok((family, text))
+}
+
 /// The system's default GPU with one command queue.
 #[derive(Debug)]
 pub struct Device {
@@ -157,7 +177,9 @@ unsafe impl Send for Device {}
 unsafe impl Sync for Device {}
 
 impl Device {
-    /// Opens the default GPU. Fails without one and below the Apple7 family.
+    /// Opens the default GPU. Fails without one and below the Apple8 family,
+    /// the M2's; a load refuses such a GPU earlier, naming the chip
+    /// ([`crate::device`]).
     pub fn open() -> Result<Device, Error> {
         let mut raw: *mut host::MhDevice = ptr::null_mut();
         host_call!(|error| host::mh_device_open(&raw mut raw, error))?;

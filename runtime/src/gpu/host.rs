@@ -41,6 +41,7 @@ unsafe extern "C" {
     pub(crate) fn mh_string_free(string: *mut c_char);
     pub(crate) fn mh_page_size() -> usize;
 
+    pub(crate) fn mh_device_family(family: *mut u32, name: *mut *mut c_char, error: *mut *mut c_char) -> MhStatus;
     pub(crate) fn mh_device_open(out: *mut *mut MhDevice, error: *mut *mut c_char) -> MhStatus;
     pub(crate) fn mh_device_release(device: *mut MhDevice);
     pub(crate) fn mh_device_name(device: *const MhDevice) -> *mut c_char;

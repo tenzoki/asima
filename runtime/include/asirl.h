@@ -138,6 +138,14 @@ extern "C" {
 /* llama.cpp as a linked library. */
 #define ASIRL_BACKEND_LLAMACPP 3
 
+/* --- Chip classes, what `asirl_device_chip_class` and
+ * `asirl_model_chip_class` answer ------------------------------------------- */
+
+/* A GPU of the Apple8 family: the M2 generation, asirl's floor. */
+#define ASIRL_CHIP_CLASS_M2 1
+/* A GPU of the Apple9 family or later: the M3 generation and after. */
+#define ASIRL_CHIP_CLASS_M3 2
+
 /* --- Opaque handles --------------------------------------------------------- */
 
 /* A loaded model; `asirl_model_load` makes one, `asirl_model_release` ends it. */
@@ -243,6 +251,18 @@ const char *asirl_version(void);
  * string; never freed. */
 const char *asirl_build(void);
 
+/* --- The device ------------------------------------------------------------- */
+
+/* The chip class of this machine, picked by the highest Apple GPU family of
+ * its default GPU: `ASIRL_CHIP_CLASS_M2` for Apple8, `ASIRL_CHIP_CLASS_M3`
+ * for Apple9 and later. A GPU below Apple8 is below asirl's floor, the M2:
+ * the call returns 0 and hands out an error of `ASIRL_ERROR_UNSUPPORTED`
+ * naming the chip and the floor; without a GPU it returns 0 with
+ * `ASIRL_ERROR_GPU`. The answer is determined once per process, by this
+ * call or the first load, and every load refuses a GPU below the floor
+ * with the same error before it reads a file. */
+int32_t asirl_device_chip_class(asirl_error **error);
+
 /* --- Models ----------------------------------------------------------------- */
 
 /* Loads the model of the directory `dir` (config.json, tokenizer.json, the
@@ -261,6 +281,9 @@ size_t asirl_model_dimension(const asirl_model *model);
 size_t asirl_model_token_limit(const asirl_model *model);
 /* The seconds the load took, files to bound path. */
 double asirl_model_load_seconds(const asirl_model *model);
+/* The chip class the load ran under, one of `ASIRL_CHIP_CLASS_*`; 0 for
+ * NULL. */
+int32_t asirl_model_chip_class(const asirl_model *model);
 
 /* --- Embedding -------------------------------------------------------------- */
 

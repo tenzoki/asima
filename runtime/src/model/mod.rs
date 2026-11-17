@@ -12,6 +12,12 @@
 //! buffers, the routine sources compiled, and the tensors bound to the
 //! path.
 //!
+//! Before any of that, the load runs the GPU floor check of
+//! [`crate::device`]: a GPU below the Apple8 family is refused naming the
+//! chip, before the router, the budget check or any call into mlx-c or
+//! llama.cpp, and the chip class it answers is the model's
+//! ([`Model::chip_class`]).
+//!
 //! The paths are the enum [`ModelPath`], one variant per code path of the
 //! plan; [`ModelPath::EncoderBert`] serves `model_type` `bert` (step 30),
 //! `xlm-roberta` (step 35) and wtpsplit's `xlm-token` (step 37), the last
@@ -73,6 +79,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::config::{Architecture, Head, ModelConfig};
+use crate::device::ChipClass;
 use crate::error::Error;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Buffer, Device, Library};
@@ -446,6 +453,8 @@ pub struct Model {
     path: ModelPath,
     token_limit: usize,
     load_seconds: f64,
+    /// The chip class the load ran under ([`crate::device`]).
+    chip_class: ChipClass,
     /// The activation buffers, made on the first call and grown when a
     /// batch needs more; one per model, so calls on one model run one at a
     /// time.
@@ -456,6 +465,9 @@ impl Model {
     /// Loads the model of directory `dir` on `device` (module header).
     pub fn load(dir: &Path, device: Device, options: &LoadOptions) -> Result<Model, Error> {
         let started = std::time::Instant::now();
+        // The GPU floor first, before any file is read and before the router,
+        // the budget or any foreign call (module header).
+        let chip_class = crate::device::chip_class()?;
         let config = ModelConfig::read(dir)?;
         let tokenizer = Tokenizer::load(&dir.join("tokenizer.json"))?;
         let weights = Weights::open(dir)?;
@@ -557,8 +569,16 @@ impl Model {
             path,
             token_limit,
             load_seconds: started.elapsed().as_secs_f64(),
+            chip_class,
             workspace: Mutex::new(None),
         })
+    }
+
+    /// The chip class the load ran under: `M2` on a GPU of the Apple8
+    /// family, `M3` on Apple9 and later ([`crate::device`]).
+    #[must_use]
+    pub fn chip_class(&self) -> ChipClass {
+        self.chip_class
     }
 
     /// The model directory.

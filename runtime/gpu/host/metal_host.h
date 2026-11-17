@@ -57,9 +57,16 @@ size_t mh_page_size(void);
 
 /* --- Device ---------------------------------------------------------------- */
 
+/* The highest Apple GPU family of the system's default GPU, as its number
+ * (7 for Apple7 and so on; 0 when it supports none), and the GPU's name,
+ * which the caller frees with mh_string_free. Opens no device and creates
+ * no command queue: the floor check of runtime/src/device.rs runs on it
+ * before any device is opened. Fails without a GPU. */
+mh_status mh_device_family(uint32_t *family, char **name, char **error);
 /* Opens the system's default GPU and its command queue. Fails without a GPU
- * and on a GPU below the Apple7 family (the family of the M1), which the GPU
- * routines of this runtime are written for. */
+ * and on a GPU below the Apple8 family (the family of the M2), the floor of
+ * the runtime; runtime/src/device.rs refuses such a device first, naming
+ * the chip, so this refusal is the second line. */
 mh_status mh_device_open(mh_device **out, char **error);
 void mh_device_release(mh_device *device);
 /* The device's name, freed by the caller with mh_string_free. */

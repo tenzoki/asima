@@ -305,6 +305,8 @@ fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     expected.insert("ASIRL_BACKEND_OWN".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_OWN));
     expected.insert("ASIRL_BACKEND_MLX".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_MLX));
     expected.insert("ASIRL_BACKEND_LLAMACPP".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_LLAMACPP));
+    expected.insert("ASIRL_CHIP_CLASS_M2".to_string(), i64::from(asirl::capi::ASIRL_CHIP_CLASS_M2));
+    expected.insert("ASIRL_CHIP_CLASS_M3".to_string(), i64::from(asirl::capi::ASIRL_CHIP_CLASS_M3));
     assert_eq!(header.constants, expected, "the header's constants and the Rust side differ");
     // The numbers are the sequence 1.. with no gap, and 0 is never a code.
     let mut numbers: Vec<i32> = CODES.iter().map(|code| code.number()).collect();

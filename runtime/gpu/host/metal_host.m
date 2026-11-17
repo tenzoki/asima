@@ -95,15 +95,22 @@ size_t mh_page_size(void) {
 
 /* --- Device ------------------------------------------------------------------ */
 
-/* The Apple GPU families, highest first, with their numbers. */
+/* The Apple GPU families, highest first, with their numbers: every Apple
+ * family the SDK declares, so that the number reported is the device's own
+ * highest and not a ceiling of this table. */
 static const struct {
     MTLGPUFamily family;
     uint32_t number;
 } apple_families[] = {
-    {MTLGPUFamilyApple9, 9}, {MTLGPUFamilyApple8, 8}, {MTLGPUFamilyApple7, 7}, {MTLGPUFamilyApple6, 6},
-    {MTLGPUFamilyApple5, 5}, {MTLGPUFamilyApple4, 4}, {MTLGPUFamilyApple3, 3}, {MTLGPUFamilyApple2, 2},
-    {MTLGPUFamilyApple1, 1},
+    {MTLGPUFamilyApple11, 11}, {MTLGPUFamilyApple10, 10}, {MTLGPUFamilyApple9, 9}, {MTLGPUFamilyApple8, 8},
+    {MTLGPUFamilyApple7, 7},   {MTLGPUFamilyApple6, 6},   {MTLGPUFamilyApple5, 5}, {MTLGPUFamilyApple4, 4},
+    {MTLGPUFamilyApple3, 3},   {MTLGPUFamilyApple2, 2},   {MTLGPUFamilyApple1, 1},
 };
+
+/* The floor of the runtime: the Apple8 family, the family of the M2
+ * (runtime/src/device.rs, which refuses a device below it naming the chip
+ * before any device is opened). */
+static const uint32_t floor_family = 8;
 
 static uint32_t highest_apple_family(id<MTLDevice> device) {
     for (size_t i = 0; i < sizeof(apple_families) / sizeof(apple_families[0]); i++) {
@@ -120,8 +127,10 @@ mh_status mh_device_open(mh_device **out, char **error) {
     if (device == nil) {
         return fail(error, @"no Metal device");
     }
-    if (![device supportsFamily:MTLGPUFamilyApple7]) {
-        return fail(error, [NSString stringWithFormat:@"the GPU %@ is below the Apple7 family", device.name]);
+    uint32_t family = highest_apple_family(device);
+    if (family < floor_family) {
+        return fail(error, [NSString stringWithFormat:@"the GPU %@ (GPU family Apple%u) is below the Apple%u family, the M2's",
+                                                      device.name, family, floor_family]);
     }
     id<MTLCommandQueue> queue = [device newCommandQueue];
     if (queue == nil) {
@@ -148,6 +157,19 @@ char *mh_device_name(const mh_device *device) {
 
 uint32_t mh_device_gpu_family(const mh_device *device) {
     return highest_apple_family(HANDLE(MHDevice, device).device);
+}
+
+mh_status mh_device_family(uint32_t *family, char **name, char **error) {
+    MH_TRY
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device == nil) {
+        return fail(error, @"no Metal device");
+    }
+    const char *text = device.name.UTF8String;
+    *family = highest_apple_family(device);
+    *name = strdup(text != NULL ? text : "");
+    return MH_OK;
+    MH_CATCH(error)
 }
 
 /* --- Buffers ------------------------------------------------------------------ */

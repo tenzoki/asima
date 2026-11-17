@@ -11,7 +11,7 @@
 // the same):
 //
 //	{"op": "load"}                       -> {"ok": true, "seconds": s}
-//	{"op": "info"}                       -> {"ok": true, "version": "<asirl.Version()>", "settings": {...}, "details": {...}}
+//	{"op": "info"}                       -> {"ok": true, "version": "<asirl.Version()>", "chip_class": "m2"|"m3", "settings": {...}, "details": {...}}
 //	{"op": "run", "requests": [...]}     -> {"ok": true, "seconds": s, "outcomes": [{"id": ...}, ...]}
 //	{"op": "single", "requests": [...]}  -> {"ok": true, "seconds": [s, ...]}
 //	{"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}
@@ -208,7 +208,7 @@ func run() error {
 				}
 				continue
 			}
-			if err := reply(map[string]any{"ok": true, "version": asirl.Version(), "settings": model.settings(), "details": details(o)}); err != nil {
+			if err := reply(map[string]any{"ok": true, "version": asirl.Version(), "chip_class": model.chipClass().String(), "settings": model.settings(), "details": details(o)}); err != nil {
 				return err
 			}
 		case "run", "single", "results":
@@ -251,6 +251,9 @@ type group interface {
 	// per item in the layout of bench/harness/raw.py.
 	results(r request) ([]map[string]any, error)
 	settings() map[string]any
+	// chipClass is the chip class the model's load ran under (m2, m3),
+	// which the info reply carries for the records (plan step 30).
+	chipClass() asirl.ChipClass
 	close()
 }
 
@@ -397,6 +400,10 @@ func (e *embedder) close() {
 	_ = e.model.Close()
 }
 
+func (e *embedder) chipClass() asirl.ChipClass {
+	return e.model.ChipClass()
+}
+
 // --- The token labeller ----------------------------------------------------------
 
 type labeller struct {
@@ -459,6 +466,10 @@ func (l *labeller) close() {
 	_ = l.model.Close()
 }
 
+func (l *labeller) chipClass() asirl.ChipClass {
+	return l.model.ChipClass()
+}
+
 // --- The pair classifier ---------------------------------------------------------
 
 type classifier struct {
@@ -516,6 +527,10 @@ func (c *classifier) settings() map[string]any {
 
 func (c *classifier) close() {
 	_ = c.model.Close()
+}
+
+func (c *classifier) chipClass() asirl.ChipClass {
+	return c.model.ChipClass()
 }
 
 // details names the program and the build for the record, and the backend

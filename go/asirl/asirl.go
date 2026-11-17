@@ -187,6 +187,48 @@ const (
 	BackendLlamaCpp Backend = 3
 )
 
+// ChipClass is the class of chip a load runs under, picked by the highest
+// Apple GPU family of the device, the integer of the C interface's
+// ASIRL_CHIP_CLASS_* constants.
+type ChipClass int32
+
+// The chip classes of the C interface, by number.
+const (
+	// ChipClassM2: a GPU of the Apple8 family, the M2 generation, asirl's
+	// floor.
+	ChipClassM2 ChipClass = 1
+	// ChipClassM3: a GPU of the Apple9 family or later, the M3 generation
+	// and after.
+	ChipClassM3 ChipClass = 2
+)
+
+var chipClassNames = map[ChipClass]string{
+	ChipClassM2: "m2",
+	ChipClassM3: "m3",
+}
+
+// String names the class as records and routing entries name it (m2, m3);
+// an unknown number is printed as such.
+func (c ChipClass) String() string {
+	if name, ok := chipClassNames[c]; ok {
+		return name
+	}
+	return fmt.Sprintf("chip class %d", int32(c))
+}
+
+// DeviceChipClass returns the chip class of this machine. A GPU below the
+// Apple8 family is below asirl's floor, the M2: the error is CodeUnsupported
+// naming the chip and the floor, and every Load refuses with the same error
+// before it reads a file. The answer is determined once per process.
+func DeviceChipClass() (ChipClass, error) {
+	var raw *C.asirl_error
+	class := C.asirl_device_chip_class(&raw)
+	if class == 0 {
+		return 0, takeError(C.int32_t(CodeInternal), raw)
+	}
+	return ChipClass(class), nil
+}
+
 // LoadOptions is what a caller may set when loading. The zero value sets
 // nothing.
 type LoadOptions struct {
@@ -299,6 +341,16 @@ func (m *Model) LoadSeconds() float64 {
 		return 0
 	}
 	return float64(C.asirl_model_load_seconds(m.handle))
+}
+
+// ChipClass returns the chip class the load ran under, 0 after Close.
+func (m *Model) ChipClass() ChipClass {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0
+	}
+	return ChipClass(C.asirl_model_chip_class(m.handle))
 }
 
 // EmbedOptions is what a caller may set for an embedding call. The zero

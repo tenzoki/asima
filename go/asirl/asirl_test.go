@@ -31,6 +31,23 @@ func TestVersionNamesTheCrateAndTheBuild(t *testing.T) {
 	}
 }
 
+func TestTheDeviceChipClassIsAClassAndAClosedModelHasNone(t *testing.T) {
+	class, err := DeviceChipClass()
+	if err != nil {
+		t.Fatalf("DeviceChipClass: %v", err)
+	}
+	if class != ChipClassM2 && class != ChipClassM3 {
+		t.Fatalf("DeviceChipClass = %v, want m2 or m3", class)
+	}
+	t.Logf("chip class %v", class)
+	if ChipClassM2.String() != "m2" || ChipClassM3.String() != "m3" || ChipClass(7).String() != "chip class 7" {
+		t.Fatalf("ChipClass.String: %q %q %q", ChipClassM2.String(), ChipClassM3.String(), ChipClass(7).String())
+	}
+	if (&Model{}).ChipClass() != 0 {
+		t.Fatal("a model without a handle has a chip class")
+	}
+}
+
 func TestAMissingDirectoryGivesACodeAndAMessage(t *testing.T) {
 	model, err := Load(filepath.Join(t.TempDir(), "nowhere"), nil)
 	if model != nil {
@@ -249,6 +266,9 @@ func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
 			defer model.Close()
 			if model.Dimension() <= 0 || model.TokenLimit() <= 0 {
 				t.Fatalf("dimension %d, token limit %d", model.Dimension(), model.TokenLimit())
+			}
+			if device, err := DeviceChipClass(); err != nil || model.ChipClass() != device {
+				t.Fatalf("the load ran under chip class %v, the device answers %v (%v)", model.ChipClass(), device, err)
 			}
 			switch kind := model.Kind(); kind {
 			case KindEmbed:
