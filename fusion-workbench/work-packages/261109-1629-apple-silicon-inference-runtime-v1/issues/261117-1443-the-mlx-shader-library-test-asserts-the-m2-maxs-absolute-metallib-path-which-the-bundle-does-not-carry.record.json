@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "b1a24e24-55e5-4958-92eb-632d7f741d85",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261117-1443-the-mlx-shader-library-test-asserts-the-m2-maxs-absolute-metallib-path-which-the-bundle-does-not-carry.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

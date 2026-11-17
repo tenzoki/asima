@@ -357,6 +357,52 @@ mlxc:
 # Metal compiler of Xcode among them. The runtime links these archives
 # (runtime/build.rs).
 .PHONY: mlxc
+## foreign-bundle: Pack the archives runtime/foreign-libraries.json lists, mlx.metallib, the headers the runtime declares against and both build stamps into build/asirl-foreign-<hex>.tar and write the bundle record under bench/results/foreign-bundle/
+foreign-bundle:
+	python3 -B -m bench.tools.foreign_bundle pack
+# Companion plan 261116-2028, step 31 (bench/tools/foreign_bundle.py, whose
+# header states what the bundle holds). Run on the M2 Max, the machine that
+# builds the foreign archives (`make mlxc`, `make llamacpp`): every file is
+# checked against the newest build record it came from, the tar is
+# deterministic and named by its SHA-256, and the record names every file's
+# path, size and SHA-256, the build records and the list's SHA-256. A run
+# whose tar equals the newest record's writes no record. The tar lies under
+# build/, which git ignores.
+.PHONY: foreign-bundle
+## foreign-unpack: Place the files of a bundle at their build directories after checking the tar against the newest bundle record (BUNDLE)
+foreign-unpack:
+	@test -n "$(BUNDLE)" || { echo "BUNDLE is required: the tar make foreign-bundle made, for example build/asirl-foreign-<hex>.tar" >&2; exit 2; }
+	python3 -B -m bench.tools.foreign_bundle unpack --bundle $(BUNDLE)
+# Run on the M3 Max, after `make llamacpp-comparison` has cloned llama.cpp
+# (a clone refuses a directory that already holds files). Refuses a tar
+# whose SHA-256, files, sizes or hashes differ from the newest bundle
+# record, or that was made under another runtime/foreign-libraries.json,
+# before it writes anything; then writes each file whose bytes differ at its
+# path inside the listed checkouts and touches no other path.
+.PHONY: foreign-unpack
+## llamacpp-comparison: Run the comparison-project steps of bench/tools/build_llamacpp.sh (clone build tools runner convert ladder), never the library build
+llamacpp-comparison:
+	@for step in clone build tools runner convert ladder; do echo "bench/tools/build_llamacpp.sh $$step"; bench/tools/build_llamacpp.sh $$step || exit 1; done
+# The second measurement machine builds llama.cpp as the comparison project
+# in its own configuration, as the M2 Max does, and takes the library build
+# the shipped runtime links from the bundle (`make foreign-unpack`), never
+# from a build of its own. Needs the harness environment of `make venv` and
+# the models of `make fetch-models` for the converter.
+.PHONY: llamacpp-comparison
+## setup-check: Check that this machine is set up as a measurement machine and write the setup-check record under bench/results/setup-check/ (COMMIT)
+setup-check: asirl-go
+	python3 -B -m bench.harness.setup_check $(if $(COMMIT),--commit $(COMMIT))
+# Companion plan 261116-2028, step 31 (bench/harness/setup_check.py, whose
+# header names every check): git HEAD and the tree, the Rust toolchain,
+# Xcode's SDK and the macOS version, the venv against the lock, the models
+# (as `make verify-models`), the frozen sets, the comparison projects'
+# versions, the foreign files against the newest bundle record, the chip
+# class the runtime reports through the runner's `info`, and the free disk.
+# The runner is built first against the current library. COMMIT=<sha> is
+# the form for a session of record: HEAD must be that commit and nothing
+# may be uncommitted. `python3 -B -m bench.harness.setup_check --check
+# bench/results/setup-check` checks the records.
+.PHONY: setup-check
 ## asirl-go: Build the timing runner bench/asirl-go into build/asirl-go/ against the Go package and the runtime library
 asirl-go: build
 	$(call LINK_METALLIB,build/asirl-go)
