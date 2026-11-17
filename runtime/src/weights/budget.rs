@@ -79,6 +79,81 @@
 //! (`bench/harness/memory.py`, "The estimate"), because the library
 //! publishes no accessor for the figure; a change here is a change there.
 //!
+//! # The MLX path
+//!
+//! [`Need`] carries the backend it was estimated for (layer plan
+//! `261115-1524-…`, step 8; spec C8, item 6 "6:1"). The own path's terms are
+//! the four above. On the MLX path (`crate::mlx::encoder_bert_mlx`, the
+//! BERT-family embedders) the terms are those of a path that copies its
+//! weights into MLX's own buffers ([`Need::estimate_mlx`]):
+//!
+//! - **weights 0**: the files stay mapped and are wrapped as no GPU buffer,
+//!   and the ruled reading of the path is the footprint alone;
+//! - **copies**: every floating-point parameter the path copies at 2 bytes,
+//!   `(V + P + types) H + 2 H + N (4 H² + 2 H I + 9 H + I)`, the tables,
+//!   the norms and the biases with the products: 554 906 112 bytes on
+//!   multilingual-e5-base, where the product weights alone are 169 869 312
+//!   (experiment report `261114-1749-…`, finding 5);
+//! - **tables** as the own path;
+//! - **activations** of the largest batch, `R (8 H + I)` values at
+//!   [`MLX_ACTIVATION_BYTES`] and one id of [`ID_BYTES`] per row: the
+//!   path computes in fp16 throughout;
+//! - **the runtime** of MLX, [`MLX_RUNTIME_BYTES`], measured once on the
+//!   reference machine (below);
+//! - **the cache**: the limit of MLX's buffer cache by [`CacheRule`], or
+//!   with no cache limit whatever the memory limit leaves.
+//!
+//! The load sets MLX's two limits from these figures before the first array
+//! exists ([`MlxLimits`]): `mlx_set_memory_limit` with the budget's
+//! available amount (the machine's memory, lowered by the caller's
+//! `memory_limit`), and `mlx_set_cache_limit` with the cache term.
+//!
+//! **The runtime constant**, measured on 2026-11-17 on the M2 Max with
+//! 64 GB (machine `apple-m2-max-64gb`): the non-cache footprint of
+//! multilingual-e5-base under the tight cache limit 0 (the configuration
+//! `mlx-f16-cache0x`) less the other terms, rounded up to the next 256 MiB.
+//! The other terms are 995 490 304 bytes (copies 554 906 112, tables
+//! 289 556 480, activations 151 027 712). The footprint read 2 399 570 848
+//! bytes in a first run, which left 1 404 080 544 (1.31 GiB), and
+//! 2 405 485 664 in the run of record
+//! (`bench/results/memory/multilingual-e5-base/20261117T200636Z-asirl-mlx-f16-cache0x.json`),
+//! which left 1 409 995 360 (1.31 GiB): [`MLX_RUNTIME_BYTES`] is 1.5 GiB. A
+//! rounding to 64 MiB (1.31 GiB) would have left the first run's 4x
+//! candidate 7 MB under its reading, so the step is 256 MiB. `inference:`
+//! the constant holds more than MLX's own state: the footprint is a peak
+//! over the process's life, so it also counts what the load holds
+//! transiently while it copies (the fp16 staging of the largest table, 384
+//! MB on this model), and that part grows with the model's word table; the
+//! memory records of the other MLX models (layer plan step 16) are where it
+//! shows whether the constant carries.
+//!
+//! **The cache rule**, chosen by measurement on the same machine and day: the
+//! cache limit is once the model's MLX activation term
+//! ([`CacheRule::RULE`]), so that the footprint follows the model and not
+//! the machine, and the multiple carries to the M3 Max without a constant of
+//! that machine. The candidates were 1, 2 and 4 times the term and no cache
+//! limit (the cache limit set to the memory limit), the memory limit set in
+//! every one; the rule is the smallest multiple whose three-run screening
+//! median lies inside the no-limit candidate's runs. The screening of record
+//! (`bench/results/selection/multilingual-e5-base/20261117T200846Z-asirl.json`,
+//! load average 2.69, every candidate passing C7):
+//!
+//! | Candidate | Cache limit | Runs (s) | Median (s) | Reading (memory record `20261117T200636Z`) |
+//! |---|---|---|---|---|
+//! | 1x (`mlx-f16`) | 151 027 712 | 4.217, 4.553, 4.508 | **4.508** | 2 647 379 136 (2.47 GiB) |
+//! | 2x | 302 055 424 | 4.406, 4.624, 4.623 | 4.623 | 2 722 221 224 (2.54 GiB) |
+//! | 4x | 604 110 848 | 4.467, 4.669, 4.659 | 4.659 | 3 025 259 712 (2.82 GiB) |
+//! | none | the memory limit, 64 GiB | 4.391, 4.637, 4.629 | 4.629 | 44 179 526 024 (41.15 GiB) |
+//! | 0x (the constant's) | 0 | 4.348, 4.575, 4.575 | 4.575 | 2 405 485 664 (2.24 GiB) |
+//!
+//! 1x lies inside the no-limit runs (4.391 to 4.637) and is the smallest
+//! multiple, so it is the rule; it is also the lowest median of the
+//! screening. A first screening the same day, outside the records, ordered
+//! the medians the same way (1x 4.537, 2x 4.591, 4x 4.642) with the no-limit
+//! candidate at 4.054, 4.363 and one pass of 12.681 s. The rule's reading
+//! lies within the 12 GiB of the 16 GB tier and the 5 GiB of the 8 GB tier,
+//! and its estimate, 2 757 130 752 bytes, lies 109 751 616 above it.
+//!
 //! # What the machine provides
 //!
 //! [`machine_memory`] reads `hw.memsize` through `sysctlbyname`, the
@@ -96,6 +171,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use crate::config::{Architecture, DecoderConfig, EncoderConfig, LayerType, ModelConfig, Qwen3_5Config};
 use crate::error::Error;
 use crate::gpu::routines::attention::{Attention, AttentionShape};
+use crate::model::Backend;
 use crate::model::encoder_bert::OnePass;
 use crate::pipeline::{BATCH_SEQUENCES, BATCH_TOKENS};
 
@@ -116,6 +192,86 @@ pub const TABLE_BYTES_PER_ENTRY: u64 = 1024;
 /// the device's objects and the small heap, 9 to 16 MB measured (module
 /// header).
 pub const RUNTIME_BYTES: u64 = 32 << 20;
+
+/// The bytes of one activation value on the MLX path: fp16 (module header,
+/// `# The MLX path`).
+pub const MLX_ACTIVATION_BYTES: u64 = 2;
+
+/// The bytes of one token id of a batch.
+pub const ID_BYTES: u64 = 4;
+
+/// MLX's runtime state beside the path's terms (module header, `# The MLX
+/// path`, "The runtime constant"): 1.5 GiB.
+pub const MLX_RUNTIME_BYTES: u64 = 3 << 29;
+
+/// The limit of MLX's buffer cache a load over the MLX path applies (module
+/// header, `# The MLX path`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheRule {
+    /// The model's MLX activation term times the multiple; 0 keeps no
+    /// buffer in the cache.
+    Multiple(u64),
+    /// No cache limit of its own: the cache limit is set to the memory
+    /// limit, MLX's own default relation of the two.
+    Unlimited,
+}
+
+impl CacheRule {
+    /// The rule a load applies (module header, `# The MLX path`, "The cache
+    /// rule"): once the model's MLX activation term.
+    pub const RULE: CacheRule = CacheRule::Multiple(1);
+
+    /// The environment variable that replaces [`CacheRule::RULE`] for one
+    /// load, read in `crate::model::Model::load`: a multiple, or the word
+    /// [`CacheRule::UNLIMITED_WORD`]. It exists for the measurement the rule
+    /// is chosen by (the harness's candidates `mlx-f16-cache<k>x` and
+    /// `mlx-f16-nocache`); a caller leaves it unset.
+    pub const VARIABLE: &str = "ASIRL_MLX_CACHE_MULTIPLE";
+
+    /// The word that selects [`CacheRule::Unlimited`].
+    pub const UNLIMITED_WORD: &str = "none";
+
+    /// The rule `word` names: a multiple in decimal digits, or
+    /// [`CacheRule::UNLIMITED_WORD`].
+    pub fn parse(word: &str) -> Result<CacheRule, Error> {
+        if word == Self::UNLIMITED_WORD {
+            return Ok(CacheRule::Unlimited);
+        }
+        if !word.is_empty()
+            && word.bytes().all(|byte| byte.is_ascii_digit())
+            && let Ok(multiple) = word.parse::<u64>()
+        {
+            return Ok(CacheRule::Multiple(multiple));
+        }
+        Err(Error::argument(format!(
+            "{} is \"{word}\"; it takes a multiple of the model's activation term in decimal digits or the word {}, and unset applies the rule",
+            Self::VARIABLE,
+            Self::UNLIMITED_WORD
+        )))
+    }
+
+    /// The rule's name in a record: `<k>x` or `none`.
+    #[must_use]
+    pub fn name(self) -> String {
+        match self {
+            CacheRule::Multiple(multiple) => format!("{multiple}x"),
+            CacheRule::Unlimited => Self::UNLIMITED_WORD.to_string(),
+        }
+    }
+}
+
+/// The two limits a load over the MLX path sets before its first array
+/// (module header, `# The MLX path`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MlxLimits {
+    /// `mlx_set_memory_limit`: the budget's available amount.
+    pub memory: u64,
+    /// `mlx_set_cache_limit`: the cache term, or the memory limit under
+    /// [`CacheRule::Unlimited`].
+    pub cache: u64,
+    /// The rule the cache limit follows.
+    pub rule: CacheRule,
+}
 
 /// The sysctl name of the machine's physical memory.
 const MEMSIZE: &CStr = c"hw.memsize";
@@ -153,7 +309,10 @@ pub fn machine_memory() -> Result<u64, Error> {
 /// at the configured maximum length (module header).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Need {
-    /// The bytes of every weight file the model maps.
+    /// The backend the terms are those of (module header, `# The MLX path`).
+    pub backend: Backend,
+    /// The bytes of every weight file the model maps and wraps; 0 on the
+    /// MLX path, which wraps none.
     pub weights: u64,
     /// The bytes of the fp16 copies of the product weights, counted as if
     /// every product weight were copied.
@@ -164,6 +323,12 @@ pub struct Need {
     /// `batch_tokens` rows in up to `sequences` sequences, the longest of
     /// `max_length` tokens.
     pub activations: u64,
+    /// The bytes of the backend's own runtime state: [`MLX_RUNTIME_BYTES`]
+    /// on the MLX path, 0 on the own path, whose runtime is in `tables`.
+    pub runtime: u64,
+    /// The bytes of the backend's buffer cache: the MLX path's cache term,
+    /// 0 on the own path.
+    pub cache: u64,
     /// The maximum length the activations were estimated for, in tokens.
     pub max_length: usize,
     /// The sequences of the batch the activations were estimated for.
@@ -221,14 +386,92 @@ impl Need {
             Architecture::Qwen3_5(qwen) => (0, qwen3_5_pass(qwen, length), 1, max_length, qwen.decoder.vocab_size),
         };
         let tables = vocab as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES;
-        Need { weights, copies, tables, activations, max_length, sequences, batch_tokens }
+        Need {
+            backend: Backend::Own,
+            weights,
+            copies,
+            tables,
+            activations,
+            runtime: 0,
+            cache: 0,
+            max_length,
+            sequences,
+            batch_tokens,
+        }
+    }
+
+    /// The estimate of the MLX path for `config` at `max_length` tokens with
+    /// the cache under `rule`, where `available` bytes are what the budget
+    /// provides (module header, `# The MLX path`), and the two limits the
+    /// load sets from it. A family the MLX path has no model code for is
+    /// refused as `Backend::serves` refuses it.
+    pub fn estimate_mlx(
+        config: &ModelConfig,
+        max_length: usize,
+        rule: CacheRule,
+        available: u64,
+    ) -> Result<(Need, MlxLimits), Error> {
+        let (Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder)) = &config.architecture else {
+            return Err(Error::unsupported(format!(
+                "the budget has no MLX terms for model_type {}; the MLX path serves the BERT-family embedders",
+                config.model_type
+            )));
+        };
+        let rows = BATCH_TOKENS.max(max_length) as u64;
+        let activations = mlx_encoder_activations(encoder, rows);
+        let mut need = Need {
+            backend: Backend::Mlx,
+            weights: 0,
+            copies: mlx_encoder_parameters(encoder) * COPY_BYTES,
+            tables: encoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations,
+            runtime: MLX_RUNTIME_BYTES,
+            cache: 0,
+            max_length,
+            sequences: BATCH_SEQUENCES,
+            batch_tokens: rows as usize,
+        };
+        let cache = match rule {
+            CacheRule::Multiple(multiple) => multiple.saturating_mul(activations),
+            CacheRule::Unlimited => available.saturating_sub(need.total()),
+        };
+        need.cache = cache;
+        let limits = MlxLimits {
+            memory: available,
+            cache: match rule {
+                CacheRule::Multiple(_) => cache,
+                CacheRule::Unlimited => available,
+            },
+            rule,
+        };
+        Ok((need, limits))
     }
 
     /// Every term together.
     #[must_use]
     pub fn total(&self) -> u64 {
-        self.weights + self.copies + self.tables + self.activations
+        self.weights + self.copies + self.tables + self.activations + self.runtime + self.cache
     }
+}
+
+/// The floating-point parameters the MLX path copies for an encoder of the
+/// BERT family: the word, position and type tables with the embedding norm,
+/// and per layer the fused projection, the output, the two feed-forward
+/// products with their biases and the two norms (`(V + P + types) H + 2 H +
+/// N (4 H² + 2 H I + 9 H + I)`, module header).
+fn mlx_encoder_parameters(encoder: &EncoderConfig) -> u64 {
+    let (hidden, intermediate, layers) =
+        (encoder.hidden_size as u64, encoder.intermediate_size as u64, encoder.num_hidden_layers as u64);
+    let tables = (encoder.vocab_size as u64 + encoder.max_position_embeddings as u64 + encoder.type_vocab_size as u64)
+        * hidden
+        + 2 * hidden;
+    tables + layers * (4 * hidden * hidden + 2 * hidden * intermediate + 9 * hidden + intermediate)
+}
+
+/// The MLX path's activation term for a batch of `rows` rows: `R (8 H +
+/// I)` fp16 values and one id per row (module header).
+fn mlx_encoder_activations(encoder: &EncoderConfig, rows: u64) -> u64 {
+    rows * (encoder_columns(encoder, 1) * MLX_ACTIVATION_BYTES + ID_BYTES)
 }
 
 /// `N (4 H² + ffn · H I)` product weights at [`COPY_BYTES`]: the four
@@ -394,9 +637,17 @@ impl Budget {
             }
             _ => format!("{} on the machine", gib(available)),
         };
+        // The MLX path's two further terms are named where it has them.
+        let backend_terms = match need.backend {
+            Backend::Mlx => {
+                format!(", {} of MLX's runtime state and {} of its buffer cache", gib(need.runtime), gib(need.cache))
+            }
+            Backend::Own | Backend::LlamaCpp => String::new(),
+        };
         Err(Error::memory(format!(
-            "the model needs {} ({} of weight files, {} of weight copies, {} of tables and {} of activations for a batch of up to {} tokens in up to {} sequence{}, the longest of {} tokens) and {provided} is available",
+            "the model needs {} on the {} path ({} of weight files, {} of weight copies, {} of tables and {} of activations for a batch of up to {} tokens in up to {} sequence{}, the longest of {} tokens{backend_terms}) and {provided} is available",
             gib(need.total()),
+            need.backend.name(),
             gib(need.weights),
             gib(need.copies),
             gib(need.tables),
@@ -506,6 +757,83 @@ mod tests {
         assert_eq!(need.copies, 0);
         assert_eq!(need.tables, 131_072 * 1024 + (32 << 20));
         assert_eq!((need.sequences, need.batch_tokens), (1, 32_768));
+    }
+
+    /// multilingual-e5-base's `config.json` in the fields the estimate reads
+    /// (`models/multilingual-e5-base/config.json`, read on 2026-11-14).
+    const E5: &str = r#"{"architectures": ["XLMRobertaModel"], "model_type": "xlm-roberta", "hidden_size": 768,
+        "num_hidden_layers": 12, "num_attention_heads": 12, "intermediate_size": 3072, "vocab_size": 250002,
+        "max_position_embeddings": 514, "type_vocab_size": 1, "layer_norm_eps": 1e-05, "hidden_act": "gelu",
+        "pad_token_id": 1}"#;
+
+    #[test]
+    fn the_mlx_estimate_counts_every_parameter_and_its_own_terms_pinned_to_the_harness_for_e5() {
+        let e5 = config(E5);
+        let (need, limits) = Need::estimate_mlx(&e5, 514, CacheRule::Multiple(2), 64 * GIB).expect("an encoder");
+        assert_eq!(need.backend, Backend::Mlx);
+        assert_eq!(need.weights, 0, "the MLX path wraps no file");
+        // Every floating-point parameter the path copies (experiment report,
+        // finding 5: `135a9a7` counted 554 906 112 bytes at load).
+        assert_eq!(need.copies, 554_906_112);
+        assert_eq!(need.tables, 250_002 * 1024 + (32 << 20));
+        // 8 192 rows of 8 H + I fp16 values and one id each.
+        assert_eq!(need.activations, 8192 * ((8 * 768 + 3072) * 2 + 4));
+        assert_eq!(need.activations, 151_027_712);
+        assert_eq!(need.runtime, MLX_RUNTIME_BYTES);
+        assert_eq!(need.cache, 2 * need.activations);
+        assert_eq!(
+            need.total(),
+            need.copies + need.tables + need.activations + need.runtime + need.cache,
+            "the six terms"
+        );
+        assert_eq!(limits, MlxLimits { memory: 64 * GIB, cache: need.cache, rule: CacheRule::Multiple(2) });
+
+        let (tight, limits) = Need::estimate_mlx(&e5, 514, CacheRule::Multiple(0), 64 * GIB).expect("an encoder");
+        assert_eq!((tight.cache, limits.cache), (0, 0));
+
+        // No cache limit: the cache takes what the memory limit leaves, and
+        // MLX's cache limit is the memory limit.
+        let (open, limits) = Need::estimate_mlx(&e5, 514, CacheRule::Unlimited, 12 * GIB).expect("an encoder");
+        assert_eq!(open.total(), 12 * GIB);
+        assert_eq!(limits, MlxLimits { memory: 12 * GIB, cache: 12 * GIB, rule: CacheRule::Unlimited });
+
+        let error = Need::estimate_mlx(&config(GTE), 8192, CacheRule::RULE, 64 * GIB).unwrap_err();
+        assert_eq!(error.code(), Code::Unsupported);
+
+        // The own path's estimate carries its four terms and no other.
+        let own = Need::estimate(&e5, 1_112_201_288, 514);
+        assert_eq!((own.backend, own.runtime, own.cache), (Backend::Own, 0, 0));
+        assert_eq!(own.total(), 1_873_649_736, "the memory record of 2026-11-13");
+    }
+
+    #[test]
+    fn the_cache_rule_parses_a_multiple_or_the_word_none() {
+        assert_eq!(CacheRule::parse("0").unwrap(), CacheRule::Multiple(0));
+        assert_eq!(CacheRule::parse("4").unwrap(), CacheRule::Multiple(4));
+        assert_eq!(CacheRule::parse("none").unwrap(), CacheRule::Unlimited);
+        for word in ["", "2x", "-1", "None", "1.5", "budget"] {
+            let error = CacheRule::parse(word).unwrap_err();
+            assert_eq!(error.code(), Code::Argument, "{word}");
+            assert!(error.to_string().contains(CacheRule::VARIABLE), "{error}");
+        }
+        assert_eq!(CacheRule::Multiple(2).name(), "2x");
+        assert_eq!(CacheRule::Unlimited.name(), "none");
+        assert!(matches!(CacheRule::RULE, CacheRule::Multiple(_)), "the rule is a multiple of the model's own term");
+        // The two measured figures `bench/harness/memory.py` transcribes
+        // (`MLX_CACHE_RULE`, `MLX_RUNTIME_BYTES`; `test_memory.py` pins them
+        // there): a change here is a change there.
+        assert_eq!(CacheRule::RULE, CacheRule::Multiple(1));
+        assert_eq!(MLX_RUNTIME_BYTES, 1_610_612_736);
+    }
+
+    #[test]
+    fn an_mlx_refusal_names_the_path_and_its_two_terms() {
+        let (need, _) = Need::estimate_mlx(&config(E5), 514, CacheRule::Multiple(4), 64 * GIB).expect("an encoder");
+        let error = Budget::over(GIB).admit(&need).unwrap_err();
+        assert_eq!(error.code(), Code::Memory);
+        assert!(error.reason().contains("on the mlx path"), "{error}");
+        assert!(error.reason().contains("0.00 GiB of weight files"), "{error}");
+        assert!(error.reason().contains("of MLX's runtime state and 0.56 GiB of its buffer cache"), "{error}");
     }
 
     #[test]

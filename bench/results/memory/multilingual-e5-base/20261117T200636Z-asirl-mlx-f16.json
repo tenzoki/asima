@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "model": "multilingual-e5-base",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "project_version": "0.1.0+0863dc05938a.dirty",
+  "date": "2026-11-17T20:06:36Z",
+  "session": {
+    "id": "20261117T200636Z"
+  },
+  "request_set": {
+    "path": "bench/requests/multilingual-e5-base/requests.jsonl",
+    "sha256": "6b0e011328c91cf46e1230a50e63f589e86d4020c73a28ac529001030cf0d782",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.9755859375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 21.087090417044237,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.9755859375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.9755859375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.9755859375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 0863dc05938ada5b0aeefcd28feffc544c44929a; the library's inputs differ from the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 768,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 512,
+    "memory_limit": "the machine's own figure",
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "passage: ",
+    "pooling": "mean",
+    "query_prefix": "query: ",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "mlx-f16",
+    "chip_class": "m2",
+    "backend": "mlx",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 151027712,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 68719476736,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/model.safetensors",
+      "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/config.json",
+      "sha256": "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer.json",
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/tokenizer_config.json",
+      "sha256": "efb5c0d09722e5fe59a462cd2a9976ee216d55b037597d997cd3fe833216da15"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/special_tokens_map.json",
+      "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/modules.json",
+      "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/1_Pooling/config.json",
+      "sha256": "f586ab6c734af7b8d14d898bfa7faa886f23b46f86dd1730514309893af13d75"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/multilingual-e5-base/sentence_bert_config.json",
+      "sha256": "948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529"
+    }
+  ],
+  "run": {
+    "loading_seconds": 0.823684583,
+    "warmup_seconds": 3.921227375,
+    "timed_seconds": 3.899745416
+  },
+  "readings": {
+    "peak_footprint_bytes": 2647379136,
+    "peak_resident_bytes": 2638708736,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "zero: this configuration copies every weight into MLX's buffers, which the footprint counts, and wraps no mapped file as a GPU buffer (ruling 4.6: the bytes move into the footprint and the file term drops)",
+    "files": [],
+    "bytes": 0
+  },
+  "reading": {
+    "rule": "the peak footprint of the asirl process alone, the file term being zero for a configuration that copies its weights (ruling 4.6 of 2026-11-12)",
+    "bytes": 2647379136
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate_mlx at the model's configured length (Model::load), with the cache rule the configuration names",
+    "backend": "mlx",
+    "cache_rule": "1x",
+    "max_length": 514,
+    "sequences": 16,
+    "batch_tokens": 8192,
+    "weight_bytes": 0,
+    "copy_bytes": 554906112,
+    "table_bytes": 289556480,
+    "activation_bytes": 151027712,
+    "runtime_bytes": 1610612736,
+    "cache_bytes": 151027712,
+    "bytes": 2757130752,
+    "difference_bytes": 109751616,
+    "above_reading": true
+  }
+}

@@ -581,6 +581,16 @@ pub fn set_cache_limit(limit: usize) -> Result<usize, Error> {
 }
 
 /// Sets MLX's memory limit in bytes and returns the previous one.
+///
+/// In MLX 0.32.4 (`mlx/backend/metal/allocator.cpp` at the pinned commit)
+/// the limit is no hard bound on the footprint: an evaluation waits for
+/// running work while the active memory exceeds it, and the allocator frees
+/// cached buffers once active plus cached memory reaches the smaller of the
+/// limit and 0.95 of the device's recommended working set. Its default is
+/// the smaller of 1.5 times that working set and 0.95 of the machine's
+/// memory, and the cache limit's default is that same figure; setting the
+/// memory limit leaves the cache limit as it is, so the MLX path sets both
+/// (`encoder_bert_mlx`, `# The memory and cache limits`).
 pub fn set_memory_limit(limit: usize) -> Result<usize, Error> {
     ready()?;
     let mut previous = 0usize;

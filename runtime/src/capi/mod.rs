@@ -441,6 +441,38 @@ pub unsafe extern "C" fn asirl_model_chip_class(model: *const asirl_model) -> i3
     guarded(|| unsafe { model_ref(model) }.map(|model| model.chip_class().number())).unwrap_or(0)
 }
 
+/// The limits the model's backend applied at load (header:
+/// `asirl_model_backend_limits`): 1 with MLX's memory and cache limits
+/// written on the MLX path, 0 with nothing written on a path that sets none
+/// or for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle; `memory_limit` and `cache_limit` are
+/// each NULL or a valid pointer to write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_backend_limits(
+    model: *const asirl_model,
+    memory_limit: *mut u64,
+    cache_limit: *mut u64,
+) -> i32 {
+    // SAFETY: the caller's contract above.
+    let limits = guarded(|| unsafe { model_ref(model) }.map(Model::backend_limits)).ok().flatten();
+    let Some(limits) = limits else {
+        return 0;
+    };
+    // SAFETY: the caller's contract above.
+    unsafe {
+        if !memory_limit.is_null() {
+            *memory_limit = limits.memory;
+        }
+        if !cache_limit.is_null() {
+            *cache_limit = limits.cache;
+        }
+    }
+    1
+}
+
 /// The code of an error (header: `asirl_error_code`); 0 for NULL.
 ///
 /// # Safety
@@ -571,6 +603,11 @@ mod tests {
         assert_eq!(unsafe { asirl_device_chip_class(ptr::null_mut()) }, class);
         // SAFETY: NULL is accepted.
         assert_eq!(unsafe { asirl_model_chip_class(ptr::null()) }, 0);
+        // NULL sets no limits and writes nothing.
+        let (mut memory, mut cache) = (7u64, 7u64);
+        // SAFETY: NULL is accepted; the two pointers are valid to write.
+        assert_eq!(unsafe { asirl_model_backend_limits(ptr::null(), &raw mut memory, &raw mut cache) }, 0);
+        assert_eq!((memory, cache), (7, 7));
     }
 
     /// A scratch model directory holding one `config.json` of `text`, under

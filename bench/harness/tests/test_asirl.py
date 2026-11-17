@@ -63,7 +63,7 @@ def label_pairs_set():
 # entry is built from them with sizes and one hash each, as bench/models.toml
 # carries them.
 MODEL_CONTENT = {
-    "config.json": b'{"model_type": "bert", "hidden_size": 4}\n',
+    "config.json": b'{"model_type": "bert", "hidden_size": 4, "intermediate_size": 8, "num_hidden_layers": 1, "vocab_size": 10, "max_position_embeddings": 16}\n',
     "tokenizer.json": b'{"version": "1.0"}\n',
     "model.safetensors": b"\x08\x00\x00\x00\x00\x00\x00\x00{}      ",
 }
@@ -169,11 +169,22 @@ for line in sys.stdin:
         reply = {"ok": False, "error": f"{op} before load"}
     elif op == "info":
         import os
-        backend = {"backend": "own", "mask_form": None, "cache_limit_bytes": None}
+        backend = {"backend": "own", "mask_form": None, "cache_multiple": None, "memory_limit_bytes": None, "cache_limit_bytes": None}
         if os.environ.get("ASIRL_BACKEND") == "mlx":
-            # The runner reports a byte count as a number and any other value as its word.
-            limit = os.environ.get("ASIRL_MLX_CACHE_LIMIT") or None
-            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": int(limit) if limit and limit.isdigit() else limit}
+            # The limits the runtime applies (runtime/src/weights/budget.rs,
+            # Need::estimate_mlx), restated here as the runtime computes them:
+            # the machine's 64 GiB, and the multiple of the environment, else
+            # the rule FAKE_CACHE_RULE names, times the MLX activation term;
+            # FAKE_CACHE_SKEW adds bytes to stand for a runtime that drifted.
+            config = json.load(open(os.path.join(flags["--model"], "config.json")))
+            rows = max(8192, config["max_position_embeddings"])
+            activations = rows * ((8 * config["hidden_size"] + config["intermediate_size"]) * 2 + 4)
+            memory_limit = 64 * 2**30
+            override = os.environ.get("ASIRL_MLX_CACHE_MULTIPLE") or None
+            multiple = override or os.environ["FAKE_CACHE_RULE"]
+            cache = memory_limit if multiple == "none" else int(multiple) * activations
+            cache += int(os.environ.get("FAKE_CACHE_SKEW", "0"))
+            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_multiple": override, "memory_limit_bytes": memory_limit, "cache_limit_bytes": cache}
         reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": "m2", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
@@ -239,18 +250,25 @@ class BackendSwitchTest(unittest.TestCase):
         records = self.root / asirl.MLXC_BUILD_RECORDS
         records.mkdir(parents=True)
         (records / "20261114T140400Z.json").write_text(json.dumps({"mlx_c": {"tag": "v0.8.0"}, "mlx": {"tag": "v0.32.4"}}), encoding="utf-8")
+        # The rule the fake runner applies where no override is set: the
+        # runtime's, as memory.py transcribes it.
+        patcher = mock.patch.dict(os.environ, {"FAKE_CACHE_RULE": str(memory.MLX_CACHE_RULE)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self._directory.cleanup()
 
     def test_the_candidates_follow_the_variable(self):
+        rule = memory.MLX_CACHE_RULE
+        alternatives = [f"mlx-f16-cache{k}x" for k in asirl.MLX_CACHE_MULTIPLES if k != rule]
         with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
             found = asirl.candidates(context(model_entry(), self.root))
-            self.assertEqual([candidate.name for candidate in found], ["mlx-f16"])
+            self.assertEqual([candidate.name for candidate in found], ["mlx-f16", *alternatives, "mlx-f16-nocache"])
+        # The experiment's retired variable changes nothing.
         with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
-            found = asirl.candidates(context(model_entry(), self.root))
-            self.assertEqual([candidate.name for candidate in found], ["mlx-f16", "mlx-f16-cache"])
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
+            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))][0], "mlx-f16")
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "", "ASIRL_MLX_CACHE_MULTIPLE": "2"}):
             self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["default"])
         with mock.patch.dict(os.environ):
             os.environ.pop("ASIRL_BACKEND", None)
@@ -260,145 +278,132 @@ class BackendSwitchTest(unittest.TestCase):
                 asirl.candidates(context(model_entry(), self.root))
             self.assertIn("ASIRL_BACKEND", str(caught.exception))
 
+    def test_the_mlx_configurations_name_each_multiple_once_and_the_rule_as_mlx_f16(self):
+        configurations = asirl.mlx_configurations()
+        self.assertEqual(configurations["mlx-f16"], memory.MLX_CACHE_RULE)
+        self.assertIsNone(configurations["mlx-f16-nocache"])
+        multiples = [multiple for multiple in configurations.values() if multiple is not None]
+        self.assertEqual(sorted(multiples), sorted(asirl.MLX_CACHE_MULTIPLES), "every candidate multiple once, the rule's under mlx-f16")
+        self.assertIn(memory.MLX_CACHE_RULE, asirl.MLX_CACHE_MULTIPLES)
+
     def test_create_accepts_the_names_of_the_environment_and_refuses_the_others(self):
         with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16"))
-            self.assertEqual(adapter.configuration, "mlx-f16")
+            for name in asirl.MLX_CONFIGURATIONS:
+                self.assertEqual(asirl.create(context(model_entry(), self.root, name)).configuration, name)
             self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "mlx-f16")
             with self.assertRaises(CannotRun) as caught:
                 asirl.create(context(model_entry(), self.root, "default"))
             self.assertIn("mlx-f16", str(caught.exception))
+            # The experiment's cache configuration is retired.
             with self.assertRaises(CannotRun):
                 asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "1073741824"}):
-            self.assertEqual(asirl.create(context(model_entry(), self.root, "mlx-f16-cache")).configuration, "mlx-f16-cache")
         with mock.patch.dict(os.environ):
             os.environ.pop("ASIRL_BACKEND", None)
             self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "default")
             with self.assertRaises(CannotRun):
                 asirl.create(context(model_entry(), self.root, "mlx-f16"))
 
-    def test_the_runner_environment_carries_the_switch_per_configuration(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
+    def test_the_runner_environment_carries_the_switch_and_the_rule_per_configuration(self):
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_MULTIPLE": "4"}):
+            # The rule in force carries no override, whatever the process holds.
             plain = asirl.runner_environment("mlx-f16")
             self.assertEqual(plain["ASIRL_BACKEND"], "mlx")
-            self.assertNotIn("ASIRL_MLX_CACHE_LIMIT", plain)
-            # The cache configuration carries the resolved byte count, never the word.
-            cached = asirl.runner_environment("mlx-f16-cache", 11011252152)
-            self.assertEqual((cached["ASIRL_BACKEND"], cached["ASIRL_MLX_CACHE_LIMIT"]), ("mlx", "11011252152"))
-            with self.assertRaises(AdapterContractError):
-                asirl.runner_environment("mlx-f16-cache")
+            self.assertNotIn("ASIRL_MLX_CACHE_MULTIPLE", plain)
+            tight = asirl.runner_environment("mlx-f16-cache0x")
+            self.assertEqual((tight["ASIRL_BACKEND"], tight["ASIRL_MLX_CACHE_MULTIPLE"]), ("mlx", "0"))
+            self.assertEqual(asirl.runner_environment("mlx-f16-nocache")["ASIRL_MLX_CACHE_MULTIPLE"], "none")
             default = asirl.runner_environment("default")
             self.assertNotIn("ASIRL_BACKEND", default)
-            self.assertNotIn("ASIRL_MLX_CACHE_LIMIT", default)
+            self.assertNotIn("ASIRL_MLX_CACHE_MULTIPLE", default)
             self.assertEqual(default.get("PATH"), os.environ.get("PATH"))
 
-    def test_the_cache_limit_is_a_byte_count_or_the_budget_less_the_estimated_need(self):
-        # A model whose config.json the estimate can read: the BERT
-        # configuration of budget.rs's own test, with 1 000 bytes of weights.
+    def test_the_cache_limit_is_the_multiple_of_the_mlx_activation_term(self):
         config = json.dumps(BERT_CONFIG).encode("ascii")
         content = {**MODEL_CONTENT, "config.json": config, "model.safetensors": b"w" * 1000}
         model_dir = write_model(self.root, model_entry(dir="estimated"), content)
-        self.assertEqual(asirl.cache_limit_bytes("1073741824", model_dir), (1073741824, asirl.CACHE_LIMIT_SOURCE_BYTES))
-        need = memory.estimate(BERT_CONFIG, 1000)["bytes"]
-        limit, source = asirl.cache_limit_bytes("budget", model_dir)
-        self.assertEqual((limit, source), (12 * GIB - need, asirl.CACHE_LIMIT_SOURCE_BUDGET))
-        self.assertGreater(limit, 0)
-        for word in ("Budget", "12GiB", "-1", "1e9", ""):
-            with self.assertRaises(AdapterError) as caught:
-                asirl.cache_limit_bytes(word, model_dir)
-            self.assertIn("ASIRL_MLX_CACHE_LIMIT", str(caught.exception))
-        # A model the estimate cannot read, and one whose need fills the budget.
+        activations = memory.mlx_activation_bytes(BERT_CONFIG)
+        self.assertEqual(activations, 8192 * ((8 * 384 + 1536) * 2 + 4))
+        self.assertEqual(asirl.expected_cache_limit("mlx-f16", model_dir), memory.MLX_CACHE_RULE * activations)
+        self.assertEqual(asirl.expected_cache_limit("mlx-f16-cache0x", model_dir), 0)
+        self.assertIsNone(asirl.expected_cache_limit("mlx-f16-nocache", model_dir))
+        (model_dir / "config.json").write_text(json.dumps({"model_type": "gte"}), encoding="utf-8")
         with self.assertRaises(AdapterError) as caught:
-            asirl.cache_limit_bytes("budget", self.root / "models" / "tiny-embedder")
-        self.assertIn("cannot be resolved", str(caught.exception))
-        (model_dir / "config.json").write_text(json.dumps({**BERT_CONFIG, "vocab_size": 12 * GIB // 1024}), encoding="utf-8")
-        with self.assertRaises(AdapterError) as caught:
-            asirl.cache_limit_bytes("budget", model_dir)
-        self.assertIn("leaves no room for a cache", str(caught.exception))
-        # multilingual-e5-base, the figure the runtime's unit test pins the
-        # word to (runtime/src/mlx/encoder_bert_mlx.rs): 12 GiB less the
-        # estimate of the memory record of 2026-11-13.
-        self.assertEqual(12 * GIB - memory.estimate(E5_CONFIG, 1112201288)["bytes"], 11011252152)
+            asirl.expected_cache_limit("mlx-f16", model_dir)
+        self.assertIn("cannot be computed", str(caught.exception))
+        # multilingual-e5-base, the figure runtime/src/weights/budget.rs's
+        # own test pins: 8 192 rows of 8 H + I fp16 values and an id each.
+        self.assertEqual(memory.mlx_activation_bytes(E5_CONFIG), 151_027_712)
 
-    def test_the_adapter_resolves_the_budget_for_the_cache_configuration_at_create(self):
-        config = json.dumps(BERT_CONFIG).encode("ascii")
-        content = {**MODEL_CONTENT, "config.json": config, "model.safetensors": b"w" * 1000}
-        entry = model_entry(dir="estimated")
-        entry["files"] = [
-            {"path": "config.json", "size": len(config), "sha256": hashlib.sha256(config).hexdigest()},
-            {"path": "tokenizer.json", "size": len(MODEL_CONTENT["tokenizer.json"]), "sha256": hashlib.sha256(MODEL_CONTENT["tokenizer.json"]).hexdigest()},
-            {"path": "model.safetensors", "size": 1000, "sha256": hashlib.sha256(b"w" * 1000).hexdigest()},
-        ]
-        write_model(self.root, entry, content)
-        expected = 12 * GIB - memory.estimate(BERT_CONFIG, 1000)["bytes"]
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
-            adapter = asirl.create(context(entry, self.root, "mlx-f16-cache"))
-            self.assertEqual(adapter._environment["ASIRL_MLX_CACHE_LIMIT"], str(expected))
-            adapter.load()
-            try:
-                info = adapter.info()
-            finally:
-                adapter.unload()
-            self.assertEqual(info.settings["cache_limit_bytes"], expected)
-            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_BUDGET)
-            self.assertEqual(info.details["backend"]["cache_limit_bytes"], expected)
-
-    def test_a_runner_reporting_another_limit_than_the_one_set_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "1073741824"}):
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
-            adapter._environment["ASIRL_MLX_CACHE_LIMIT"] = "7"
+    def test_a_runtime_applying_another_cache_limit_than_the_transcription_is_refused(self):
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "FAKE_CACHE_SKEW": "7"}):
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-cache2x" if memory.MLX_CACHE_RULE != 2 else "mlx-f16-cache4x"))
             adapter.load()
             try:
                 with self.assertRaises(AdapterError) as caught:
                     adapter.info()
             finally:
                 adapter.unload()
-            self.assertIn("1073741824", str(caught.exception))
-            self.assertIn("7", str(caught.exception))
+            self.assertIn("budget.rs", str(caught.exception))
+
+    def test_a_runner_reporting_another_rule_than_the_one_set_is_refused(self):
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
+            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-nocache"))
+            adapter._environment["ASIRL_MLX_CACHE_MULTIPLE"] = "1"
+            adapter.load()
+            try:
+                with self.assertRaises(AdapterError) as caught:
+                    adapter.info()
+            finally:
+                adapter.unload()
+            self.assertIn("ASIRL_MLX_CACHE_MULTIPLE", str(caught.exception))
 
     def test_default_wraps_the_weight_files_and_the_mlx_configurations_copy_them(self):
         self.assertTrue(asirl.wraps_weight_files("default"))
-        self.assertFalse(asirl.wraps_weight_files("mlx-f16"))
-        self.assertFalse(asirl.wraps_weight_files("mlx-f16-cache"))
-        with self.assertRaises(AdapterContractError):
-            asirl.wraps_weight_files("mlx-f32")
+        for name in asirl.MLX_CONFIGURATIONS:
+            self.assertFalse(asirl.wraps_weight_files(name), name)
+        for name in ("mlx-f32", "mlx-f16-cache"):
+            with self.assertRaises(AdapterContractError):
+                asirl.wraps_weight_files(name)
+
+    def info(self, configuration: str):
+        adapter = asirl.create(context(model_entry(), self.root, configuration))
+        adapter.load()
+        try:
+            return adapter.info()
+        finally:
+            adapter.unload()
 
     def test_the_record_settings_of_an_mlx_configuration_carry_the_backend_facts(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "1073741824"}):
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
-            adapter.load()
-            try:
-                info = adapter.info()
-            finally:
-                adapter.unload()
-            self.assertEqual(info.settings["configuration"], "mlx-f16-cache")
+        activations = memory.mlx_activation_bytes(json.loads(MODEL_CONTENT["config.json"]))
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
+            info = self.info("mlx-f16-cache0x")
+            self.assertEqual(info.settings["configuration"], "mlx-f16-cache0x")
             self.assertEqual(info.settings["backend"], "mlx")
             self.assertEqual(info.settings["mask_form"], "per-sequence")
             self.assertEqual(info.settings["pooling"], "mean")
-            self.assertEqual(info.settings["cache_limit_bytes"], 1073741824)
-            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_BYTES)
+            self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), ("0x", 0))
+            self.assertEqual(info.settings["cache_limit_bytes"], 0)
+            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_MULTIPLE)
+            self.assertEqual(info.settings["memory_limit_bytes"], 64 * GIB)
             self.assertEqual((info.settings["mlx_c_version"], info.settings["mlx_version"]), ("v0.8.0", "v0.32.4"))
             self.assertIn("fp16", info.settings["load"])
             self.assertIn("float32", info.settings["normalise"])
             self.assertEqual(info.details["backend"]["backend"], "mlx")
-            # The plain MLX configuration runs without the limit.
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16"))
-            adapter.load()
-            try:
-                info = adapter.info()
-            finally:
-                adapter.unload()
-            self.assertIsNone(info.settings["cache_limit_bytes"])
-            self.assertIsNone(info.settings["cache_limit_source"])
+            # The rule in force, named mlx-f16, with no override.
+            info = self.info("mlx-f16")
+            rule = memory.MLX_CACHE_RULE
+            self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), (f"{rule}x", rule))
+            self.assertEqual(info.settings["cache_limit_bytes"], rule * activations)
+            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_RULE)
+            self.assertIsNone(info.details["backend"]["cache_multiple"])
+            # No cache limit of its own: the cache limit is the memory limit.
+            info = self.info("mlx-f16-nocache")
+            self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), ("none", None))
+            self.assertEqual(info.settings["cache_limit_bytes"], 64 * GIB)
+            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_NONE)
         with mock.patch.dict(os.environ):
             os.environ.pop("ASIRL_BACKEND", None)
-            adapter = asirl.create(context(model_entry(), self.root))
-            adapter.load()
-            try:
-                info = adapter.info()
-            finally:
-                adapter.unload()
+            info = self.info("default")
             self.assertNotIn("backend", info.settings)
             self.assertEqual(info.details["backend"]["backend"], "own")
 
@@ -461,7 +466,8 @@ class CreateTest(unittest.TestCase):
             with self.assertRaises(AdapterError) as caught:
                 asirl.create(context(model_entry(), root))
             self.assertIn("SHA-256", str(caught.exception))
-            altered = {**MODEL_CONTENT, "config.json": b'{"model_type": "bert", "hidden_size": 8}\n'}
+            # The same length, one byte changed: only the blob id tells.
+            altered = {**MODEL_CONTENT, "config.json": MODEL_CONTENT["config.json"].replace(b'"hidden_size": 4', b'"hidden_size": 8')}
             write_model(root, model_entry(), altered)
             with self.assertRaises(AdapterError) as caught:
                 asirl.create(context(model_entry(), root))

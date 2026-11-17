@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "b0c44c71-6062-4222-ae5e-627155c151c8",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261117-2122-the-asirl-adapter-offers-the-cache-limit-measurement-candidates-to-selection-so-noise-can-pick-the-41-gib-no-limit-one.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

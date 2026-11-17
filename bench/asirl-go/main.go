@@ -208,7 +208,7 @@ func run() error {
 				}
 				continue
 			}
-			if err := reply(map[string]any{"ok": true, "version": asirl.Version(), "chip_class": model.chipClass().String(), "settings": model.settings(), "details": details(o)}); err != nil {
+			if err := reply(map[string]any{"ok": true, "version": asirl.Version(), "chip_class": model.chipClass().String(), "settings": model.settings(), "details": details(o, model.loaded())}); err != nil {
 				return err
 			}
 		case "run", "single", "results":
@@ -254,6 +254,9 @@ type group interface {
 	// chipClass is the chip class the model's load ran under (m2, m3),
 	// which the info reply carries for the records (plan step 30).
 	chipClass() asirl.ChipClass
+	// loaded is the model, for what the info reply reads from it beside
+	// the chip class (the backend's limits, layer plan step 8).
+	loaded() *asirl.Model
 	close()
 }
 
@@ -404,6 +407,10 @@ func (e *embedder) chipClass() asirl.ChipClass {
 	return e.model.ChipClass()
 }
 
+func (e *embedder) loaded() *asirl.Model {
+	return e.model
+}
+
 // --- The token labeller ----------------------------------------------------------
 
 type labeller struct {
@@ -470,6 +477,10 @@ func (l *labeller) chipClass() asirl.ChipClass {
 	return l.model.ChipClass()
 }
 
+func (l *labeller) loaded() *asirl.Model {
+	return l.model
+}
+
 // --- The pair classifier ---------------------------------------------------------
 
 type classifier struct {
@@ -533,33 +544,40 @@ func (c *classifier) chipClass() asirl.ChipClass {
 	return c.model.ChipClass()
 }
 
+func (c *classifier) loaded() *asirl.Model {
+	return c.model
+}
+
 // details names the program and the build for the record, and the backend
-// the runtime takes.
-func details(o options) map[string]any {
+// the runtime takes with the limits it applied to the loaded model.
+func details(o options, model *asirl.Model) map[string]any {
 	return map[string]any{
 		"program":    "bench/asirl-go",
 		"go_version": runtime.Version(),
 		"version":    asirl.Version(),
 		"build":      asirl.Build(),
 		"model_dir":  o.model,
-		"backend":    backendDetails(),
+		"backend":    backendDetails(model),
 	}
 }
 
 // The backend variable of the runtime (runtime/src/model/mod.rs, "The
 // backend"): ASIRL_BACKEND=mlx selects the MLX path of a routed load,
-// ASIRL_MLX_MASK_FORM its attention mask form, ASIRL_MLX_CACHE_LIMIT the
-// cache limit of plan step 6. The MLX path reads its shader library from
+// ASIRL_MLX_MASK_FORM its attention mask form, ASIRL_MLX_CACHE_MULTIPLE
+// the cache rule in place of the one runtime/src/weights/budget.rs fixes
+// (layer plan step 8). The MLX path reads its shader library from
 // mlx.metallib beside this program, where `make asirl-go` places it. The
-// library has no call that reports the path it took, so this program
-// reports what the environment told the library, which is what the adapter
-// bench/harness/adapters/asirl.py put there for the configuration it runs.
+// library has no call that reports the backend or the mask form it took, so
+// this program reports what the environment told the library, which is
+// what the adapter bench/harness/adapters/asirl.py put there for the
+// configuration it runs; the memory and cache limits the library applied
+// it reads from the model (asirl.Model.BackendLimits).
 const (
 	backendVariable   = "ASIRL_BACKEND"
 	backendMLX        = "mlx"
 	backendOwn        = "own"
 	maskFormVariable  = "ASIRL_MLX_MASK_FORM"
-	cacheLimitVar     = "ASIRL_MLX_CACHE_LIMIT"
+	cacheMultipleVar  = "ASIRL_MLX_CACHE_MULTIPLE"
 	defaultMaskForm   = "per-sequence"
 	backendMLXLoadAid = "runtime/src/mlx/encoder_bert_mlx.rs"
 )
@@ -567,11 +585,15 @@ const (
 // backendDetails is the details entry "backend": the backend, and for the
 // MLX path its mask form (the variable's value, else the default of
 // MaskForm::DEFAULT in runtime/src/mlx/encoder_bert_mlx.rs, repeated here
-// because the library does not report it) and its cache limit (null when
-// unset, the byte count where the variable holds one, else its word, which
-// the runtime resolves).
-func backendDetails() map[string]any {
-	entry := map[string]any{"backend": backendOwn, "mask_form": nil, "cache_limit_bytes": nil}
+// because the library does not report it), the cache rule the environment
+// names (null: the library's own rule), and the memory and cache limits the
+// library reports for the loaded model (null where it set none).
+func backendDetails(model *asirl.Model) map[string]any {
+	entry := map[string]any{"backend": backendOwn, "mask_form": nil, "cache_multiple": nil, "memory_limit_bytes": nil, "cache_limit_bytes": nil}
+	if memory, cache, set := model.BackendLimits(); set {
+		entry["memory_limit_bytes"] = memory
+		entry["cache_limit_bytes"] = cache
+	}
 	if os.Getenv(backendVariable) != backendMLX {
 		return entry
 	}
@@ -582,13 +604,8 @@ func backendDetails() map[string]any {
 	} else {
 		entry["mask_form"] = defaultMaskForm
 	}
-	if limit := os.Getenv(cacheLimitVar); limit != "" {
-		var bytes int64
-		if _, err := fmt.Sscanf(limit, "%d", &bytes); err == nil && fmt.Sprint(bytes) == limit {
-			entry["cache_limit_bytes"] = bytes
-		} else {
-			entry["cache_limit_bytes"] = limit
-		}
+	if multiple := os.Getenv(cacheMultipleVar); multiple != "" {
+		entry["cache_multiple"] = multiple
 	}
 	return entry
 }

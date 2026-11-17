@@ -284,6 +284,12 @@ double asirl_model_load_seconds(const asirl_model *model);
 /* The chip class the load ran under, one of `ASIRL_CHIP_CLASS_*`; 0 for
  * NULL. */
 int32_t asirl_model_chip_class(const asirl_model *model);
+/* The limits the model's backend applied at load. On the MLX path: returns
+ * 1 and writes MLX's memory limit (the budget's available amount) and its
+ * cache limit in bytes to the pointers that are not NULL; MLX holds both
+ * per process, so a later load over the MLX path sets them anew. On a path
+ * that sets no limits, and for NULL, returns 0 and writes nothing. */
+int32_t asirl_model_backend_limits(const asirl_model *model, uint64_t *memory_limit, uint64_t *cache_limit);
 
 /* --- Embedding -------------------------------------------------------------- */
 

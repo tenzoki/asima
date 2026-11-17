@@ -353,6 +353,22 @@ func (m *Model) ChipClass() ChipClass {
 	return ChipClass(C.asirl_model_chip_class(m.handle))
 }
 
+// BackendLimits returns the limits the model's backend applied at load:
+// MLX's memory limit and its cache limit in bytes, and true, on the MLX
+// path; zeros and false on a path that sets none, and after Close.
+func (m *Model) BackendLimits() (memoryLimit, cacheLimit uint64, set bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0, 0, false
+	}
+	var memory, cache C.uint64_t
+	if C.asirl_model_backend_limits(m.handle, &memory, &cache) == 0 {
+		return 0, 0, false
+	}
+	return uint64(memory), uint64(cache), true
+}
+
 // EmbedOptions is what a caller may set for an embedding call. The zero
 // value sets nothing.
 type EmbedOptions struct {

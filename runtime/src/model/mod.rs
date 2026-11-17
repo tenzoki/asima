@@ -63,12 +63,16 @@
 //! `# The shader library`); the weight files stay mapped and are wrapped as
 //! no GPU buffer, since every parameter is copied into MLX arrays, and the
 //! budget check runs before the copy as it runs before any Metal buffer.
-//! Two variables are read here for that path alone: `ASIRL_MLX_MASK_FORM`
-//! selects the attention's mask form, and `ASIRL_MLX_CACHE_LIMIT` the limit
-//! of MLX's buffer cache, a byte count or the word `budget`, resolved
-//! against the same `Need` the budget check used
-//! (`crate::mlx::encoder_bert_mlx`, `# The cache limit`); unset sets no
-//! limit.
+//! The budget check of the MLX path holds the path's own terms
+//! (`crate::weights::budget`, `# The MLX path`), and the same estimate sets
+//! MLX's memory limit (the budget's available amount) and its cache limit
+//! (the rule [`CacheRule::RULE`], a multiple of the model's activation
+//! term), which [`Model::backend_limits`] reports. Two variables are read
+//! here for that path alone: `ASIRL_MLX_MASK_FORM` selects the attention's
+//! mask form, and `ASIRL_MLX_CACHE_MULTIPLE` replaces the cache rule for the
+//! measurement the rule was chosen by (a multiple, or `none` for a cache
+//! limit equal to the memory limit); unset applies the rule. The
+//! experiment's `ASIRL_MLX_CACHE_LIMIT` is retired and no longer read.
 
 pub mod decoder_qwen3;
 pub mod encoder_bert;
@@ -84,12 +88,12 @@ use crate::error::Error;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
-use crate::mlx::encoder_bert_mlx::{CacheLimit, EncoderBertMlx, MaskForm};
+use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
-use crate::weights::budget::{Budget, Need};
+use crate::weights::budget::{Budget, CacheRule, MlxLimits, Need};
 use decoder_qwen3::DecoderQwen3;
 use encoder_bert::{
     BatchInputs, BertShape, EncoderBert, PathOptions, Pipelines, Run, Sink, Workspace, WorkspaceColumns,
@@ -508,12 +512,21 @@ impl Model {
             crate::mlx::set_shader_library(options.shader_library.as_deref())?;
         }
 
-        // The budget check, before any GPU buffer exists.
-        let need = Need::estimate(&config, weights.file_bytes(), positions);
+        // The budget check, before any GPU buffer exists, with the terms of
+        // the backend the load takes; on the MLX path the same estimate
+        // gives MLX's two limits (module header, `# The backend`).
         let mut budget = Budget::of_machine()?;
         if let Some(limit) = options.memory_limit {
             budget = budget.cap(limit);
         }
+        let (need, mlx_limits) = match backend {
+            Backend::Own => (Need::estimate(&config, weights.file_bytes(), positions), None),
+            Backend::Mlx => {
+                let (need, limits) = Need::estimate_mlx(&config, positions, cache_rule()?, budget.available())?;
+                (need, Some(limits))
+            }
+            Backend::LlamaCpp => unreachable!("refused by Backend::serves"),
+        };
         budget.admit(&need)?;
 
         let mut weights = weights;
@@ -553,7 +566,9 @@ impl Model {
             // The files stay mapped and unwrapped: the MLX path copies every
             // parameter (module header, `# The backend`).
             Backend::Mlx => {
-                load_mlx_path(&config, position_offset, &weights, options, &need).map_err(|error| error.in_file(dir))?
+                let limits = mlx_limits.ok_or_else(|| Error::internal("the MLX estimate gave no limits"))?;
+                load_mlx_path(&config, position_offset, &weights, options, limits)
+                    .map_err(|error| error.in_file(dir))?
             }
             Backend::LlamaCpp => unreachable!("refused by Backend::serves"),
         };
@@ -579,6 +594,17 @@ impl Model {
     #[must_use]
     pub fn chip_class(&self) -> ChipClass {
         self.chip_class
+    }
+
+    /// The limits the model's backend applied at load: MLX's memory and
+    /// cache limits on the MLX path, `None` on a path that sets none (module
+    /// header, `# The backend`).
+    #[must_use]
+    pub fn backend_limits(&self) -> Option<MlxLimits> {
+        match &self.path {
+            ModelPath::EncoderBertMlx(path) => Some(path.limits()),
+            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::DecoderQwen3(_) => None,
+        }
     }
 
     /// The model directory.
@@ -750,17 +776,26 @@ fn backend_of(options: &LoadOptions) -> Result<Backend, Error> {
     }
 }
 
+/// The cache rule of a load over the MLX path: `ASIRL_MLX_CACHE_MULTIPLE`'s
+/// where set, else [`CacheRule::RULE`] (module header, `# The backend`).
+fn cache_rule() -> Result<CacheRule, Error> {
+    match std::env::var(CacheRule::VARIABLE) {
+        Ok(word) if !word.is_empty() => CacheRule::parse(&word),
+        _ => Ok(CacheRule::RULE),
+    }
+}
+
 /// The MLX path of `config`, an embedder of the BERT family that
 /// `Backend::serves` admitted; the own path's options are refused naming
-/// the path. The mask form is `ASIRL_MLX_MASK_FORM`'s where set, the cache
-/// limit `ASIRL_MLX_CACHE_LIMIT`'s resolved against `need`, the estimate the
-/// budget check admitted (module header, `# The backend`).
+/// the path. The mask form is `ASIRL_MLX_MASK_FORM`'s where set, the limits
+/// those of the estimate the budget check admitted (module header, `# The
+/// backend`).
 fn load_mlx_path(
     config: &ModelConfig,
     position_offset: u32,
     weights: &Weights,
     options: &LoadOptions,
-    need: &Need,
+    limits: MlxLimits,
 ) -> Result<ModelPath, Error> {
     let encoder = match &config.architecture {
         Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) if config.head == Head::None => encoder,
@@ -775,14 +810,10 @@ fn load_mlx_path(
         Ok(word) if !word.is_empty() => MaskForm::parse(&word)?,
         _ => MaskForm::DEFAULT,
     };
-    let cache_limit = match std::env::var(CacheLimit::VARIABLE) {
-        Ok(word) if !word.is_empty() => Some(CacheLimit::parse(&word)?.resolve(need)?),
-        _ => None,
-    };
     let prefix = EncoderBert::prefix(weights)?;
     let dtype = weights.tensor(&format!("{prefix}{}", EncoderBertMlx::WORD_TABLE))?.weight_dtype();
     let shape = BertShape::of(encoder, position_offset, dtype)?;
-    Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, weights, mask_form, cache_limit)?))
+    Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, weights, mask_form, limits)?))
 }
 
 #[cfg(test)]

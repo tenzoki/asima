@@ -62,46 +62,45 @@ one score. The runtime implements the windows itself
 
 The experiment switch (plan
 `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
-step 3). With `ASIRL_BACKEND=mlx` in the environment the adapter names the
-configuration `mlx-f16` in place of `default`, and `mlx-f16-cache` beside
-it when `ASIRL_MLX_CACHE_LIMIT` is set as well (step 6 applies the limit in
-the runtime; the name is wired here); `create` accepts those names and
-refuses `default` while the variable stands, and the runner's environment
-carries the variable, with the limit for the cache configuration and
-without it for the other, so that the runtime takes its MLX path
+step 3). With `ASIRL_BACKEND=mlx` in the environment the adapter offers
+the MLX configurations in place of `default`; `create` accepts those names
+and refuses `default` while the variable stands, and the runner's
+environment carries the variable, so that the runtime takes its MLX path
 (`runtime/src/model/mod.rs`, "The backend"; the MLX path is part of every
-build since layer plan step 7, and its shader library is the `mlx.metallib`
-that `make asirl-go` places beside the runner). The result record's
-`settings` then carry the
-backend, the mask form the runner reports from the environment, the load
-(every floating-point parameter copied into MLX arrays as fp16, the three
-projections fused), the pooling and the normalisation in the words the MLX
-runner's record uses for the same facts, the cache limit, and the mlx-c
-and MLX versions the archives were built from, read from the newest build
-record under `bench/results/mlxc-build/` (step 1 wrote it; the runner
-cannot ask the library, since `asirl.h` is unchanged). Unset, the adapter
-names `default` and nothing else changes; any other value of the variable
-is refused naming the accepted one.
+build since layer plan step 7, and its shader library is the
+`mlx.metallib` that `make asirl-go` places beside the runner). The result
+record's `settings` then carry the backend, the mask form the runner
+reports from the environment, the load (every floating-point parameter
+copied into MLX arrays as fp16, the three projections fused), the pooling
+and the normalisation in the words the MLX runner's record uses for the
+same facts, the cache rule with the two limits the runtime applied, and the
+mlx-c and MLX versions the archives were built from, read from the newest
+build record under `bench/results/mlxc-build/`. Unset, the adapter names
+`default` and nothing else changes; any other value of the variable is
+refused naming the accepted one.
 
-The cache limit (step 6). `ASIRL_MLX_CACHE_LIMIT` takes a byte count or the
-word `budget`, the 12 GiB budget of the 16 GB tier less the model's
-estimated need; the runtime resolves the word against `budget.rs`'s `Need`
-and applies the result through `mlx_set_cache_limit` at load
-(`runtime/src/mlx/encoder_bert_mlx.rs`, "The cache limit"). The record has
-to carry the limit as a byte count, and the library has no call that
-reports the value it applied (`asirl.h` is unchanged), so this adapter
-resolves the word itself before it starts the runner, with
-`bench/harness/memory.py`'s transcription of the same formula, and hands
-the runner the byte count: the runner reports its environment's value in
-`details.backend.cache_limit_bytes`, the adapter holds it to the count it
-set, and the record's `settings.cache_limit_bytes` is what the runtime
-applied by construction, `settings.cache_limit_source` saying where the
-count came from. The runtime's own resolution of the word serves a C or Go
-caller that sets it and is pinned to this adapter's figure for
-multilingual-e5-base by the unit tests on both sides. `wraps_weight_files`
-answers `memory.py`'s question per configuration: `default` wraps the
-mapped weight files as GPU buffers (the invariant its file term rests on),
-the MLX configurations copy every weight and wrap none.
+The cache rule (layer plan `261115-1524-…`, step 8). The runtime sets MLX's
+memory limit to the budget's available amount and its cache limit by the
+rule `CacheRule::RULE` of `runtime/src/weights/budget.rs`, a multiple of the
+model's MLX activation term, and reports both through
+`asirl_model_backend_limits`; the runner carries them into
+`details.backend`. The configuration `mlx-f16` is the runtime's own load
+over MLX, the rule in force, and the runner's environment carries no
+override. Beside it the adapter offers the candidates the rule was chosen
+from, each the same load with `ASIRL_MLX_CACHE_MULTIPLE` set: the multiples
+of `MLX_CACHE_MULTIPLES` other than the rule's, named
+`mlx-f16-cache<k>x` (0, the tight limit the runtime constant is measured
+under, then 1, 2 and 4), and `mlx-f16-nocache`, whose cache limit is the
+memory limit. The adapter holds the cache limit the runtime reports to the
+one `bench/harness/memory.py`'s transcription of the formula gives for the
+configuration (the multiple times `memory.mlx_activation_bytes`, or the
+reported memory limit for `mlx-f16-nocache`), so a record cannot carry a
+limit the runtime did not apply or a transcription that drifted from
+`budget.rs`. The experiment's `ASIRL_MLX_CACHE_LIMIT` and its candidate
+`mlx-f16-cache` are retired; the records that name them stay as written.
+`wraps_weight_files` answers `memory.py`'s question per configuration:
+`default` wraps the mapped weight files as GPU buffers (the invariant its
+file term rests on), the MLX configurations copy every weight and wrap none.
 
 The chip class (companion plan
 `261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`,
@@ -166,20 +165,44 @@ KINDS_NOT_YET = {"generate": "step 53"}
 BACKEND_VARIABLE = "ASIRL_BACKEND"
 BACKEND_MLX = "mlx"
 MASK_FORM_VARIABLE = "ASIRL_MLX_MASK_FORM"
-CACHE_LIMIT_VARIABLE = "ASIRL_MLX_CACHE_LIMIT"
-MLX_CONFIGURATION = "mlx-f16"
-MLX_CACHE_CONFIGURATION = "mlx-f16-cache"
-MLX_CONFIGURATIONS = (MLX_CONFIGURATION, MLX_CACHE_CONFIGURATION)
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
 
-# The cache limit (module header): the word the variable takes beside a byte
-# count, and the two sources the record names for the count it carries.
-CACHE_LIMIT_BUDGET = "budget"
-CACHE_LIMIT_SOURCE_BYTES = f"{CACHE_LIMIT_VARIABLE} held the byte count"
-CACHE_LIMIT_SOURCE_BUDGET = (
-    f"{CACHE_LIMIT_VARIABLE}={CACHE_LIMIT_BUDGET}: the 12 GiB budget of the 16 GB tier less the model's estimated need, "
-    "resolved by the adapter with bench/harness/memory.py's transcription of runtime/src/weights/budget.rs"
+# The cache rule (module header): the variable that replaces the runtime's
+# rule for one load, the configuration of the rule in force, and the
+# candidates the rule was chosen from, each a multiple of the model's MLX
+# activation term or `None` for no cache limit of its own.
+CACHE_MULTIPLE_VARIABLE = "ASIRL_MLX_CACHE_MULTIPLE"
+MLX_CONFIGURATION = "mlx-f16"
+MLX_NO_CACHE_CONFIGURATION = "mlx-f16-nocache"
+MLX_CACHE_MULTIPLES = (0, 1, 2, 4)
+CACHE_LIMIT_SOURCE_RULE = (
+    "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, "
+    "as the runtime reports it (asirl_model_backend_limits)"
 )
+CACHE_LIMIT_SOURCE_MULTIPLE = (
+    f"{CACHE_MULTIPLE_VARIABLE}: the multiple times the model's MLX activation term, in place of the rule, "
+    "as the runtime reports it (asirl_model_backend_limits)"
+)
+CACHE_LIMIT_SOURCE_NONE = (
+    f"{CACHE_MULTIPLE_VARIABLE}={memory.CACHE_RULE_UNLIMITED}: no cache limit of its own, the cache limit set to the "
+    "memory limit, as the runtime reports it (asirl_model_backend_limits)"
+)
+
+
+def mlx_configurations() -> dict[str, int | None]:
+    """The MLX configurations by name with the cache multiple each runs
+    under (`None`: no cache limit of its own), the rule's first (module
+    header, "The cache rule")."""
+    rule = memory.MLX_CACHE_RULE
+    names: dict[str, int | None] = {MLX_CONFIGURATION: rule}
+    for multiple in MLX_CACHE_MULTIPLES:
+        if multiple != rule:
+            names[f"{MLX_CONFIGURATION}-cache{multiple}x"] = multiple
+    names[MLX_NO_CACHE_CONFIGURATION] = None
+    return names
+
+
+MLX_CONFIGURATIONS = tuple(mlx_configurations())
 
 # What the MLX path does, in the words the MLX runner's record uses for the
 # same facts (bench/results/compare-encoders/<model>/*-mlx.json, `settings`).
@@ -217,10 +240,7 @@ def configuration_names() -> list[str]:
     header): `default`, or the MLX names while the switch stands."""
     if backend() != BACKEND_MLX:
         return [DEFAULT_CONFIGURATION]
-    names = [MLX_CONFIGURATION]
-    if os.environ.get(CACHE_LIMIT_VARIABLE, "") != "":
-        names.append(MLX_CACHE_CONFIGURATION)
-    return names
+    return list(MLX_CONFIGURATIONS)
 
 
 def wraps_weight_files(configuration: str) -> bool:
@@ -236,46 +256,34 @@ def wraps_weight_files(configuration: str) -> bool:
     )
 
 
-def cache_limit_bytes(value: str, model_dir: Path) -> tuple[int, str]:
-    """The byte count `ASIRL_MLX_CACHE_LIMIT`'s `value` resolves to for the
-    model in `model_dir`, with the source the record names (module header):
-    a byte count as given, or for the word `budget` the 16 GB tier's budget
-    less the model's estimated need, the estimate `memory.estimate` makes
-    from `config.json` and the weight files `Weights::open` maps."""
-    if value.isascii() and value.isdigit():
-        return int(value), CACHE_LIMIT_SOURCE_BYTES
-    if value != CACHE_LIMIT_BUDGET:
-        raise AdapterError(
-            f"{CACHE_LIMIT_VARIABLE} is {value!r}; the cache limit is a byte count or the word {CACHE_LIMIT_BUDGET}, "
-            "and unset runs without one"
-        )
+def expected_cache_limit(configuration: str, model_dir: Path) -> int | None:
+    """The cache limit `memory.py`'s transcription of `budget.rs` gives for
+    the MLX `configuration` of the model in `model_dir`: its multiple times
+    the model's MLX activation term, or `None` for `mlx-f16-nocache`, whose
+    limit is the memory limit the runtime reports (module header, "The cache
+    rule")."""
+    multiple = mlx_configurations()[configuration]
+    if multiple is None:
+        return None
     try:
-        weight_bytes = sum(os.stat(path).st_size for path in memory.weight_files(model_dir))
-        need = memory.estimate(memory.read_config(model_dir), weight_bytes)["bytes"]
-    except (OSError, memory.MemoryRunError) as error:
-        raise AdapterError(f"{CACHE_LIMIT_VARIABLE}={CACHE_LIMIT_BUDGET} cannot be resolved for {model_dir}: {error}") from error
-    tier, budget = memory.BUDGET_16_GB
-    if need >= budget:
-        raise AdapterError(
-            f"{CACHE_LIMIT_VARIABLE}={CACHE_LIMIT_BUDGET} leaves no room for a cache: the model's estimated need of {need} "
-            f"bytes is not below the {tier} tier's budget of {budget} bytes"
-        )
-    return budget - need, CACHE_LIMIT_SOURCE_BUDGET
+        return multiple * memory.mlx_activation_bytes(memory.read_config(model_dir))
+    except memory.MemoryRunError as error:
+        raise AdapterError(f"the cache limit of {configuration} cannot be computed for {model_dir}: {error}") from error
 
 
-def runner_environment(configuration: str, cache_limit: int | None = None) -> dict[str, str]:
+def runner_environment(configuration: str) -> dict[str, str]:
     """The environment the runner runs in for `configuration`: the process's
-    own, with the experiment's variables set as the configuration needs
-    them and removed otherwise, so that the runtime takes the path the
-    configuration names whatever else the environment holds. The cache
-    configuration carries `cache_limit`, the resolved byte count."""
-    environment = {key: value for key, value in os.environ.items() if key not in (BACKEND_VARIABLE, CACHE_LIMIT_VARIABLE)}
+    own, with the backend switch and the cache rule set as the configuration
+    needs them and removed otherwise, so that the runtime takes the path and
+    the rule the configuration names whatever else the environment holds."""
+    environment = {
+        key: value for key, value in os.environ.items() if key not in (BACKEND_VARIABLE, CACHE_MULTIPLE_VARIABLE)
+    }
     if configuration in MLX_CONFIGURATIONS:
         environment[BACKEND_VARIABLE] = BACKEND_MLX
-    if configuration == MLX_CACHE_CONFIGURATION:
-        if type(cache_limit) is not int:
-            raise AdapterContractError(f"{PROJECT}: the configuration {configuration} needs its cache limit as a byte count")
-        environment[CACHE_LIMIT_VARIABLE] = str(cache_limit)
+        if configuration != MLX_CONFIGURATION:
+            multiple = mlx_configurations()[configuration]
+            environment[CACHE_MULTIPLE_VARIABLE] = memory.CACHE_RULE_UNLIMITED if multiple is None else str(multiple)
     return environment
 
 
@@ -326,9 +334,7 @@ def create(context: AdapterContext) -> Adapter:
     runner = root / RUNNER
     if not runner.is_file():
         raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
-    cache_limit, cache_limit_source = (None, None)
-    if configuration == MLX_CACHE_CONFIGURATION:
-        cache_limit, cache_limit_source = cache_limit_bytes(os.environ.get(CACHE_LIMIT_VARIABLE, ""), model_dir)
+    cache_limit = expected_cache_limit(configuration, model_dir) if configuration in MLX_CONFIGURATIONS else None
     return AsirlAdapter(
         root=root,
         runner=runner,
@@ -337,10 +343,9 @@ def create(context: AdapterContext) -> Adapter:
         kind=kind,
         arguments=arguments(model, token_limit(context)),
         configuration=configuration,
-        environment=runner_environment(configuration, cache_limit),
+        environment=runner_environment(configuration),
         pooling=model.get("pooling"),
         cache_limit=cache_limit,
-        cache_limit_source=cache_limit_source,
     )
 
 
@@ -433,7 +438,6 @@ class AsirlAdapter(Adapter):
         environment: Mapping[str, str] | None = None,
         pooling: str | None = None,
         cache_limit: int | None = None,
-        cache_limit_source: str | None = None,
     ) -> None:
         self._root = root
         self._runner = runner
@@ -445,7 +449,6 @@ class AsirlAdapter(Adapter):
         self._environment = dict(os.environ if environment is None else environment)
         self._pooling = pooling
         self._cache_limit = cache_limit
-        self._cache_limit_source = cache_limit_source
         self._process: subprocess.Popen | None = None
 
     # --- The child process ---------------------------------------------------------
@@ -559,22 +562,50 @@ class AsirlAdapter(Adapter):
                 f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_MLX} and the runner "
                 f"reports {reported.get('backend')!r}; the runner did not take {BACKEND_VARIABLE} from its environment"
             )
-        # The runner reports the limit its environment holds; the adapter put
-        # it there as a byte count, so the two have to agree for the record to
-        # carry what the runtime applied (module header, "The cache limit").
-        if reported.get("cache_limit_bytes") != self._cache_limit:
+        # The runner reports the rule its environment names and the limits
+        # the runtime applied; the adapter set the one and computed the other
+        # (module header, "The cache rule"), so the three have to agree for
+        # the record to carry what the runtime did.
+        multiple = mlx_configurations()[self.configuration]
+        if self.configuration == MLX_CONFIGURATION:
+            override = None
+        else:
+            override = memory.CACHE_RULE_UNLIMITED if multiple is None else str(multiple)
+        if reported.get("cache_multiple") != override:
             raise AdapterError(
-                f"{PROJECT}: the configuration {self.configuration} runs with the cache limit {self._cache_limit!r} and "
-                f"the runner reports {reported.get('cache_limit_bytes')!r} from {CACHE_LIMIT_VARIABLE}"
+                f"{PROJECT}: the configuration {self.configuration} runs with {CACHE_MULTIPLE_VARIABLE}={override!r} and "
+                f"the runner reports {reported.get('cache_multiple')!r}"
             )
+        memory_limit, cache_limit = reported.get("memory_limit_bytes"), reported.get("cache_limit_bytes")
+        if type(memory_limit) is not int or type(cache_limit) is not int:
+            raise AdapterError(
+                f"{PROJECT}: the runner reports the memory limit {memory_limit!r} and the cache limit {cache_limit!r}, "
+                f"not two byte counts; rebuild it with {BUILD_TARGET}"
+            )
+        expected = memory_limit if self._cache_limit is None else self._cache_limit
+        if cache_limit != expected:
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} expects the cache limit {expected} from "
+                f"bench/harness/memory.py's transcription of runtime/src/weights/budget.rs, and the runtime applied {cache_limit}"
+            )
+        if self.configuration == MLX_CONFIGURATION:
+            source = CACHE_LIMIT_SOURCE_RULE
+        elif multiple is None:
+            source = CACHE_LIMIT_SOURCE_NONE
+        else:
+            source = CACHE_LIMIT_SOURCE_MULTIPLE
         return {
             "backend": BACKEND_MLX,
             "mask_form": reported.get("mask_form"),
             "load": MLX_LOAD,
             "pooling": self._pooling,
             "normalise": MLX_NORMALISE,
-            "cache_limit_bytes": self._cache_limit,
-            "cache_limit_source": self._cache_limit_source,
+            "cache_rule": memory.cache_rule_name(multiple),
+            "cache_multiple": multiple,
+            "cache_limit_bytes": cache_limit,
+            "cache_limit_source": source,
+            "memory_limit_bytes": memory_limit,
+            "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
             **mlx_versions(self._root),
         }
 

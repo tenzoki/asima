@@ -108,6 +108,45 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual(memory.estimate(minilm, 90868376)["bytes"], 327938712)
         self.assertEqual(memory.estimate(QWEN3, 1191586416)["bytes"], 4142530160)
 
+    def test_the_mlx_transcription_gives_the_figures_of_the_budget_tests(self):
+        # multilingual-e5-base, the figures `budget.rs`'s test
+        # `the_mlx_estimate_counts_every_parameter_and_its_own_terms_pinned_to_the_harness_for_e5` asserts.
+        e5 = {"model_type": "xlm-roberta", "hidden_size": 768, "num_hidden_layers": 12, "intermediate_size": 3072,
+              "vocab_size": 250002, "max_position_embeddings": 514, "type_vocab_size": 1}
+        need = memory.mlx_estimate(e5, 2, 64 * GIB)
+        self.assertEqual((need["backend"], need["cache_rule"]), ("mlx", "2x"))
+        self.assertEqual(need["weight_bytes"], 0)
+        self.assertEqual(need["copy_bytes"], 554_906_112)
+        self.assertEqual(need["table_bytes"], 250_002 * 1024 + (32 << 20))
+        self.assertEqual(need["activation_bytes"], 151_027_712)
+        self.assertEqual(need["runtime_bytes"], memory.MLX_RUNTIME_BYTES)
+        self.assertEqual(need["cache_bytes"], 2 * 151_027_712)
+        self.assertEqual(need["bytes"], sum(need[key] for key in memory.ESTIMATE_TERMS_MLX))
+        self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (514, 16, 8192))
+        self.assertEqual(memory.mlx_estimate(e5, 0, 64 * GIB)["cache_bytes"], 0)
+        # No cache limit of its own: the cache takes what the memory limit leaves.
+        unlimited = memory.mlx_estimate(e5, None, 12 * GIB)
+        self.assertEqual((unlimited["cache_rule"], unlimited["bytes"]), ("none", 12 * GIB))
+        # The two measured figures of `budget.rs`, which its test
+        # `the_cache_rule_parses_a_multiple_or_the_word_none` pins as well.
+        self.assertEqual((memory.MLX_CACHE_RULE, memory.MLX_RUNTIME_BYTES), (1, 1_610_612_736))
+        with self.assertRaises(memory.MemoryRunError) as caught:
+            memory.mlx_estimate(GTE, 1, 64 * GIB)
+        self.assertIn("gte", str(caught.exception))
+
+    def test_the_configuration_names_its_estimate_by_its_backend(self):
+        own = memory.configuration_estimate(BERT, WEIGHT_BYTES, {"configuration": "default"})
+        self.assertEqual(own, memory.estimate(BERT, WEIGHT_BYTES))
+        # The experiment's MLX records carry no backend in their estimate.
+        self.assertNotIn("backend", own)
+        settings = {"backend": "mlx", "cache_multiple": 4, "memory_limit_bytes": 64 * GIB}
+        self.assertEqual(memory.configuration_estimate(BERT, WEIGHT_BYTES, settings), memory.mlx_estimate(BERT, 4, 64 * GIB))
+        settings = {"backend": "mlx", "cache_multiple": None, "memory_limit_bytes": 64 * GIB}
+        self.assertEqual(memory.configuration_estimate(BERT, WEIGHT_BYTES, settings)["bytes"], 64 * GIB)
+        for broken in ({"backend": "mlx", "cache_multiple": "2x", "memory_limit_bytes": GIB}, {"backend": "mlx", "cache_multiple": 2}):
+            with self.assertRaises(memory.MemoryRunError):
+                memory.configuration_estimate(BERT, WEIGHT_BYTES, broken)
+
     def test_a_family_without_a_transcription_is_refused_by_name(self):
         with self.assertRaises(memory.MemoryRunError) as caught:
             memory.estimate({**BERT, "model_type": "mistral3"}, 0)
@@ -273,7 +312,8 @@ class CommandTest(unittest.TestCase):
         self.assertIn("estimate BELOW the reading", self.output)
 
     def test_a_copying_configuration_has_the_zero_file_term_and_the_footprint_as_its_reading(self):
-        # The MLX configurations of the experiment beside `default`: one
+        # The MLX configurations of the experiment beside `default`, whose
+        # settings name no backend and whose estimate is the own path's: one
         # record each under one session, the file term zero for the two that
         # copy their weights and the files' bytes for the one that wraps them,
         # the estimate's weight term the files' bytes in every record.
@@ -329,6 +369,37 @@ class CommandTest(unittest.TestCase):
         wrapping = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-default.json")
         wrapping["reading"]["rule"] = memory.READING_RULE_COPIED
         self.assertIn("reading.rule does not follow from file_term.rule", "; ".join(memory.problems(wrapping)))
+
+    def test_an_mlx_configuration_carries_the_mlx_estimate_with_its_six_terms(self):
+        # The candidates of layer plan step 8: the runtime's limits in the
+        # settings, the estimate the MLX path's, the weight term zero.
+        settings = {
+            "backend": "mlx", "cache_rule": "2x", "cache_multiple": 2,
+            "cache_limit_bytes": 2 * memory.mlx_activation_bytes(BERT), "memory_limit_bytes": 64 * GIB,
+        }
+        module = self.module(candidates=["mlx-f16-cache2x"], wraps=lambda configuration: False, settings=settings)
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-mlx-f16-cache2x.json")
+        estimate = record["estimate"]
+        self.assertEqual({key: estimate[key] for key in memory.ESTIMATE_TERMS_MLX + ("bytes",)},
+                         {key: value for key, value in memory.mlx_estimate(BERT, 2, 64 * GIB).items() if key in memory.ESTIMATE_TERMS_MLX + ("bytes",)})
+        self.assertEqual((estimate["backend"], estimate["cache_rule"], estimate["weight_bytes"]), ("mlx", "2x", 0))
+        self.assertEqual(estimate["difference_bytes"], estimate["bytes"] - GIB)
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+
+        def broken(**changes):
+            copy = json.loads(json.dumps(record))
+            for key, value in changes.items():
+                section, field = key.split("__")
+                copy[section][field] = value
+            return copy
+
+        self.assertIn("estimate.weight_bytes is not 0", memory.problems(broken(estimate__weight_bytes=7, estimate__bytes=estimate["bytes"] + 7, estimate__difference_bytes=estimate["difference_bytes"] + 7)))
+        self.assertIn("estimate.bytes is not the sum of its six terms", memory.problems(broken(estimate__bytes=7)))
+        self.assertIn("estimate.backend is 'own'; only 'mlx' is written", memory.problems(broken(estimate__backend="own")))
+        self.assertIn("estimate.cache_rule is not a non-empty string", memory.problems(broken(estimate__cache_rule="")))
+        wrapping = broken(file_term__rule=memory.FILE_TERM_RULE)
+        self.assertTrue(any("estimate.backend names the MLX path" in problem for problem in memory.problems(wrapping)))
 
     def test_a_module_without_the_wrapping_answer_is_refused_before_any_load(self):
         module = self.module()

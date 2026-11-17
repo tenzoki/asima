@@ -114,33 +114,23 @@
 //! path's 5.918 s (0.106 s), both of 2026-11-13; step 5 of the plan takes
 //! the comparison under the protocol, and this header does not.
 //!
-//! # The cache limit
+//! # The memory and cache limits
 //!
 //! MLX keeps the buffers a freed array held in a cache and, with no limit
 //! set, lets that cache grow to what the machine offers: the MLX runner of
 //! the harness read a peak footprint of 22 991 719 928 bytes on this model
-//! on 2026-11-13, and this path in step 5's session 44.07 GB, both on a
-//! 64 GB machine, neither saying anything about a 16 GB one (finding 4 of
-//! the analysis). The environment variable `ASIRL_MLX_CACHE_LIMIT`, read in
-//! `crate::model::Model::load` beside the two switches above, sets a limit
-//! ([`CacheLimit`]): a byte count, applied as given, or the word `budget`,
-//! which is the 12 GiB budget of the 16 GB tier of C8 less this model's
-//! estimated need as `crate::weights::budget` computes it (weight files,
-//! copies, tables, activations), so that the footprint stays within the
-//! budget where the estimate holds. The value is passed to
-//! `mlx_set_cache_limit` in [`EncoderBertMlx::new`] before the stream and the
-//! first array exist, and a model loaded in a process with no variable sets
-//! none, the configuration of 2026-11-13. The harness measures both (plan
-//! step 6): its adapter names the configuration `mlx-f16-cache` beside
-//! `mlx-f16` while the variable is set, and resolves the word `budget` into
-//! the byte count itself before it starts the runner (`bench/harness/memory.py`
-//! transcribes the same formula), because the C interface has no call that
-//! reports the value the library applied and the runner reports its
-//! environment's value; the resolution here serves a C or Go caller that
-//! sets the word, and the unit test below pins it to the harness's figure
-//! for multilingual-e5-base. MLX's memory limit (`mlx_set_memory_limit`) is
-//! not set: the cache is the term that grows, and the limit measured is the
-//! one the plan names.
+//! on 2026-11-13, and this path 41.15 GiB on 2026-11-14 (experiment report
+//! `261114-1749-…`, finding 5), both on a 64 GB machine. The budget sets the
+//! path's two limits ([`MlxLimits`], `crate::weights::budget`, `# The MLX
+//! path`), and [`EncoderBertMlx::new`] applies them before the stream and the
+//! first array exist: `mlx_set_memory_limit` with the budget's available
+//! amount and `mlx_set_cache_limit` with the cache term of the rule
+//! [`CacheRule::RULE`](crate::weights::budget::CacheRule::RULE), a multiple
+//! of this model's own activation term. MLX holds both limits per process,
+//! so the last load sets them for every model of the process. The path
+//! reports what it applied ([`EncoderBertMlx::limits`]), and the C interface
+//! passes it on (`asirl_model_backend_limits`), so that a record carries the
+//! limits the runtime set and not a figure computed beside it.
 //!
 //! # Levels, and no stage timers
 //!
@@ -189,7 +179,7 @@ use crate::gpu::routines::linear::{Activation, WeightDtype};
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::routines::{Extent, Precision};
 use crate::model::encoder_bert::{BertShape, PathOptions, WeightCopy};
-use crate::weights::budget::{Need, gib};
+use crate::weights::budget::MlxLimits;
 use crate::weights::{Tensor, Weights};
 
 use super::{self as mlx, Array, Dtype, Mask, Stream};
@@ -238,68 +228,6 @@ impl MaskForm {
     }
 }
 
-/// The limit of MLX's buffer cache the path applies at load (module header,
-/// `# The cache limit`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CacheLimit {
-    /// A byte count, applied as given; 0 keeps no buffer in the cache.
-    Bytes(usize),
-    /// [`CacheLimit::TIER_16_GB_BUDGET`] less the model's estimated need.
-    Budget,
-}
-
-impl CacheLimit {
-    /// The environment variable that sets the limit; the experiment's switch
-    /// beside `ASIRL_BACKEND`, read in `crate::model::Model::load`.
-    pub const VARIABLE: &str = "ASIRL_MLX_CACHE_LIMIT";
-
-    /// The word that selects [`CacheLimit::Budget`].
-    pub const BUDGET_WORD: &str = "budget";
-
-    /// The budget of the 16 GB tier of C8, 12 GiB, the figure the harness
-    /// holds a memory record to (`bench/harness/memory.py`, `BUDGET_16_GB`).
-    pub const TIER_16_GB_BUDGET: u64 = 12 << 30;
-
-    /// The limit `word` names: a byte count, or [`CacheLimit::BUDGET_WORD`].
-    pub fn parse(word: &str) -> Result<CacheLimit, Error> {
-        if word == Self::BUDGET_WORD {
-            return Ok(CacheLimit::Budget);
-        }
-        match word.parse::<usize>() {
-            Ok(bytes) => Ok(CacheLimit::Bytes(bytes)),
-            Err(_) => Err(Error::argument(format!(
-                "{} is \"{word}\"; the cache limit is a byte count or the word {}, and unset sets no limit",
-                Self::VARIABLE,
-                Self::BUDGET_WORD
-            ))),
-        }
-    }
-
-    /// The bytes to apply for a model of `need`: the count as given, or the
-    /// tier's budget less the need. A need at or over the budget leaves no
-    /// room for a cache and is refused as a memory error naming both.
-    pub fn resolve(self, need: &Need) -> Result<usize, Error> {
-        match self {
-            CacheLimit::Bytes(bytes) => Ok(bytes),
-            CacheLimit::Budget => {
-                let total = need.total();
-                let Some(room) = Self::TIER_16_GB_BUDGET.checked_sub(total).filter(|room| *room > 0) else {
-                    return Err(Error::memory(format!(
-                        "{}={} leaves no room for a cache: the model needs {} and the budget of the 16 GB tier is {}",
-                        Self::VARIABLE,
-                        Self::BUDGET_WORD,
-                        gib(total),
-                        gib(Self::TIER_16_GB_BUDGET)
-                    )));
-                };
-                usize::try_from(room).map_err(|_| {
-                    Error::argument(format!("mlx: a cache limit of {room} bytes does not fit the machine's word"))
-                })
-            }
-        }
-    }
-}
-
 /// A linear map as the forward uses it: the weight transposed to `k × n`
 /// (so that `addmm(bias, x, weight)` is `x · Wᵀ + b`) and the bias of `n`.
 struct Map {
@@ -337,8 +265,9 @@ pub struct EncoderBertMlx {
     shape: BertShape,
     options: PathOptions,
     mask_form: MaskForm,
-    /// The cache limit applied at load in bytes, `None` where none was set.
-    cache_limit: Option<usize>,
+    /// The memory and cache limits applied at load (`# The memory and cache
+    /// limits`).
+    limits: MlxLimits,
     stream: Stream,
     word: Array,
     position: Array,
@@ -365,7 +294,7 @@ impl fmt::Debug for EncoderBertMlx {
         f.debug_struct("EncoderBertMlx")
             .field("shape", &self.shape)
             .field("mask_form", &self.mask_form)
-            .field("cache_limit", &self.cache_limit)
+            .field("limits", &self.limits)
             .field("layers", &self.layers.len())
             .field("weight_bytes", &self.weight_bytes)
             .finish_non_exhaustive()
@@ -511,9 +440,9 @@ impl EncoderBertMlx {
     /// Binds the path of `shape` to `weights` under `prefix` (the one
     /// `EncoderBert::prefix` found) and copies every parameter into float16
     /// arrays (module header). `shape` is `BertShape::of` the configuration,
-    /// computed by the caller. `cache_limit` is the resolved limit of MLX's
-    /// buffer cache in bytes (`# The cache limit`), applied before the
-    /// stream and the first array exist, or `None` to set none. The path's
+    /// computed by the caller. `limits` are the budget's two limits (`# The
+    /// memory and cache limits`), applied before the stream and the first
+    /// array exist. The path's
     /// stream is one any thread may run on (`# Threads`); the caller's thread
     /// binds nothing.
     pub fn new(
@@ -521,7 +450,7 @@ impl EncoderBertMlx {
         prefix: &str,
         weights: &Weights,
         mask_form: MaskForm,
-        cache_limit: Option<usize>,
+        limits: MlxLimits,
     ) -> Result<Self, Error> {
         if shape.activation != Activation::Gelu {
             return Err(Error::unsupported(format!(
@@ -529,11 +458,14 @@ impl EncoderBertMlx {
                 shape.activation
             )));
         }
-        if let Some(bytes) = cache_limit {
-            // The previous limit is MLX's default and nothing restores it: one
-            // model per process is the experiment's shape.
-            mlx::set_cache_limit(bytes)?;
-        }
+        // Both limits are MLX's per process and nothing restores the previous
+        // ones: the last load sets them (`# The memory and cache limits`).
+        let word = |bytes: u64, what: &str| {
+            usize::try_from(bytes)
+                .map_err(|_| Error::argument(format!("mlx: a {what} of {bytes} bytes does not fit the machine's word")))
+        };
+        mlx::set_memory_limit(word(limits.memory, "memory limit")?)?;
+        mlx::set_cache_limit(word(limits.cache, "cache limit")?)?;
         let stream = Stream::thread_unsafe_gpu()?;
         let mut binder = Binder { weights, dtype: shape.dtype, stream: &stream, bytes: 0 };
         let (width, intermediate) = (shape.width as usize, shape.intermediate as usize);
@@ -576,7 +508,7 @@ impl EncoderBertMlx {
             shape,
             options: PathOptions { activations: Precision::F16, weights: WeightCopy::F16, fuse_qkv: true },
             mask_form,
-            cache_limit,
+            limits,
             stream,
             word,
             position,
@@ -609,11 +541,11 @@ impl EncoderBertMlx {
         self.mask_form
     }
 
-    /// The limit of MLX's buffer cache applied at load, in bytes; `None`
-    /// where none was set (`# The cache limit`).
+    /// The memory and cache limits applied at load (`# The memory and cache
+    /// limits`).
     #[must_use]
-    pub fn cache_limit(&self) -> Option<usize> {
-        self.cache_limit
+    pub fn limits(&self) -> MlxLimits {
+        self.limits
     }
 
     /// The bytes of the float16 copies of every parameter: what the path
@@ -877,51 +809,6 @@ mod tests {
         assert_eq!(error.code(), Code::Argument);
         assert!(error.to_string().contains("ASIRL_MLX_MASK_FORM"), "{error}");
         assert_eq!(MaskForm::DEFAULT.name(), MaskForm::parse(MaskForm::DEFAULT.name()).unwrap().name());
-    }
-
-    /// multilingual-e5-base's `config.json` in the fields the estimate reads
-    /// (`models/multilingual-e5-base/config.json`, read on 2026-11-14), and
-    /// the size of its `model.safetensors`.
-    const E5: &str = r#"{"architectures": ["XLMRobertaModel"], "model_type": "xlm-roberta", "hidden_size": 768,
-        "num_hidden_layers": 12, "num_attention_heads": 12, "intermediate_size": 3072, "vocab_size": 250002,
-        "max_position_embeddings": 514, "type_vocab_size": 1, "layer_norm_eps": 1e-05, "hidden_act": "gelu",
-        "pad_token_id": 1}"#;
-    const E5_WEIGHT_BYTES: u64 = 1_112_201_288;
-
-    #[test]
-    fn the_cache_limit_parses_a_byte_count_or_the_word_budget() {
-        assert_eq!(CacheLimit::parse("1073741824").unwrap(), CacheLimit::Bytes(1 << 30));
-        assert_eq!(CacheLimit::parse("0").unwrap(), CacheLimit::Bytes(0));
-        assert_eq!(CacheLimit::parse("budget").unwrap(), CacheLimit::Budget);
-        for word in ["12GiB", "-1", "Budget", "1e9"] {
-            let error = CacheLimit::parse(word).unwrap_err();
-            assert_eq!(error.code(), Code::Argument, "{word}");
-            assert!(error.to_string().contains("ASIRL_MLX_CACHE_LIMIT"), "{error}");
-            assert!(error.to_string().contains("budget"), "{error}");
-        }
-    }
-
-    #[test]
-    fn the_budget_limit_is_the_tier_less_the_need_pinned_to_the_harness_figure_for_e5() {
-        let config = crate::config::ModelConfig::from_value(&crate::json::Value::parse(E5.as_bytes()).expect("json"))
-            .expect("the e5 configuration");
-        let need = Need::estimate(&config, E5_WEIGHT_BYTES, 514);
-        // The estimate the memory record of 2026-11-13 carries
-        // (`bench/results/memory/multilingual-e5-base/20261113T223038Z-asima-default.json`).
-        assert_eq!(need.total(), 1_873_649_736);
-        assert_eq!(CacheLimit::TIER_16_GB_BUDGET, 12_884_901_888);
-        // The figure the harness resolves `budget` to for this model
-        // (`bench/harness/tests/test_asirl.py`, the same subtraction).
-        assert_eq!(CacheLimit::Budget.resolve(&need).unwrap(), 11_011_252_152);
-        assert_eq!(CacheLimit::Bytes(7).resolve(&need).unwrap(), 7);
-
-        let no_room = Need::estimate(&config, CacheLimit::TIER_16_GB_BUDGET, 514);
-        let error = CacheLimit::Budget.resolve(&no_room).unwrap_err();
-        assert_eq!(error.code(), Code::Memory);
-        assert!(error.to_string().contains("leaves no room for a cache"), "{error}");
-        let exact = Need::estimate(&config, CacheLimit::TIER_16_GB_BUDGET - need.total() + E5_WEIGHT_BYTES, 514);
-        assert_eq!(exact.total(), CacheLimit::TIER_16_GB_BUDGET);
-        assert_eq!(CacheLimit::Budget.resolve(&exact).unwrap_err().code(), Code::Memory);
     }
 
     #[test]

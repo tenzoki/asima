@@ -63,9 +63,10 @@ The run
 One run per model and configuration through asirl's adapter
 (`bench/harness/adapters/asirl.py`, the runner `bench/asirl-go` as its
 child): every candidate the adapter module's `candidates` names for the
-model gets its own record under one session id, so a module naming
-`mlx-f16` and `mlx-f16-cache` writes two, a module without `candidates` one
-in its single configuration. Each run is on an idle machine behind the
+model gets its own record under one session id, so under `ASIRL_BACKEND=mlx`
+the module's five MLX configurations (`mlx-f16`, the cache rule in force,
+and the candidates the rule was chosen from) write five, a module without
+`candidates` one in its single configuration. Each run is on an idle machine behind the
 machine check as every timed session: load, the whole frozen request set
 once as a warm-up, once more as the timed pass, then unload. No protocol
 session, no record of times; both memory figures of step 4 are read after
@@ -88,7 +89,17 @@ encoder families the part holds (BERT, XLM-RoBERTa, GTE, the Qwen3 embedder)
 from the same fields of `config.json`, and refuses any other `model_type`
 (step 55 extends it for the generative models). `test_memory.py` pins the
 transcription to the figures of `budget.rs`'s own tests; a change to the
-formula is a change to both files. Since plan step 44 the activations are
+formula is a change to both files. An MLX configuration (its settings
+naming the backend `mlx`) carries the MLX path's estimate instead,
+`Need::estimate_mlx` of `budget.rs` `# The MLX path` (layer plan
+`261115-1524-…`, step 8): the weight term zero, every floating-point
+parameter at 2 bytes, the tables, the fp16 activations, MLX's runtime
+constant `MLX_RUNTIME_BYTES` and the cache term of the configuration's cache
+rule (`settings.cache_multiple` times the activation term, or, with no cache
+limit of its own, what `settings.memory_limit_bytes` leaves), six terms
+under `estimate.backend` `mlx` and `estimate.cache_rule`. The experiment's
+MLX records of 2026-11-14 name no backend in their settings and carry the
+own path's four terms, and `--check` reads them as written. Since plan step 44 the activations are
 those of the largest batch the pipeline packs under its token bound
 (`BATCH_TOKENS`), and the estimate carries that batch's rows as
 `batch_tokens`; a record written at step 43 holds the earlier formula's
@@ -116,6 +127,8 @@ overwritten (the plan's `## Data Structures`, "Memory record"):
       "budgets": [{"tier", "budget_bytes", "verdict": "within" | "over"}, ...],
       "estimate": {"source", "max_length", "sequences", "batch_tokens", "weight_bytes", "copy_bytes",
                    "table_bytes", "activation_bytes", "bytes", "difference_bytes", "above_reading"}
+                  (an MLX configuration adds "backend": "mlx", "cache_rule", "runtime_bytes",
+                   "cache_bytes", its weight term zero)
     }
 
 `--check` holds a record to the layout and its arithmetic (the reading is
@@ -198,6 +211,10 @@ def _spellings(rule: str) -> set[str]:
 
 
 ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)"
+ESTIMATE_SOURCE_MLX = (
+    "runtime/src/weights/budget.rs, Need::estimate_mlx at the model's configured length (Model::load), "
+    "with the cache rule the configuration names"
+)
 
 # The weight files as `Weights::open` looks for them, in its order.
 SINGLE_FILE = "model.safetensors"
@@ -284,6 +301,18 @@ BATCH_TOKENS = 8192
 SPLIT_LENGTH = 4096
 LONG_KEY_CHUNK = 4096
 QUERY_BLOCK = 32
+
+# The MLX path's constants of `budget.rs` (`# The MLX path`): one fp16
+# activation value, one token id, MLX's runtime state as measured on the
+# M2 Max on 2026-11-17 (1.5 GiB), and the cache rule `CacheRule::RULE`, once
+# the model's MLX activation term. The backend's name in the records and the
+# word of the unlimited rule.
+MLX_ACTIVATION_BYTES = 2
+ID_BYTES = 4
+MLX_RUNTIME_BYTES = 3 << 29
+MLX_CACHE_RULE = 1
+BACKEND_MLX = "mlx"
+CACHE_RULE_UNLIMITED = "none"
 
 BERT_TYPES = ("bert", "xlm-roberta", "xlm-token")
 GTE_TYPE = "gte"
@@ -375,6 +404,86 @@ def estimate(config: Mapping[str, Any], weight_bytes: int) -> dict:
         "activation_bytes": activations,
         "bytes": weight_bytes + copies + tables + activations,
     }
+
+
+def cache_rule_name(multiple: int | None) -> str:
+    """The name of a cache rule in a record, as `CacheRule::name` writes it:
+    `<k>x` for a multiple, `none` for no cache limit of its own."""
+    return CACHE_RULE_UNLIMITED if multiple is None else f"{multiple}x"
+
+
+def mlx_activation_bytes(config: Mapping[str, Any]) -> int:
+    """The MLX path's activation term of `budget.rs` (`mlx_encoder_
+    activations`): `R (8 H + I)` fp16 values and one id per row of the
+    largest batch."""
+    _mlx_family(config)
+    rows = max(BATCH_TOKENS, _field(config, "max_position_embeddings"))
+    columns = 8 * _field(config, "hidden_size") + _field(config, "intermediate_size")
+    return rows * (columns * MLX_ACTIVATION_BYTES + ID_BYTES)
+
+
+def _mlx_family(config: Mapping[str, Any]) -> None:
+    if config.get("model_type") not in BERT_TYPES:
+        raise MemoryRunError(
+            f"no transcription of the MLX estimate for the model_type {config.get('model_type')!r}; "
+            f"the MLX path serves {', '.join(BERT_TYPES)}"
+        )
+
+
+def mlx_estimate(config: Mapping[str, Any], cache_multiple: int | None, memory_limit: int) -> dict:
+    """`Need::estimate_mlx` of `budget.rs` for the model of `config` with the
+    cache limit at `cache_multiple` times its activation term, or with no
+    cache limit of its own (`None`), where the cache takes what
+    `memory_limit`, MLX's memory limit, leaves (module header, "The
+    estimate")."""
+    _mlx_family(config)
+    hidden = _field(config, "hidden_size")
+    intermediate = _field(config, "intermediate_size")
+    layers = _field(config, "num_hidden_layers")
+    vocab = _field(config, "vocab_size")
+    max_length = _field(config, "max_position_embeddings")
+    types = _field(config, "type_vocab_size", 1)
+    rows = max(BATCH_TOKENS, max_length)
+    parameters = (vocab + max_length + types) * hidden + 2 * hidden
+    parameters += layers * (4 * hidden * hidden + 2 * hidden * intermediate + 9 * hidden + intermediate)
+    terms = {
+        "weight_bytes": 0,
+        "copy_bytes": parameters * COPY_BYTES,
+        "table_bytes": vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+        "activation_bytes": mlx_activation_bytes(config),
+        "runtime_bytes": MLX_RUNTIME_BYTES,
+    }
+    if cache_multiple is None:
+        cache = max(memory_limit - sum(terms.values()), 0)
+    else:
+        cache = cache_multiple * terms["activation_bytes"]
+    terms["cache_bytes"] = cache
+    return {
+        "source": ESTIMATE_SOURCE_MLX,
+        "backend": BACKEND_MLX,
+        "cache_rule": cache_rule_name(cache_multiple),
+        "max_length": max_length,
+        "sequences": BATCH_SEQUENCES,
+        "batch_tokens": rows,
+        **terms,
+        "bytes": sum(terms.values()),
+    }
+
+
+def configuration_estimate(config: Mapping[str, Any], weight_bytes: int, settings: Mapping[str, Any]) -> dict:
+    """The estimate of the configuration whose record carries `settings`:
+    the MLX path's where `settings.backend` names it, with the cache rule
+    and the memory limit its settings carry, else the own path's."""
+    if settings.get("backend") != BACKEND_MLX:
+        return estimate(config, weight_bytes)
+    multiple = settings.get("cache_multiple")
+    memory_limit = settings.get("memory_limit_bytes")
+    if (multiple is not None and (type(multiple) is not int or multiple < 0)) or type(memory_limit) is not int:
+        raise MemoryRunError(
+            f"an MLX configuration's settings carry the cache multiple {multiple!r} and the memory limit "
+            f"{memory_limit!r}; the estimate needs a non-negative integer or null and a byte count"
+        )
+    return mlx_estimate(config, multiple, memory_limit)
 
 
 # --- The run ---------------------------------------------------------------------------
@@ -548,7 +657,7 @@ def run_configuration(
         run={"loading_seconds": loading_seconds, "warmup_seconds": warmup.seconds, "timed_seconds": timed.seconds},
         readings={"peak_footprint_bytes": peak_footprint, "peak_resident_bytes": resident, "peak_resident_source": source},
         file_term_=term,
-        estimate_=estimate(read_config(model_dir), sum(entry["bytes"] for entry in files)),
+        estimate_=configuration_estimate(read_config(model_dir), sum(entry["bytes"] for entry in files), info.settings),
     )
     return write(record, out / model["dir"])
 
@@ -682,15 +791,26 @@ def problems(record: Any) -> list[str]:
         # record of step 43 carries the unbounded batch and no such field.
         if "batch_tokens" in estimate_:
             inner.count("batch_tokens", minimum=1)
-        terms = ("weight_bytes", "copy_bytes", "table_bytes", "activation_bytes")
+        # The MLX path's estimate carries its six terms, the weight term zero
+        # and the cache term zero under the tight limit; the own path's
+        # carries four, and so does every record written before step 8.
+        mlx = estimate_.get("backend") == BACKEND_MLX
+        if "backend" in estimate_ and not mlx:
+            found.append(f"estimate.backend is {estimate_.get('backend')!r}; only {BACKEND_MLX!r} is written")
+        terms = ESTIMATE_TERMS_MLX if mlx else ESTIMATE_TERMS
         for key in terms:
-            inner.count(key, minimum=1)
+            inner.count(key, minimum=0 if key in ("weight_bytes", "runtime_bytes", "cache_bytes") and mlx else 1)
+        if mlx:
+            inner.equal("weight_bytes", 0)
+            inner.text("cache_rule")
+            if not copied:
+                found.append("estimate.backend names the MLX path, and the file term is not the zero term of a copying configuration")
         inner.count("bytes", minimum=1)
         inner.integer("difference_bytes")
         inner.typed("above_reading", bool)
         if all(type(estimate_.get(key)) is int for key in terms + ("bytes",)):
             if estimate_["bytes"] != sum(estimate_[key] for key in terms):
-                found.append("estimate.bytes is not the sum of its four terms")
+                found.append(f"estimate.bytes is not the sum of its {'six' if mlx else 'four'} terms")
             # A copying configuration's weight term is the files' bytes, which
             # its zero file term no longer states; the term is then held to
             # being a count alone (above).
@@ -702,6 +822,10 @@ def problems(record: Any) -> list[str]:
                 if estimate_.get("above_reading") != (estimate_["difference_bytes"] >= 0):
                     found.append("estimate.above_reading does not follow from difference_bytes")
     return found
+
+
+ESTIMATE_TERMS = ("weight_bytes", "copy_bytes", "table_bytes", "activation_bytes")
+ESTIMATE_TERMS_MLX = ESTIMATE_TERMS + ("runtime_bytes", "cache_bytes")
 
 
 def check(record: Any) -> None:

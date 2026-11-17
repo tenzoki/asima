@@ -25,7 +25,9 @@
 //!   path and returns no model: MLX used the set location and did not fall
 //!   through to the compiled-in one.
 //! - (iii) A load naming a copy of `mlx.metallib` in a temporary directory
-//!   runs and returns embeddings.
+//!   runs and returns embeddings, with the memory and cache limits the
+//!   budget gives the model (layer plan step 8) and the copy term equal to
+//!   the bytes the path copied.
 //! - (iv) A second load in the same process naming the same file runs, and
 //!   one naming a different file is `Code::Argument` naming both.
 //!
@@ -46,6 +48,7 @@ use asirl::json::Value;
 use asirl::mlx;
 use asirl::model::{Backend, LoadOptions, Model};
 use asirl::pipeline::EmbedOptions;
+use asirl::weights::budget::{CacheRule, Need, machine_memory};
 use asirl::{Code, Error};
 
 /// The variable that names the case a child process runs.
@@ -233,6 +236,20 @@ fn case_iii_a_copy_of_the_shader_library_runs() {
     let model = load(&dir, Backend::Mlx, Some(&copy)).expect("the MLX path with the copied shader library");
     embeds(&model);
     println!("case (iii): {MODEL} over MLX with {} returned embeddings", copy.display());
+    // The limits the load set are the budget's for this model (layer plan
+    // step 8): the machine's memory and the cache rule's multiple of the
+    // model's activation term, and the path copied what the copy term counts.
+    let (need, limits) = Need::estimate_mlx(
+        model.config(),
+        model.path().shape().positions as usize,
+        CacheRule::RULE,
+        machine_memory().expect("hw.memsize"),
+    )
+    .expect("the MLX estimate");
+    assert_eq!(model.backend_limits(), Some(limits));
+    let CacheRule::Multiple(multiple) = CacheRule::RULE else { panic!("the rule is a multiple") };
+    assert_eq!(limits.cache, multiple * need.activations);
+    assert_eq!(model.path().own_weight_bytes() as u64, need.copies, "the copy term is every parameter the path copies");
     assert_eq!(mlx::shader_library_in_force().expect("the location in force"), Some(copy.clone()));
     drop(model);
     std::fs::remove_dir_all(copy.parent().expect("the scratch directory")).expect("the scratch directory is removed");
