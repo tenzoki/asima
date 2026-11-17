@@ -14,7 +14,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from bench.harness import closeness, configurations, raw
+from bench.harness import closeness, configurations, raw, records
 from bench.harness.adapters.base import Candidate, CannotRun, DoesNotTakePart, token_limit
 from bench.harness.requests import parse_request_bytes
 from bench.harness.tests.fakes import (
@@ -22,6 +22,7 @@ from bench.harness.tests.fakes import (
     GENERATE_LINES,
     VALID_MANIFEST,
     FakeAdapter,
+    M3_MAX,
     FakeReaders,
     fake_module,
     ready_machine,
@@ -130,7 +131,7 @@ class CommandTest(unittest.TestCase):
 
         return fake_module(create, candidates_function if candidates is not None else None)
 
-    def run_cli(self, module, *arguments):
+    def run_cli(self, module, *arguments, identify=None):
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             code = configurations.main(
@@ -149,6 +150,7 @@ class CommandTest(unittest.TestCase):
                 readers=self.readers,
                 machine_check=ready_machine,
                 now=lambda: STARTED,
+                identify=identify,
             )
         self.output, self.errors = output.getvalue(), errors.getvalue()
         return code
@@ -207,8 +209,13 @@ class CommandTest(unittest.TestCase):
         off = self.closeness_record("tiny-embedder", "fake", "off")
         self.assertFalse(off["verdict_does_not_decide_participation"])
         self.assertEqual(off["figures"]["texts_below_threshold"], 1)
-        # The machine report of the first screening is kept.
+        # The machine report of the first screening is kept, naming the machine.
         self.assertTrue(selection["machine"]["checked"])
+        self.assertEqual(selection["machine"]["id"], "apple-m2-max-64gb")
+        # Every closeness record names the machine it was measured on.
+        for name in ("broken", "off"):
+            self.assertEqual(self.closeness_record("tiny-embedder", "fake", name)["machine"]["id"], "apple-m2-max-64gb")
+        self.assertEqual(standin["machine"]["chip_class"], "m2")
         # The raw results of every measured candidate lie under --raw.
         self.assertEqual(
             sorted(path.name for path in (self.root / "raw" / "tiny-embedder").iterdir()),
@@ -237,8 +244,23 @@ class CommandTest(unittest.TestCase):
         only = selection["candidates"][0]
         self.assertIsNone(only["screening"])
         self.assertIn("without a screening", only["reason"])
-        self.assertIsNone(selection["machine"])
+        # Nothing was screened, so no machine check ran; the record still
+        # names the machine, by its identity.
+        self.assertEqual(
+            selection["machine"],
+            {"id": "apple-m2-max-64gb", "chip": "Apple M2 Max", "memory_bytes": 64 * 2**30, "chip_class": "m2"},
+        )
         self.assertEqual([event for event in self.log if event[1] == "run"], [])
+
+    def test_the_records_of_a_run_on_the_m3_max_name_the_m3_max(self):
+        module = self.module([Candidate("only")], {"only": {"results_by_position": results_with(REFERENCE_VECTORS)}})
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder", identify=lambda: M3_MAX), 0, self.errors)
+        selection = self.selection()
+        record = self.closeness_record("tiny-embedder", "fake", "only")
+        for written in (selection, record):
+            self.assertEqual(written["machine"]["id"], "apple-m3-max-128gb")
+            self.assertEqual(written["machine"]["chip_class"], "m3")
+            self.assertEqual(records.machine_of(written), "apple-m3-max-128gb")
 
     def test_no_passing_candidate_gives_an_empty_selection_with_the_reason(self):
         module = self.module(

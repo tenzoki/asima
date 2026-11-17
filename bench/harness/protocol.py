@@ -94,6 +94,17 @@ the runner runs one session per position: the first session holds every
 project in its first selected configuration, the second every project that
 has a second one, and so on. Each session has its own identifier, so each
 record file has its own name.
+
+The newest selection record is the newest one of the machine the session
+runs on: each measurement machine has its own selection records (spec,
+measurement protocol step 11; plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`, step
+30), and a record without a machine id is the M2 Max's by the legacy rule of
+`records.machine_of`. A machine with no selection record of its own reads
+none, so a project with candidates stops the run there, naming `make
+configurations`. Every record the runner writes names the machine: a run
+record through its machine report, a not-run record through the machine's
+identity block.
 """
 
 from __future__ import annotations
@@ -669,10 +680,11 @@ class Selected:
     reason: str | None = None
 
 
-def read_selected(selection_root: Path, model_dir: str, project: str) -> Selected:
+def read_selected(selection_root: Path, model_dir: str, project: str, machine_id: str | None = None) -> Selected:
     """The selected configurations of a project for a model, from its newest
-    selection record; `(None,)` where no record exists. A record written
-    under an old name of the project counts as the project's
+    selection record of the machine `machine_id` (of any machine where it is
+    None); `(None,)` where no such record exists. A record written under an
+    old name of the project counts as the project's
     (`records.PROJECT_ALIASES`); the file names begin with the session id, so
     sorting them by name orders them by session whatever the spelling."""
     directory = selection_root / model_dir
@@ -687,7 +699,12 @@ def read_selected(selection_root: Path, model_dir: str, project: str) -> Selecte
     # selection reader is imported here and not at the top.
     from bench.harness import configurations
 
-    record = configurations.read(files[-1])
+    for path in reversed(files):
+        record = configurations.read(path)
+        if machine_id is None or records.machine_of(record) == machine_id:
+            break
+    else:
+        return Selected(names=(None,))
     if not record["selected"]:
         return Selected(names=(), reason=record["reason"])
     return Selected(names=tuple(record["selected"]))
@@ -706,19 +723,22 @@ def run_model(
     find_factory: Callable[[str, str], AdapterFactory],
     readers: Readers | None,
     machine_check: Callable[[], machine.MachineReport],
+    identify: Callable[[], machine.Identity],
 ) -> list[Path]:
     """Run one model's sessions over the named projects, one per selected
     position, and write their records. `selection_root` None means no
-    selection record is read and every project receives no name."""
+    selection record is read and every project receives no name. `identify`
+    names the machine the records are written on (module header)."""
     request_set, reference = read_request_set(requests_root, model)
     part = manifest.part_of(model)
     started = _next_start(now(), None)
+    identity = identify().as_record()
 
     selected = {
         project: (
             Selected(names=(None,))
             if selection_root is None
-            else read_selected(selection_root, model["dir"], project)
+            else read_selected(selection_root, model["dir"], project, identity["id"])
         )
         for project in projects
     }
@@ -735,6 +755,7 @@ def run_model(
                 dry=dry,
                 request_set=request_set,
                 reason=reason,
+                machine=identity,
             )
         )
 
@@ -826,9 +847,12 @@ def main(
     readers: Readers | None = None,
     machine_check: Callable[[], machine.MachineReport] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    identify: Callable[[], machine.Identity] | None = None,
 ) -> int:
     """The keyword parameters exist for the tests, which hand in a fake
-    adapter, stand-in readers and a fixed clock."""
+    adapter, stand-in readers, a fixed clock and a stand-in machine; a
+    stand-in machine check stands in for the machine's identity as well."""
+    identify = machine.identity_reader(identify, machine_check)
     parser = argparse.ArgumentParser(
         prog="python3 -m bench.harness.protocol",
         description="Run the measurement protocol: one session per model over the named projects.",
@@ -883,6 +907,7 @@ def main(
                 find_factory=find_factory,
                 readers=readers,
                 machine_check=machine_check,
+                identify=identify,
             )
             for path in written:
                 print(f"{path}  {records.read(path)['status']}")

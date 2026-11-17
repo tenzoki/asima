@@ -26,17 +26,41 @@ The protocol runner takes the check as a callable, `check` by default. A test
 hands it a stand-in, and `read_unchecked` records the state without judging it,
 so that neither a test nor a dry run depends on what the machine happens to be
 doing.
+
+The machine's identity
+----------------------
+
+The project has two measurement machines (spec, measurement protocol step 11),
+and every record the harness writes names the one it was measured on (plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`, step
+30). The id is `<cpu brand, lowercased, spaces as hyphens>-<memory in GiB>gb`,
+from `machdep.cpu.brand_string` and `hw.memsize` and nothing else: no host
+name, user or account enters it, so two checkouts on one Mac name the same
+machine and the id says nothing about who ran the session. The M2 Max with
+64 GB is `apple-m2-max-64gb`, the M3 Max with 128 GB `apple-m3-max-128gb`.
+`MEASUREMENT_MACHINES` maps each to the chip class whose routing entries it
+measures (step 9 of the protocol); any other Mac has an id and no class.
+
+`identify` reads the two figures without waiting or judging, for the records
+that rest on no machine check (closeness, not-run, a selection without a
+screening); a `MachineReport` carries the same identity in its record. The
+records written before step 30 carry no id; `records.machine_of` reads them
+as the M2 Max's (the legacy rule).
+
+    python3 -B -m bench.harness.machine --id
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import platform
 import re
 import subprocess
+import sys
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Callable
+from typing import Callable, Sequence
 
 from bench.harness import readers
 
@@ -58,8 +82,73 @@ MAINS_POWER = "AC Power"
 _POWER_SOURCE = re.compile(r"Now drawing from '([^']*)'")
 
 
+# The measurement machines and the chip class each one measures (spec,
+# measurement protocol steps 9 and 11; runtime/src/device.rs names the classes).
+MEASUREMENT_MACHINES = {"apple-m2-max-64gb": "m2", "apple-m3-max-128gb": "m3"}
+
+GIB = 2**30
+
+
 class MachineError(RuntimeError):
     """The machine state could not be read, or the environment names no usable bar."""
+
+
+def machine_id(chip: str, memory_bytes: int) -> str:
+    """The id of a machine with this CPU brand and this much memory (module
+    header, "The machine's identity"). The memory is rounded to whole GiB."""
+    name = "-".join(chip.lower().split())
+    if not name:
+        raise MachineError("the CPU brand is empty, so the machine has no id")
+    if type(memory_bytes) is not int or memory_bytes <= 0:
+        raise MachineError(f"the memory size {memory_bytes!r} is not a positive number of bytes")
+    return f"{name}-{round(memory_bytes / GIB)}gb"
+
+
+def chip_class_of(identifier: str) -> str | None:
+    """The chip class a measurement machine measures, None for any other machine."""
+    return MEASUREMENT_MACHINES.get(identifier)
+
+
+@dataclass(frozen=True)
+class Identity:
+    """What names a machine in a record: the CPU brand and the memory, and
+    the id and chip class that follow from them."""
+
+    chip: str
+    memory_bytes: int
+
+    @property
+    def id(self) -> str:
+        return machine_id(self.chip, self.memory_bytes)
+
+    @property
+    def chip_class(self) -> str | None:
+        return chip_class_of(self.id)
+
+    def as_record(self) -> dict:
+        return {"id": self.id, "chip": self.chip, "memory_bytes": self.memory_bytes, "chip_class": self.chip_class}
+
+
+def identify() -> Identity:
+    """The identity of the machine the harness runs on, read without waiting."""
+    return Identity(
+        chip=_command("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string").strip(),
+        memory_bytes=int(_command("/usr/sbin/sysctl", "-n", "hw.memsize")),
+    )
+
+
+def identity_reader(
+    identify_: Callable[[], Identity] | None, check_: Callable[[], MachineReport] | None
+) -> Callable[[], Identity]:
+    """What a command reads the machine's identity with: the one it was
+    handed; else, where it was handed a stand-in machine check, the identity
+    of the state that stand-in reports, so that a test reads no machine; else
+    `identify`."""
+    if identify_ is not None:
+        return identify_
+    if check_ is not None:
+        return lambda: check_().identity
+    return identify
 
 
 @dataclass(frozen=True)
@@ -109,6 +198,10 @@ class MachineState:
     load_average_1m: float
     gpu_utilisation_percent: float
 
+    @property
+    def identity(self) -> Identity:
+        return Identity(chip=self.chip, memory_bytes=self.memory_bytes)
+
 
 @dataclass(frozen=True)
 class Wait:
@@ -145,9 +238,16 @@ class MachineReport:
     def ready(self) -> bool:
         return self.checked and not self.failures
 
+    @property
+    def identity(self) -> Identity:
+        return self.state.identity
+
     def as_record(self) -> dict:
+        identity = self.identity
         return {
+            "id": identity.id,
             **asdict(self.state),
+            "chip_class": identity.chip_class,
             **self.bars.as_record(),
             "checked": self.checked,
             "failures": list(self.failures),
@@ -255,3 +355,22 @@ def _command(*arguments: str) -> str:
     if completed.returncode != 0:
         raise MachineError(f"{arguments[0]} exited {completed.returncode}: {completed.stderr.strip()}")
     return completed.stdout
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python3 -B -m bench.harness.machine",
+        description="Name the machine the harness runs on.",
+    )
+    parser.add_argument("--id", action="store_true", required=True, help="print the machine id the records carry")
+    parser.parse_args(arguments)
+    try:
+        print(identify().id)
+    except MachineError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

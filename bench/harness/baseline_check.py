@@ -95,6 +95,24 @@ status `not_measurable`, whose reason the record check requires: the case
 plan steps 17 and 19 report.
 
 Every failure names the model, the project and the configuration.
+
+Per machine
+-----------
+
+Each measurement machine has its own result, selection and closeness
+records, and a model meets the criterion only when it meets it on each
+machine (spec, measurement protocol step 11; plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`, step
+30). So the check runs once per machine that has result records under
+`--results`, each run reading only that machine's records: the result
+records, the selection record in force and the closeness record in force
+are all chosen among the records of the one machine (`records.machine_of`,
+under which a record without a machine id is the M2 Max's). A machine with
+no result records is not a failure of the others. The output is one block
+per machine, headed `machine <id>`, with its count, and the total last.
+`--machine <id>` checks that one machine alone, and a machine named there
+without records fails on every pair. A directory without any result record
+is checked as the machine the check runs on.
 """
 
 from __future__ import annotations
@@ -103,9 +121,9 @@ import argparse
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
-from bench.harness import closeness, configurations, manifest, protocol, records
+from bench.harness import closeness, configurations, machine, manifest, protocol, records
 from bench.harness.requests import ENCODER_KINDS
 
 # The statuses a deciding record may carry.
@@ -156,34 +174,66 @@ class Inputs:
     checksets_frozen: Mapping[str, str]
     projects: Sequence[str]
     must_be_timed: Sequence[str]
+    # The one machine to check, or None for every machine with result records.
+    machine: str | None = None
+    # The machine a directory without result records is checked as.
+    this_machine: Callable[[], str] = lambda: machine.identify().id
+
+
+@dataclass(frozen=True)
+class Block:
+    """The findings of one machine; `machine` is None for the files under
+    `--results` that are no result record and so name no machine."""
+
+    machine: str | None
+    findings: list[Finding]
+
+
+def check_by_machine(models: Sequence[Mapping[str, Any]], inputs: Inputs) -> list[Block]:
+    """Every finding over the given models, one block per machine (module
+    header, "Per machine")."""
+    unreadable: list[Finding] = []
+    by_machine = _read_results(inputs.results, unreadable)
+    if inputs.machine is not None:
+        machines = [inputs.machine]
+    else:
+        machines = sorted(by_machine) or [inputs.this_machine()]
+    blocks = [Block(None, unreadable)] if unreadable else []
+    for machine_id in machines:
+        by_pair = by_machine.get(machine_id, {})
+        findings: list[Finding] = []
+        for model in models:
+            for project in inputs.projects:
+                found = by_pair.get((model["name"], records.project_name(project)), [])
+                findings.extend(_check_pair(model, project, found, inputs, machine_id))
+        blocks.append(Block(machine_id, findings))
+    return blocks
 
 
 def check(models: Sequence[Mapping[str, Any]], inputs: Inputs) -> list[Finding]:
-    """Every finding over the given models, failures and passes alike."""
-    findings: list[Finding] = []
-    by_pair = _read_results(inputs.results, findings)
-    for model in models:
-        for project in inputs.projects:
-            found = by_pair.get((model["name"], records.project_name(project)), [])
-            findings.extend(_check_pair(model, project, found, inputs))
-    return findings
+    """Every finding over the given models, failures and passes alike, the
+    blocks of all machines in one list."""
+    return [finding for block in check_by_machine(models, inputs) for finding in block.findings]
 
 
 # --- Reading ---------------------------------------------------------------------
 
 
-def _read_results(results: Path, findings: list[Finding]) -> dict[tuple[str, str], list[dict]]:
-    """Every result record below `results`, keyed by model and project. A
-    file that fails the record check is a failure naming the file."""
-    by_pair: dict[tuple[str, str], list[dict]] = {}
+def _read_results(results: Path, findings: list[Finding]) -> dict[str, dict[tuple[str, str], list[dict]]]:
+    """Every result record below `results`, keyed by machine, then by model
+    and project. A file that fails the record check, the legacy rule of its
+    machine among them, is a failure naming the file."""
+    by_machine: dict[str, dict[tuple[str, str], list[dict]]] = {}
     for path in sorted(results.rglob("*.json")) if results.is_dir() else []:
         try:
             record = records.read(path)
+            machine_id = records.machine_of(record)
         except (records.RecordError, OSError) as error:
             findings.append(Finding(str(path), "-", None, False, f"not a result record: {error}"))
             continue
-        by_pair.setdefault((record["model"], records.project_name(record["project"])), []).append(record)
-    return by_pair
+        pair = (record["model"], records.project_name(record["project"]))
+        by_machine.setdefault(machine_id, {}).setdefault(pair, []).append(record)
+    return by_machine
 
 
 def _files_of(directory: Path, project: str, suffix: str) -> list[Path]:
@@ -201,14 +251,15 @@ def _newest(found: Sequence[dict]) -> dict:
 
 
 def _read_selection(
-    root: Path, model: Mapping[str, Any], project: str, findings: list[Finding], *, not_after: str | None
+    root: Path, model: Mapping[str, Any], project: str, findings: list[Finding], *, not_after: str | None, machine_id: str
 ) -> dict | None:
-    """The selection record in force: the newest one of the pair whose
-    session id is not later than `not_after`, the session id of the pair's
-    newest result record, or None where none exists or the pair has no result
-    record. A selection record later than `not_after` is a note naming its
-    configurations; a file that fails its check is named whatever its
-    session."""
+    """The selection record in force on the machine `machine_id`: the newest
+    one of the pair and the machine whose session id is not later than
+    `not_after`, the session id of the pair's newest result record there, or
+    None where none exists or the pair has no result record. A selection
+    record of the machine later than `not_after` is a note naming its
+    configurations; a record of another machine is not read; a file that
+    fails its check is named whatever its session."""
     found = []
     directory = root / model["dir"]
     for path in _files_of(directory, project, ".json"):
@@ -218,6 +269,8 @@ def _read_selection(
             findings.append(Finding(model["name"], project, None, False, f"not a selection record: {error}"))
             continue
         if record["model"] != model["name"] or records.project_name(record["project"]) != records.project_name(project):
+            continue
+        if records.machine_of(record) != machine_id:
             continue
         if not_after is not None and record["session"]["id"] <= not_after:
             found.append(record)
@@ -235,12 +288,19 @@ def _read_selection(
 
 
 def _read_closeness(
-    root: Path, model: Mapping[str, Any], project: str, configuration: str, findings: list[Finding], *, not_after: str
+    root: Path,
+    model: Mapping[str, Any],
+    project: str,
+    configuration: str,
+    findings: list[Finding],
+    *,
+    not_after: str,
+    machine_id: str,
 ) -> dict | None:
-    """The newest closeness record of the model, project and configuration
-    whose session id is not later than `not_after`, the result record's, or
-    None where none exists. A file that fails its check is named whatever
-    its session."""
+    """The newest closeness record of the model, project, configuration and
+    machine whose session id is not later than `not_after`, the result
+    record's, or None where none exists. A file that fails its check is
+    named whatever its session and machine."""
     found = []
     directory = root / model["dir"]
     for path in _files_of(directory, project, f"-{configuration}.json"):
@@ -254,6 +314,7 @@ def _read_closeness(
             and records.project_name(record["project"]) == records.project_name(project)
             and record["configuration"] == configuration
             and record["session"]["id"] <= not_after
+            and records.machine_of(record) == machine_id
         ):
             found.append(record)
     return _newest(found) if found else None
@@ -262,11 +323,17 @@ def _read_closeness(
 # --- One pair ----------------------------------------------------------------------
 
 
-def _check_pair(model: Mapping[str, Any], project: str, found: Sequence[dict], inputs: Inputs) -> list[Finding]:
+def _check_pair(
+    model: Mapping[str, Any], project: str, found: Sequence[dict], inputs: Inputs, machine_id: str
+) -> list[Finding]:
+    """One pair on one machine: `found` holds the pair's result records of
+    that machine."""
     findings: list[Finding] = []
     name = model["name"]
     newest_session = _newest(found)["session"]["id"] if found else None
-    selection = _read_selection(inputs.selection, model, project, findings, not_after=newest_session)
+    selection = _read_selection(
+        inputs.selection, model, project, findings, not_after=newest_session, machine_id=machine_id
+    )
 
     if selection is None:
         if not found:
@@ -297,12 +364,12 @@ def _check_pair(model: Mapping[str, Any], project: str, found: Sequence[dict], i
             deciding.append((configuration, _newest(in_configuration)))
 
     for configuration, record in deciding:
-        findings.extend(_check_record(model, project, configuration, record, inputs))
+        findings.extend(_check_record(model, project, configuration, record, inputs, machine_id))
     return findings
 
 
 def _check_record(
-    model: Mapping[str, Any], project: str, configuration: str | None, record: dict, inputs: Inputs
+    model: Mapping[str, Any], project: str, configuration: str | None, record: dict, inputs: Inputs, machine_id: str
 ) -> list[Finding]:
     """The deciding record of one configuration: its status, and for a timed
     one its machine state, its request set and its closeness record."""
@@ -334,10 +401,16 @@ def _check_record(
     findings: list[Finding] = []
     if status in STATUSES_WITH_CLOSENESS:
         close = _read_closeness(
-            inputs.closeness, model, project, configuration, findings, not_after=record["session"]["id"]
+            inputs.closeness,
+            model,
+            project,
+            configuration,
+            findings,
+            not_after=record["session"]["id"],
+            machine_id=machine_id,
         )
         if close is None:
-            problems.append("no closeness record of the session or before it")
+            problems.append(f"no closeness record of the session or before it on {machine_id}")
         else:
             problems.extend(
                 _closeness_problems(
@@ -400,7 +473,9 @@ def _files(model_files: Sequence[Mapping[str, str]]) -> list[tuple[str, str]]:
 # --- Command line ----------------------------------------------------------------
 
 
-def main(arguments: Sequence[str] | None = None) -> int:
+def main(arguments: Sequence[str] | None = None, *, this_machine: Callable[[], str] | None = None) -> int:
+    """`this_machine` exists for the tests; it names the machine a directory
+    without result records is checked as."""
     parser = argparse.ArgumentParser(
         prog="python3 -m bench.harness.baseline_check",
         description="Check that every pair of model and project has its deciding result record, "
@@ -428,6 +503,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
     chosen = parser.add_mutually_exclusive_group()
     chosen.add_argument("--model", help="one model, by its name or its directory name")
     chosen.add_argument("--part", choices=manifest.PARTS, help="every model of one part")
+    parser.add_argument(
+        "--machine",
+        metavar="ID",
+        help="check this machine alone, by its id (python3 -B -m bench.harness.machine --id); "
+        "default: every machine with result records, each in its own block",
+    )
     options = parser.parse_args(arguments)
 
     projects = options.project or list(protocol.COMPARISON_PROJECTS)
@@ -448,6 +529,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             checksets_frozen=closeness.frozen_hashes(options.checksets_frozen),
             projects=projects,
             must_be_timed=options.must_be_timed,
+            machine=options.machine,
+            **({} if this_machine is None else {"this_machine": this_machine}),
         )
     except OSError as error:
         print(f"error: {error.filename}: {error.strerror}", file=sys.stderr)
@@ -456,19 +539,28 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    findings = check(chosen_models, inputs)
-    failed = 0
-    for finding in findings:
-        if finding.note:
-            print(finding.line())
-        elif finding.passed:
-            print(finding.line())
-        else:
-            failed += 1
-            print(finding.line(), file=sys.stderr)
-    passed = sum(1 for finding in findings if finding.passed and not finding.note)
-    print(f"{passed} passed, {failed} failed")
-    return 1 if failed else 0
+    try:
+        blocks = check_by_machine(chosen_models, inputs)
+    except machine.MachineError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    total_passed = total_failed = 0
+    for block in blocks:
+        print("files that are no result record" if block.machine is None else f"machine {block.machine}")
+        passed = failed = 0
+        for finding in block.findings:
+            if finding.note or finding.passed:
+                print(finding.line())
+                passed += 0 if finding.note else 1
+            else:
+                failed += 1
+                print(finding.line(), file=sys.stderr)
+        if block.machine is not None:
+            print(f"machine {block.machine}: {passed} passed, {failed} failed")
+        total_passed += passed
+        total_failed += failed
+    print(f"{total_passed} passed, {total_failed} failed")
+    return 1 if total_failed else 0
 
 
 if __name__ == "__main__":

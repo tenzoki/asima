@@ -161,5 +161,42 @@ class ReportTest(unittest.TestCase):
         self.assertEqual((lowered["load_max"], lowered["gpu_max_percent"]), (1.0, 5.0))
 
 
+
+class IdentityTest(unittest.TestCase):
+    def test_the_id_is_the_lowercased_brand_with_hyphens_and_the_memory_in_gib(self):
+        self.assertEqual(machine.machine_id("Apple M2 Max", 64 * 2**30), "apple-m2-max-64gb")
+        self.assertEqual(machine.machine_id("Apple M3 Max", 128 * 2**30), "apple-m3-max-128gb")
+        self.assertEqual(machine.machine_id("  Apple   M4 Pro ", 24 * 2**30), "apple-m4-pro-24gb")
+
+    def test_the_two_measurement_machines_and_their_chip_classes(self):
+        self.assertEqual(machine.MEASUREMENT_MACHINES, {"apple-m2-max-64gb": "m2", "apple-m3-max-128gb": "m3"})
+        self.assertEqual(machine.Identity("Apple M3 Max", 128 * 2**30).chip_class, "m3")
+        # Any other Mac has an id and no class.
+        other = machine.Identity("Apple M4 Pro", 24 * 2**30)
+        self.assertEqual((other.id, other.chip_class), ("apple-m4-pro-24gb", None))
+
+    def test_the_identity_block_names_nothing_but_the_chip_and_the_memory(self):
+        self.assertEqual(
+            machine.Identity("Apple M2 Max", 64 * 2**30).as_record(),
+            {"id": "apple-m2-max-64gb", "chip": "Apple M2 Max", "memory_bytes": 64 * 2**30, "chip_class": "m2"},
+        )
+
+    def test_an_empty_brand_or_no_memory_has_no_id(self):
+        for chip, memory in (("", 2**30), ("Apple M2", 0), ("Apple M2", -1)):
+            with self.subTest(chip=chip, memory=memory), self.assertRaises(machine.MachineError):
+                machine.machine_id(chip, memory)
+
+    def test_the_report_names_the_machine_and_its_class(self):
+        record = machine.MachineReport(READY, checked=True, failures=()).as_record()
+        self.assertEqual((record["id"], record["chip_class"]), ("apple-m2-max-64gb", "m2"))
+
+    def test_a_stand_in_check_stands_in_for_the_identity(self):
+        report = machine.MachineReport(dataclasses.replace(READY, chip="Apple M3 Max", memory_bytes=128 * 2**30), True, ())
+        given = machine.Identity("Apple M4 Pro", 24 * 2**30)
+        self.assertEqual(machine.identity_reader(lambda: given, lambda: report)(), given)
+        self.assertEqual(machine.identity_reader(None, lambda: report)().id, "apple-m3-max-128gb")
+        self.assertIs(machine.identity_reader(None, None), machine.identify)
+
+
 if __name__ == "__main__":
     unittest.main()

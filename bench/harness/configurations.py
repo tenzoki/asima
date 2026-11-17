@@ -64,7 +64,9 @@ The selection record
     {
       "schema": 1, "model", "project", "kind", "project_version", "date",
       "session": {"id"}, "request_set": {"path", "sha256"},
-      "machine": the report of the first screening, or null,
+      "machine": the report of the first screening, or the identity block
+                 of the machine where nothing was screened (null in a record
+                 written before plan step 30),
       "candidates": [
         {"name", "stands_in_for", "settings", "model_files",
          "closeness": {"path", "sha256", "status", "verdict"} or null,
@@ -76,7 +78,13 @@ The selection record
       "selected": [names in order], "reason": str or null
     }
 
-The newest record of a model and project is the one that holds.
+The newest record of a model and project is the one that holds, on each
+machine: every closeness and selection record names the machine it was
+written on (`machine.id`, plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`, step
+30), because each measurement machine has its own (spec, measurement
+protocol step 11), and a record without the id is the M2 Max's by the legacy
+rule of `records.machine_of`.
 """
 
 from __future__ import annotations
@@ -220,8 +228,11 @@ class Run:
     readers: protocol.Readers | None
     machine_check: Callable[[], machine.MachineReport]
     restrict_to: Sequence[str] = ()
+    # The machine every record of the run names; read once, without a check.
+    identify: Callable[[], machine.Identity] = machine.identify
     written: list[Path] = field(default_factory=list)
     _request_set: tuple[RequestSet, dict[str, int] | None] | None = None
+    _identity: machine.Identity | None = None
 
     @property
     def kind(self) -> str:
@@ -230,6 +241,12 @@ class Run:
     @property
     def session_id(self) -> str:
         return protocol.session_id(self.started)
+
+    def identity(self) -> dict:
+        """The identity block of the machine the run writes its records on."""
+        if self._identity is None:
+            self._identity = self.identify()
+        return self._identity.as_record()
 
     def request_set(self) -> tuple[RequestSet, dict[str, int] | None]:
         """The frozen request set of the model, read once, with the reference
@@ -335,6 +352,7 @@ class Run:
             date=protocol.iso_date(self.started),
             check_set={"path": check_set.source, "sha256": check_set.sha256},
             verdict_does_not_decide_participation=flag,
+            machine=self.identity(),
         )
 
         def not_measurable(reason: str) -> _Measured:
@@ -614,7 +632,7 @@ class Run:
             "date": protocol.iso_date(self.started),
             "session": {"id": self.session_id},
             "request_set": {"path": request_set.source, "sha256": request_set.sha256},
-            "machine": machine_report,
+            "machine": machine_report if machine_report is not None else self.identity(),
             "candidates": [entry.as_record() for entry in measured],
             "selected": selected,
             "reason": reason,
@@ -651,6 +669,8 @@ def problems(record: Any) -> list[str]:
         found.append("request_set is not an object with path and sha256")
     if record.get("machine") is not None and not isinstance(record["machine"], dict):
         found.append("machine is neither an object nor null")
+    else:
+        found.extend(records.machine_problems(record.get("machine")))
     candidates = record.get("candidates")
     if not isinstance(candidates, list):
         found.append("candidates is not a list")
@@ -746,9 +766,12 @@ def main(
     readers: protocol.Readers | None = None,
     machine_check: Callable[[], machine.MachineReport] | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    identify: Callable[[], machine.Identity] | None = None,
 ) -> int:
     """The keyword parameters exist for the tests, which hand in fake adapter
-    modules, stand-in readers and a fixed clock."""
+    modules, stand-in readers, a fixed clock and a stand-in machine; a
+    stand-in machine check stands in for the machine's identity as well."""
+    identify = machine.identity_reader(identify, machine_check)
     parser = argparse.ArgumentParser(
         prog="python3 -m bench.harness.configurations",
         description="Measure the closeness of a project's candidates, screen them and write the selection.",
@@ -811,6 +834,7 @@ def main(
                 readers=readers,
                 machine_check=machine_check,
                 restrict_to=tuple(options.candidate),
+                identify=identify,
             ).run()
             for path in written:
                 print(path)

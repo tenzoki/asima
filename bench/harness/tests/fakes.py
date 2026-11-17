@@ -3,6 +3,7 @@ and small request sets. Nothing here runs a model or reads the machine."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import types
 from typing import Callable, Mapping, Sequence
@@ -274,8 +275,11 @@ class FakeReaders:
         return FakeSampler(self.samples)
 
 
+# The M2 Max with 64 GB, so that a record of a fake session pairs with the
+# records the tests write without a machine id, which the legacy rule reads
+# as the M2 Max's (`records.machine_of`). `state_of` gives another machine.
 _STATE = machine.MachineState(
-    chip="Test Chip",
+    chip="Apple M2 Max",
     memory_bytes=64 * GIB,
     os_version="27.2",
     power_source=machine.MAINS_POWER,
@@ -284,8 +288,18 @@ _STATE = machine.MachineState(
 )
 
 
+# The second measurement machine (spec, measurement protocol step 11).
+M3_MAX = machine.Identity(chip="Apple M3 Max", memory_bytes=128 * GIB)
+
+
 def ready_machine() -> machine.MachineReport:
     return machine.MachineReport(state=_STATE, checked=True, failures=())
+
+
+def ready_machine_of(identity: machine.Identity) -> Callable[[], machine.MachineReport]:
+    """A machine check that passes on the machine `identity` names."""
+    state = dataclasses.replace(_STATE, chip=identity.chip, memory_bytes=identity.memory_bytes)
+    return lambda: machine.MachineReport(state=state, checked=True, failures=())
 
 
 def busy_machine() -> machine.MachineReport:

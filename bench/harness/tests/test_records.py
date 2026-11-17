@@ -30,17 +30,20 @@ def session_record(request_set, **options) -> dict:
     return session.run().records[0]
 
 
+NOT_RUN = dict(
+    status=records.STATUS_CANNOT_RUN,
+    model="test-model",
+    project="a",
+    session_id="20261109T201500Z",
+    date="2026-11-09T20:15:00Z",
+    dry=True,
+    request_set=embed_set(),
+    reason="no route for the architecture",
+)
+
+
 def not_run(status=records.STATUS_CANNOT_RUN) -> dict:
-    return records.not_run_record(
-        status=status,
-        model="test-model",
-        project="a",
-        session_id="20261109T201500Z",
-        date="2026-11-09T20:15:00Z",
-        dry=True,
-        request_set=embed_set(),
-        reason="no route for the architecture",
-    )
+    return records.not_run_record(**{**NOT_RUN, "status": status})
 
 
 class CheckTest(unittest.TestCase):
@@ -198,6 +201,65 @@ class FileTest(unittest.TestCase):
         code, _, errors = self.run_check(self.directory)
         self.assertEqual(code, 1)
         self.assertIn("not a JSON file", errors)
+
+
+
+class MachineTest(unittest.TestCase):
+    """The machine a record names, the legacy rule and the lead test
+    (plan `261116-2028-…`, step 30)."""
+
+    def setUp(self):
+        self.timed = session_record(embed_set())
+
+    def test_a_new_record_names_its_machine(self):
+        self.assertEqual(self.timed["machine"]["id"], "apple-m2-max-64gb")
+        self.assertEqual(records.machine_of(self.timed), "apple-m2-max-64gb")
+        cannot = records.not_run_record(**{**NOT_RUN, "machine": {"id": "apple-m3-max-128gb", "chip": "Apple M3 Max"}})
+        self.assertEqual(records.problems(cannot), [])
+        self.assertEqual(records.machine_of(cannot), "apple-m3-max-128gb")
+
+    def test_a_record_without_an_id_is_the_m2_maxs(self):
+        legacy = copy.deepcopy(self.timed)
+        del legacy["machine"]["id"]
+        self.assertEqual(records.problems(legacy), [])
+        self.assertEqual(records.machine_of(legacy), records.LEGACY_MACHINE_ID)
+        # A not-run record of before step 30 has no machine block at all.
+        self.assertNotIn("machine", not_run())
+        self.assertEqual(records.machine_of(not_run()), "apple-m2-max-64gb")
+
+    def test_a_record_without_an_id_naming_another_chip_fails(self):
+        other = copy.deepcopy(self.timed)
+        del other["machine"]["id"]
+        other["machine"]["chip"] = "Apple M3 Max"
+        found = records.problems(other)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("'Apple M3 Max'", found[0])
+        with self.assertRaises(records.RecordError) as caught:
+            records.machine_of(other)
+        self.assertIn("Apple M2 Max", str(caught.exception))
+
+    def test_an_id_that_is_not_one_fails(self):
+        for value in ("", "Apple M2 Max", "apple-m2-max", 64):
+            broken = copy.deepcopy(self.timed)
+            broken["machine"]["id"] = value
+            with self.subTest(value=value):
+                self.assertTrue(any("machine.id" in problem for problem in records.problems(broken)))
+
+    def test_the_lead_test_refuses_two_machines_naming_both(self):
+        faster = session_record(embed_set(), base_seconds=0.5)
+        self.assertTrue(records.lead_test(faster, self.timed).leads)
+        elsewhere = copy.deepcopy(faster)
+        elsewhere["machine"]["id"] = "apple-m3-max-128gb"
+        with self.assertRaises(records.RecordError) as caught:
+            records.lead_test(elsewhere, self.timed)
+        self.assertIn("apple-m3-max-128gb", str(caught.exception))
+        self.assertIn("apple-m2-max-64gb", str(caught.exception))
+        # A legacy record is the M2 Max's, and joins an M2 Max record.
+        legacy = copy.deepcopy(self.timed)
+        del legacy["machine"]["id"]
+        self.assertTrue(records.lead_test(faster, legacy).leads)
+        with self.assertRaises(records.RecordError):
+            records.lead_test(elsewhere, legacy)
 
 
 if __name__ == "__main__":

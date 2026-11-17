@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import io
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -16,12 +17,14 @@ from unittest import mock
 from bench.harness import baseline_check, closeness, configurations, manifest, protocol, records
 from bench.harness.requests import KIND_EMBED, KIND_GENERATE
 from bench.harness.tests.fakes import (
+    M3_MAX,
     VALID_MANIFEST,
     FakeAdapter,
     FakeReaders,
     embed_set,
     generate_set,
     ready_machine,
+    ready_machine_of,
     unchecked_machine,
 )
 
@@ -116,7 +119,7 @@ class BaselineCheckTest(unittest.TestCase):
     def write_result(self, record: dict) -> Path:
         return records.write(record, self.results / self.models.model(record["model"])["dir"])
 
-    def write_selection(self, model: str, project: str, selected, reason=None) -> Path:
+    def write_selection(self, model: str, project: str, selected, reason=None, *, machine=None) -> Path:
         started = self.next_start()
         kind = KIND_GENERATE if model == GENERATIVE else KIND_EMBED
         record = {
@@ -128,7 +131,7 @@ class BaselineCheckTest(unittest.TestCase):
             "date": protocol.iso_date(started),
             "session": {"id": protocol.session_id(started)},
             "request_set": {"path": "x", "sha256": "ab" * 32},
-            "machine": None,
+            "machine": machine,
             "candidates": [
                 {
                     "name": name, "stands_in_for": None, "settings": {}, "model_files": [], "closeness": None,
@@ -143,10 +146,11 @@ class BaselineCheckTest(unittest.TestCase):
 
     def closeness_record(
         self, model: str, project: str, configuration: str = "default", *, verdict="pass", through=None,
-        version="1.2.3", model_files=None, reason=None, check_set_sha256=None, flag=False,
+        version="1.2.3", model_files=None, reason=None, check_set_sha256=None, flag=False, machine=None,
     ) -> dict:
         """A closeness record as `configurations` writes one; `through` names
-        the project it was measured through where that is another."""
+        the project it was measured through where that is another. Without
+        `machine`, the identity block, it is a record of before step 30."""
         started = self.next_start()
         kind = KIND_GENERATE if model == GENERATIVE else KIND_EMBED
         directory = configurations.CHECKSET_DIRECTORY[kind]
@@ -165,6 +169,7 @@ class BaselineCheckTest(unittest.TestCase):
                 "sha256": check_set_sha256 or self.checksets_frozen[f"{directory}/{model_dir}.jsonl"],
             },
             verdict_does_not_decide_participation=flag,
+            machine=machine,
         )
         if reason is not None:
             return closeness.closeness_record(**common, reason=reason)
@@ -612,6 +617,113 @@ class BaselineCheckTest(unittest.TestCase):
         self.assertIn(f"note    {EMBEDDER}  {ASIRL}  -", output)
         self.assertIn("5 passed, 0 failed", output)
 
+    # --- Per machine (companion plan 261116-2028, step 30) --------------------------
+
+    def write_asirl_on_the_m3_max(self, configuration: str = "default") -> None:
+        """asirl's records for the embedder as a comparison run on the M3 Max
+        writes them, each naming the M3 Max."""
+        self.write_selection(EMBEDDER, ASIRL, [configuration], machine=ready_machine_of(M3_MAX)().as_record())
+        self.write_closeness(self.closeness_record(EMBEDDER, ASIRL, configuration, machine=M3_MAX.as_record()))
+        self.write_result(self.session_record(EMBEDDER, ASIRL, configuration, machine=ready_machine_of(M3_MAX)))
+
+    def blocks(self, machine=None) -> dict:
+        self.projects = COMPARISON_PROJECTS
+        self.must_be_timed = (ASIRL,)
+        inputs = baseline_check.Inputs(
+            results=self.results,
+            selection=self.selection,
+            closeness=self.closeness,
+            requests_frozen=self.requests_frozen,
+            checksets_frozen=self.checksets_frozen,
+            projects=self.projects,
+            must_be_timed=self.must_be_timed,
+            machine=machine,
+            this_machine=lambda: "apple-m2-max-64gb",
+        )
+        found = baseline_check.check_by_machine([self.models.model(EMBEDDER)], inputs)
+        return {block.machine: [finding.line() for finding in block.findings if not finding.passed] for block in found}
+
+    def test_a_legacy_closeness_record_pairs_with_a_new_m2_max_result(self):
+        result = records.read(sorted((self.results / EMBEDDER).glob("*-llamacpp.json"))[-1])
+        close = closeness.read(sorted((self.closeness / EMBEDDER).glob("*-llamacpp-f16-whole.json"))[-1])
+        self.assertEqual(result["machine"]["id"], "apple-m2-max-64gb")
+        self.assertNotIn("machine", close)
+        self.assertIn(
+            f"ok      {EMBEDDER}  llamacpp  f16-whole  timed  closeness measured pass",
+            [finding.line() for finding in self.findings()],
+        )
+
+    def test_an_m3_max_closeness_record_does_not_pair_with_an_m2_max_result(self):
+        for path in (self.closeness / EMBEDDER).glob("*-llamacpp-f16-whole.json"):
+            path.unlink()
+        self.write_closeness(self.closeness_record(EMBEDDER, "llamacpp", "f16-whole", machine=M3_MAX.as_record()))
+        self.write_result(self.session_record(EMBEDDER, "llamacpp", "f16-whole"))
+        self.assert_one_failure(f"{EMBEDDER}  llamacpp  f16-whole", "no closeness record", "on apple-m2-max-64gb")
+
+    def test_a_result_without_a_machine_id_naming_another_chip_fails(self):
+        path = sorted((self.results / EMBEDDER).glob("*-llamacpp.json"))[-1]
+        record = records.read(path)
+        del record["machine"]["id"]
+        record["machine"]["chip"] = "Apple M3 Max"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        failures = self.failures()
+        self.assertTrue(any("not a result record" in line and "Apple M3 Max" in line for line in failures), failures)
+
+    def test_each_machine_is_checked_apart_and_one_failing_leaves_the_other_green(self):
+        self.write_asirl()
+        self.write_asirl_on_the_m3_max()
+        blocks = self.blocks()
+        self.assertEqual(list(blocks), ["apple-m2-max-64gb", "apple-m3-max-128gb"])
+        # The M2 Max's comparison is complete; asirl's newer selection of the
+        # M3 Max is no note of the M2 Max's, because it is not of that machine.
+        self.assertEqual(blocks["apple-m2-max-64gb"], [])
+        self.assertEqual(self.notes(models=[self.models.model(EMBEDDER)]), [])
+        # On the M3 Max asirl passes on its own records, and the four
+        # comparison projects have none there yet.
+        m3 = blocks["apple-m3-max-128gb"]
+        self.assertEqual(len(m3), 4, m3)
+        self.assertTrue(all("no result record" in line for line in m3), m3)
+        self.assertFalse(any(f"  {ASIRL}  " in line for line in m3), m3)
+        # One machine alone, by its id.
+        self.assertEqual(self.blocks("apple-m2-max-64gb"), {"apple-m2-max-64gb": []})
+        self.assertEqual(list(self.blocks("apple-m3-max-128gb")), ["apple-m3-max-128gb"])
+
+    def test_the_m3_max_reads_its_own_closeness_and_selection_and_not_the_m2_maxs(self):
+        # asirl on the M3 Max has a result record and no closeness record of
+        # its own; the M2 Max's passing one does not stand for it.
+        self.write_asirl()
+        self.write_selection(EMBEDDER, ASIRL, ["default"], machine=ready_machine_of(M3_MAX)().as_record())
+        self.write_result(self.session_record(EMBEDDER, ASIRL, machine=ready_machine_of(M3_MAX)))
+        m3 = self.blocks("apple-m3-max-128gb")["apple-m3-max-128gb"]
+        self.assertTrue(any(f"{ASIRL}  default: no closeness record" in line and "apple-m3-max-128gb" in line for line in m3), m3)
+        # The session runner reads the selection of its own machine.
+        directory = self.models.model(EMBEDDER)["dir"]
+        self.write_selection(EMBEDDER, ASIRL, ["fp16"])
+        self.assertEqual(protocol.read_selected(self.selection, directory, ASIRL, "apple-m2-max-64gb").names, ("fp16",))
+        self.assertEqual(protocol.read_selected(self.selection, directory, ASIRL, "apple-m3-max-128gb").names, ("default",))
+        self.assertEqual(protocol.read_selected(self.selection, directory, ASIRL, "apple-m4-pro-24gb").names, (None,))
+
+    def test_the_command_line_prints_one_block_per_machine_and_takes_one_machine(self):
+        self.write_asirl()
+        self.write_asirl_on_the_m3_max()
+        projects = [argument for project in COMPARISON_PROJECTS for argument in ("--project", project)]
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIRL)
+        self.assertEqual(code, 1)
+        self.assertIn("machine apple-m2-max-64gb\n", output)
+        self.assertIn("machine apple-m2-max-64gb: 5 passed, 0 failed", output)
+        self.assertIn("machine apple-m3-max-128gb: 1 passed, 4 failed", output)
+        self.assertEqual(errors.count("no result record"), 4)
+        self.assertTrue(output.endswith("6 passed, 4 failed\n"), output)
+        code, output, errors = self.run_cli("--model", EMBEDDER, *projects, "--must-be-timed", ASIRL, "--machine", "apple-m2-max-64gb")
+        self.assertEqual((code, errors), (0, ""), output)
+        self.assertNotIn("apple-m3-max-128gb", output)
+
+    def test_a_directory_without_records_is_checked_as_this_machine(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.results = empty
+        self.assertEqual(list(self.blocks()), ["apple-m2-max-64gb"])
+
     def test_the_four_comparison_projects_are_held_to_the_baseline_clauses_in_a_comparison(self):
         self.write_asirl()
         self.write_measured(EMBEDDER, "llamacpp", "f16-whole", verdict="fail")
@@ -629,7 +741,8 @@ class BaselineCheckTest(unittest.TestCase):
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             code = baseline_check.main(
-                [
+                this_machine=lambda: "apple-m2-max-64gb",
+                arguments=[
                     "--manifest", str(self.root / "models.toml"),
                     "--results", str(self.results),
                     "--selection", str(self.selection),

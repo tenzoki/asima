@@ -21,8 +21,10 @@ from bench.harness.tests.fakes import (
     GENERATE_LINES,
     VALID_MANIFEST,
     FakeAdapter,
+    M3_MAX,
     FakeReaders,
     ready_machine,
+    ready_machine_of,
     request_bytes,
 )
 
@@ -136,10 +138,40 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(absent["reason"], "ax-k2-1 does not run this model through it")
         broken = self.record("tiny-embedder", "broken")
         self.assertEqual((broken["status"], broken["reason"]), ("cannot_run", "no route for the architecture"))
+        # Every record names the machine: the run record through the machine
+        # report, the not-run records through the machine's identity block.
+        self.assertEqual(dry["machine"]["id"], "apple-m2-max-64gb")
+        for record in (absent, broken):
+            self.assertEqual(
+                record["machine"],
+                {"id": "apple-m2-max-64gb", "chip": "Apple M2 Max", "memory_bytes": 64 * 2**30, "chip_class": "m2"},
+            )
         self.assertEqual(sorted(path.name for path in self.out.iterdir()), ["tiny-embedder"])
         # Every file written passes the record check of the command line.
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(records.main(["--check", str(self.out)]), 0)
+
+    def test_the_runner_reads_the_selection_of_its_own_machine(self):
+        # The selection record of the M2 Max names q4; on the M3 Max there is
+        # none, so a project with candidates stops there, naming the command.
+        self.write_selection("ladder", ["q4"])
+        self.assertEqual(self.run_cli("--model", "tiny-embedder", "--project", "ladder", "--dry"), 0)
+        self.assertEqual(self.record("tiny-embedder", "ladder")["configuration"], "q4")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = protocol.main(
+                [
+                    "--manifest", str(self.root / "models.toml"), "--requests", str(self.root / "requests"),
+                    "--selection", str(self.root / "selection"), "--out", str(self.root / "m3"),
+                    "--model", "tiny-embedder", "--project", "ladder", "--dry",
+                ],
+                find_factory=self.find_factory,
+                readers=self.readers,
+                machine_check=ready_machine_of(M3_MAX),
+                now=lambda: STARTED,
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("make configurations PROJECT=ladder", output.getvalue())
 
     def test_a_part_selects_its_models_and_generation_reads_the_facts_file(self):
         self.assertEqual(self.run_cli("--part", "generation", "--project", "fake"), 0)

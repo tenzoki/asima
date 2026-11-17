@@ -8,6 +8,7 @@ machine."""
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import tempfile
@@ -240,6 +241,14 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(record["session"]["id"], SESSION)
         self.assertEqual(record["request_set"]["path"], str(self.request_path))
         self.assertEqual(record["machine"]["checked"], True)
+        self.assertEqual((record["machine"]["id"], record["machine"]["chip_class"]), ("apple-m2-max-64gb", "m2"))
+        # A record without the id is read by the legacy rule; one naming
+        # another chip without it fails.
+        legacy = copy.deepcopy(record)
+        del legacy["machine"]["id"]
+        self.assertEqual(memory.problems(legacy), [])
+        legacy["machine"]["chip"] = "Apple M3 Max"
+        self.assertTrue(any("Apple M3 Max" in problem for problem in memory.problems(legacy)))
         # Load, warm-up, the timed pass, unload; nothing else is asked of the adapter.
         self.assertEqual([event for _, event, _ in self.log], ["load", "run", "run", "unload"])
         self.assertEqual(record["readings"]["peak_footprint_bytes"], GIB)

@@ -98,6 +98,14 @@ reference record and the stored raw results, each with path and SHA-256; the
 kind with its figures, the excluded and unanswered texts, the thresholds, the
 verdict and the flag `verdict_does_not_decide_participation`, true for a
 project taken as ax-k2-1 runs it whatever the figure (ONNX Runtime, Ollama).
+
+From plan step 30 on (plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`) a
+record carries `machine`, the identity block of the machine it was measured
+on (`machine.Identity`: `id`, `chip`, `memory_bytes`, `chip_class`), because
+each machine has its own closeness records (spec, measurement protocol step
+11; C7.1). A record without it was written on the M2 Max, by the legacy rule
+of `records.machine_of`, and is read as it stands.
 """
 
 from __future__ import annotations
@@ -111,6 +119,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from bench.harness import records
 from bench.harness.frozen import sha256_of
 from bench.harness.raw import (
     ANSWERED_STATES,
@@ -622,13 +631,15 @@ def closeness_record(
     reference: Mapping[str, str] | None = None,
     raw_results: Mapping[str, str] | None = None,
     measurement: Measurement | None = None,
+    machine: Mapping[str, Any] | None = None,
 ) -> dict:
     """A measured record when `measurement` is given, a `not_measurable` one
-    with `reason` otherwise."""
+    with `reason` otherwise. `machine` is the identity block of the machine
+    the record is measured on; the harness always passes it (module header)."""
     measured = measurement is not None
     if measured == (reason is not None):
         raise ClosenessError("a record carries a measurement or a reason, not both and not neither")
-    return {
+    record = {
         "schema": SCHEMA,
         "status": STATUS_MEASURED if measured else STATUS_NOT_MEASURABLE,
         "model": model,
@@ -653,6 +664,9 @@ def closeness_record(
         "verdict_does_not_decide_participation": verdict_does_not_decide_participation,
         "note": PARTICIPATION_NOTE if verdict_does_not_decide_participation else None,
     }
+    if machine is not None:
+        record["machine"] = dict(machine)
+    return record
 
 
 def problems(record: Any) -> list[str]:
@@ -691,6 +705,7 @@ def problems(record: Any) -> list[str]:
     for key in _RECORD_KEYS:
         if key not in record:
             found.append(f"{key} is missing")
+    found.extend(records.machine_problems(record.get("machine")))
 
     if status == STATUS_NOT_MEASURABLE:
         _text(record, "reason", found)

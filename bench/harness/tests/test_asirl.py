@@ -174,7 +174,7 @@ for line in sys.stdin:
             # The runner reports a byte count as a number and any other value as its word.
             limit = os.environ.get("ASIRL_MLX_CACHE_LIMIT") or None
             backend = {"backend": "mlx", "mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_limit_bytes": int(limit) if limit and limit.isdigit() else limit}
-        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
+        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": "m2", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
     elif op == "single":
@@ -578,6 +578,7 @@ class FakeChildTest(unittest.TestCase):
         info = adapter.info()
         self.assertEqual(info.version, "0.1.0+abcdef012345.dirty")
         self.assertEqual(info.settings["configuration"], "default")
+        self.assertEqual(info.settings["chip_class"], "m2")
         self.assertEqual(info.settings["limit"], 256)
         flags = info.settings["flags"]
         self.assertEqual(flags["--model"], str(self.root / "models" / "tiny-embedder"))
@@ -700,6 +701,20 @@ class FakeChildTest(unittest.TestCase):
         with self.assertRaises(AdapterError) as caught:
             adapter.load()
         self.assertIn("exit code 3", str(caught.exception))
+
+    def test_a_runner_without_the_chip_class_is_refused_naming_the_build_target(self):
+        # A runner built before step 29 names no class; no runtime names m1.
+        for replacement in ("", '"chip_class": "m1", '):
+            write_runner(self.root, FAKE_RUNNER.replace('"chip_class": "m2", ', replacement))
+            adapter = asirl.create(context(model_entry(), self.root))
+            adapter.load()
+            try:
+                with self.assertRaises(AdapterError) as caught:
+                    adapter.info()
+            finally:
+                adapter.unload()
+            self.assertIn("chip class", str(caught.exception))
+            self.assertIn("make asirl-go", str(caught.exception))
 
     def test_a_version_without_a_build_id_is_refused(self):
         write_runner(self.root, FAKE_RUNNER.replace('"0.1.0+abcdef012345.dirty"', '"0.1.0"'))

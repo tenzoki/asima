@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "1f5f02fe-0a19-4c43-b133-cf64504927aa",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261117-1311-the-asirl-adapter-refuses-default-under-asirl-backend-mlx-and-mlx-f16-without-it-so-an-asirl-session-over-both-stops-at-create.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

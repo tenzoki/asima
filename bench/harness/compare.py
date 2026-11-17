@@ -6,6 +6,7 @@ wrote.
     python3 -B -m bench.harness.compare --part encoders
     python3 -B -m bench.harness.compare --model all-MiniLM-L6-v2 --dry
     python3 -B -m bench.harness.compare --check --part encoders
+    python3 -B -m bench.harness.compare --check --part encoders --machine apple-m3-max-128gb
 
 The design is plan step 32, "The `compare` rule" and "The `compare-check`
 rule", and the plan's `### Configurations, closeness and screening`, "asirl as
@@ -60,6 +61,13 @@ the same build and model files as the result record, carries the hash
 `bench/checksets/FROZEN.sha256` holds for the model's check set and has the
 verdict pass; and the flag that the verdict does not decide participation is
 unset. The clauses are `baseline_check.py`'s, under its `--must-be-timed`.
+
+The check runs per machine (plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`, step
+30; `baseline_check.py`, "Per machine"): each machine with records under the
+part's directory is checked against its own selection and closeness records
+and printed as its own block, and `--machine <id>` restricts the check to one
+machine.
 """
 
 from __future__ import annotations
@@ -106,12 +114,15 @@ def protocol_arguments(manifest_path: str, model_dir: str, out: str, dry: bool) 
     return arguments
 
 
-def check_arguments(manifest_path: str, part: str) -> list[str]:
-    """The arguments of the check over a part's comparison directory."""
+def check_arguments(manifest_path: str, part: str, machine: str | None = None) -> list[str]:
+    """The arguments of the check over a part's comparison directory, on
+    every machine with records there or on `machine` alone."""
     arguments = ["--manifest", manifest_path, "--results", output_directory(part=part, dry=False), "--part", part]
     for project in PROJECTS:
         arguments.extend(["--project", project])
     arguments.extend(["--must-be-timed", ASIRL])
+    if machine is not None:
+        arguments.extend(["--machine", machine])
     return arguments
 
 
@@ -135,14 +146,17 @@ def main(
     chosen.add_argument("--part", choices=manifest.PARTS, help="every model of one part; records go to the part's comparison directory")
     parser.add_argument("--dry", action="store_true", help="skip asirl's closeness run and take a dry session into the dry directory")
     parser.add_argument("--check", action="store_true", help="check the comparison records of --part instead of running")
+    parser.add_argument("--machine", metavar="ID", help="with --check: check this machine alone, by its id")
     options = parser.parse_args(arguments)
 
+    if options.machine is not None and not options.check:
+        parser.error("--machine takes --check")
     if options.check:
         if options.part is None:
             parser.error("--check takes --part")
         if options.dry:
             parser.error("--check takes no --dry")
-        return baseline_check_main(check_arguments(options.manifest, options.part))
+        return baseline_check_main(check_arguments(options.manifest, options.part, options.machine))
 
     try:
         models = manifest.load(options.manifest)

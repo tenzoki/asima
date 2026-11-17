@@ -20,6 +20,24 @@ for a project with a single one); a field a status has no figure for is
 file is machine output: it is written once, never overwritten, and committed
 as written.
 
+The machine a record was measured on
+------------------------------------
+
+Every record the harness writes from plan step 30 on (plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`) names
+its machine by `machine.id` (`bench/harness/machine.py`): result, not-run,
+closeness, selection and memory records and the asirl-only sessions alike.
+`machine_of` is the one reader of it. A record without an id was written on
+the M2 Max with 64 GB, because no harness record was written on any other
+machine before step 30: that is the legacy rule, `LEGACY_MACHINE_ID`. Where
+such a record carries `machine.chip`, the chip has to read "Apple M2 Max",
+and a record naming another chip without an id is a defect the record
+checks report; no record is rewritten to add the id. Every reader that
+joins records joins on the machine as well, and `lead_test` refuses two
+records of different machines (spec, measurement protocol step 11: figures
+from different machines are reported apart and never joined in a lead
+test).
+
 Check record files from the command line:
 
     python3 -m bench.harness.records --check <file or directory> ...
@@ -30,6 +48,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -88,6 +107,77 @@ class RecordError(ValueError):
     """A record does not have the layout this module defines."""
 
 
+# --- The machine -------------------------------------------------------------
+
+# The legacy rule (module header): a record without a machine id is the M2
+# Max's, and where it names a chip the chip is this one.
+LEGACY_MACHINE_ID = "apple-m2-max-64gb"
+LEGACY_MACHINE_CHIP = "Apple M2 Max"
+
+# `machine.machine_id`'s shape: lower-case words joined by hyphens, then the
+# memory in GiB.
+_MACHINE_ID = re.compile(r"[^\sA-Z]+-[0-9]+gb")
+
+
+def machine_problems(block: Any, where: str = "machine") -> list[str]:
+    """Name what is wrong with a record's machine block: an id that is not
+    one, or a block without an id (a record written before step 30) whose
+    chip is not the M2 Max's. A missing block is a legacy record's and
+    passes; the layouts that require a block say so themselves."""
+    if block is None:
+        return []
+    if not isinstance(block, dict):
+        return [f"{where} is not an object"]
+    if "id" in block:
+        identifier = block["id"]
+        if not isinstance(identifier, str) or not _MACHINE_ID.fullmatch(identifier):
+            return [f"{where}.id is {identifier!r}, not a machine id of the form <cpu brand>-<GiB>gb"]
+        return []
+    chip = block.get("chip")
+    if chip is not None and chip != LEGACY_MACHINE_CHIP:
+        return [
+            f"{where} names no id and the chip {chip!r}; a record without a machine id was written on the "
+            f"{LEGACY_MACHINE_CHIP} ({LEGACY_MACHINE_ID}), so its chip has to read {LEGACY_MACHINE_CHIP!r}"
+        ]
+    return []
+
+
+def machine_of(record: Mapping[str, Any]) -> str:
+    """The id of the machine a record was measured on: its `machine.id`, or
+    by the legacy rule `LEGACY_MACHINE_ID` for a record written before step
+    30. Raises `RecordError` where the machine block breaks the rule."""
+    found = machine_problems(record.get("machine"))
+    if found:
+        raise RecordError("; ".join(found))
+    block = record.get("machine")
+    if isinstance(block, dict) and "id" in block:
+        return block["id"]
+    return LEGACY_MACHINE_ID
+
+
+def lead_test(candidate: Mapping[str, Any], competitor: Mapping[str, Any]) -> stats.LeadTest:
+    """Protocol step 7 over two records with their `run_seconds`, refused
+    where the two were measured on different machines (step 11). Each record
+    is named in the refusal by its project, configuration and machine."""
+    machines = (machine_of(candidate), machine_of(competitor))
+    if machines[0] != machines[1]:
+        raise RecordError(
+            f"no lead test joins two machines: {_named(candidate)} was measured on {machines[0]}, "
+            f"{_named(competitor)} on {machines[1]}"
+        )
+    for record in (candidate, competitor):
+        seconds = record.get("run_seconds")
+        if not isinstance(seconds, list) or not seconds or not all(_is_seconds(value) for value in seconds):
+            raise RecordError(f"{_named(record)} carries no run_seconds for a lead test")
+    return stats.lead_test(stats.summarise(candidate["run_seconds"]), stats.summarise(competitor["run_seconds"]))
+
+
+def _named(record: Mapping[str, Any]) -> str:
+    session = record.get("session")
+    session_id = session.get("id") if isinstance(session, Mapping) else None
+    return f"{record.get('project')} {record.get('configuration')} of session {session_id}"
+
+
 def request_set_field(request_set: RequestSet) -> dict:
     return {
         "path": request_set.source,
@@ -107,9 +197,12 @@ def not_run_record(
     dry: bool,
     request_set: RequestSet,
     reason: str,
+    machine: Mapping[str, Any] | None = None,
 ) -> dict:
-    """A record for a project that ran nothing for this model."""
-    return {
+    """A record for a project that ran nothing for this model. `machine` is
+    the identity block of the machine the session ran on; the harness always
+    passes it, and a record without one is read by the legacy rule."""
+    record = {
         "schema": SCHEMA,
         "status": status,
         "dry": dry,
@@ -120,6 +213,9 @@ def not_run_record(
         "request_set": request_set_field(request_set),
         "reason": reason,
     }
+    if machine is not None:
+        record["machine"] = dict(machine)
+    return record
 
 
 def run_record(
@@ -230,6 +326,10 @@ def problems(record: Any) -> list[str]:
         inner.text("kind")
         inner.count("requests", minimum=1)
 
+    # A run record requires the block (below); a not-run record carries it
+    # from step 30 on and is read by the legacy rule without it.
+    if isinstance(record.get("machine"), dict) or status in NOT_RUN_STATUSES:
+        found.extend(machine_problems(record.get("machine")))
     if status in NOT_RUN_STATUSES:
         check.text("reason")
         return found

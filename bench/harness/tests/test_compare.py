@@ -160,6 +160,13 @@ class CommandTest(unittest.TestCase):
                 self.run_cli("--check", "--part", "encoders", "--dry")
         self.assertEqual(self.calls, [])
 
+    def test_check_restricts_the_baseline_check_to_one_machine(self):
+        self.assertEqual(self.run_cli("--check", "--part", "encoders", "--machine", "apple-m3-max-128gb"), 0)
+        self.assertEqual(self.calls[0][1][-2:], ["--machine", "apple-m3-max-128gb"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                self.run_cli("--part", "encoders", "--machine", "apple-m3-max-128gb")
+
 
 if __name__ == "__main__":
     unittest.main()

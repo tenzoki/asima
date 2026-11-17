@@ -437,13 +437,17 @@ OLLAMA_UNSET = $$(env | sed -n 's/^\(OLLAMA_[A-Za-z0-9_]*\)=.*/-u \1/p' | tr '\n
 OLLAMA_STOP = @pid=$$(lsof -nP -iTCP:11434 -sTCP:LISTEN -t | head -1); if [ -n "$$pid" ]; then echo "stopping ollama serve (pid $$pid, $$(ps eww -o command= -p $$pid | tr ' ' '\n' | grep '^OLLAMA_' | tr '\n' ' '))"; kill $$pid; i=0; while lsof -nP -iTCP:11434 -sTCP:LISTEN -t >/dev/null 2>&1; do i=$$((i+1)); [ $$i -lt 60 ] || { echo "the server did not stop within 60 seconds" >&2; exit 1; }; sleep 1; done; else echo "no server listens on 127.0.0.1:11434"; fi
 # Wait until the new server answers, at most 60 seconds, then name it.
 OLLAMA_WAIT = i=0; until curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; do i=$$((i+1)); [ $$i -lt 60 ] || { echo "the server did not answer within 60 seconds" >&2; exit 1; }; sleep 1; done; pid=$$(lsof -nP -iTCP:11434 -sTCP:LISTEN -t | head -1); echo "ollama serve pid $$pid, $$(curl -s http://127.0.0.1:11434/api/version), $$(ps eww -o command= -p $$pid | tr ' ' '\n' | grep '^OLLAMA_' | tr '\n' ' ')"
-## baseline-check: Confirm that every pair of model and project shows, in each selected configuration, ten timed runs on a checked machine with the frozen request set and a closeness record that passes, or a "cannot meet token rule", "cannot run" or "does not take part" record (PART)
+## baseline-check: Confirm that every pair of model and project shows, in each selected configuration, ten timed runs on a checked machine with the frozen request set and a closeness record that passes, or a "cannot meet token rule", "cannot run" or "does not take part" record (PART; MACHINE)
 baseline-check:
-	python3 -B -m bench.harness.baseline_check $(if $(PART),--part $(PART))
+	python3 -B -m bench.harness.baseline_check $(if $(PART),--part $(PART)) $(if $(MACHINE),--machine $(MACHINE))
 # Reads bench/results/baseline/, bench/results/selection/ and
 # bench/results/closeness/ and joins them by model, project and configuration
 # (plan step 18). compare-check (step 32) calls the same module with the
-# comparison directory and --must-be-timed asirl.
+# comparison directory and --must-be-timed asirl. Each machine with result
+# records is checked against its own selection and closeness records and
+# printed as its own block (companion plan 261116-2028, step 30); a record
+# without a machine id is the M2 Max's. MACHINE=<id> checks that machine
+# alone (`python3 -B -m bench.harness.machine --id` prints this one's).
 .PHONY: baseline-check
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 kernel-bench:
@@ -480,15 +484,32 @@ compare: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) asirl-go
 # PROJECT is not read here, since every project takes part, and asirl's
 # runner is linked against the current library.
 .PHONY: compare
-## compare-check: Check the comparison records of one part: every model shows asirl timed in its selected configuration with a closeness record of the same build that passes, and the four comparison projects as baseline-check holds them (PART)
+## compare-check: Check the comparison records of one part: every model shows asirl timed in its selected configuration with a closeness record of the same build that passes, and the four comparison projects as baseline-check holds them, per machine (PART; MACHINE)
 compare-check:
 	@test -n "$(PART)" || { echo "PART is required: encoders or generation" >&2; exit 2; }
-	python3 -B -m bench.harness.compare --check --part $(PART)
+	python3 -B -m bench.harness.compare --check --part $(PART) $(if $(MACHINE),--machine $(MACHINE))
 # Calls bench/harness/baseline_check.py over bench/results/compare-<PART>/
 # with the projects asirl, ort, ollama, llamacpp and mlx and asirl as the
 # project whose deciding record has to be timed; the directory and the
 # project list are bench/harness/compare.py's, so that they are spelled once.
+# One block per machine with records there, as baseline-check prints them;
+# MACHINE=<id> checks one machine alone, for example apple-m3-max-128gb.
 .PHONY: compare-check
+## asirl-session: Time two or more of asirl's configurations of one model against each other in one session, with the lead test in both directions (MODEL, CONFIGURATIONS; LOAD_MAX)
+asirl-session: asirl-go
+	@test -n "$(MODEL)" || { echo "MODEL is required: a model by its name or directory, for example all-MiniLM-L6-v2" >&2; exit 2; }
+	@test -n "$(CONFIGURATIONS)" || { echo "CONFIGURATIONS is required: two or more of asirl's configurations, separated by commas, for example default,mlx-f16" >&2; exit 2; }
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.asirl_session --model $(MODEL) --configurations $(CONFIGURATIONS)
+# Companion plan 261116-2028, step 30 (bench/harness/asirl_session.py). The
+# protocol over asirl's configurations alone: the machine check, the
+# warm-up, ten rounds with the configurations alternating, one session mode.
+# Each configuration needs a passing closeness record of this machine and of
+# the build that is timed (make configurations PROJECT=asirl MODEL=<m>). The
+# record goes to bench/results/asirl-sessions/<model>/<session id>.json with
+# each configuration's median and spread and the lead test in both
+# directions for each pair; `python3 -B -m bench.harness.asirl_session
+# --check bench/results/asirl-sessions` checks it.
+.PHONY: asirl-session
 ## mem: Measure asirl's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; LOAD_MAX)
 mem: asirl-go
 	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders is required" >&2; exit 2; }

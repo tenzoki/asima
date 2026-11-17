@@ -106,7 +106,9 @@ overwritten (the plan's `## Data Structures`, "Memory record"):
       "schema": 1, "model", "project": "asirl", "configuration": "default",
       "project_version", "date", "session": {"id"},
       "request_set": {"path", "sha256", "kind", "requests"},
-      "machine": the machine report, "settings", "model_files",
+      "machine": the machine report, naming the machine by its id from plan
+                 step 30 on (a record without the id is the M2 Max's by the
+                 legacy rule of `records.machine_of`), "settings", "model_files",
       "run": {"loading_seconds", "warmup_seconds", "timed_seconds"},
       "readings": {"peak_footprint_bytes", "peak_resident_bytes", "peak_resident_source"},
       "file_term": {"rule", "files": [{"path", "bytes"}], "bytes"},
@@ -579,7 +581,8 @@ def problems(record: Any) -> list[str]:
         inner.sha256("sha256")
         inner.text("kind")
         inner.count("requests", minimum=1)
-    check.mapping("machine")
+    if check.mapping("machine") is not None:
+        found.extend(records.machine_problems(record["machine"]))
     settings = check.mapping("settings")
     model_files = record.get("model_files")
     if not isinstance(model_files, list) or not model_files:

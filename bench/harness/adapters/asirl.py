@@ -102,6 +102,15 @@ multilingual-e5-base by the unit tests on both sides. `wraps_weight_files`
 answers `memory.py`'s question per configuration: `default` wraps the
 mapped weight files as GPU buffers (the invariant its file term rests on),
 the MLX configurations copy every weight and wrap none.
+
+The chip class (companion plan
+`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`,
+steps 29 and 30). The runner's `info` reply names the class the load ran
+under, `m2` or `m3`, from `asirl_model_chip_class`; the adapter carries it
+into `settings.chip_class`, so every closeness, result, selection and memory
+record of asirl states the class the runtime chose beside the machine block
+that names the machine (`bench/harness/machine.py`). A runner that names no
+class, or another, is refused: it was built before step 29.
 """
 
 from __future__ import annotations
@@ -144,6 +153,9 @@ MODELS_ROOT = Path("models")
 # runtime/src/config.rs) from step 35, `gte` from step 38, `qwen3` (the
 # decoder as an embedder) from step 41.
 BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3")
+
+# The chip classes `asirl_model_chip_class` names (runtime/src/device.rs).
+CHIP_CLASSES = ("m2", "m3")
 
 # The kinds the runner serves today, with the step that adds the others.
 KINDS_NOT_YET = {"generate": "step 53"}
@@ -519,8 +531,15 @@ class AsirlAdapter(Adapter):
         version = reply["version"]
         if not isinstance(version, str) or "+" not in version:
             raise AdapterError(f"{PROJECT}: the runner reports the version {version!r}, not <crate>+<build id>")
+        chip_class = reply.get("chip_class")
+        if chip_class not in CHIP_CLASSES:
+            raise AdapterError(
+                f"{PROJECT}: the runner reports the chip class {chip_class!r}, not one of {', '.join(CHIP_CLASSES)}; "
+                f"rebuild it with {BUILD_TARGET}"
+            )
         settings = dict(reply["settings"])
         settings["configuration"] = self.configuration
+        settings["chip_class"] = chip_class
         details = dict(reply["details"])
         details["model_dir"] = str(self._model_dir)
         if self.configuration in MLX_CONFIGURATIONS:
