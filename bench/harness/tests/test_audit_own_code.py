@@ -261,6 +261,83 @@ class TargetTest(unittest.TestCase):
         self.assertIn("built for apple-m1 and the Objective-C object for apple-m2", findings[0])
 
 
+class BuildRecordTest(unittest.TestCase):
+    """The fifth check over a fake record directory: the newest `built` record
+    of a project must name an admitted CPU target, never the build machine,
+    and the list's deployment target."""
+
+    APPLE_M2 = {"target": "apple-m2", "flags": ["-DGGML_NATIVE=OFF", "-DCMAKE_C_FLAGS=-mcpu=apple-m2"], "ggml_native": False, "compile_units": 3, "native": 0}
+
+    def findings_for(self, *records: tuple[str, dict]) -> list[str]:
+        """Writes `records` (session id, record) under one project's record
+        directory and returns the check's findings."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            records_dir = root / "results" / "p-build"
+            records_dir.mkdir(parents=True)
+            for session, record in records:
+                (records_dir / f"{session}.json").write_text(json.dumps(record), encoding="utf-8")
+            listed = audit.ForeignList(deployment_target="27.0", cpu_targets=["apple-m1", "apple-m2"], build_records={"p": records_dir})
+            findings: list[str] = []
+            audit.check_build_records(root, listed, findings)
+        return findings
+
+    def built(self, cpu_target: dict | None) -> dict:
+        record = {"status": "built", "deployment_target": "27.0"}
+        if cpu_target is not None:
+            record["cpu_target"] = cpu_target
+        return record
+
+    def test_a_record_naming_apple_m2_passes(self):
+        self.assertEqual(self.findings_for(("20261117T100000Z", self.built(self.APPLE_M2))), [])
+
+    def test_the_toolchain_default_as_recorded_by_the_mlx_build_passes(self):
+        default = {"commands_read": 135, "admitted": ["apple-m1", "apple-m2"], "target": "apple-m1", "flags": [], "default_of": "Apple clang"}
+        self.assertEqual(self.findings_for(("20261117T100000Z", self.built(default))), [])
+
+    def test_a_record_naming_the_build_machine_fails(self):
+        native = "".join(["-mcpu", "=native"])
+        findings = self.findings_for(("20261117T100000Z", self.built({**self.APPLE_M2, "native": 7})))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("20261117T100000Z.json names the build machine", findings[0])
+        findings = self.findings_for(("20261117T100000Z", self.built({**self.APPLE_M2, "target": "native", "flags": [native]})))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("names the build machine", findings[0])
+
+    def test_a_record_without_a_cpu_target_fails(self):
+        findings = self.findings_for(("20261117T100000Z", self.built(None)))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("p: the build record results/p-build/20261117T100000Z.json states no cpu_target", findings[0])
+
+    def test_a_record_naming_apple_m3_fails(self):
+        findings = self.findings_for(("20261117T100000Z", self.built({**self.APPLE_M2, "target": "apple-m3"})))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("names the CPU target apple-m3, which is not among the list's cpu_targets", findings[0])
+
+    def test_the_newest_built_record_is_read_and_a_later_failed_one_is_not(self):
+        findings = self.findings_for(("20261116T100000Z", self.built(None)), ("20261117T100000Z", self.built(self.APPLE_M2)), ("20261118T100000Z", {"status": "failed", "deployment_target": "27.0"}))
+        self.assertEqual(findings, [])
+        findings = self.findings_for(("20261116T100000Z", self.built(self.APPLE_M2)), ("20261117T100000Z", self.built(None)))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("20261117T100000Z.json states no cpu_target", findings[0])
+
+    def test_another_deployment_target_or_no_built_record_fails(self):
+        findings = self.findings_for(("20261117T100000Z", {**self.built(self.APPLE_M2), "deployment_target": "26.0"}))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("names the deployment target 26.0, not the list's 27.0", findings[0])
+        findings = self.findings_for(("20261117T100000Z", {"status": "failed"}))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("no build record with status built", findings[0])
+        findings: list[str] = []
+        audit.check_build_records(ROOT, audit.ForeignList(deployment_target="27.0", cpu_targets=["apple-m1", "apple-m2"], build_records={"p": None}), findings)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("names no build_records directory", findings[0])
+
+    def test_the_lists_projects_have_their_record_directories(self):
+        listed = audit.load_foreign_list(audit.FOREIGN_LIST, ROOT, [])
+        self.assertEqual(listed.build_records, {"mlx-c": (ROOT / "bench/results/mlxc-build").resolve(), "llama.cpp": (ROOT / "bench/results/llamacpp-build").resolve()})
+
+
 @unittest.skipUnless(shutil.which("clang") and shutil.which("nm"), "needs the system clang and nm")
 class ForbiddenSymbolTest(unittest.TestCase):
     def compile(self, directory: Path, source: str) -> Path:

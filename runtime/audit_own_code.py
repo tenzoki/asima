@@ -37,6 +37,14 @@ the build:
    `cpu_targets`; and none of `.cargo/config.toml`, `runtime/build.rs`, the
    `Makefile` and `go/asirl/*.go` names the build machine as a CPU target
    (`-mcpu`, `-march`, `-mtune` or `target-cpu` set to `native`).
+5. Every foreign build names an admitted CPU target (spec C8, C10.2). For each
+   project of the list, the newest record with status `built` under its
+   `build_records` (by the session id that names it) carries a `cpu_target`
+   whose `target` is among the list's `cpu_targets`, which names `native` in
+   none of its `flags` and, where it counts them, in none of its compile
+   units (`native` 0), and a `deployment_target` equal to the list's. A
+   project without such a record, and a record without `cpu_target`, fail,
+   naming the record.
 
 The list itself is read first. Each project and each of its components (what
 the project's build fetches and compiles into the listed archives, header-only
@@ -119,6 +127,8 @@ class ForeignList:
     # The macOS version and the admitted CPU targets of the shipped build.
     deployment_target: str | None = None
     cpu_targets: list[str] = field(default_factory=list)
+    # Project name to the resolved directory of its build records.
+    build_records: dict[str, Path | None] = field(default_factory=dict)
 
     @property
     def build_dirs(self) -> list[Path]:
@@ -134,6 +144,8 @@ def load_foreign_list(path: Path, root: Path, findings: list[str]) -> ForeignLis
         listed = ForeignList()
         for project in data["projects"]:
             build_dir = (root / project["build_dir"]).resolve()
+            # A project without `build_records` is the fifth check's finding.
+            listed.build_records[project["name"]] = (root / project["build_records"]).resolve() if project.get("build_records") else None
             entries = [project, *project.get("components", [])]
             for entry in entries:
                 check_licence(entry, root, findings)
@@ -473,11 +485,59 @@ def check_targets(root: Path, listed: ForeignList, findings: list[str]) -> None:
     print(f"targets: deployment target {target}, CPU target of the own objects {', '.join(rust_targets) or 'none'} (admitted: {', '.join(listed.cpu_targets)}); read {', '.join(texts)}")
 
 
+# --- Check 5: the foreign build records name an admitted CPU target ---------------
+
+
+def newest_built_record(directory: Path) -> tuple[Path, dict] | None:
+    """The newest record with status `built` in a build record directory, by
+    its file name, the session id YYYYMMDDTHHMMSSZ; None when there is none.
+    A record that cannot be read is the audit's error."""
+    for path in sorted(directory.glob("*.json"), reverse=True):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise AuditError(f"the build record {path} cannot be read: {error!r}") from error
+        if record.get("status") == "built":
+            return path, record
+    return None
+
+
+def check_build_records(root: Path, listed: ForeignList, findings: list[str]) -> None:
+    """The fifth check (module header) over the record directories of `listed`."""
+    stated = []
+    for project, directory in sorted(listed.build_records.items()):
+        if directory is None:
+            findings.append(f"{project}: {FOREIGN_LIST.name} names no build_records directory for it")
+            continue
+        found = newest_built_record(directory) if directory.is_dir() else None
+        if found is None:
+            findings.append(f"{project}: no build record with status built under {directory.relative_to(root) if root in directory.parents else directory}")
+            continue
+        path, record = found
+        name = path.relative_to(root) if root in path.parents else path
+        if record.get("deployment_target") != listed.deployment_target:
+            findings.append(f"{project}: the build record {name} names the deployment target {record.get('deployment_target')}, not the list's {listed.deployment_target}")
+        cpu = record.get("cpu_target")
+        if not isinstance(cpu, dict):
+            findings.append(f"{project}: the build record {name} states no cpu_target")
+            continue
+        target = cpu.get("target")
+        flags = [flag for flag in cpu.get("flags") or [] if isinstance(flag, str)]
+        native_flags = [flag for flag in flags if NATIVE_TARGET.search(flag)]
+        if target == "native" or native_flags or cpu.get("native", 0) != 0:
+            findings.append(f"{project}: the build record {name} names the build machine as a CPU target (target {target}, native compile units {cpu.get('native', 0)}, flags {', '.join(native_flags) or 'none'})")
+        elif target not in listed.cpu_targets:
+            findings.append(f"{project}: the build record {name} names the CPU target {target}, which is not among the list's cpu_targets {listed.cpu_targets}")
+        stated.append(f"{project} {target} ({name})")
+    print(f"foreign build records: {'; '.join(stated) or 'none'}")
+
+
 def main() -> int:
     findings: list[str] = []
     try:
         listed = load_foreign_list(FOREIGN_LIST, ROOT, findings)
         check_targets(ROOT, listed, findings)
+        check_build_records(ROOT, listed, findings)
         check_packages(findings)
         check_link_line(listed, findings)
     except AuditError as error:
@@ -487,7 +547,7 @@ def main() -> int:
         print(f"audit-own-code: {finding}", file=sys.stderr)
     if findings:
         return 1
-    print(f"audit-own-code: the workspace holds no external package, the link line names only system libraries, frameworks and archives {FOREIGN_LIST.name} lists, no own object references a forbidden symbol, and the own build settings name the list's targets")
+    print(f"audit-own-code: the workspace holds no external package, the link line names only system libraries, frameworks and archives {FOREIGN_LIST.name} lists, no own object references a forbidden symbol, the own build settings name the list's targets, and the newest build record of each listed project names an admitted CPU target")
     return 0
 
 

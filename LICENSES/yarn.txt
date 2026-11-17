@@ -3,4 +3,26 @@ Copied from YaRN as adapted in llama.cpp v0.9.0 at commit cd959bae99ff4bed22bef2
 YaRN algorithm based on LlamaYaRNScaledRotaryEmbedding.py from https://github.com/jquesnelle/yarn
 MIT licensed. Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
 
-This notice is all the checkout carries for this code: it names the MIT licence and its copyright holders and holds no copy of the licence text. The upstream repository https://github.com/jquesnelle/yarn was not fetched (layer plan step 6 fetches nothing).
+The checkout carries this notice and no copy of the licence text. The text that follows, verbatim, is the file LICENSE of the upstream repository https://github.com/jquesnelle/yarn at commit 995db5b575e75230b3384d658f8b944c9662f775, the commit `git ls-remote https://github.com/jquesnelle/yarn HEAD` named on 2026-11-17, fetched that day from https://raw.githubusercontent.com/jquesnelle/yarn/995db5b575e75230b3384d658f8b944c9662f775/LICENSE (SHA-256 c3ec00ded224ebaaa673373961babc2d79f3081914897f3325cb7927a76234c1).
+
+MIT License
+
+Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

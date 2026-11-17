@@ -314,7 +314,7 @@ bench/vendor/ort/libtokenizers.a:
 bench/vendor/ort/onnxruntime_arm64.dylib:
 	mkdir -p bench/vendor/ort && cd bench/ort-go && $(ORT_GO_ENV) go mod download && cp $(CURDIR)/bench/vendor/go-mod/github.com/yalue/onnxruntime_go@v1.28.0/test_data/onnxruntime_arm64.dylib $(CURDIR)/$@ && chmod u+w $(CURDIR)/$@ && echo "$(ORT_LIBRARY_SHA256)  $@" | shasum -a 256 -c -
 .PHONY: ort-go
-## llamacpp: Clone llama.cpp at the pin of runtime/foreign-libraries.json into bench/vendor/llama.cpp, build the comparison build with Metal, the runner bench/llamacpp and the GGUF files under bench/vendor/gguf/ (plan steps 14, 15), and the library build for the list's deployment target into install-lib/ with its build record under bench/results/llamacpp-build/ (layer plan step 6)
+## llamacpp: Clone llama.cpp at the pin of runtime/foreign-libraries.json into bench/vendor/llama.cpp, build the comparison build with Metal, the runner bench/llamacpp and the GGUF files under bench/vendor/gguf/ (plan steps 14, 15), and the library build for the list's deployment target and the ceiling of its cpu_targets (apple-m2, never the build machine) into install-lib/ with its build record under bench/results/llamacpp-build/ (layer plan step 6; plan step 28 of the second companion)
 llamacpp:
 	bench/tools/build_llamacpp.sh
 # Every step is skipped when its result is there: the checkout at the pinned

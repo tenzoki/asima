@@ -128,6 +128,13 @@
           "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
           "licence": "MIT",
           "licence_file": "LICENSES/yarn.txt",
+          "licence_text_source": {
+            "url": "https://raw.githubusercontent.com/jquesnelle/yarn/995db5b575e75230b3384d658f8b944c9662f775/LICENSE",
+            "commit": "995db5b575e75230b3384d658f8b944c9662f775",
+            "sha256": "c3ec00ded224ebaaa673373961babc2d79f3081914897f3325cb7927a76234c1",
+            "fetched": "2026-11-17",
+            "note": "the upstream repository's MIT licence text at the commit its HEAD named on the day of the fetch; llama.cpp's tree carries the copyright notice alone"
+          },
           "source": "https://github.com/jquesnelle/yarn",
           "checkout": "bench/vendor/llama.cpp",
           "files": ["ggml/src/ggml-cpu/ops.cpp", "ggml/src/ggml-metal/kernels/rope.metal"],
