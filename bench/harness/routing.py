@@ -5,10 +5,10 @@ entries (spec C9; layer plan `261115-1524-…`, step 12).
     python3 -B -m bench.harness.routing --check runtime/routing.json
     python3 -B -m bench.harness.routing --release
 
-`--manifest FILE` names the manifest, `bench/models.toml` by default. Until
-layer step 13 writes the entries of the nine encoders the Makefile passes the
-fixture of `bench/harness/tests/routing_fixture.py` instead, so the committed
-runtime/routing.json is the fixture's table until then.
+`--manifest FILE` names the manifest, `bench/models.toml` by default, which
+is also what the Makefile passes: the committed runtime/routing.json is the
+table of its routing entries (layer step 13 wrote those of the nine encoders).
+The fixture of `bench/harness/tests/routing_fixture.py` serves the tests.
 
 What the file holds
 -------------------

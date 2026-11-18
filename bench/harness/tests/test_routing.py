@@ -217,16 +217,14 @@ class CommandLineTest(unittest.TestCase):
 
 
 class CommittedTableTest(unittest.TestCase):
-    def test_the_committed_table_is_the_fixtures_until_step_13(self):
-        """runtime/routing.json is what the fixture generates (the Makefile's
-        ROUTING_MANIFEST); `make routing-check` holds the same."""
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "fixture-manifest.toml"
-            path.write_text(routing_fixture.manifest_text(), encoding="utf-8")
-            loaded = manifest.load(path)
-        generated = routing.table(loaded)
-        committed = json.loads((Path(__file__).resolve().parents[3] / "runtime" / "routing.json").read_text(encoding="utf-8"))
-        committed.pop("source")
+    def test_the_committed_table_is_the_one_bench_models_toml_generates(self):
+        """runtime/routing.json is what bench/models.toml generates (the
+        Makefile's ROUTING_MANIFEST, layer step 13), and names it as its
+        source; `make routing-check` holds the same byte for byte."""
+        root = Path(__file__).resolve().parents[3]
+        generated = routing.table(manifest.load(root / routing.DEFAULT_MANIFEST))
+        committed = json.loads((root / "runtime" / "routing.json").read_text(encoding="utf-8"))
+        self.assertEqual(committed.pop("source"), routing.DEFAULT_MANIFEST)
         generated.pop("source")
         self.assertEqual(committed, generated)
 

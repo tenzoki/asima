@@ -69,39 +69,67 @@
       },
       "machine": "apple-m2-max-64gb",
       "members": {
-        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": {
+        "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750": {
           "apple9_kernels": [],
           "backend": "own",
           "model_type": "bert",
-          "name": "tiny-bert",
+          "name": "bge-small-en-v1.5",
           "weights": "f16"
         },
-        "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2": {
+        "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa": {
           "apple9_kernels": [],
           "backend": "mlx",
           "model_type": "xlm-roberta",
-          "name": "tiny-xlmr",
+          "name": "bge-m3",
           "weights": "f16"
         },
-        "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3": {
-          "apple9_kernels": [],
-          "backend": "mlx",
-          "model_type": "xlm-token",
-          "name": "tiny-sat",
-          "weights": "f16"
-        },
-        "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4": {
+        "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05": {
           "apple9_kernels": [],
           "backend": "own",
           "model_type": "gte",
-          "name": "tiny-gte",
+          "name": "snowflake-arctic-embed-m-v2.0",
           "weights": "f16"
         },
-        "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5": {
+        "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "bge-m3-zeroshot-v2.0-c",
+          "weights": "f16"
+        },
+        "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "xlm-roberta-base-mapa_coarse-ner",
+          "weights": "f16"
+        },
+        "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41": {
+          "apple9_kernels": [],
+          "backend": "own",
+          "model_type": "bert",
+          "name": "all-MiniLM-L6-v2",
+          "weights": "f16"
+        },
+        "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "multilingual-e5-base",
+          "weights": "f16"
+        },
+        "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9": {
           "apple9_kernels": [],
           "backend": "llamacpp",
           "model_type": "qwen3",
-          "name": "tiny-qwen3",
+          "name": "Qwen3-Embedding-0.6B",
+          "weights": "f16"
+        },
+        "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-token",
+          "name": "sat-3l-sm",
           "weights": "f16"
         }
       }
@@ -120,8 +148,8 @@
           "own"
         ],
         "xlm-roberta": [
-          "own",
-          "mlx"
+          "mlx",
+          "own"
         ],
         "xlm-token": [
           "mlx",
@@ -130,46 +158,72 @@
       },
       "machine": "apple-m3-max-128gb",
       "members": {
-        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": {
-          "apple9_kernels": [
-            "linear"
-          ],
+        "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750": {
+          "apple9_kernels": [],
           "backend": "own",
           "model_type": "bert",
-          "name": "tiny-bert",
+          "name": "bge-small-en-v1.5",
           "weights": "f16"
         },
-        "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2": {
-          "apple9_kernels": [],
-          "backend": "own",
-          "model_type": "xlm-roberta",
-          "name": "tiny-xlmr",
-          "weights": "f16"
-        },
-        "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3": {
+        "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa": {
           "apple9_kernels": [],
           "backend": "mlx",
-          "model_type": "xlm-token",
-          "name": "tiny-sat",
+          "model_type": "xlm-roberta",
+          "name": "bge-m3",
           "weights": "f16"
         },
-        "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4": {
+        "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05": {
           "apple9_kernels": [],
           "backend": "own",
           "model_type": "gte",
-          "name": "tiny-gte",
+          "name": "snowflake-arctic-embed-m-v2.0",
           "weights": "f16"
         },
-        "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5": {
+        "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "bge-m3-zeroshot-v2.0-c",
+          "weights": "f16"
+        },
+        "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "xlm-roberta-base-mapa_coarse-ner",
+          "weights": "f16"
+        },
+        "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41": {
+          "apple9_kernels": [],
+          "backend": "own",
+          "model_type": "bert",
+          "name": "all-MiniLM-L6-v2",
+          "weights": "f16"
+        },
+        "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "multilingual-e5-base",
+          "weights": "f16"
+        },
+        "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9": {
           "apple9_kernels": [],
           "backend": "llamacpp",
           "model_type": "qwen3",
-          "name": "tiny-qwen3",
+          "name": "Qwen3-Embedding-0.6B",
+          "weights": "f16"
+        },
+        "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-token",
+          "name": "sat-3l-sm",
           "weights": "f16"
         }
       }
     }
   },
   "schema": 1,
-  "source": "build/routing/fixture-manifest.toml"
+  "source": "bench/models.toml"
 }

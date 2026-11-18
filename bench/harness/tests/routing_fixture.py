@@ -1,11 +1,10 @@
-"""A manifest with routing entries, the stand-in for bench/models.toml until
-layer step 13 writes the entries of the nine encoders (layer plan
-`261115-1524-…`, step 12).
+"""A manifest with routing entries for the tests of the routing generator
+(layer plan `261115-1524-…`, step 12).
 
     python3 -B -m bench.harness.tests.routing_fixture --write build/routing/fixture-manifest.toml
 
-`make routing` and `make routing-check` write it and generate
-runtime/routing.json from it; `test_routing.py` reads the same text. Its
+`test_routing.py` reads its text; runtime/routing.json is generated from
+bench/models.toml, not from it (layer step 13). Its
 models are invented and its config.json hashes are not the hash of any file,
 so no load of a real model is recognised as one of them. It covers what the
 generator has to express: every backend, a family served by two backends, a

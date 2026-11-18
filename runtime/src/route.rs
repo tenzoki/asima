@@ -45,11 +45,10 @@
 //! [`Backend::weights`] to it, so the predicates and the family orders the
 //! generator wrote cannot drift apart.
 //!
-//! Until layer plan step 13 writes the routing entries of the nine encoders,
-//! `runtime/routing.json` is the table of the fixture manifest of
-//! `bench/harness/tests/routing_fixture.py`, whose hashes are those of no
-//! real file. `crate::model::Model::load` does not call the router yet
-//! (layer plan step 14).
+//! `runtime/routing.json` is the table of the routing entries of
+//! `bench/models.toml`, which carry the nine encoders (layer plan step 13).
+//! `crate::model::Model::load` does not call the router yet (layer plan
+//! step 14).
 
 use std::collections::HashMap;
 use std::path::Path;

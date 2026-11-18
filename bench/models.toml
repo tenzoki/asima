@@ -27,6 +27,15 @@
 #   - `[models.ollama]`: `ollama list`, the endpoints /api/show and /api/tags
 #     and the local manifest files of Ollama 0.40.0.
 #
+# Added on 2026-11-18 (layer plan 261115-1524-plan-asirl-three-backend-layer-v1.md,
+# step 13): the `sha256` of each routed encoder's config.json, the key the
+# runtime recognises a model of the set by. The publisher's list states none
+# for these files; it was computed with `shasum -a 256` over the fetched file
+# under models/<dir>/, after `git hash-object` found its blob id equal to the
+# `git_oid` listed. The `[models.routing.m2]` tables rest on the compare
+# sessions their comments name; the `[models.routing.m3]` tables are not yet
+# measured.
+#
 # Which files an entry lists. The weights in the one format the publisher's
 # reference implementation loads (safetensors, or the PyTorch checkpoint where
 # no safetensors file is published), config.json, tokenizer.json with
@@ -134,6 +143,7 @@ sha256 = "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
 path = "config.json"
 size = 612
 git_oid = "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
+sha256 = "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -190,6 +200,23 @@ path = "tokenizer.json"
 size = 711661
 sha256 = "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
 
+# The own path on the M2 class. Compare session 20261113T211715Z
+# (bench/results/compare-encoders/all-MiniLM-L6-v2/), median seconds and
+# spread: asirl own path 0.867 (0.014), MLX 1.042 (0.049), llama.cpp
+# 1.880 (0.027), ONNX Runtime 7.078 (0.041).
+[models.routing.m2]
+backend = "own"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T211715Z"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "own"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
 [[models]]
 name = "bge-small-en-v1.5"
 dir = "bge-small-en-v1.5"
@@ -217,6 +244,7 @@ sha256 = "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
 path = "config.json"
 size = 743
 git_oid = "3992bf890728a92476c700e6e657fd696eb94160"
+sha256 = "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -282,6 +310,23 @@ path = "tokenizer.json"
 size = 711396
 sha256 = "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
 
+# The own path on the M2 class. Compare session 20261113T211927Z
+# (bench/results/compare-encoders/bge-small-en-v1.5/), median seconds and
+# spread: asirl own path 1.681 (0.029), MLX 1.797 (0.038), llama.cpp
+# 2.835 (0.007), ONNX Runtime 10.186 (0.281).
+[models.routing.m2]
+backend = "own"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T211927Z"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "own"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
 [[models]]
 name = "multilingual-e5-base"
 dir = "multilingual-e5-base"
@@ -311,6 +356,7 @@ sha256 = "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
 path = "config.json"
 size = 694
 git_oid = "2b827c7eb80b3765ec6f465ab7cbfe173388c9dc"
+sha256 = "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -365,6 +411,38 @@ path = "tokenizer.json"
 size = 17082660
 sha256 = "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
 
+# The MLX path on the M2 class. The experiment's compare session
+# 20261114T155941Z (bench/results/interim/multilingual-e5-base/, mode
+# load_per_round), median seconds and spread: asirl mlx-f16 4.192 (0.680),
+# MLX 4.493 (0.675), llama.cpp 6.016 (0.782), ONNX Runtime 25.366 (2.838).
+# Beside it the session of record 20261113T212306Z: asirl own path 5.918
+# (0.106), MLX 5.079 (0.417).
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m2]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261114T155941Z"
+
+[models.routing.m2.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
 # PROPOSAL participation, awaiting the user's ruling: bge-m3 carries no
 # [models.ort] and no [models.ollama] table, because ax-k2-1 configures the
 # model for neither project. The other answer adds an ONNX file here.
@@ -397,6 +475,7 @@ sha256 = "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
 path = "config.json"
 size = 687
 git_oid = "e6eda1c72da8f9dc30fdd9b69c73d35af3b7a7ad"
+sha256 = "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -433,6 +512,37 @@ path = "config_sentence_transformers.json"
 size = 123
 git_oid = "1fba91c78a6c8e17227058ab6d4d3acb5d8630a9"
 
+# The MLX path on the M2 class. Compare session 20261113T213158Z
+# (bench/results/compare-encoders/bge-m3/), median seconds and spread:
+# MLX 16.108 (3.183), llama.cpp 19.169 (0.550), asirl own path 19.814
+# (0.667). The entry rests on the MLX runner's figure; asirl's MLX path is
+# timed on this model by layer step 17.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m2]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T213158Z"
+
+[models.routing.m2.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
 [[models]]
 name = "snowflake-arctic-embed-m-v2.0"
 dir = "snowflake-arctic-embed-m-v2.0"
@@ -466,6 +576,7 @@ sha256 = "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604"
 path = "config.json"
 size = 971
 git_oid = "cd6f18690930a166278bec17923a71adeb677e98"
+sha256 = "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -526,6 +637,23 @@ path = "tokenizer-snowflake-arctic-embed-m-v2.0.json"
 size = 17083009
 sha256 = "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
 
+# The own path on the M2 class. Compare session 20261113T214435Z
+# (bench/results/compare-encoders/snowflake-arctic-embed-m-v2.0/), median
+# seconds and spread: asirl own path 7.639 (0.366), ONNX Runtime 32.464
+# (0.128); MLX and llama.cpp cannot run the model.
+[models.routing.m2]
+backend = "own"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T214435Z"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "own"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
 # PROPOSAL participation, awaiting the user's ruling: Qwen3-Embedding-0.6B
 # carries no [models.ort] and no [models.ollama] table, because ax-k2-1
 # configures the model for neither project. The other answer adds an ONNX file
@@ -559,6 +687,7 @@ sha256 = "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
 path = "config.json"
 size = 727
 git_oid = "cef2749ee93607b8f9a58ec72f4f6bfaf874e71d"
+sha256 = "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -585,6 +714,34 @@ path = "config_sentence_transformers.json"
 size = 215
 git_oid = "76aef3ade63553ebb698fe3c2a3264040ed093f8"
 
+# The llama.cpp path on the M2 class. Compare session 20261113T215518Z
+# (bench/results/compare-encoders/Qwen3-Embedding-0.6B/), median seconds
+# and spread: llama.cpp 23.656 (0.774), MLX 25.320 (4.324), asirl own path
+# 31.998 (0.622). The entry rests on the llama.cpp runner's figure; asirl's
+# llama.cpp path is timed on this model by layer step 17.
+[models.routing.m2]
+backend = "llamacpp"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T215518Z"
+
+[models.routing.m2.versions]
+project = "llama.cpp"
+version = "0.9.0"
+commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "llamacpp"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
+[models.routing.m3.versions]
+project = "llama.cpp"
+version = "0.9.0"
+commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+
 # --- Encoders that label ------------------------------------------------------
 
 [[models]]
@@ -597,6 +754,8 @@ precision = "fp32"
 # The family. config.json names the model type "xlm-token", the class of the
 # reference code wtpsplit: XLM-RoBERTa with a token-label head.
 architecture = "xlm-roberta"
+# The router's family key, the model_type of config.json.
+model_type = "xlm-token"
 # 514 positions less the two XLM-RoBERTa reserves; a text of 510 tokens and
 # the two special tokens fill it.
 token_limit = 512
@@ -617,6 +776,7 @@ sha256 = "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
 path = "config.json"
 size = 965
 git_oid = "d6e4412b96e5afb299dcce2da0e6aa566d3b4bad"
+sha256 = "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
 
 [[models.files]]
 # PROPOSAL tokenizer-sat-3l-sm, awaiting the user's ruling: the tokenizer file
@@ -645,6 +805,38 @@ path = "xlm-roberta-base-tokenizer.json"
 size = 9096718
 sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
 
+# The MLX path on the M2 class. Compare session 20261113T221030Z
+# (bench/results/compare-encoders/sat-3l-sm/), median seconds and spread:
+# MLX f16-whole 1.662 (0.080), asirl own path 1.774 (0.118), ONNX Runtime
+# 7.946 (0.101); llama.cpp cannot run the model. The entry rests on the
+# MLX runner's figure; asirl's MLX path is timed on this model by layer
+# step 17.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m2]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T221030Z"
+
+[models.routing.m2.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
 [[models]]
 name = "xlm-roberta-base-mapa_coarse-ner"
 dir = "xlm-roberta-base-mapa_coarse-ner"
@@ -670,6 +862,7 @@ sha256 = "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
 path = "config.json"
 size = 1283
 git_oid = "90c08dc73072adc8715411086fa478bfded0cab9"
+sha256 = "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -704,6 +897,38 @@ path = "xlm-roberta-base-tokenizer.json"
 size = 9096718
 sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
 
+# The MLX path on the M2 class. Compare session 20261113T221250Z
+# (bench/results/compare-encoders/xlm-roberta-base-mapa_coarse-ner/), median
+# seconds and spread: MLX f16-whole 4.922 (0.391), asirl own path 5.797
+# (0.346), ONNX Runtime 26.789 (0.616); llama.cpp cannot run the model.
+# The entry rests on the MLX runner's figure; asirl's MLX path is timed on
+# this model by layer step 17.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m2]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T221250Z"
+
+[models.routing.m2.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
 [[models]]
 name = "bge-m3-zeroshot-v2.0-c"
 dir = "bge-m3-zeroshot-v2.0-c"
@@ -729,6 +954,7 @@ sha256 = "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
 path = "config.json"
 size = 912
 git_oid = "2ad5c7ebd2003c254daa3158ee6acaa3f708b83e"
+sha256 = "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -760,6 +986,37 @@ root = "ax_models"
 path = "tokenizer-bge-m3-zeroshot-v2.0-c.json"
 size = 17082821
 sha256 = "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+
+# The MLX path on the M2 class. Compare session 20261113T222115Z
+# (bench/results/compare-encoders/bge-m3-zeroshot-v2.0-c/), median seconds
+# and spread: MLX 5.091 (0.482), llama.cpp 5.340 (0.375), asirl own path
+# 6.309 (0.218), ONNX Runtime 26.783 (0.191). The entry rests on the MLX
+# runner's figure; asirl's MLX path is timed on this model by layer step 17.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m2]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m2-max-64gb"
+session = "20261113T222115Z"
+
+[models.routing.m2.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
+# not yet measured on the M3 Max; step 36 replaces it
+[models.routing.m3]
+backend = "mlx"
+weights = "f16"
+machine = "apple-m3-max-128gb"
+session = ""
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
 # --- Generative models ----------------------------------------------------------
 #

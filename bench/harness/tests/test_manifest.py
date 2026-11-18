@@ -253,7 +253,7 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(self.one(lambda data: data.update(models=[])), "models must be a non-empty array of tables")
 
     def test_a_model_without_routing_entries_is_admitted(self):
-        # Until layer step 13 no model of bench/models.toml carries one.
+        # VALID_MANIFEST carries none.
         self.assertTrue(all("routing" not in model for model in self.data["models"]))
         self.assertEqual(manifest.problems(self.data), [])
 

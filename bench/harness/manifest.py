@@ -70,7 +70,7 @@ Format
     model_type = "xlm-token"      # optional: the `model_type` of config.json
                                   # where it differs from `architecture`
 
-    [models.routing.m2]           # optional until layer step 13, see below:
+    [models.routing.m2]           # optional, see below:
     backend = "own"               # own | mlx | llamacpp
     weights = "f16"               # the configuration's weights
     machine = "apple-m2-max-64gb" # the machine that measured it, the class's
@@ -102,9 +102,9 @@ routing entries names its `config.json` among `files` with a `sha256`; the
 family key is `model_type` where it stands and `architecture` otherwise
 (`family_of`).
 
-A model without any routing entry is admitted. Until layer step 13 writes
-the entries of the nine encoders no model of `bench/models.toml` has one, and
-the generative models have none until the generation part is routed; the
+A model without any routing entry is admitted. In `bench/models.toml` the
+nine encoders carry their entries (layer step 13) and the generative models
+have none until the generation part is routed; the
 release check of `bench/harness/routing.py` (`--release`) is the one that
 refuses a model of the set without both entries.
 
