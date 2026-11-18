@@ -43,6 +43,13 @@ struct PoolShape {
     uint ldy;
 };
 
+// The threads of one threadgroup, a kernel variant's tunable
+// (runtime/src/gpu/variants.rs, whose M2 default this is); the host reads
+// the same value from the library it compiled (`Pool::threads`).
+#ifndef POOL_THREADS
+#define POOL_THREADS 256
+#endif
+
 template <uint MAXW, typename AT>
 [[kernel]] void pool_normalise_kernel(device const AT *x [[buffer(0)]],
                                       device const Extent *extents [[buffer(1)]],
@@ -52,7 +59,7 @@ template <uint MAXW, typename AT>
                                       uint tid [[thread_index_in_threadgroup]],
                                       uint sg [[simdgroup_index_in_threadgroup]],
                                       uint lane [[thread_index_in_simdgroup]]) {
-    constexpr uint THREADS = 256;
+    constexpr uint THREADS = POOL_THREADS;
     constexpr uint PER_THREAD = MAXW / THREADS;
     constexpr uint SGS = THREADS / 32;
     threadgroup float partial[SGS];

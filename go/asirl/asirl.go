@@ -315,6 +315,14 @@ type LoadOptions struct {
 	// the backend does not offer is CodeArgument naming what it offers.
 	// Empty: the routed weights.
 	Weights string
+	// KernelVariants names the kernel variants of the own path in place of
+	// the routing entry's: "m2" takes the M2 defaults for every kernel,
+	// "apple9:<kernel>,<kernel>" the Apple9 macro set for the kernels named.
+	// A kernel without an Apple9 set, or any Apple9 set on a device below
+	// GPU family Apple9, is CodeUnsupported naming the kernel and the
+	// family; another text, or the option on a load over MLX or llama.cpp,
+	// is CodeArgument. Empty: the routing entry's.
+	KernelVariants string
 }
 
 // CacheState is how a load used the cache directory, the integer of the C
@@ -388,6 +396,14 @@ func Load(dir string, options *LoadOptions) (*Model, error) {
 			cWeights := C.CString(options.Weights)
 			defer C.free(unsafe.Pointer(cWeights))
 			cOptions.weights = cWeights
+		}
+		if options.KernelVariants != "" {
+			if strings.ContainsRune(options.KernelVariants, 0) {
+				return nil, &Error{Code: CodeArgument, Message: "KernelVariants holds a NUL character"}
+			}
+			cKernelVariants := C.CString(options.KernelVariants)
+			defer C.free(unsafe.Pointer(cKernelVariants))
+			cOptions.kernel_variants = cKernelVariants
 		}
 	}
 	var handle *C.asirl_model
@@ -489,6 +505,19 @@ func (m *Model) Weights() string {
 		return ""
 	}
 	return C.GoString(C.asirl_model_weights(m.handle))
+}
+
+// KernelVariants returns the kernel variants the model's forward
+// dispatches, "<kernel>=<m2|apple9>,..." sorted by kernel, as in
+// "attention=m2,embed=m2,linear=apple9,norm=m2,pool=m2"; "" on the MLX and
+// llama.cpp paths and after Close.
+func (m *Model) KernelVariants() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return ""
+	}
+	return C.GoString(C.asirl_model_kernel_variants(m.handle))
 }
 
 // BackendLimits returns the limits the model's backend applied at load:

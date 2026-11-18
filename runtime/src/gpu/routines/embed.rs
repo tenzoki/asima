@@ -16,6 +16,7 @@
 //! models) or whose inputs are single texts (the BERT embedders) adds row 0
 //! of its type table to every token and gives no type ids.
 
+use super::super::variants;
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::linear::WeightDtype;
 use super::norm::given_exactly;
@@ -63,7 +64,9 @@ pub struct EmbedShape {
 }
 
 impl EmbedShape {
-    /// The tokens one threadgroup embeds: eight SIMD-groups, one each.
+    /// The tokens one threadgroup embeds at the M2 defaults: eight
+    /// SIMD-groups, one each. A kernel variant sets its own
+    /// ([`Embed::rows_per_group`]).
     pub const ROWS_PER_GROUP: u32 = 8;
 
     fn check(&self) -> Result<(), Error> {
@@ -139,13 +142,14 @@ pub struct Embed<'library> {
     pipeline: Pipeline<'library>,
     options: EmbedOptions,
     precision: Precision,
+    rows_per_group: u32,
 }
 
 impl<'library> Embed<'library> {
     /// The widest row the instantiated kernel holds in registers.
     pub const MAX_WIDTH: u32 = 1024;
 
-    /// The threads of one threadgroup.
+    /// The threads of one threadgroup at the M2 defaults.
     pub const THREADS: u32 = 32 * EmbedShape::ROWS_PER_GROUP;
 
     /// The pipeline for `options`, writing fp32 activations.
@@ -170,8 +174,22 @@ impl<'library> Embed<'library> {
             Constant::Bool(3, options.position_table),
         ];
         let name = format!("embed_sum_norm_w{}{}", Self::MAX_WIDTH, precision.suffix());
+        let rows_per_group = library.tunable(variants::EMBED_ROWS_PER_GROUP)?;
         let pipeline = library.pipeline(&name, &constants)?;
-        Ok(Embed { pipeline, options, precision })
+        if pipeline.max_threads_per_threadgroup() < 32 * rows_per_group {
+            return Err(Error::new(format!(
+                "the embedding needs {} threads per threadgroup, the pipeline allows {}",
+                32 * rows_per_group,
+                pipeline.max_threads_per_threadgroup()
+            )));
+        }
+        Ok(Embed { pipeline, options, precision, rows_per_group })
+    }
+
+    /// The tokens one threadgroup embeds, from the library's tunables.
+    #[must_use]
+    pub fn rows_per_group(&self) -> u32 {
+        self.rows_per_group
     }
 
     /// The activation type of `y`.
@@ -247,8 +265,9 @@ impl<'library> Embed<'library> {
         pass.set_buffer(7, operands.beta.buffer, operands.beta.offset)?;
         pass.set_buffer(8, operands.y.buffer, operands.y.offset)?;
         pass.set_bytes(9, &arguments)?;
-        let blocks = shape.max_length.div_ceil(EmbedShape::ROWS_PER_GROUP);
-        pass.dispatch_threads((blocks * Self::THREADS, shape.sequences, 1), (Self::THREADS, 1, 1))
+        let blocks = shape.max_length.div_ceil(self.rows_per_group);
+        let threads = 32 * self.rows_per_group;
+        pass.dispatch_threads((blocks * threads, shape.sequences, 1), (threads, 1, 1))
     }
 }
 

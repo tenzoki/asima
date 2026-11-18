@@ -12,6 +12,7 @@
 //! what this routine does in one pass over the rows. The decoders' fused
 //! `gated_mlp` of step 41 is a separate routine of the plan's table.
 
+use super::super::variants;
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::linear::Activation;
 use super::{Operand, Precision, extent};
@@ -68,10 +69,12 @@ pub struct Gate<'library> {
     pipeline: Pipeline<'library>,
     activation: Activation,
     precision: Precision,
+    threads: u32,
 }
 
 impl<'library> Gate<'library> {
-    /// The threads of one threadgroup.
+    /// The threads of one threadgroup at the M2 defaults; a kernel variant
+    /// sets its own ([`Gate::threads`]).
     pub const THREADS: u32 = 256;
 
     /// The pipeline for `activation` over fp32 activations.
@@ -88,7 +91,20 @@ impl<'library> Gate<'library> {
     ) -> Result<Self, Error> {
         let constants = [Constant::U32(0, activation.constant())];
         let pipeline = library.pipeline(&format!("gated_activation{}", precision.suffix()), &constants)?;
-        Ok(Gate { pipeline, activation, precision })
+        let threads = library.tunable(variants::GATE_THREADS)?;
+        if pipeline.max_threads_per_threadgroup() < threads {
+            return Err(Error::new(format!(
+                "the gate needs {threads} threads per threadgroup, the pipeline allows {}",
+                pipeline.max_threads_per_threadgroup()
+            )));
+        }
+        Ok(Gate { pipeline, activation, precision, threads })
+    }
+
+    /// The threads of one threadgroup, from the library's tunables.
+    #[must_use]
+    pub fn threads(&self) -> u32 {
+        self.threads
     }
 
     /// The activation type the pipeline was made for.
@@ -118,7 +134,7 @@ impl<'library> Gate<'library> {
         pass.set_bytes(2, &arguments)?;
         // One thread per element; the kernel has no barrier, so a partial
         // last threadgroup is fine.
-        pass.dispatch_threads((shape.rows * shape.n, 1, 1), (Self::THREADS, 1, 1))
+        pass.dispatch_threads((shape.rows * shape.n, 1, 1), (self.threads, 1, 1))
     }
 }
 

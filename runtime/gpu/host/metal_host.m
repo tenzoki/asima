@@ -247,6 +247,73 @@ mh_status mh_library_compile(mh_device *device, const char *source, mh_library *
     MH_CATCH(error)
 }
 
+/* The libraries mh_library_compile_cached compiled, by device and key. The
+ * cache holds them for the life of the process, so that every model that
+ * takes the same kernel variant shares one library and its pipelines. */
+static NSMutableDictionary<NSString *, MHLibrary *> *cached_libraries(void) {
+    static NSMutableDictionary<NSString *, MHLibrary *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      cache = [NSMutableDictionary new];
+    });
+    return cache;
+}
+
+mh_status mh_library_compile_cached(mh_device *device, const char *key, const char *source,
+                                    const char *const *macro_names, const uint32_t *macro_values, size_t count,
+                                    mh_library **out, char **error) {
+    MH_TRY
+    NSString *name = [NSString stringWithUTF8String:key];
+    NSString *text = [NSString stringWithUTF8String:source];
+    if (name == nil || text == nil) {
+        return fail(error, @"the cache key or the shader source is not UTF-8");
+    }
+    id<MTLDevice> metal = HANDLE(MHDevice, device).device;
+    NSString *slot = [NSString stringWithFormat:@"%llu|%@", (unsigned long long)metal.registryID, name];
+    NSMutableDictionary<NSString *, MHLibrary *> *cache = cached_libraries();
+    @synchronized(cache) {
+        MHLibrary *found = cache[slot];
+        if (found != nil) {
+            *out = (mh_library *)CFBridgingRetain(found);
+            return MH_OK;
+        }
+        NSMutableDictionary<NSString *, NSObject *> *macros = [NSMutableDictionary new];
+        for (size_t i = 0; i < count; i++) {
+            NSString *macro = [NSString stringWithUTF8String:macro_names[i]];
+            if (macro == nil) {
+                return fail(error, @"a macro name is not UTF-8");
+            }
+            macros[macro] = @(macro_values[i]);
+        }
+        MTLCompileOptions *options = [MTLCompileOptions new];
+        options.preprocessorMacros = macros;
+        NSError *reason = nil;
+        id<MTLLibrary> library = [metal newLibraryWithSource:text options:options error:&reason];
+        if (library == nil) {
+            return fail_with(error, [NSString stringWithFormat:@"the shader source did not compile with %@", name],
+                             reason);
+        }
+        MHLibrary *handle = [MHLibrary new];
+        handle.device = metal;
+        handle.library = library;
+        handle.pipelines = [NSMutableDictionary new];
+        cache[slot] = handle;
+        *out = (mh_library *)CFBridgingRetain(handle);
+    }
+    return MH_OK;
+    MH_CATCH(error)
+}
+
+char *mh_library_cache_keys(void) {
+    NSMutableDictionary<NSString *, MHLibrary *> *cache = cached_libraries();
+    NSString *joined = nil;
+    @synchronized(cache) {
+        joined = [[cache.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"\n"];
+    }
+    const char *text = joined.UTF8String;
+    return strdup(text != NULL ? text : "");
+}
+
 void mh_library_release(mh_library *library) {
     if (library != NULL) {
         CFBridgingRelease(library);

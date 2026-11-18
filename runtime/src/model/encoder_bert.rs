@@ -22,7 +22,7 @@
 //! | down | `linear`, bias | `ffn` | `down` |
 //! | output norm | `norm_residual` | `down` + `x1` | `x` |
 //!
-//! The product's tile follows [`Tile::for_shape`]; a weight whose offset in
+//! The product's tile follows [`Filling::role`] (`Tile::for_shape` at the M2 defaults); a weight whose offset in
 //! the file is not a multiple of 16 bytes is read element-wise by the kernel,
 //! which the routine decides per dispatch (all-MiniLM-L6-v2's data section
 //! starts 8 bytes off, so every one of its weights is such a weight unless
@@ -107,10 +107,11 @@ use crate::error::Error;
 use crate::gpu::routines::attention::{Attention, AttentionOperands, AttentionOptions, AttentionShape, Form};
 use crate::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
 use crate::gpu::routines::gate::{Gate, GateShape};
-use crate::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use crate::gpu::routines::linear::{Activation, Filling, Linear, LinearShape, TileRole, WeightDtype};
 use crate::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use crate::gpu::routines::pool::{Pool, PoolOptions, PoolShape};
 use crate::gpu::routines::{Operand, Precision};
+use crate::gpu::variants::Kernel;
 use crate::gpu::{Buffer, Device, Pass, SubmittedPass};
 use crate::pipeline::timers::{GpuStage, Timers};
 use crate::weights::{Tensor, Weights};
@@ -329,7 +330,7 @@ impl PathOptions {
     /// - the attention staged in half as well: 0.855 s / 1.667 s;
     /// - without the fused projection at that point: 0.885 s / 1.730 s, so
     ///   the fusion stays;
-    /// - [`Tile::for_shape`]'s threshold re-checked under the half kernels:
+    /// - `Tile::for_shape`'s threshold re-checked under the half kernels:
     ///   every product on the 64 × 64 tile 0.871 s / 1.711 s, every product
     ///   on the 32 × 32 tile 0.960 s / 2.036 s, the measured threshold
     ///   0.855 s / 1.667 s stands.
@@ -854,14 +855,14 @@ impl EncoderBert {
         let shape = &self.shape;
         let precision = self.options.activations;
         let product_dtype = self.options.product_dtype(shape.dtype);
-        let linear = |activation, tile| {
-            Linear::with_precision(&libraries.linear, product_dtype, true, activation, tile, precision)
-        };
+        let linear =
+            |activation, role| Linear::for_role(&libraries.linear, product_dtype, true, activation, role, precision);
         Ok(Pipelines {
             linear: [
-                [linear(Activation::None, Tile::T32X32)?, linear(shape.activation, Tile::T32X32)?],
-                [linear(Activation::None, Tile::DEFAULT)?, linear(shape.activation, Tile::DEFAULT)?],
+                [linear(Activation::None, TileRole::Small)?, linear(shape.activation, TileRole::Small)?],
+                [linear(Activation::None, TileRole::Large)?, linear(shape.activation, TileRole::Large)?],
             ],
+            filling: Filling::of(&libraries.linear)?,
             linear_no_bias: None,
             attention: Attention::with_precision(
                 &libraries.attention,
@@ -1011,6 +1012,9 @@ impl EncoderBert {
 pub struct Pipelines<'l> {
     /// Indexed by [tile fills the GPU, activation fused].
     pub(super) linear: [[Linear<'l>; 2]; 2],
+    /// The rule that picks the first index of `linear`, the linear
+    /// library's ([`Filling::of`]).
+    pub(super) filling: Filling,
     /// The product without a bias, indexed by [tile fills the GPU]; the
     /// GTE path's `up_gate_proj`.
     pub(super) linear_no_bias: Option<[Linear<'l>; 2]>,
@@ -1023,6 +1027,23 @@ pub struct Pipelines<'l> {
     pub(super) pool: Option<Pool<'l>>,
     /// The head's own pipelines, when the model carries a head.
     pub(super) head: Option<HeadPipelines<'l>>,
+}
+
+impl Pipelines<'_> {
+    /// The kernels with tunables (`gpu::variants`) these pipelines
+    /// dispatch, sorted: what `Model::kernel_variants` reports.
+    #[must_use]
+    pub fn kernels(&self) -> Vec<Kernel> {
+        let mut kernels = vec![Kernel::Attention, Kernel::Embed, Kernel::Linear, Kernel::Norm];
+        if self.gate.is_some() {
+            kernels.push(Kernel::Gate);
+        }
+        if self.pool.is_some() || matches!(self.head, Some(HeadPipelines::Sequence { .. })) {
+            kernels.push(Kernel::Pool);
+        }
+        kernels.sort();
+        kernels
+    }
 }
 
 /// The activation buffers of one batch, sized for the largest batch they
@@ -1191,7 +1212,7 @@ impl Run<'_> {
         y: Operand<'_>,
         activated: bool,
     ) -> Result<(), Error> {
-        let filling = usize::from(Tile::for_shape(shape.m, shape.n) == Tile::DEFAULT);
+        let filling = usize::from(self.pipelines.filling.role(shape.m, shape.n) == TileRole::Large);
         let pipeline = &self.pipelines.linear[filling][usize::from(activated)];
         pipeline.encode(
             sink.pass(stage)?,
@@ -1219,7 +1240,7 @@ impl Run<'_> {
         let pipelines = self.pipelines.linear_no_bias.as_ref().ok_or_else(|| {
             Error::argument("a product without a bias was asked for and the pipelines were made without one")
         })?;
-        let filling = usize::from(Tile::for_shape(shape.m, shape.n) == Tile::DEFAULT);
+        let filling = usize::from(self.pipelines.filling.role(shape.m, shape.n) == TileRole::Large);
         pipelines[filling].encode(sink.pass(stage)?, shape, x, weight.operand(self.buffers), None, y)?;
         Ok(())
     }

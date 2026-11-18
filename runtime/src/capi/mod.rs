@@ -127,6 +127,7 @@ const EMPTY_C: &str = "\0";
 pub struct asirl_model {
     model: Model,
     weights: CString,
+    kernel_variants: CString,
 }
 
 /// What went wrong behind `asirl_error *`: the code and the reason, the
@@ -175,6 +176,9 @@ pub struct asirl_load_options {
     /// The weights the load runs in place of the routed ones; NULL for the
     /// routed ones.
     pub weights: *const c_char,
+    /// The kernel variants of the own path, `"m2"` or
+    /// `"apple9:<kernel>,<kernel>"`; NULL for the routing entry's.
+    pub kernel_variants: *const c_char,
 }
 
 impl Default for asirl_load_options {
@@ -185,19 +189,20 @@ impl Default for asirl_load_options {
             shader_library: ptr::null(),
             cache_dir: ptr::null(),
             weights: ptr::null(),
+            kernel_variants: ptr::null(),
         }
     }
 }
 
 impl asirl_load_options {
     /// The options as the loader takes them; an unknown backend number, or a
-    /// shader-library or cache location or weights name that is not UTF-8,
+    /// shader-library or cache location, weights name or variant request that is not UTF-8,
     /// is an argument error.
     ///
     /// # Safety
     ///
-    /// `shader_library`, `cache_dir` and `weights` are each NULL or a
-    /// NUL-terminated string that outlives the call.
+    /// `shader_library`, `cache_dir`, `weights` and `kernel_variants` are
+    /// each NULL or a NUL-terminated string that outlives the call.
     unsafe fn to_options(self) -> Result<LoadOptions, Error> {
         let backend = match self.backend {
             ASIRL_BACKEND_ROUTED => None,
@@ -228,12 +233,19 @@ impl asirl_load_options {
             // SAFETY: the caller's contract above.
             Some(unsafe { text_argument(self.weights, "weights") }?.to_string())
         };
+        let kernel_variants = if self.kernel_variants.is_null() {
+            None
+        } else {
+            // SAFETY: the caller's contract above.
+            Some(unsafe { text_argument(self.kernel_variants, "kernel_variants") }?.to_string())
+        };
         Ok(LoadOptions {
             memory_limit: (self.memory_limit > 0).then_some(self.memory_limit),
             backend,
             shader_library,
             cache_dir,
             weights,
+            kernel_variants,
             ..LoadOptions::default()
         })
     }
@@ -370,7 +382,9 @@ pub unsafe extern "C" fn asirl_model_load(
         let device = Device::open()?;
         let model = Model::load(Path::new(dir), device, &options)?;
         let weights = CString::new(model.weights_name()).map_err(|_| Error::internal("a weights name holds a NUL"))?;
-        Ok(asirl_model { model, weights })
+        let kernel_variants =
+            CString::new(model.kernel_variants()).map_err(|_| Error::internal("a variant report holds a NUL"))?;
+        Ok(asirl_model { model, weights, kernel_variants })
     });
     match loaded {
         // SAFETY: `out` was checked above; `error` by the caller's contract.
@@ -535,6 +549,23 @@ pub unsafe extern "C" fn asirl_model_weights(model: *const asirl_model) -> *cons
     unsafe { (*model).weights.as_ptr() }
 }
 
+/// The kernel variants the model's forward dispatches (header:
+/// `asirl_model_kernel_variants`): `"<kernel>=<m2|apple9>,…"` sorted by
+/// kernel on the own path, "" on the MLX and llama.cpp paths and for NULL.
+/// The string belongs to the model.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_kernel_variants(model: *const asirl_model) -> *const c_char {
+    if model.is_null() {
+        return EMPTY_C.as_ptr().cast::<c_char>();
+    }
+    // SAFETY: the caller's contract above.
+    unsafe { (*model).kernel_variants.as_ptr() }
+}
+
 /// The limits the model's backend applied at load (header:
 /// `asirl_model_backend_limits`): 1 with MLX's memory and cache limits
 /// written on the MLX path, 0 with nothing written on a path that sets none
@@ -651,8 +682,10 @@ mod tests {
             shader_library: location.as_ptr(),
             cache_dir: cache.as_ptr(),
             weights: c"f16".as_ptr(),
+            kernel_variants: c"apple9:linear".as_ptr(),
         };
         let options = unsafe { named.to_options() }.expect("the options");
+        assert_eq!(options.kernel_variants.as_deref(), Some("apple9:linear"));
         assert_eq!(options.memory_limit, Some(7));
         assert_eq!(options.backend, Some(Backend::Mlx));
         assert_eq!(options.shader_library, Some(PathBuf::from("/somewhere/mlx.metallib")));

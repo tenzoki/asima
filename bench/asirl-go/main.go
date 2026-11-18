@@ -54,6 +54,14 @@
 // the backend. The info reply's details.backend names what the library
 // reports it took (asirl.Model.Backend, Weights), not what was asked.
 //
+// The kernel variants (plan step 32, 261116-2028). --kernel-variants names
+// the variants of the own path, "m2" or "apple9:<kernel>,<kernel>", passed
+// as the load option KernelVariants; empty takes the routing entry's. The
+// adapter passes it on every own configuration: own-f16 is "m2",
+// own-f16-a9.<k>.<k> is "apple9:<k>,<k>". The info reply's
+// details.backend.kernel_variants is what the library reports the forward
+// dispatches (asirl.Model.KernelVariants), "" off the own path.
+//
 // "asirl-runner --chip-class" prints the device's chip class (m2 or m3,
 // asirl.DeviceChipClass) on one line and exits, loading no model: the
 // adapter reads the routing entry of that class before it names a
@@ -86,19 +94,20 @@ const (
 )
 
 type options struct {
-	model         string
-	kind          string
-	limit         int
-	dimension     int
-	queryPrefix   string
-	passagePrefix string
-	stride        int
-	lastWindow    string
-	special       string
-	threshold     float64
-	cacheDir      string
-	backend       string
-	weights       string
+	model          string
+	kind           string
+	limit          int
+	dimension      int
+	queryPrefix    string
+	passagePrefix  string
+	stride         int
+	lastWindow     string
+	special        string
+	threshold      float64
+	cacheDir       string
+	backend        string
+	weights        string
+	kernelVariants string
 }
 
 func parseOptions() (options, error) {
@@ -116,6 +125,7 @@ func parseOptions() (options, error) {
 	flag.Float64Var(&o.threshold, "threshold", 0, "label_tokens with one score per token: sigmoid(score) > threshold labels 1")
 	flag.StringVar(&o.backend, "backend", "", "own | mlx | llamacpp: the backend the load takes in place of the route; empty: routed")
 	flag.StringVar(&o.weights, "weights", "", "the weights the load runs in place of the routed ones (f16); empty: routed")
+	flag.StringVar(&o.kernelVariants, "kernel-variants", "", "the kernel variants of the own path: m2 | apple9:<kernel>,<kernel>; empty: the routing entry's")
 	flag.Parse()
 	if _, ok := backends[o.backend]; !ok {
 		return o, fmt.Errorf("--backend %q is not own, mlx or llamacpp", o.backend)
@@ -301,7 +311,7 @@ var backends = map[string]asirl.Backend{
 }
 
 func newGroup(o options) (group, error) {
-	loadOptions := &asirl.LoadOptions{Backend: backends[o.backend], Weights: o.weights}
+	loadOptions := &asirl.LoadOptions{Backend: backends[o.backend], Weights: o.weights, KernelVariants: o.kernelVariants}
 	if o.cacheDir != "" {
 		if err := os.MkdirAll(o.cacheDir, 0o755); err != nil {
 			return nil, fmt.Errorf("the cache directory %s: %w", o.cacheDir, err)
@@ -643,7 +653,8 @@ const (
 )
 
 // backendDetails is the details entry "backend": the backend the load took,
-// the route by which it took it and the weights it runs, as the library
+// the route by which it took it, the weights it runs and the kernel
+// variants its forward dispatches ("" off the own path), as the library
 // reports them, and for the MLX path its mask form (the variable's value,
 // else the default of MaskForm::DEFAULT in
 // runtime/src/mlx/encoder_bert_mlx.rs, repeated here because the library
@@ -652,7 +663,7 @@ const (
 // for the loaded model (null where it set none).
 func backendDetails(model *asirl.Model) map[string]any {
 	backend, route := model.Backend()
-	entry := map[string]any{"backend": backend.String(), "route": route.String(), "weights": model.Weights(), "mask_form": nil, "cache_multiple": nil, "memory_limit_bytes": nil, "cache_limit_bytes": nil}
+	entry := map[string]any{"backend": backend.String(), "route": route.String(), "weights": model.Weights(), "kernel_variants": model.KernelVariants(), "mask_form": nil, "cache_multiple": nil, "memory_limit_bytes": nil, "cache_limit_bytes": nil}
 	if memory, cache, set := model.BackendLimits(); set {
 		entry["memory_limit_bytes"] = memory
 		entry["cache_limit_bytes"] = cache

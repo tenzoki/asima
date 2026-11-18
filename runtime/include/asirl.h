@@ -224,6 +224,17 @@ typedef struct asirl_load_options {
      * backend does not offer is `ASIRL_ERROR_ARGUMENT` naming what it
      * offers. NULL: the routed weights. */
     const char *weights;
+    /* The kernel variants of the own path, in place of the routing entry's
+     * `apple9_kernels`: "m2" takes the M2 defaults for every kernel,
+     * "apple9:<kernel>,<kernel>" the Apple9 macro set for the kernels named
+     * and the M2 defaults for the rest. A kernel without an Apple9 set
+     * (`mlp`), or any Apple9 set on a device below GPU family Apple9, is
+     * `ASIRL_ERROR_UNSUPPORTED` naming the kernel and the device's family;
+     * another text, an unknown kernel, or the option on a load over MLX or
+     * llama.cpp is `ASIRL_ERROR_ARGUMENT`. NULL: the routing entry's, the
+     * M2 defaults everywhere on the M2 class and for a model outside the
+     * routing table. */
+    const char *kernel_variants;
 } asirl_load_options;
 
 /* What a caller may set for an embedding call. NULL or zero means "not set". */
@@ -340,6 +351,12 @@ int32_t asirl_model_backend(const asirl_model *model, int32_t *reason);
 /* The weights the model runs: `f16` on every encoder backend; "" for NULL.
  * The string belongs to the model. */
 const char *asirl_model_weights(const asirl_model *model);
+/* The kernel variants the model's forward dispatches,
+ * "<kernel>=<m2|apple9>,..." sorted by kernel over every kernel with
+ * tunables it dispatches (attention, embed, gate, linear, norm, pool), as in
+ * "attention=m2,embed=m2,linear=apple9,norm=m2,pool=m2"; "" on the MLX and
+ * llama.cpp paths and for NULL. The string belongs to the model. */
+const char *asirl_model_kernel_variants(const asirl_model *model);
 /* The limits the model's backend applied at load. On the MLX path: returns
  * 1 and writes MLX's memory limit (the budget's available amount) and its
  * cache limit in bytes to the pointers that are not NULL; MLX holds both

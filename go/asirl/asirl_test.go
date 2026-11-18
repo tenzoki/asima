@@ -58,6 +58,9 @@ func TestTheBackendsAndRoutesCarryTheirNamesAndAClosedModelHasNone(t *testing.T)
 	if RouteNone.String() != "none" || RouteMember.String() != "member" || RouteFamily.String() != "family" || RouteOverride.String() != "override" || Route(9).String() != "route 9" {
 		t.Fatalf("Route.String: %q %q %q %q %q", RouteNone.String(), RouteMember.String(), RouteFamily.String(), RouteOverride.String(), Route(9).String())
 	}
+	if (&Model{}).KernelVariants() != "" {
+		t.Fatalf("a closed model reports the kernel variants %q", (&Model{}).KernelVariants())
+	}
 	if backend, route := (&Model{}).Backend(); backend != 0 || route != RouteNone || (&Model{}).Weights() != "" {
 		t.Fatalf("a closed model took %v by %v and runs %q", backend, route, (&Model{}).Weights())
 	}
@@ -297,6 +300,16 @@ func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
 			// Routed: the entry of the device's chip class (layer plan step 14).
 			if backend, route := model.Backend(); backend.String() != routedBackend(t, name, dir, model.ChipClass()) || route != RouteMember || model.Weights() != "f16" {
 				t.Fatalf("the load took %v by %v and runs %q", backend, route, model.Weights())
+			}
+			// The kernel variants: on the own path one entry per kernel the
+			// forward dispatches, attention, embed, linear and norm among
+			// them; "" on MLX and llama.cpp (plan step 32, 261116-2028).
+			if backend, _ := model.Backend(); backend.String() == "own" {
+				if variants := model.KernelVariants(); !strings.Contains(variants, "attention=") || !strings.Contains(variants, "linear=") {
+					t.Fatalf("the own path reports the kernel variants %q", variants)
+				}
+			} else if variants := model.KernelVariants(); variants != "" {
+				t.Fatalf("the %v path reports the kernel variants %q", backend, variants)
 			}
 			switch kind := model.Kind(); kind {
 			case KindEmbed:

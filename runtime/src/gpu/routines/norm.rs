@@ -16,6 +16,7 @@
 //! decoders' widths (step 24); a row wider than the pipeline's width is
 //! refused.
 
+use super::super::variants;
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::{Operand, Precision, extent};
 
@@ -166,6 +167,7 @@ pub struct Norm<'library> {
     options: NormOptions,
     max_width: u32,
     precision: Precision,
+    rows_per_group: u32,
 }
 
 impl<'library> Norm<'library> {
@@ -215,8 +217,23 @@ impl<'library> Norm<'library> {
             Constant::Bool(1, options.residual),
             Constant::Bool(2, options.write_sum),
         ];
+        let rows_per_group = library.tunable(variants::NORM_ROWS_PER_GROUP)?;
         let pipeline = library.pipeline(&format!("{prefix}{max_width}{}", precision.suffix()), &constants)?;
-        Ok(Norm { pipeline, options, max_width, precision })
+        if pipeline.max_threads_per_threadgroup() < 32 * rows_per_group {
+            return Err(Error::new(format!(
+                "the norm needs {} threads per threadgroup, the pipeline allows {}",
+                32 * rows_per_group,
+                pipeline.max_threads_per_threadgroup()
+            )));
+        }
+        Ok(Norm { pipeline, options, max_width, precision, rows_per_group })
+    }
+
+    /// The rows one threadgroup of the encoders' instantiation holds, from
+    /// the library's tunables; the wide one takes [`Norm::THREADS`].
+    #[must_use]
+    pub fn rows_per_group(&self) -> u32 {
+        self.rows_per_group
     }
 
     /// The activation type the pipeline was made for.
@@ -296,7 +313,7 @@ impl<'library> Norm<'library> {
         }
         // One SIMD-group of 32 threads per row; the kernel has no barrier, so
         // a partial last threadgroup is fine.
-        pass.dispatch_threads((kernel_rows * 32, 1, 1), (Self::THREADS, 1, 1))
+        pass.dispatch_threads((kernel_rows * 32, 1, 1), (32 * self.rows_per_group, 1, 1))
     }
 }
 

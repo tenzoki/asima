@@ -17,6 +17,7 @@
 mod host;
 pub mod reference;
 pub mod routines;
+pub mod variants;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
@@ -230,7 +231,45 @@ impl Device {
         let source = CString::new(source).map_err(|_| Error("the shader source holds a NUL byte".to_string()))?;
         let mut raw: *mut host::MhLibrary = ptr::null_mut();
         host_call!(|error| host::mh_library_compile(self.raw.as_ptr(), source.as_ptr(), &raw mut raw, error))?;
-        Ok(Library { raw: handle(raw)? })
+        Ok(Library { raw: handle(raw)?, macros: None })
+    }
+
+    /// Compiles `kernel`'s source with `macros` set
+    /// (`MTLCompileOptions.preprocessorMacros`), or returns the library an
+    /// earlier call compiled on this device for the same kernel, label and
+    /// macros: the host keeps one library per key for the life of the
+    /// process ([`cached_library_keys`]). `label` names the variant in the
+    /// key, `m2`, `apple9` or a sweep candidate's.
+    pub fn compile_variant(
+        &self,
+        kernel: variants::Kernel,
+        label: &str,
+        macros: &variants::MacroSet,
+    ) -> Result<Library, Error> {
+        let key = format!("{kernel}/{label}/{macros}");
+        let key_text = CString::new(key).map_err(|_| Error("the library key holds a NUL byte".to_string()))?;
+        let source =
+            CString::new(kernel.source()).map_err(|_| Error("the shader source holds a NUL byte".to_string()))?;
+        let names = macros
+            .values()
+            .iter()
+            .map(|(name, _)| CString::new(*name))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Error("a macro name holds a NUL byte".to_string()))?;
+        let name_pointers: Vec<*const c_char> = names.iter().map(|name| name.as_ptr()).collect();
+        let values: Vec<u32> = macros.values().iter().map(|(_, value)| *value).collect();
+        let mut raw: *mut host::MhLibrary = ptr::null_mut();
+        host_call!(|error| host::mh_library_compile_cached(
+            self.raw.as_ptr(),
+            key_text.as_ptr(),
+            source.as_ptr(),
+            name_pointers.as_ptr(),
+            values.as_ptr(),
+            values.len(),
+            &raw mut raw,
+            error
+        ))?;
+        Ok(Library { raw: handle(raw)?, macros: Some(macros.clone()) })
     }
 
     /// Begins a compute pass.
@@ -340,10 +379,28 @@ impl Constant {
     }
 }
 
-/// A compiled shader library with its cache of pipelines.
+/// The keys of the libraries [`Device::compile_variant`] compiled in this
+/// process, `<device registry id>|<kernel>/<label>/<macros>`, sorted.
+#[must_use]
+pub fn cached_library_keys() -> Vec<String> {
+    // SAFETY: the call returns a string of the module's, freed below.
+    let raw = unsafe { host::mh_library_cache_keys() };
+    if raw.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: a NUL-terminated string the module allocated.
+    let text = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
+    // SAFETY: freed once, as the module's contract says.
+    unsafe { host::mh_string_free(raw) };
+    text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
+/// A compiled shader library with its cache of pipelines, and the macro set
+/// it was compiled with (`None`: the source's own defaults).
 #[derive(Debug)]
 pub struct Library {
     raw: NonNull<host::MhLibrary>,
+    macros: Option<variants::MacroSet>,
 }
 
 // SAFETY: see `Device`.
@@ -351,6 +408,23 @@ unsafe impl Send for Library {}
 unsafe impl Sync for Library {}
 
 impl Library {
+    /// The value of the tunable macro `name` this library was compiled
+    /// with: the macro set's, or the M2 default its source states
+    /// (`gpu::variants`). A name no kernel has is an error.
+    pub fn tunable(&self, name: &str) -> Result<u32, Error> {
+        self.macros
+            .as_ref()
+            .and_then(|macros| macros.value(name))
+            .or_else(|| variants::default_value(name))
+            .ok_or_else(|| Error(format!("no kernel has the tunable {name}")))
+    }
+
+    /// The macro set the library was compiled with, if any.
+    #[must_use]
+    pub fn macros(&self) -> Option<&variants::MacroSet> {
+        self.macros.as_ref()
+    }
+
     /// The compute pipeline of `function_name`, specialised with `constants`.
     /// A repeated call with the same arguments returns the cached pipeline.
     pub fn pipeline(&self, function_name: &str, constants: &[Constant]) -> Result<Pipeline<'_>, Error> {

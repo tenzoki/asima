@@ -92,7 +92,7 @@ use crate::gpu::routines::Operand;
 use crate::gpu::routines::attention::{Attention, AttentionOptions, Form};
 use crate::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
 use crate::gpu::routines::gate::Gate;
-use crate::gpu::routines::linear::{Activation, Linear, LinearShape, Tile};
+use crate::gpu::routines::linear::{Activation, Filling, Linear, LinearShape, TileRole};
 use crate::gpu::routines::norm::{Norm, NormKind, NormOptions, NormShape};
 use crate::gpu::routines::pool::{Pool, PoolOptions, PoolShape};
 use crate::gpu::{Buffer, Device};
@@ -228,17 +228,18 @@ impl EncoderGte {
         let shape = &self.shape;
         let precision = self.options.activations;
         let product_dtype = self.options.product_dtype(shape.dtype);
-        let linear = |has_bias, activation, tile| {
-            Linear::with_precision(&libraries.linear, product_dtype, has_bias, activation, tile, precision)
+        let linear = |has_bias, activation, role| {
+            Linear::for_role(&libraries.linear, product_dtype, has_bias, activation, role, precision)
         };
         Ok(Pipelines {
             linear: [
-                [linear(true, Activation::None, Tile::T32X32)?, linear(true, shape.activation, Tile::T32X32)?],
-                [linear(true, Activation::None, Tile::DEFAULT)?, linear(true, shape.activation, Tile::DEFAULT)?],
+                [linear(true, Activation::None, TileRole::Small)?, linear(true, shape.activation, TileRole::Small)?],
+                [linear(true, Activation::None, TileRole::Large)?, linear(true, shape.activation, TileRole::Large)?],
             ],
+            filling: Filling::of(&libraries.linear)?,
             linear_no_bias: Some([
-                linear(false, Activation::None, Tile::T32X32)?,
-                linear(false, Activation::None, Tile::DEFAULT)?,
+                linear(false, Activation::None, TileRole::Small)?,
+                linear(false, Activation::None, TileRole::Large)?,
             ]),
             attention: Attention::with_precision(
                 &libraries.attention,

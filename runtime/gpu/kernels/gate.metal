@@ -33,6 +33,13 @@ struct GateShape {
     uint ldy;
 };
 
+// The threads of one threadgroup: a kernel variant's tunable
+// (runtime/src/gpu/variants.rs, whose M2 default this is). The kernel reads
+// no group size, so only the host's dispatch takes it (`Gate::threads`).
+#ifndef GATE_THREADS
+#define GATE_THREADS 256
+#endif
+
 template <typename AT>
 [[kernel]] void gated_activation_kernel(device const AT *x [[buffer(0)]],
                                         device AT *y [[buffer(1)]],

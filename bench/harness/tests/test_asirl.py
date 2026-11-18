@@ -204,7 +204,17 @@ for line in sys.stdin:
         # runner's load option); FAKE_REPORT_BACKEND stands for a runner
         # that took another.
         taken = os.environ.get("FAKE_REPORT_BACKEND") or flags.get("--backend")
-        backend = {"backend": taken, "route": "override", "weights": flags.get("--weights"), "mask_form": None, "cache_multiple": None, "memory_limit_bytes": None, "cache_limit_bytes": None}
+        # The kernel variants the forward dispatches (bench/asirl-go,
+        # backendDetails): the five of a BERT embedder, apple9 for the
+        # kernels --kernel-variants names; "" without the flag, off the own
+        # path. FAKE_REPORT_VARIANTS stands for a runner that took another set.
+        requested = flags.get("--kernel-variants")
+        variants = ""
+        if requested is not None:
+            apple9 = requested.split(":", 1)[1].split(",") if requested.startswith("apple9:") else []
+            variants = ",".join(f"{k}={'apple9' if k in apple9 else 'm2'}" for k in ("attention", "embed", "linear", "norm", "pool"))
+        variants = os.environ.get("FAKE_REPORT_VARIANTS", variants)
+        backend = {"backend": taken, "route": "override", "weights": flags.get("--weights"), "kernel_variants": variants, "mask_form": None, "cache_multiple": None, "memory_limit_bytes": None, "cache_limit_bytes": None}
         if taken == "mlx":
             # The limits the runtime applies (runtime/src/weights/budget.rs,
             # Need::estimate_mlx), restated here as the runtime computes them:
@@ -284,7 +294,7 @@ class FakeRootTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for key in ("FAKE_CHIP_CLASS", "FAKE_CACHE_RULE", "FAKE_REPORT_BACKEND", "ASIRL_MLX_CACHE_MULTIPLE", "ASIRL_LLAMACPP_UBATCH"):
+        for key in ("FAKE_CHIP_CLASS", "FAKE_CACHE_RULE", "FAKE_REPORT_BACKEND", "FAKE_REPORT_VARIANTS", "ASIRL_MLX_CACHE_MULTIPLE", "ASIRL_LLAMACPP_UBATCH"):
             os.environ.pop(key, None)
 
     def tearDown(self):
@@ -404,6 +414,55 @@ class ConfigurationTest(FakeRootTest):
                     self.assertEqual(info.settings["weights"], "f16")
                     self.assertEqual(info.details["backend"]["backend"], backend)
                     self.assertEqual(info.settings["configuration"], f"{backend}-f16")
+
+    def test_an_a9_configuration_names_its_apple9_kernels_sorted(self):
+        # Plan step 32 (261116-2028): own-f16, or own-f16-a9.<k>.<k>.
+        self.assertEqual(asirl.apple9_configuration([]), "own-f16")
+        self.assertEqual(asirl.apple9_configuration(["norm", "linear"]), "own-f16-a9.linear.norm")
+        with self.assertRaises(AdapterContractError):
+            asirl.apple9_configuration(["mlp"])
+        self.assertEqual(asirl.apple9_kernels("own-f16-a9.linear.norm"), ("linear", "norm"))
+        for name in ("own-f16-a9.norm.linear", "own-f16-a9.linear.linear", "own-f16-a9.mlp", "own-f16-a9.", "own-f16"):
+            self.assertIsNone(asirl.apple9_kernels(name), name)
+        self.assertEqual(asirl.backend_and_weights("own-f16-a9.linear"), ("own", "f16"))
+        self.assertEqual(asirl.kernel_variants_flag("own-f16"), "m2")
+        self.assertEqual(asirl.kernel_variants_flag("own-f16-a9.linear.norm"), "apple9:linear,norm")
+        self.assertIsNone(asirl.kernel_variants_flag("mlx-f16"))
+        with self.assertRaises(CannotRun):
+            asirl.create(context(model_entry(), self.root, "own-f16-a9.norm.linear"))
+
+    def test_the_routed_configuration_of_an_own_entry_carries_its_apple9_kernels(self):
+        entry = model_entry()
+        entry["routing"]["m3"] = {"backend": "own", "weights": "f16", "machine": "apple-m3-max-128gb", "session": "", "apple9_kernels": ["linear"], "variant_sessions": {"linear": ""}}
+        os.environ["FAKE_CHIP_CLASS"] = "m3"
+        self.assertEqual(self.names(entry), ["own-f16-a9.linear"])
+        del os.environ["FAKE_CHIP_CLASS"]
+        self.assertEqual(self.names(entry), ["own-f16"])
+
+    def test_every_record_carries_the_kernel_variants_the_runner_reports(self):
+        cases = {
+            "own-f16": ("m2", "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"),
+            "own-f16-a9.linear": ("apple9:linear", "attention=m2,embed=m2,linear=apple9,norm=m2,pool=m2"),
+            "own-f16-a9.attention.norm": ("apple9:attention,norm", "attention=apple9,embed=m2,linear=m2,norm=apple9,pool=m2"),
+            "mlx-f16": (None, ""),
+        }
+        for configuration, (flag, reported) in cases.items():
+            adapter = asirl.create(context(model_entry(), self.root, configuration))
+            flags = dict(zip(adapter._arguments[::2], adapter._arguments[1::2]))
+            self.assertEqual(flags.get("--kernel-variants"), flag, configuration)
+            info = self.info(configuration)
+            self.assertEqual(info.settings["kernel_variants"], reported, configuration)
+            self.assertEqual(info.settings["configuration"], configuration)
+            self.assertEqual(info.settings["backend"], "mlx" if flag is None else "own")
+
+    def test_a_runner_reporting_another_kernel_variant_set_is_refused(self):
+        os.environ["FAKE_REPORT_VARIANTS"] = "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
+        with self.assertRaises(AdapterError) as caught:
+            self.info("own-f16-a9.linear")
+        self.assertIn("own-f16-a9.linear", str(caught.exception))
+        os.environ["FAKE_REPORT_VARIANTS"] = "linear=m2"
+        with self.assertRaises(AdapterError):
+            self.info("mlx-f16")
 
     def test_a_runner_reporting_another_backend_than_the_configuration_is_refused(self):
         os.environ["FAKE_REPORT_BACKEND"] = "own"

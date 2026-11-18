@@ -71,6 +71,18 @@ unsafe extern "C" {
         error: *mut *mut c_char,
     ) -> MhStatus;
     pub(crate) fn mh_library_release(library: *mut MhLibrary);
+    pub(crate) fn mh_library_compile_cached(
+        device: *mut MhDevice,
+        key: *const c_char,
+        source: *const c_char,
+        macro_names: *const *const c_char,
+        macro_values: *const u32,
+        count: usize,
+        out: *mut *mut MhLibrary,
+        error: *mut *mut c_char,
+    ) -> MhStatus;
+    pub(crate) fn mh_library_cache_keys() -> *mut c_char;
+
     pub(crate) fn mh_library_pipeline(
         library: *mut MhLibrary,
         function_name: *const c_char,

@@ -11,6 +11,7 @@
 //! every embedder of the set normalises (the `2_Normalize` module of its
 //! `modules.json`, read on 2026-11-12).
 
+use super::super::variants;
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::{Extent, Operand, Precision, extent};
 
@@ -115,13 +116,15 @@ pub struct Pool<'library> {
     pipeline: Pipeline<'library>,
     options: PoolOptions,
     precision: Precision,
+    threads: u32,
 }
 
 impl<'library> Pool<'library> {
     /// The widest output the instantiated kernel holds in registers.
     pub const MAX_WIDTH: u32 = 1024;
 
-    /// The threads of one threadgroup, one threadgroup per sequence.
+    /// The threads of one threadgroup at the M2 defaults, one threadgroup
+    /// per sequence; a kernel variant sets its own ([`Pool::threads`]).
     pub const THREADS: u32 = 256;
 
     /// The pipeline for `options`, reading fp32 activations.
@@ -138,8 +141,21 @@ impl<'library> Pool<'library> {
     ) -> Result<Self, Error> {
         let constants = [Constant::U32(0, options.pooling.constant()), Constant::Bool(1, options.normalise)];
         let name = format!("pool_normalise_w{}{}", Self::MAX_WIDTH, precision.suffix());
+        let threads = library.tunable(variants::POOL_THREADS)?;
         let pipeline = library.pipeline(&name, &constants)?;
-        Ok(Pool { pipeline, options, precision })
+        if pipeline.max_threads_per_threadgroup() < threads {
+            return Err(Error::new(format!(
+                "the pooling needs {threads} threads per threadgroup, the pipeline allows {}",
+                pipeline.max_threads_per_threadgroup()
+            )));
+        }
+        Ok(Pool { pipeline, options, precision, threads })
+    }
+
+    /// The threads of one threadgroup, from the library's tunables.
+    #[must_use]
+    pub fn threads(&self) -> u32 {
+        self.threads
     }
 
     /// The activation type of `x`.
@@ -182,7 +198,7 @@ impl<'library> Pool<'library> {
         pass.set_buffer(1, extents.buffer, extents.offset)?;
         pass.set_buffer(2, y.buffer, y.offset)?;
         pass.set_bytes(3, &arguments)?;
-        pass.dispatch_threads((shape.sequences * Self::THREADS, 1, 1), (Self::THREADS, 1, 1))
+        pass.dispatch_threads((shape.sequences * self.threads, 1, 1), (self.threads, 1, 1))
     }
 }
 

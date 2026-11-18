@@ -124,3 +124,77 @@ LINEAR_TILE(64, 32, 32, 2, 2)
 LINEAR_TILE(64, 64, 16, 2, 2)
 LINEAR_TILE(64, 64, 32, 2, 2)
 LINEAR_TILE(64, 64, 32, 4, 2)
+
+// The two tiles a model's forward takes, `linear_small` below the filling
+// threshold and `linear_large` from it on (`Tile::for_role` and
+// `Linear::filling` of runtime/src/gpu/routines/linear.rs). Their shapes are
+// preprocessor macros: a kernel variant (runtime/src/gpu/variants.rs) sets
+// them when it compiles the library, and the defaults here are that file's
+// M2 defaults, the tiles the forward took before the variants. The filling
+// threshold is read by the host only; it stands here so that every tunable
+// of the kernel has its default in one place beside the others. The role
+// parameter keeps these instantiations apart from the fixed ones above when
+// a variant's shape equals one of them.
+#ifndef LINEAR_SMALL_TM
+#define LINEAR_SMALL_TM 32
+#endif
+#ifndef LINEAR_SMALL_TN
+#define LINEAR_SMALL_TN 32
+#endif
+#ifndef LINEAR_SMALL_TK
+#define LINEAR_SMALL_TK 32
+#endif
+#ifndef LINEAR_SMALL_SGR
+#define LINEAR_SMALL_SGR 2
+#endif
+#ifndef LINEAR_SMALL_SGC
+#define LINEAR_SMALL_SGC 2
+#endif
+#ifndef LINEAR_LARGE_TM
+#define LINEAR_LARGE_TM 64
+#endif
+#ifndef LINEAR_LARGE_TN
+#define LINEAR_LARGE_TN 64
+#endif
+#ifndef LINEAR_LARGE_TK
+#define LINEAR_LARGE_TK 32
+#endif
+#ifndef LINEAR_LARGE_SGR
+#define LINEAR_LARGE_SGR 4
+#endif
+#ifndef LINEAR_LARGE_SGC
+#define LINEAR_LARGE_SGC 2
+#endif
+#ifndef LINEAR_FILLING_TILES
+#define LINEAR_FILLING_TILES 96
+#endif
+
+template <uint TM, uint TN, uint TK, uint SGR, uint SGC, typename AT, uint ROLE>
+[[kernel]] void linear_role_kernel(device const AT *x [[buffer(0)]],
+                                   device const uchar *w [[buffer(1)]],
+                                   device const float *bias [[buffer(2), function_constant(has_bias)]],
+                                   device AT *y [[buffer(3)]],
+                                   constant LinearShape &shape [[buffer(4)]],
+                                   uint2 group [[threadgroup_position_in_grid]],
+                                   uint tid [[thread_index_in_threadgroup]],
+                                   uint sg [[simdgroup_index_in_threadgroup]]) {
+    typedef typename staging<AT>::type ST;
+    threadgroup float smem[tile_smem_floats<TM, TN, TK, ST>()];
+    const bool vector_loads = shape.vector_loads != 0;
+    const DenseWeights weights = {w, shape.ldw, vector_loads};
+    tile_product<TM, TN, TK, SGR, SGC, ST>(x, weights, bias, y, shape.m, shape.n, shape.k, shape.ldx, shape.ldy,
+                                           vector_loads, smem, group, tid, sg);
+}
+
+#define LINEAR_ROLE_AT(ROLE, NAME, TM, TN, TK, SGR, SGC, AT, SUFFIX)                                                  \
+    template [[host_name(NAME SUFFIX)]] [[kernel]] void linear_role_kernel<TM, TN, TK, SGR, SGC, AT, ROLE>(          \
+        device const AT *x [[buffer(0)]], device const uchar *w [[buffer(1)]],                                       \
+        device const float *bias [[buffer(2), function_constant(has_bias)]], device AT *y [[buffer(3)]],             \
+        constant LinearShape &shape [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],                     \
+        uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]]);
+#define LINEAR_ROLE(ROLE, NAME, TM, TN, TK, SGR, SGC)                                                                \
+    LINEAR_ROLE_AT(ROLE, NAME, TM, TN, TK, SGR, SGC, float, "")                                                      \
+    LINEAR_ROLE_AT(ROLE, NAME, TM, TN, TK, SGR, SGC, half, "_f16")
+
+LINEAR_ROLE(0, "linear_small", LINEAR_SMALL_TM, LINEAR_SMALL_TN, LINEAR_SMALL_TK, LINEAR_SMALL_SGR, LINEAR_SMALL_SGC)
+LINEAR_ROLE(1, "linear_large", LINEAR_LARGE_TM, LINEAR_LARGE_TN, LINEAR_LARGE_TK, LINEAR_LARGE_SGR, LINEAR_LARGE_SGC)

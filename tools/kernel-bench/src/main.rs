@@ -3,13 +3,17 @@
 //! the model's frozen request set, and writes one bound per model. The
 //! figure is a lower bound on asirl's time per request set, because
 //! tokenisation and every other CPU stage are missing; it is not a
-//! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`). Step 24's
+//! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`). The part
+//! `variants` (plan `261116-2028-…`, step 32, `variants.rs`) sweeps the
+//! kernel variants of `runtime/src/gpu/variants.rs` over the shapes of the
+//! own-capable encoders and writes one record of the sweep. Step 24's
 //! generation part, which timed the own decoding kernels, was removed with
 //! them by layer plan step 15; its records under
 //! `bench/results/kernel-bounds/` stay as machine output.
 //!
 //! ```text
 //! kernel-bench --part encoders --out bench/results/kernel-bounds/<part>.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]...
+//! kernel-bench --part variants --out bench/results/kernel-variants/<machine id>/<session id>.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]...
 //! ```
 //!
 //! Per model the tool reads `models/<dir>/config.json` and the manifest
@@ -25,6 +29,7 @@
 mod encoders;
 mod json;
 mod manifest;
+mod variants;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -67,7 +72,7 @@ pub(crate) struct Options {
 }
 
 fn usage() -> String {
-    "usage: kernel-bench --part encoders --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--model <name>]..."
+    "usage: kernel-bench --part encoders|variants --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--model <name>]..."
         .to_string()
 }
 
@@ -112,8 +117,9 @@ fn main() -> ExitCode {
     };
     let result = match options.part.as_str() {
         "encoders" => run_encoders(&options),
+        "variants" => run_variants(&options),
         other => {
-            eprintln!("kernel-bench: unknown part {other}; PART is encoders");
+            eprintln!("kernel-bench: unknown part {other}; PART is encoders or variants");
             return ExitCode::from(2);
         }
     };
@@ -625,5 +631,108 @@ fn run_encoders(options: &Options) -> Result<(), Failure> {
     }
     std::fs::write(&options.out, record.to_pretty()).map_err(|error| format!("{}: {error}", options.out.display()))?;
     eprintln!("wrote {} with {} bounds", options.out.display(), entries.len());
+    Ok(())
+}
+
+/// The part `variants` (`variants.rs`): the sweep of the kernel variants
+/// over the encoders the own path serves, one record at `options.out`,
+/// whose file stem is the session id.
+fn run_variants(options: &Options) -> Result<(), Failure> {
+    let root = &options.root;
+    let manifest_file = read_file(&root.join("bench/models.toml"))?;
+    let entries: Vec<manifest::ModelEntry> = manifest::read(&manifest_file.text)?
+        .into_iter()
+        .filter(|entry| entry.kind != "generate")
+        .filter(|entry| matches!(entry.architecture.as_str(), "bert" | "xlm-roberta" | "gte"))
+        .filter(|entry| options.models.is_empty() || options.models.contains(&entry.name))
+        .collect();
+    if entries.is_empty() {
+        return Err("no own-capable encoder model selected".into());
+    }
+    let mut shapes = Vec::new();
+    let mut configs = Vec::new();
+    for entry in &entries {
+        let config_path = format!("models/{}/config.json", entry.dir);
+        let (config, config_sha) = read_json(&root.join(&config_path))?;
+        shapes.push(ModelShape::read(entry, &config)?);
+        configs.push(file_record(&config_path, &config_sha));
+    }
+    let device = Device::open()?;
+    eprintln!("device: {}, Apple{} family; {} models", device.name(), device.gpu_family(), shapes.len());
+    let kernels = variants::sweep(&device, &shapes, options.passes, options.warm_up)?;
+    let session = options.out.file_stem().map(|stem| stem.to_string_lossy().into_owned());
+    let record = Json::object([
+        ("schema", Json::from(1u32)),
+        ("kind", Json::from("kernel_variants")),
+        ("part", Json::from("variants")),
+        ("session", Json::from(session)),
+        ("date", Json::from(command_output("/bin/date", &["-u", "+%Y-%m-%dT%H:%M:%SZ"]))),
+        ("gpu_family", Json::from(device.gpu_family())),
+        (
+            "reading",
+            Json::from(
+                "per kernel with tunables (runtime/src/gpu/variants.rs), the M2 defaults and every candidate of the kernel's sweep grid, compiled with the runtime's own variant compile and run over the shapes of one layer of each own-capable encoder that dispatches the kernel, with random weights and inputs; total_median_seconds sums the median GPU seconds over every model and batch, over_defaults divides it by the defaults'; within_tolerance holds every output element of the candidate to the defaults' of the same inputs within the fp16 unit test's tolerance; best is the fastest candidate within tolerance, the defaults among them",
+            ),
+        ),
+        ("runtime_commit", Json::from(command_output("git", &["-C", &root.to_string_lossy(), "rev-parse", "HEAD"]))),
+        ("machine", machine_record(&device)),
+        ("manifest", file_record("bench/models.toml", &manifest_file.sha256)),
+        ("configs", Json::from(configs)),
+        (
+            "method",
+            Json::object([
+                ("warm_up_passes", Json::from(options.warm_up)),
+                ("timed_passes", Json::from(options.passes)),
+                (
+                    "batches",
+                    Json::from(
+                        variants::BATCHES
+                            .iter()
+                            .map(|(sequences, tokens)| Json::from(format!("{sequences} x {tokens} tokens")))
+                            .collect::<Vec<_>>(),
+                    ),
+                ),
+                (
+                    "shapes",
+                    Json::from(
+                        "one layer per model and batch: linear the fused projection, the output projection, the up projection with GELU and the down projection, with a bias and f16 weights; attention the streaming form, without the GTE rotation; norm the LayerNorm with a residual; embed with a position and a type table over at most 4096 word rows; gate the GTE models' GELU gate; pool the model's pooling; activations in the type the runtime ships for the model",
+                    ),
+                ),
+                (
+                    "statistic",
+                    Json::from(
+                        "median of the timed passes, spread as slowest minus fastest, as bench/harness/stats.py defines them",
+                    ),
+                ),
+                (
+                    "tolerance",
+                    Json::from(format!(
+                        "|difference| <= {} + {} * |defaults' value| per element, the tolerance of runtime/tests/kernel_f16.rs",
+                        variants::ABSOLUTE_TOLERANCE,
+                        variants::RELATIVE_TOLERANCE
+                    )),
+                ),
+                (
+                    "gpu_seconds",
+                    Json::from("GPUEndTime minus GPUStartTime of one command buffer holding one dispatch per shape"),
+                ),
+            ]),
+        ),
+        (
+            "models",
+            Json::from(
+                shapes
+                    .iter()
+                    .map(|shape| Json::object([("name", Json::from(shape.name.as_str())), ("shape", shape.to_json())]))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        ("kernels", Json::from(kernels)),
+    ]);
+    if let Some(parent) = options.out.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    std::fs::write(&options.out, record.to_pretty()).map_err(|error| format!("{}: {error}", options.out.display()))?;
+    eprintln!("wrote {}", options.out.display());
     Ok(())
 }

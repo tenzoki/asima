@@ -67,6 +67,7 @@
 //! served the own Qwen3 decoder path, were removed with that path (layer
 //! plan step 15).
 
+use super::super::variants;
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::{Extent, Operand, Precision, extent};
 
@@ -161,16 +162,30 @@ impl AttentionShape {
         }
     }
 
-    /// The query blocks of the longest sequence, the grid's x extent.
+    /// The query blocks of the longest sequence, the grid's x extent, at
+    /// the M2 defaults' query block.
     #[must_use]
     pub fn query_blocks(&self) -> u32 {
-        self.max_length.div_ceil(Self::QUERY_BLOCK)
+        self.query_blocks_of(Self::QUERY_BLOCK)
     }
 
-    /// The row stride of a score block in the tiled form's scratch.
+    /// The row stride of a score block in the tiled form's scratch, at the
+    /// M2 defaults' key block.
     #[must_use]
     pub fn scratch_stride(&self) -> u32 {
-        self.max_length.div_ceil(Self::KEY_BLOCK) * Self::KEY_BLOCK
+        self.scratch_stride_of(Self::KEY_BLOCK)
+    }
+
+    /// [`AttentionShape::query_blocks`] for a query block of `block` rows.
+    #[must_use]
+    pub fn query_blocks_of(&self, block: u32) -> u32 {
+        self.max_length.div_ceil(block)
+    }
+
+    /// [`AttentionShape::scratch_stride`] for a key block of `block` keys.
+    #[must_use]
+    pub fn scratch_stride_of(&self, block: u32) -> u32 {
+        self.max_length.div_ceil(block) * block
     }
 
     fn check(&self) -> Result<(), Error> {
@@ -240,13 +255,17 @@ pub struct Attention<'library> {
     head_dim: u32,
     options: AttentionOptions,
     precision: Precision,
+    query_block: u32,
+    key_block: u32,
 }
 
 impl<'library> Attention<'library> {
     /// The head dimensions the kernel source instantiates.
     pub const HEAD_DIMS: [u32; 2] = [32, 64];
 
-    /// The threads of one threadgroup: four SIMD-groups of eight query rows.
+    /// The threads of one threadgroup at the M2 defaults: four SIMD-groups
+    /// of eight query rows. A kernel variant's query block sets its own
+    /// ([`Attention::threads`]).
     pub const THREADS: u32 = 128;
 
     /// The pipeline for `head_dim` and `options` over fp32 activations.
@@ -277,16 +296,38 @@ impl<'library> Attention<'library> {
             Constant::Bool(2, options.rotary.is_some()),
             Constant::F32(3, options.rotary.unwrap_or(0.0)),
         ];
+        let query_block = library.tunable(variants::ATTENTION_BQ)?;
+        let key_block = library.tunable(variants::ATTENTION_BK)?;
         let kernel = format!("attention_packed_d{head_dim}{}", precision.suffix());
         let pipeline = library.pipeline(&kernel, &constants)?;
-        if pipeline.max_threads_per_threadgroup() < Self::THREADS {
+        let attention = Attention { pipeline, head_dim, options, precision, query_block, key_block };
+        if pipeline.max_threads_per_threadgroup() < attention.threads() {
             return Err(Error::new(format!(
                 "the attention kernel needs {} threads per threadgroup, the pipeline allows {}",
-                Self::THREADS,
+                attention.threads(),
                 pipeline.max_threads_per_threadgroup()
             )));
         }
-        Ok(Attention { pipeline, head_dim, options, precision })
+        Ok(attention)
+    }
+
+    /// The threads of one threadgroup: one SIMD-group per eight query rows
+    /// (attention.metal, `THREADS = 32 * BQ / 8`).
+    #[must_use]
+    pub fn threads(&self) -> u32 {
+        4 * self.query_block
+    }
+
+    /// The query block of the library the pipeline came from.
+    #[must_use]
+    pub fn query_block(&self) -> u32 {
+        self.query_block
+    }
+
+    /// The key block of the library the pipeline came from.
+    #[must_use]
+    pub fn key_block(&self) -> u32 {
+        self.key_block
     }
 
     /// The activation type the pipeline was made for.
@@ -315,8 +356,9 @@ impl<'library> Attention<'library> {
         match self.options.form {
             Form::Streaming => 0,
             Form::Tiled => {
-                let blocks = shape.heads as usize * shape.sequences as usize * shape.query_blocks() as usize;
-                blocks * AttentionShape::QUERY_BLOCK as usize * shape.scratch_stride() as usize * 4
+                let blocks =
+                    shape.heads as usize * shape.sequences as usize * shape.query_blocks_of(self.query_block) as usize;
+                blocks * self.query_block as usize * shape.scratch_stride_of(self.key_block) as usize * 4
             }
         }
     }
@@ -373,8 +415,8 @@ impl<'library> Attention<'library> {
             ldk: shape.ldk,
             ldv: shape.ldv,
             ldo: shape.ldo,
-            q_blocks: shape.query_blocks(),
-            scratch_stride: shape.scratch_stride(),
+            q_blocks: shape.query_blocks_of(self.query_block),
+            scratch_stride: shape.scratch_stride_of(self.key_block),
             scale: 1.0 / (shape.head_dim as f32).sqrt(),
         };
 
@@ -390,8 +432,8 @@ impl<'library> Attention<'library> {
         }
         // Every threadgroup is whole, because the kernel synchronises.
         pass.dispatch_threads(
-            (shape.query_blocks() * Self::THREADS, shape.sequences, shape.heads),
-            (Self::THREADS, 1, 1),
+            (shape.query_blocks_of(self.query_block) * self.threads(), shape.sequences, shape.heads),
+            (self.threads(), 1, 1),
         )
     }
 }

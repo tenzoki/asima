@@ -63,6 +63,14 @@ struct EmbedShape {
     float eps;
 };
 
+// The tokens one threadgroup embeds, one SIMD-group each: a kernel
+// variant's tunable (runtime/src/gpu/variants.rs, whose M2 default this is);
+// the host reads the same value from the library it compiled
+// (`Embed::rows_per_group`).
+#ifndef EMBED_ROWS_PER_GROUP
+#define EMBED_ROWS_PER_GROUP 8
+#endif
+
 template <uint MAXW, typename AT>
 [[kernel]] void embed_sum_norm_kernel(device const uint *ids [[buffer(0)]],
                                       device const Extent *extents [[buffer(1)]],
@@ -78,7 +86,7 @@ template <uint MAXW, typename AT>
                                       uint sg [[simdgroup_index_in_threadgroup]],
                                       uint lane [[thread_index_in_simdgroup]]) {
     constexpr uint PER_LANE = MAXW / 32;
-    constexpr uint ROWS_PER_GROUP = 8;
+    constexpr uint ROWS_PER_GROUP = EMBED_ROWS_PER_GROUP;
     const Extent extent = extents[group.y];
     const uint index = group.x * ROWS_PER_GROUP + sg;
     if (index >= extent.length) {

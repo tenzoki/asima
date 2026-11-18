@@ -44,7 +44,7 @@
 
 use crate::config::Head;
 use crate::error::Error;
-use crate::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
+use crate::gpu::routines::linear::{Activation, Linear, LinearShape, TileRole, WeightDtype};
 use crate::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
 use crate::gpu::routines::{Operand, Precision};
 use crate::pipeline::timers::GpuStage;
@@ -169,20 +169,20 @@ impl HeadPath {
                     PoolOptions { pooling: Pooling::First, normalise: false },
                     precision,
                 )?,
-                dense: Linear::with_precision(
+                dense: Linear::for_role(
                     &libraries.linear,
                     product_dtype,
                     true,
                     Activation::Tanh,
-                    Tile::T32X32,
+                    TileRole::Small,
                     Precision::F32,
                 )?,
-                out_proj: Linear::with_precision(
+                out_proj: Linear::for_role(
                     &libraries.linear,
                     product_dtype,
                     true,
                     Activation::None,
-                    Tile::T32X32,
+                    TileRole::Small,
                     Precision::F32,
                 )?,
             },

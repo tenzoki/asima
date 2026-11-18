@@ -107,20 +107,32 @@ pub fn classify(family: u32, chip: &str) -> Result<ChipClass, Error> {
 }
 
 /// The answer of this process, set once by the first [`chip_class`] or by
-/// [`inject_gpu_family_for_tests`].
-static CLASS: OnceLock<Result<ChipClass, Error>> = OnceLock::new();
+/// [`inject_gpu_family_for_tests`], with the GPU family it was given (0
+/// where the device could not be read).
+static CLASS: OnceLock<(Result<ChipClass, Error>, u32)> = OnceLock::new();
 
 /// The chip class of this machine, or the refusal below the floor
 /// (module header). The first call reads the device and the chip's name;
 /// every later call returns the same answer.
 pub fn chip_class() -> Result<ChipClass, Error> {
-    CLASS.get_or_init(probe).clone()
+    CLASS.get_or_init(probe).0.clone()
+}
+
+/// The highest Apple GPU family the chip class of this process was decided
+/// from: the device's, or the injected one. A refusal that names the
+/// device's family (the kernel variants of `gpu::variants`) reads it here,
+/// so that it agrees with [`chip_class`].
+pub fn gpu_family() -> Result<u32, Error> {
+    let (class, family) = CLASS.get_or_init(probe);
+    class.clone().map(|_| *family)
 }
 
 /// Reads the default GPU's family and the chip's name and classifies them.
-fn probe() -> Result<ChipClass, Error> {
-    let (family, gpu_name) = crate::gpu::default_gpu_family()?;
-    classify(family, &chip_name().unwrap_or(gpu_name))
+fn probe() -> (Result<ChipClass, Error>, u32) {
+    match crate::gpu::default_gpu_family() {
+        Ok((family, gpu_name)) => (classify(family, &chip_name().unwrap_or(gpu_name)), family),
+        Err(error) => (Err(error.into()), 0),
+    }
 }
 
 /// Sets the GPU family this process answers for, in place of the device's,
@@ -132,10 +144,10 @@ fn probe() -> Result<ChipClass, Error> {
 pub fn inject_gpu_family_for_tests(family: u32) -> Result<(), Error> {
     let gpu_name = crate::gpu::default_gpu_family().map(|(_, name)| name).unwrap_or_default();
     let answer = classify(family, &chip_name().unwrap_or(gpu_name));
-    CLASS.set(answer).map_err(|_| {
+    CLASS.set((answer, family)).map_err(|_| {
         Error::argument(format!(
             "the chip class of this process is already determined ({:?}); a family is injected before the first load",
-            CLASS.get()
+            CLASS.get().map(|(class, _)| class)
         ))
     })
 }

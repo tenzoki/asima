@@ -128,6 +128,7 @@ use crate::device::ChipClass;
 use crate::error::Error;
 use crate::gguf::qwen3::Qwen3Gguf;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
+use crate::gpu::variants::{self, Kernel, VariantSet};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
 use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
@@ -301,6 +302,11 @@ pub struct LoadOptions {
     /// the backend offers them ([`Backend::weights_for`]); unset, the
     /// entry's, or the backend's first.
     pub weights: Option<String>,
+    /// The kernel variants of the own path in place of the routing entry's
+    /// (`crate::gpu::variants`, `# Selection`): `m2`, or
+    /// `apple9:<kernel>,<kernel>`; unset, the entry's. Refused on a load
+    /// over another backend.
+    pub kernel_variants: Option<String>,
 }
 
 /// What the sentence-transformers files of an embedder prescribe:
@@ -381,9 +387,12 @@ impl SentenceModules {
     }
 }
 
-/// The compiled routine sources, one library each.
+/// The compiled routine sources, one library each, under one variant set
+/// (`crate::gpu::variants`).
 #[derive(Debug)]
 pub struct Libraries {
+    /// The variant every library below was compiled with.
+    pub variants: VariantSet,
     /// `linear`.
     pub linear: Library,
     /// `attention_packed`.
@@ -399,15 +408,22 @@ pub struct Libraries {
 }
 
 impl Libraries {
-    /// Compiles the encoder sources on `device`.
-    pub fn compile(device: &Device) -> Result<Libraries, Error> {
+    /// Compiles the encoder sources on `device`, each kernel with the macro
+    /// set `variants` gives it; the host's cache returns a library an
+    /// earlier load compiled for the same kernel and variant.
+    pub fn compile(device: &Device, variants: VariantSet) -> Result<Libraries, Error> {
+        let compile = |kernel: Kernel| {
+            let variant = variants.variant(kernel);
+            device.compile_variant(kernel, variant.name(), &kernel.macros(variant))
+        };
         Ok(Libraries {
-            linear: device.compile(crate::gpu::LINEAR_SOURCE)?,
-            attention: device.compile(crate::gpu::ATTENTION_SOURCE)?,
-            norm: device.compile(crate::gpu::NORM_SOURCE)?,
-            embed: device.compile(crate::gpu::EMBED_SOURCE)?,
-            pool: device.compile(crate::gpu::POOL_SOURCE)?,
-            gate: device.compile(crate::gpu::GATE_SOURCE)?,
+            variants,
+            linear: compile(Kernel::Linear)?,
+            attention: compile(Kernel::Attention)?,
+            norm: compile(Kernel::Norm)?,
+            embed: compile(Kernel::Embed)?,
+            pool: compile(Kernel::Pool)?,
+            gate: compile(Kernel::Gate)?,
         })
     }
 }
@@ -569,6 +585,9 @@ pub struct Model {
     load_seconds: f64,
     /// The chip class the load ran under ([`crate::device`]).
     chip_class: ChipClass,
+    /// The kernel variants of the forward, `<kernel>=<m2|apple9>,…` over
+    /// the kernels it dispatches; `""` off the own path.
+    kernel_variants: String,
     /// The backend the load took, the weights it runs, and why the backend
     /// was taken (module header, `# The backend`).
     backend: Backend,
@@ -629,10 +648,12 @@ impl Model {
         // the backend and the route, and nothing else is tried.
         let route = route_load(crate::route::embedded()?, chip_class, dir, &config, options)
             .map_err(|error| error.in_file(dir))?;
+        let variants = select_variants(&route, chip_class, options)?;
         let parts = Parts { dir, config: &config, position_offset, positions, options, modules: modules.as_ref() };
-        let Loaded { path, weights, libraries, cache_state, cache_build_seconds } =
-            load_over(route.backend, &parts, weights, &device)
+        let Loaded { path, weights, libraries, kernels, cache_state, cache_build_seconds } =
+            load_over(route.backend, &parts, weights, &device, variants)
                 .map_err(|error| routed_failure(&error, &route, chip_class))?;
+        let kernel_variants = libraries.variants.text(&kernels);
         let Route { backend, weights: weights_name, reason, .. } = route;
         let reason = Some(reason);
 
@@ -648,6 +669,7 @@ impl Model {
             token_limit,
             load_seconds: started.elapsed().as_secs_f64(),
             chip_class,
+            kernel_variants,
             backend,
             weights_name,
             reason,
@@ -662,6 +684,14 @@ impl Model {
     #[must_use]
     pub fn chip_class(&self) -> ChipClass {
         self.chip_class
+    }
+
+    /// The kernel variants the forward dispatches, `<kernel>=<m2|apple9>,…`
+    /// sorted by kernel over every kernel with tunables it dispatches;
+    /// `""` on the MLX and llama.cpp paths (`crate::gpu::variants`).
+    #[must_use]
+    pub fn kernel_variants(&self) -> &str {
+        &self.kernel_variants
     }
 
     /// The backend the load took.
@@ -934,6 +964,9 @@ struct Loaded {
     path: ModelPath,
     weights: Weights,
     libraries: Libraries,
+    /// The kernels with tunables the forward dispatches; none off the own
+    /// path.
+    kernels: Vec<Kernel>,
     cache_state: CacheState,
     cache_build_seconds: Option<f64>,
 }
@@ -942,7 +975,13 @@ struct Loaded {
 /// on the MLX path the shader library located and checked before any MLX
 /// operation, the budget check with the backend's terms before any GPU
 /// buffer exists, then the path itself.
-fn load_over(backend: Backend, parts: &Parts<'_>, weights: Weights, device: &Device) -> Result<Loaded, Error> {
+fn load_over(
+    backend: Backend,
+    parts: &Parts<'_>,
+    weights: Weights,
+    device: &Device,
+    variants: VariantSet,
+) -> Result<Loaded, Error> {
     let Parts { dir, config, position_offset, positions, options, modules } = *parts;
     if backend == Backend::Mlx {
         crate::mlx::set_shader_library(options.shader_library.as_deref())?;
@@ -972,11 +1011,17 @@ fn load_over(backend: Backend, parts: &Parts<'_>, weights: Weights, device: &Dev
     budget.admit(&need)?;
 
     let mut weights = weights;
-    let libraries = Libraries::compile(device)?;
+    let libraries = Libraries::compile(device, variants)?;
     let (mut cache_state, mut cache_build_seconds) = (CacheState::Unused, None);
+    let mut kernels = Vec::new();
     let path = match backend {
-        Backend::Own => load_own_path(config, position_offset, &mut weights, device, options, &libraries, modules)
-            .map_err(|error| error.in_file(dir))?,
+        Backend::Own => {
+            let (path, dispatched) =
+                load_own_path(config, position_offset, &mut weights, device, options, &libraries, modules)
+                    .map_err(|error| error.in_file(dir))?;
+            kernels = dispatched;
+            path
+        }
         // The files stay mapped and unwrapped: the MLX path copies every
         // parameter (module header, `# The backend`).
         Backend::Mlx => {
@@ -991,7 +1036,30 @@ fn load_over(backend: Backend, parts: &Parts<'_>, weights: Weights, device: &Dev
             path
         }
     };
-    Ok(Loaded { path, weights, libraries, cache_state, cache_build_seconds })
+    Ok(Loaded { path, weights, libraries, kernels, cache_state, cache_build_seconds })
+}
+
+/// The kernel variants of a load over `route` (`crate::gpu::variants`,
+/// `# Selection`): on the own path the entry's `apple9_kernels` or the
+/// caller's `kernel_variants`, held to the device's GPU family; off it the
+/// M2 defaults, which the libraries compile and nothing dispatches, and a
+/// caller's `kernel_variants` is refused.
+fn select_variants(route: &Route, chip_class: ChipClass, options: &LoadOptions) -> Result<VariantSet, Error> {
+    if route.backend != Backend::Own {
+        return match &options.kernel_variants {
+            Some(text) => Err(Error::argument(format!(
+                "kernel_variants {text:?} applies to the own backend, and this load runs {}",
+                route.backend.name()
+            ))),
+            None => Ok(VariantSet::M2),
+        };
+    }
+    variants::select(
+        chip_class,
+        crate::device::gpu_family()?,
+        &route.apple9_kernels,
+        options.kernel_variants.as_deref(),
+    )
 }
 
 /// The configuration of the cached file of the llama.cpp path: f16, the
@@ -1011,7 +1079,7 @@ fn load_own_path(
     options: &LoadOptions,
     libraries: &Libraries,
     modules: Option<&SentenceModules>,
-) -> Result<ModelPath, Error> {
+) -> Result<(ModelPath, Vec<Kernel>), Error> {
     weights.wrap(device)?;
     let path = match &config.architecture {
         Architecture::Gte(gte) => ModelPath::EncoderGte(EncoderGte::new(gte, weights, device, options.path)?),
@@ -1035,8 +1103,10 @@ fn load_own_path(
     };
     // Every pipeline is made once here, so that a routine the GPU
     // cannot run fails the load and not the first call.
-    path.pipelines(libraries, modules.map(SentenceModules::pooling))?;
-    Ok(path)
+    // The kernels they dispatch are what the load reports its variants
+    // over.
+    let kernels = path.pipelines(libraries, modules.map(SentenceModules::pooling))?.kernels();
+    Ok((path, kernels))
 }
 
 struct LlamaLoad {

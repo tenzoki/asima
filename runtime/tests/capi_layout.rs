@@ -349,6 +349,7 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         "asirl_model_load_seconds",
         "asirl_model_backend",
         "asirl_model_weights",
+        "asirl_model_kernel_variants",
         "asirl_embed",
         "asirl_label_tokens",
         "asirl_label_pairs",
@@ -393,7 +394,8 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
     }
     // The load options of layer plan step 7: the backend override and the
     // shader library's location beside the memory limit; and the cache
-    // directory of step 11; the weights of step 12.
+    // directory of step 11; the weights of step 12; the kernel variants of
+    // plan step 32 (`261116-2028`).
     let load_fields: Vec<(&str, &str)> =
         header.structs["asirl_load_options"].iter().map(|(name, kind)| (name.as_str(), kind.as_str())).collect();
     assert_eq!(
@@ -403,7 +405,8 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
             ("backend", "int32_t"),
             ("shader_library", "constchar*"),
             ("cache_dir", "constchar*"),
-            ("weights", "constchar*")
+            ("weights", "constchar*"),
+            ("kernel_variants", "constchar*")
         ],
         "the fields of asirl_load_options"
     );

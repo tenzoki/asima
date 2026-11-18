@@ -133,6 +133,17 @@ struct AttentionShape {
     float scale;
 };
 
+// The query block BQ and the key block BK, a kernel variant's tunables
+// (runtime/src/gpu/variants.rs, whose M2 defaults these are); the host reads
+// the same values from the library it compiled (`Attention::query_block`,
+// `Attention::key_block`) for the grid and the scratch stride.
+#ifndef ATTENTION_BQ
+#define ATTENTION_BQ 32
+#endif
+#ifndef ATTENTION_BK
+#define ATTENTION_BK 32
+#endif
+
 template <uint D, typename AT>
 [[kernel]] void attention_kernel(device const AT *q [[buffer(0)]],
                                  device const AT *k [[buffer(1)]],
@@ -145,10 +156,10 @@ template <uint D, typename AT>
                                  uint tid [[thread_index_in_threadgroup]],
                                  uint sg [[simdgroup_index_in_threadgroup]],
                                  uint lane [[thread_index_in_simdgroup]]) {
-    constexpr uint BQ = 32;
+    constexpr uint BQ = ATTENTION_BQ;
     constexpr uint SGS = BQ / 8;
     constexpr uint THREADS = 32 * SGS;
-    constexpr uint BK = 32;
+    constexpr uint BK = ATTENTION_BK;
     constexpr uint PER_LANE = BK / 4;
     constexpr uint D8 = D / 8;
     constexpr uint BK8 = BK / 8;

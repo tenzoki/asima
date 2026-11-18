@@ -74,6 +74,15 @@ static inline uint group_offset(uint t, uint g, uint ld, uint width) {
     return t * ld + g * width;
 }
 
+// The rows one threadgroup of `norm_residual_w1024` holds, one SIMD-group
+// each: a kernel variant's tunable (runtime/src/gpu/variants.rs, whose M2
+// default this is). The kernel finds its row from the grid and reads no
+// group size, so only the host's dispatch takes it (`Norm::rows_per_group`);
+// it stands here beside the kernel it shapes.
+#ifndef NORM_ROWS_PER_GROUP
+#define NORM_ROWS_PER_GROUP 8
+#endif
+
 template <uint MAXW, typename AT>
 [[kernel]] void norm_residual_kernel(device const AT *x [[buffer(0)]],
                                      device const AT *residual [[buffer(1), function_constant(has_residual)]],

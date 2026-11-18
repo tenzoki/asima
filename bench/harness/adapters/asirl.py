@@ -120,6 +120,20 @@ configuration: `own-f16` wraps the mapped weight files as GPU buffers (the
 invariant its file term rests on), the MLX configurations copy every weight
 and wrap none.
 
+The kernel variants (plan `261116-2028-…`, step 32). The own path's
+kernels take their M2 defaults or their Apple9 macro set
+(`runtime/src/gpu/variants.rs`). `own-f16` runs the M2 defaults
+everywhere; `own-f16-a9.<k>.<k>`, the kernels sorted and named once from
+`KERNELS`, runs the Apple9 set for the kernels named. The routed
+configuration of an `own` entry is `own-f16`, or the `a9` name of the
+entry's `apple9_kernels` where it lists any. The runner's flags carry
+`--kernel-variants m2` or `--kernel-variants apple9:<k>,<k>` on every own
+configuration, so the configuration and not the routing table picks the
+set; the runner reports what the forward dispatches under
+`details.backend.kernel_variants`, which `info` holds to the configuration
+(every kernel named takes apple9, every other m2; "" off the own path) and
+puts into every record's `settings["kernel_variants"]`.
+
 The llama.cpp configuration (layer plan `261115-1524-…`, step 11).
 `llamacpp-f16` serves the models the runtime's llama.cpp path serves
 (`model_type` `qwen3` as an embedder); the runner's flags carry
@@ -213,6 +227,45 @@ ROUTING_CONFIGURATIONS = {
 }
 OWN_CONFIGURATION = configuration_name(BACKEND_OWN, "f16")
 
+# The kernel variants (module header): the kernels with an Apple9 set, as
+# `Kernel::ALL` of runtime/src/gpu/variants.rs names them, and the prefix of
+# a configuration that runs some of them on their Apple9 set.
+KERNELS = ("attention", "embed", "gate", "linear", "norm", "pool")
+APPLE9_PREFIX = f"{OWN_CONFIGURATION}-a9."
+
+
+def apple9_configuration(kernels: Sequence[str]) -> str:
+    """The own configuration that runs `kernels` on their Apple9 set:
+    `own-f16` for none, `own-f16-a9.<k>.<k>` with the kernels sorted.
+    A kernel outside `KERNELS` is a contract error."""
+    unknown = sorted(set(kernels) - set(KERNELS))
+    if unknown:
+        raise AdapterContractError(f"{PROJECT}: no Apple9 set for {', '.join(unknown)}; the kernels are {', '.join(KERNELS)}")
+    if not kernels:
+        return OWN_CONFIGURATION
+    return APPLE9_PREFIX + ".".join(sorted(set(kernels)))
+
+
+def apple9_kernels(configuration: str) -> tuple[str, ...] | None:
+    """The kernels an `a9` configuration names, or `None` where the name is
+    no such configuration: the prefix, then at least one kernel of
+    `KERNELS`, sorted and each once."""
+    if not configuration.startswith(APPLE9_PREFIX):
+        return None
+    kernels = tuple(configuration[len(APPLE9_PREFIX) :].split("."))
+    if not all(kernel in KERNELS for kernel in kernels) or list(kernels) != sorted(set(kernels)):
+        return None
+    return kernels
+
+
+def kernel_variants_flag(configuration: str) -> str | None:
+    """The runner's `--kernel-variants` for `configuration`: `m2` for
+    `own-f16`, `apple9:<k>,<k>` for an `a9` name, `None` off the own path."""
+    kernels = apple9_kernels(configuration)
+    if kernels is not None:
+        return "apple9:" + ",".join(kernels)
+    return "m2" if configuration == OWN_CONFIGURATION else None
+
 # The cache rule (module header): the variable that replaces the runtime's
 # rule for one load, the configuration of the rule in force, and the
 # measurement configurations the rule was chosen from, each a multiple of the
@@ -290,10 +343,18 @@ def _all_configurations() -> dict[str, tuple[str, str]]:
     return {**ROUTING_CONFIGURATIONS, **MEASUREMENT_CONFIGURATIONS}
 
 
+def known_configuration(configuration: str) -> bool:
+    """Whether `configuration` is a routing, `a9` or measurement name."""
+    return configuration in _all_configurations() or apple9_kernels(configuration) is not None
+
+
 def backend_and_weights(configuration: str) -> tuple[str, str]:
     """The backend and the weights `configuration` runs (module header):
-    those of its name for a routing configuration, `mlx` and `f16` for a
-    measurement configuration. Any other name is a contract error."""
+    those of its name for a routing configuration, `own` and `f16` for an
+    `a9` name, `mlx` and `f16` for a measurement configuration. Any other
+    name is a contract error."""
+    if apple9_kernels(configuration) is not None:
+        return ROUTING_CONFIGURATIONS[OWN_CONFIGURATION]
     try:
         return _all_configurations()[configuration]
     except KeyError:
@@ -330,6 +391,8 @@ def routed_configuration(model: Mapping[str, Any], chip_class: str) -> str:
     name = configuration_name(str(entry.get("backend")), str(entry.get("weights")))
     if name not in ROUTING_CONFIGURATIONS:
         raise AdapterContractError(f"{PROJECT}: the routing entry of {model['name']} for {chip_class} names {name}, no configuration")
+    if name == OWN_CONFIGURATION:
+        return apple9_configuration(list(entry.get("apple9_kernels") or []))
     return name
 
 
@@ -406,10 +469,11 @@ def create(context: AdapterContext) -> Adapter:
     kind = model["kind"]
     _refuse_kind_not_served(model)
     configuration = context.configuration
-    if configuration is not None and configuration not in _all_configurations():
+    if configuration is not None and not known_configuration(configuration):
         raise CannotRun(
-            f"asirl has the configurations {', '.join(ROUTING_CONFIGURATIONS)} and, for a measurement, "
-            f"{', '.join(MEASUREMENT_CONFIGURATIONS)}; not {configuration}"
+            f"asirl has the configurations {', '.join(ROUTING_CONFIGURATIONS)}, {APPLE9_PREFIX}<kernel>.<kernel> "
+            f"over {', '.join(KERNELS)} sorted and, for a measurement, {', '.join(MEASUREMENT_CONFIGURATIONS)}; "
+            f"not {configuration}"
         )
     root = context.repository_root
     files = [
@@ -442,13 +506,15 @@ def create(context: AdapterContext) -> Adapter:
         )
     cache_limit = expected_cache_limit(configuration, model_dir) if backend == BACKEND_MLX else None
     cache_dir = root / CACHE_DIR if builds_cached_file(configuration) else None
+    variants = kernel_variants_flag(configuration)
+    variant_flags = ["--kernel-variants", variants] if variants is not None else []
     return AsirlAdapter(
         root=root,
         runner=runner,
         model_dir=model_dir,
         model_files=tuple(files),
         kind=kind,
-        arguments=[*arguments(model, token_limit(context)), "--backend", backend, "--weights", weights],
+        arguments=[*arguments(model, token_limit(context)), "--backend", backend, "--weights", weights, *variant_flags],
         cache_dir=cache_dir,
         configuration=configuration,
         environment=runner_environment(configuration),
@@ -685,11 +751,42 @@ class AsirlAdapter(Adapter):
             )
         settings["backend"] = backend
         settings["weights"] = weights
+        settings["kernel_variants"] = self._kernel_variants(reported)
         if backend == BACKEND_MLX:
             settings.update(self._mlx_settings(details))
         if backend == BACKEND_LLAMACPP:
             settings.update(self._llamacpp_settings(details))
         return ProjectInfo(version=version, settings=settings, model_files=self._model_files, details=details)
+
+    def _kernel_variants(self, reported: Mapping[str, Any]) -> str:
+        """The kernel variants the runner reports under
+        `details.backend.kernel_variants`, held to the configuration (module
+        header, "The kernel variants"): on the own path each kernel reported
+        once, apple9 exactly for the kernels the name lists; "" off it."""
+        text = reported.get("kernel_variants")
+        if not isinstance(text, str):
+            raise AdapterError(
+                f"{PROJECT}: the runner reports the kernel variants {text!r}, not a text; rebuild it with {BUILD_TARGET}"
+            )
+        flag = kernel_variants_flag(self.configuration)
+        if flag is None:
+            if text != "":
+                raise AdapterError(f"{PROJECT}: the configuration {self.configuration} dispatches no own kernel and the runner reports {text!r}")
+            return text
+        named = set(apple9_kernels(self.configuration) or ())
+        entries = [entry.split("=", 1) for entry in text.split(",")] if text else []
+        kernels = [entry[0] for entry in entries]
+        wrong = [
+            "=".join(entry)
+            for entry in entries
+            if len(entry) != 2 or entry[0] not in KERNELS or entry[1] != ("apple9" if entry[0] in named else "m2")
+        ]
+        if not entries or wrong or kernels != sorted(set(kernels)):
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} runs the Apple9 set for {', '.join(sorted(named)) or 'no kernel'} "
+                f"and the runner reports {text!r}; rebuild it with {BUILD_TARGET}"
+            )
+        return text
 
     def _mlx_settings(self, details: Mapping[str, Any]) -> dict[str, Any]:
         """The record's `settings` of an MLX configuration (module header):

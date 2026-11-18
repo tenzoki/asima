@@ -93,6 +93,19 @@ void mh_buffer_release(mh_buffer *buffer);
 /* Compiles a library from Metal Shading Language source. */
 mh_status mh_library_compile(mh_device *device, const char *source, mh_library **out, char **error);
 void mh_library_release(mh_library *library);
+/* Compiles a library with the given preprocessor macros
+ * (MTLCompileOptions.preprocessorMacros, each an unsigned integer), or
+ * returns the one an earlier call compiled on the same device under the
+ * same key. The key names the source and the macro set (the kernel
+ * variants of runtime/src/gpu/variants.rs); the cache lives as long as the
+ * process, and each returned handle is released with mh_library_release. */
+mh_status mh_library_compile_cached(mh_device *device, const char *key, const char *source,
+                                    const char *const *macro_names, const uint32_t *macro_values, size_t count,
+                                    mh_library **out, char **error);
+/* The keys of the cache, "<device registry id>|<key>", sorted and joined by
+ * newlines; freed by the caller with mh_string_free. */
+char *mh_library_cache_keys(void);
+
 /* The compute pipeline of a function of the library, specialised with the
  * given function constants. The library caches it: a second call with the
  * same name and constants returns the same pipeline without compiling. The

@@ -58,6 +58,7 @@
 //! accumulators of a 32 × 32 SIMD-group part spilled and the 64 × 64 tiles
 //! ran at a fifth of the speed above.
 
+use super::super::variants;
 use super::super::{Constant, Error, Library, Pass, Pipeline};
 use super::{Operand, Precision};
 
@@ -275,6 +276,78 @@ impl Tile {
     }
 }
 
+/// The two tiles a model's forward takes (`linear_small` and
+/// `linear_large` of `linear.metal`), whose shapes are a kernel variant's
+/// tunables (`gpu::variants`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileRole {
+    /// Below the filling threshold; at the M2 defaults [`Tile::T32X32`].
+    Small,
+    /// From the filling threshold on; at the M2 defaults [`Tile::DEFAULT`].
+    Large,
+}
+
+impl TileRole {
+    /// The kernel function's host name for `precision` activations.
+    fn function_name_for(self, precision: Precision) -> String {
+        let base = match self {
+            TileRole::Small => "linear_small",
+            TileRole::Large => "linear_large",
+        };
+        format!("{base}{}", precision.suffix())
+    }
+}
+
+impl Tile {
+    /// The shape of `role`'s tile in `library`, from its tunables.
+    pub fn for_role(library: &Library, role: TileRole) -> Result<Tile, Error> {
+        let [m, n, k, simdgroup_rows, simdgroup_cols] = match role {
+            TileRole::Small => [
+                variants::LINEAR_SMALL_TM,
+                variants::LINEAR_SMALL_TN,
+                variants::LINEAR_SMALL_TK,
+                variants::LINEAR_SMALL_SGR,
+                variants::LINEAR_SMALL_SGC,
+            ],
+            TileRole::Large => [
+                variants::LINEAR_LARGE_TM,
+                variants::LINEAR_LARGE_TN,
+                variants::LINEAR_LARGE_TK,
+                variants::LINEAR_LARGE_SGR,
+                variants::LINEAR_LARGE_SGC,
+            ],
+        }
+        .map(|name| library.tunable(name));
+        Ok(Tile { m: m?, n: n?, k: k?, simdgroup_rows: simdgroup_rows?, simdgroup_cols: simdgroup_cols? })
+    }
+}
+
+/// The rule that picks a product's tile role in one library: the large tile
+/// when the product has at least `tiles` large tiles, the small one below;
+/// at the M2 defaults the rule of [`Tile::for_shape`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filling {
+    large: Tile,
+    tiles: u32,
+}
+
+impl Filling {
+    /// The rule of `library`, from its tunables.
+    pub fn of(library: &Library) -> Result<Filling, Error> {
+        Ok(Filling {
+            large: Tile::for_role(library, TileRole::Large)?,
+            tiles: library.tunable(variants::LINEAR_FILLING_TILES)?,
+        })
+    }
+
+    /// The role a product of `m` rows and `n` columns takes.
+    #[must_use]
+    pub fn role(&self, m: u32, n: u32) -> TileRole {
+        let tiles = u64::from(m.div_ceil(self.large.m)) * u64::from(n.div_ceil(self.large.n));
+        if tiles >= u64::from(self.tiles) { TileRole::Large } else { TileRole::Small }
+    }
+}
+
 /// One configuration of the routine with its pipeline.
 #[derive(Debug, Clone, Copy)]
 pub struct Linear<'library> {
@@ -311,10 +384,35 @@ impl<'library> Linear<'library> {
         tile: Tile,
         precision: Precision,
     ) -> Result<Self, Error> {
+        Self::named(library, dtype, has_bias, activation, tile, &tile.function_name_for(precision), precision)
+    }
+
+    /// [`Linear::with_precision`] on `role`'s tile of `library`, the
+    /// tile a kernel variant shapes (`gpu::variants`).
+    pub fn for_role(
+        library: &'library Library,
+        dtype: WeightDtype,
+        has_bias: bool,
+        activation: Activation,
+        role: TileRole,
+        precision: Precision,
+    ) -> Result<Self, Error> {
+        let tile = Tile::for_role(library, role)?;
+        Self::named(library, dtype, has_bias, activation, tile, &role.function_name_for(precision), precision)
+    }
+
+    fn named(
+        library: &'library Library,
+        dtype: WeightDtype,
+        has_bias: bool,
+        activation: Activation,
+        tile: Tile,
+        name: &str,
+        precision: Precision,
+    ) -> Result<Self, Error> {
         let constants =
             [Constant::U32(0, dtype.constant()), Constant::Bool(1, has_bias), Constant::U32(2, activation.constant())];
-        let name = tile.function_name_for(precision);
-        let pipeline = library.pipeline(&name, &constants)?;
+        let pipeline = library.pipeline(name, &constants)?;
         if pipeline.max_threads_per_threadgroup() < tile.threads() {
             return Err(Error::new(format!(
                 "the tile {name} needs {} threads per threadgroup, the pipeline allows {}",
