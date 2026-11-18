@@ -40,9 +40,8 @@
 // staging and the fragment arrays are sized by the tile. The instantiated
 // shapes stand at the end of this file; the host side measured them and
 // records the figures (runtime/src/gpu/routines/linear.rs). Since step 24 the
-// tile body is `tile_product` of linear_common.metal, shared with the
-// dequantising matrix form of qlinear.metal; this kernel supplies the dense
-// stager `DenseWeights` and nothing else.
+// tile body is `tile_product` of linear_common.metal; this kernel supplies
+// the dense stager `DenseWeights` and nothing else.
 //
 // Availability of the SIMD-group matrix functions on the M1's GPU family.
 // The runtime admits the Apple7 family and later (metal_host.m). The

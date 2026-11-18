@@ -7,10 +7,10 @@
 //! 14B model's six shards are mapped in full and 26 GiB of data pages stay
 //! on disk), `config.json`, and, on the GPU, the pages of one small weight
 //! tensor, read through the no-copy buffer and compared with the CPU's
-//! reading. The budget estimate is checked against the file sizes on disk
-//! and against two amounts: the machine's, which admits every model, and a
-//! cap of 8 GiB, which refuses the two generative models at bf16 and admits
-//! the rest.
+//! reading. The own path's budget estimate refuses the Qwen3 embedder and
+//! the two generative models (layer plan step 15); for every other model it
+//! is checked against the file sizes on disk and against two amounts: the
+//! machine's and a cap of 8 GiB, which both admit it.
 
 use std::path::{Path, PathBuf};
 
@@ -51,8 +51,10 @@ fn max_length(config: &ModelConfig) -> usize {
     }
 }
 
-fn is_generative(config: &ModelConfig) -> bool {
-    matches!(config.architecture, Architecture::Mistral3(_) | Architecture::Qwen3_5(_))
+/// Whether the own path's budget refuses the model: the Qwen3 embedder and
+/// the generative models, since layer plan step 15.
+fn off_the_own_path(config: &ModelConfig) -> bool {
+    matches!(config.architecture, Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_))
 }
 
 /// The bytes of every weight file on disk: the single file, or the shards
@@ -72,10 +74,9 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
         let weights = Weights::open(&dir).unwrap_or_else(|error| panic!("{error}"));
         let opened = started.elapsed();
         let config = ModelConfig::read(&dir).unwrap_or_else(|error| panic!("{error}"));
-        let need = Need::estimate(&config, weights.file_bytes(), max_length(&config));
+        let estimate = Need::estimate(&config, weights.file_bytes(), max_length(&config));
 
         let on_disk = file_bytes_on_disk(&weights);
-        assert_eq!(need.weights, on_disk, "{}: the estimate counts the files in full", dir.display());
         let mut dtypes: Vec<Dtype> = Vec::new();
         let mut taken = 0usize;
         let mut aligned_16 = 0usize;
@@ -111,6 +112,21 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
             dtypes.iter().map(ToString::to_string).collect::<Vec<_>>(),
             opened.as_secs_f64() * 1000.0
         );
+        assert!(taken > 0, "{}: no tensor the runtime computes on", dir.display());
+
+        // Since layer plan step 15 the own path serves the encoders alone,
+        // and its budget refuses the Qwen3 embedder and the generative
+        // models, which the other paths' estimates cover.
+        let need = match estimate {
+            Ok(need) => need,
+            Err(error) => {
+                assert_eq!(error.code(), Code::Unsupported, "{}: {error}", dir.display());
+                assert!(off_the_own_path(&config), "{}: an encoder is refused: {error}", dir.display());
+                println!("  own path: refused, {}", error.reason());
+                continue;
+            }
+        };
+        assert_eq!(need.weights, on_disk, "{}: the estimate counts the files in full", dir.display());
         println!(
             "  need {} = {} of files + {} of copies + {} of tables + {} of activations for a batch of up to {} tokens in up to {} sequences, the longest of {} tokens ({} bytes: {} + {} + {} + {})",
             gib(need.total()),
@@ -127,28 +143,20 @@ fn every_model_of_the_set_maps_validates_and_fits_the_machine() {
             need.tables,
             need.activations
         );
-        assert!(taken > 0, "{}: no tensor the runtime computes on", dir.display());
 
         machine.admit(&need).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
-        // The cap of 8 GiB refuses the two generative models at bf16 by
-        // their weights alone. Since plan step 44 the figure of an encoder
-        // model holds the largest batch the pipeline packs, bounded by
-        // BATCH_TOKENS tokens unless one sequence is longer, and every
-        // encoder model of the set is under the cap by that figure
-        // (Qwen3-Embedding-0.6B and bge-m3 among them, which the unbounded
-        // batch of step 43 put over it); the assertion is by the figure.
+        // Since plan step 44 the figure of an encoder model holds the
+        // largest batch the pipeline packs, bounded by BATCH_TOKENS tokens
+        // unless one sequence is longer, and every encoder model the own
+        // path serves is under the cap of 8 GiB by that figure (bge-m3
+        // among them, which the unbounded batch of step 43 put over it);
+        // the assertion is by the figure.
         let verdict = capped.admit(&need);
-        if is_generative(&config) {
-            let error = verdict.expect_err("a generative model at bf16 exceeds 8 GiB");
-            assert_eq!(error.code(), Code::Memory);
-            println!("  8 GiB: refused, {}", error.reason());
-        } else {
-            assert_eq!(verdict.is_ok(), need.total() <= 8 * GIB, "{}: {verdict:?}", dir.display());
-            assert!(need.total() <= 8 * GIB, "{}: an encoder model is under the 8 GiB cap", dir.display());
-            match verdict {
-                Ok(()) => println!("  8 GiB: admitted"),
-                Err(error) => println!("  8 GiB: refused, {}", error.reason()),
-            }
+        assert_eq!(verdict.is_ok(), need.total() <= 8 * GIB, "{}: {verdict:?}", dir.display());
+        assert!(need.total() <= 8 * GIB, "{}: an encoder model is under the 8 GiB cap", dir.display());
+        match verdict {
+            Ok(()) => println!("  8 GiB: admitted"),
+            Err(error) => println!("  8 GiB: refused, {}", error.reason()),
         }
     }
 }

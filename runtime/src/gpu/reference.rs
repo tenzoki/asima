@@ -5,7 +5,7 @@
 //! may be used anywhere.
 //!
 //! The attention reference takes an optional list of rows, because a full
-//! reference at 8 192 or 32 768 tokens would cost minutes in scalar f64 while
+//! reference at 8 192 tokens would cost minutes in scalar f64 while
 //! every row of the kernel runs the same code: the test checks every row of
 //! a short batch and a sample of the rows of a long one.
 
@@ -17,7 +17,6 @@ use super::routines::embed::EmbedShape;
 use super::routines::linear::{Activation, LinearShape};
 use super::routines::norm::{NormKind, NormShape};
 use super::routines::pool::{PoolShape, Pooling};
-use super::routines::qlinear::WeightFormat;
 
 unsafe extern "C" {
     // The C library's erf (libm, part of libSystem, which every program links).
@@ -77,127 +76,6 @@ pub fn linear(shape: &LinearShape, x: &[f32], w: &[f32], bias: Option<&[f32]>, a
             y[row * ldy + col] = activate(activation, sum as f32);
         }
     }
-}
-
-// --- Group-quantised weights -----------------------------------------------------
-
-/// A weight matrix in the layout of the `qlinear` routine
-/// (`runtime/gpu/kernels/qlinear.metal`, "Weight layout"): the packed codes
-/// of `n` rows of whole groups and one parameter word per (row, group).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Quantised {
-    /// The code width, 4 or 8.
-    pub bits: u32,
-    /// The rows.
-    pub n: usize,
-    /// The columns.
-    pub k: usize,
-    /// The packed codes, `n` rows of [`WeightFormat::row_bytes`] each.
-    pub codes: Vec<u8>,
-    /// One word per (row, group): the fp16 scale in the low half, the fp16
-    /// offset in the high half.
-    pub params: Vec<u32>,
-}
-
-impl Quantised {
-    /// The format of the codes.
-    #[must_use]
-    pub fn format(&self) -> WeightFormat {
-        if self.bits == 4 { WeightFormat::Q4 } else { WeightFormat::Q8 }
-    }
-
-    /// The parameter words as bytes, little-endian, for a buffer.
-    #[must_use]
-    pub fn params_bytes(&self) -> Vec<u8> {
-        self.params.iter().flat_map(|word| word.to_le_bytes()).collect()
-    }
-
-    /// The scale and the offset of group `group` of row `row`, as f32.
-    #[must_use]
-    pub fn group_params(&self, row: usize, group: usize) -> (f32, f32) {
-        let word = self.params[row * WeightFormat::groups(self.k as u32) as usize + group];
-        (f16_to_f32((word & 0xffff) as u16), f16_to_f32((word >> 16) as u16))
-    }
-
-    /// The code of weight `column` of row `row`.
-    #[must_use]
-    pub fn code(&self, row: usize, column: usize) -> u32 {
-        let row_bytes = self.format().row_bytes(self.k as u32);
-        let row = &self.codes[row * row_bytes..(row + 1) * row_bytes];
-        if self.bits == 8 {
-            u32::from(row[column])
-        } else {
-            let byte = u32::from(row[column / 2]);
-            if column.is_multiple_of(2) { byte & 15 } else { byte >> 4 }
-        }
-    }
-}
-
-/// Quantises `w`, `n` rows of `k` at stride `ldw`, into groups of
-/// [`WeightFormat::GROUP`] along `k` at `bits` (4 or 8): per group the offset
-/// is the group's minimum and the scale its range over the number of
-/// levels, both rounded to fp16 first, and each code is the nearest level of
-/// `(w − offset) / scale` under the rounded parameters, so that the stored
-/// weights are the best the stored parameters allow. A group of equal
-/// values has the scale zero and the codes zero. The codes of a partial
-/// last group beyond `k` are zero.
-///
-/// # Panics
-/// On a code width other than 4 or 8, or a slice shorter than the shape.
-#[must_use]
-pub fn quantise(w: &[f32], n: usize, k: usize, ldw: usize, bits: u32) -> Quantised {
-    assert!(bits == 4 || bits == 8, "the code width is 4 or 8, not {bits}");
-    assert!(w.len() >= (n - 1) * ldw + k, "w is too short for the shape");
-    let format = if bits == 4 { WeightFormat::Q4 } else { WeightFormat::Q8 };
-    let group = WeightFormat::GROUP as usize;
-    let groups = WeightFormat::groups(k as u32) as usize;
-    let row_bytes = format.row_bytes(k as u32);
-    let levels = ((1u32 << bits) - 1) as f32;
-    let mut codes = vec![0u8; n * row_bytes];
-    let mut params = Vec::with_capacity(n * groups);
-    for row in 0..n {
-        let values = &w[row * ldw..row * ldw + k];
-        for (g, chunk) in values.chunks(group).enumerate() {
-            let low = chunk.iter().copied().fold(f32::INFINITY, f32::min);
-            let high = chunk.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let offset_bits = f32_to_f16(low);
-            let scale_bits = f32_to_f16((high - low) / levels);
-            let offset = f16_to_f32(offset_bits);
-            let scale = f16_to_f32(scale_bits);
-            params.push(u32::from(scale_bits) | (u32::from(offset_bits) << 16));
-            for (i, &value) in chunk.iter().enumerate() {
-                // The clamp keeps the level inside [0, levels], so the cast loses nothing.
-                #[allow(clippy::cast_sign_loss, reason = "clamped to [0, levels] on the line before")]
-                let code = if scale > 0.0 { ((value - offset) / scale).round().clamp(0.0, levels) as u32 } else { 0 };
-                let column = g * group + i;
-                let at = row * row_bytes;
-                if bits == 8 {
-                    codes[at + column] = code as u8;
-                } else if column.is_multiple_of(2) {
-                    codes[at + column / 2] |= code as u8;
-                } else {
-                    codes[at + column / 2] |= (code << 4) as u8;
-                }
-            }
-        }
-    }
-    Quantised { bits, n, k, codes, params }
-}
-
-/// The weights a [`Quantised`] holds, as the kernel computes them, `scale ·
-/// code + offset` in f32 (exact in one rounding: the product has at most 19
-/// significant bits): `n` rows of `k`, back to back.
-#[must_use]
-pub fn dequantise(q: &Quantised) -> Vec<f32> {
-    let group = WeightFormat::GROUP as usize;
-    let mut out = Vec::with_capacity(q.n * q.k);
-    for row in 0..q.n {
-        for column in 0..q.k {
-            let (scale, offset) = q.group_params(row, column / group);
-            out.push(scale.mul_add(q.code(row, column) as f32, offset));
-        }
-    }
-    out
 }
 
 // --- The encoder routines ------------------------------------------------------
@@ -282,26 +160,6 @@ pub fn attention(
     rows: Option<&[usize]>,
     out: &mut [f32],
 ) {
-    attention_masked(shape, extents, queries, keys, values, rows, false, out);
-}
-
-/// [`attention`] with the causal mask of `attention.metal` when `causal`:
-/// a query at position `p` of its sequence sees the keys at positions
-/// `0..=p` and no later one.
-///
-/// # Panics
-/// As [`attention`].
-#[allow(clippy::too_many_arguments)]
-pub fn attention_masked(
-    shape: &AttentionShape,
-    extents: &[Extent],
-    queries: &[f32],
-    keys: &[f32],
-    values: &[f32],
-    rows: Option<&[usize]>,
-    causal: bool,
-    out: &mut [f32],
-) {
     let (heads, kv_heads, d) = (shape.heads as usize, shape.kv_heads as usize, shape.head_dim as usize);
     let (ldq, ldk, ldv, ldo) = (shape.ldq as usize, shape.ldk as usize, shape.ldv as usize, shape.ldo as usize);
     let tokens = shape.tokens as usize;
@@ -321,8 +179,7 @@ pub fn attention_masked(
             {
                 continue;
             }
-            // Under the causal mask the keys end at the row's own position.
-            let last_key = if causal { row + 1 } else { start + length };
+            let last_key = start + length;
             for head in 0..heads {
                 let kv_head = head / group;
                 let q_row = &queries[row * ldq + head * d..row * ldq + head * d + d];
@@ -444,18 +301,17 @@ pub struct EmbedTables<'a> {
     pub types: Option<&'a [f32]>,
     /// The type id per token; every token is type 0 without them.
     pub type_ids: Option<&'a [u32]>,
-    /// The `LayerNorm` scale; `None` with `beta` leaves the sum unnormalised.
-    pub gamma: Option<&'a [f32]>,
+    /// The `LayerNorm` scale.
+    pub gamma: &'a [f32],
     /// The `LayerNorm` shift.
-    pub beta: Option<&'a [f32]>,
+    pub beta: &'a [f32],
 }
 
 /// The input embedding over a packed batch, in f64:
 /// `y = LayerNorm(word[id] + position[index + offset] + type[t])` for every
-/// token, the sum formed in f32 as the kernel forms it, the position term
-/// left out when the model has no position table, and the sum itself
-/// without the norm when the tables carry no gamma. An id beyond its table
-/// marks the row NaN, as the kernel does.
+/// token, the sum formed in f32 as the kernel forms it, and the position
+/// term left out when the model has no position table. An id beyond its
+/// table marks the row NaN, as the kernel does.
 ///
 /// # Panics
 /// When a slice is shorter than the shape needs.
@@ -498,13 +354,7 @@ pub fn embed_sum_norm(shape: &EmbedShape, extents: &[Extent], ids: &[u32], table
                 }
                 *value = t;
             }
-            match (tables.gamma, tables.beta) {
-                (Some(gamma), Some(beta)) => {
-                    norm_residual(NormKind::LayerNorm, &norm_shape, &row, None, gamma, Some(beta), out, None);
-                }
-                (None, None) => out.copy_from_slice(&row),
-                _ => panic!("gamma and beta are given together or not at all"),
-            }
+            norm_residual(NormKind::LayerNorm, &norm_shape, &row, None, tables.gamma, Some(tables.beta), out, None);
         }
     }
 }
@@ -700,47 +550,6 @@ mod tests {
         assert!((activate(Activation::GeluTanh, 1.0) - 0.841_192).abs() < 1e-6);
         assert!((activate(Activation::Silu, 1.0) - 0.731_058_6).abs() < 1e-6);
         assert!((activate(Activation::Tanh, 1.0) - 0.761_594_2).abs() < 1e-6);
-    }
-
-    #[test]
-    fn quantisation_round_trips_within_half_a_step_and_packs_as_the_layout_says() {
-        // Three rows of 100 at stride 104: two groups per row, the second partial.
-        let (n, k, ldw) = (3usize, 100usize, 104usize);
-        let w: Vec<f32> = (0..n * ldw).map(|i| ((i * 7919) % 1000) as f32 / 500.0 - 1.0).collect();
-        for bits in [4u32, 8] {
-            let q = quantise(&w, n, k, ldw, bits);
-            assert_eq!(q.format().bits(), bits);
-            assert_eq!(q.codes.len(), n * q.format().row_bytes(k as u32));
-            assert_eq!(q.params.len(), n * 2);
-            let back = dequantise(&q);
-            assert_eq!(back.len(), n * k);
-            let levels = ((1u32 << bits) - 1) as f32;
-            for row in 0..n {
-                for column in 0..k {
-                    let (scale, _) = q.group_params(row, column / 64);
-                    let want = w[row * ldw + column];
-                    let got = back[row * k + column];
-                    // Half a step, plus the fp16 rounding of the parameters.
-                    let allowed = 0.5 * scale + 2.0 * 2f32.powi(-11) * (want.abs() + scale * levels);
-                    assert!((got - want).abs() <= allowed, "{bits} bits [{row}][{column}]: {got} for {want}");
-                    assert!(q.code(row, column) < (1 << bits));
-                }
-                // The partial group's codes beyond k are zero.
-                for column in k..128 {
-                    assert_eq!(q.code(row, column), 0, "code [{row}][{column}] beyond k");
-                }
-            }
-        }
-        // The packing: at 4 bits code 2j sits in the low nibble of byte j.
-        let q = quantise(&[0.0, 1.0, 2.0, 15.0], 1, 4, 4, 4);
-        assert_eq!(q.codes[0], 0x10, "codes 0 and 1");
-        assert_eq!(q.codes[1], 0xf2, "codes 2 and 15");
-        assert_eq!(q.params.len(), 1);
-        assert_eq!(q.group_params(0, 0), (1.0, 0.0));
-        // A group of equal values: scale zero, codes zero, the offset carries the value.
-        let q = quantise(&[0.25; 64], 1, 64, 64, 8);
-        assert_eq!(q.group_params(0, 0), (0.0, 0.25));
-        assert!(dequantise(&q).iter().all(|value| value.to_bits() == 0.25f32.to_bits()));
     }
 
     #[test]

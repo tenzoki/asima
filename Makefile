@@ -531,22 +531,20 @@ baseline-check:
 .PHONY: baseline-check
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison (PART)
 kernel-bench:
-	@test -n "$(PART)" || { echo "PART is required: encoders or generation" >&2; exit 2; }
-	cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES)) $(if $(PROMPT_PASSES),--prompt-passes $(PROMPT_PASSES))
+	@test "$(PART)" = encoders || { echo "PART=encoders is required; the generation part was removed by layer plan step 15" >&2; exit 2; }
+	cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES))
 # Writes bench/results/kernel-bounds/<PART>.json (plan step 23;
 # tools/kernel-bench). PART=encoders writes two bounds per model, the fp32
 # path's and the measured path's (the activation and weight types the
 # runtime ships for the model, plan step 44), beside the fastest baseline
 # median and the fastest comparison project of the newest interim session.
 # The figure is a lower bound on asirl's time per request set, not a
-# comparison: random weights, no tokenisation. PART=generation (step 24)
-# times the two generative models at bf16, 8 and 4 bits: the decoding step
-# as tokens per second (an upper bound) and the prompt pass over the set,
-# beside the fastest baseline at the same bits. MODEL=<name> restricts the
-# run to one model, PASSES=<n> sets the timed passes (five by default),
-# PROMPT_PASSES=<n> the timed prompt passes of the generation part (three by
-# default; one costs minutes on the 14B model). The run takes no machine
-# check; it records the load average and the power source.
+# comparison: random weights, no tokenisation. Step 24's PART=generation,
+# which timed the own decoding kernels, was removed with them by layer plan
+# step 15; its record under bench/results/kernel-bounds/ stays as machine
+# output. MODEL=<name> restricts the run to one model, PASSES=<n> sets the
+# timed passes (five by default). The run takes no machine check; it
+# records the load average and the power source.
 .PHONY: kernel-bench
 ## compare: Run asirl and the comparison projects under the full protocol, one session per model, after asirl's closeness and selection run (MODEL or PART; DRY, LOAD_MAX)
 compare: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) asirl-go

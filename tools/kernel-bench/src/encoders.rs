@@ -12,10 +12,9 @@
 //! `norm_residual`; then `pool_normalise` for an embedder, the label product
 //! for a token-label model, and pooling with the two dense products for the
 //! pair classifier. The BERT family (BERT, XLM-RoBERTa, GTE) is post-norm
-//! with `LayerNorm`, biases and GELU; the Qwen3 embedder is pre-norm with
-//! RMS norm, no bias, `SiLU`, separate query, key and value products with the
-//! per-head norms between them, and the residual stream carried through
-//! `norm_residual`'s `write_sum`.
+//! with `LayerNorm`, biases and GELU. The Qwen3 embedder's row, which timed
+//! the own Qwen3 decoder path, was removed with that path by layer plan
+//! step 15; its records stay as machine output.
 //!
 //! # What the bound leaves out
 //!
@@ -40,8 +39,8 @@
 //!
 //! Step 23 bounded the fp32 path: fp32 activations, the weights at the
 //! published precision. Since step 32 the runtime ships a measured path per
-//! model (`PathOptions::measured` of `runtime/src/model/encoder_bert.rs`,
-//! `DecoderQwen3::measured` for the Qwen3 embedder): fp16 activations with
+//! model (`PathOptions::measured` of `runtime/src/model/encoder_bert.rs`):
+//! fp16 activations with
 //! the slices staged in half inside the products and the attention, and
 //! the product weights copied to fp16 where the path copies them. The tool
 //! asks the runtime which options the measured path takes for a shape
@@ -61,7 +60,6 @@ use asirl::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, Norm
 use asirl::gpu::routines::pool::{Pool, PoolOptions, PoolShape, Pooling};
 use asirl::gpu::routines::{Extent, Operand, Precision};
 use asirl::gpu::{Buffer, Device, Error, Library, Pass, SubmittedPass};
-use asirl::model::decoder_qwen3::DecoderQwen3;
 use asirl::model::encoder_bert::{BertShape, PathOptions, WeightCopy};
 
 use crate::json::Json;
@@ -75,15 +73,6 @@ fn failure(text: impl Into<String>) -> Failure {
 }
 
 // --- The model shape -----------------------------------------------------------
-
-/// The code path a model takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Family {
-    /// BERT, XLM-RoBERTa and GTE: post-norm, `LayerNorm`, biases, GELU.
-    Bert,
-    /// Qwen3 as an embedder: pre-norm, RMS norm, no bias, `SiLU`, grouped keys.
-    Qwen3,
-}
 
 /// The kind of the request set, `kind` of the manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,8 +107,6 @@ pub struct ModelShape {
     pub architecture: String,
     /// The request kind.
     pub kind: Kind,
-    /// The code path.
-    pub family: Family,
     /// `num_hidden_layers`.
     pub layers: u32,
     /// `hidden_size`.
@@ -140,8 +127,7 @@ pub struct ModelShape {
     pub type_rows: u32,
     /// Added to every position index: `pad_token_id + 1` for XLM-RoBERTa.
     pub position_offset: u32,
-    /// `layer_norm_eps` or `rms_norm_eps`, as the file states it; the
-    /// kernels take it as f32.
+    /// `layer_norm_eps`, as the file states it; the kernels take it as f32.
     pub eps: f64,
     /// Whether the positions are rotary in the model and absolute here.
     pub rotary: bool,
@@ -167,11 +153,10 @@ impl ModelShape {
             "label_pairs" => Kind::LabelPairs,
             other => return Err(failure(format!("{}: not an encoder kind: {other}", entry.name))),
         };
-        let family = match entry.architecture.as_str() {
-            "bert" | "xlm-roberta" | "gte" => Family::Bert,
-            "qwen3" => Family::Qwen3,
+        match entry.architecture.as_str() {
+            "bert" | "xlm-roberta" | "gte" => {}
             other => return Err(failure(format!("{}: no code path for the architecture {other}", entry.name))),
-        };
+        }
         let dtype = match entry.precision.as_str() {
             "fp32" => WeightDtype::F32,
             "fp16" => WeightDtype::F16,
@@ -194,7 +179,7 @@ impl ModelShape {
             _ => 0,
         });
         let position_type = config.get("position_embedding_type").and_then(Json::as_str).unwrap_or("absolute");
-        let rotary = family == Family::Qwen3 || position_type == "rope";
+        let rotary = position_type == "rope";
         let position_offset = match entry.architecture.as_str() {
             "xlm-roberta" => number("pad_token_id")? + 1,
             _ => 0,
@@ -204,7 +189,6 @@ impl ModelShape {
             dir: entry.dir.clone(),
             architecture: entry.architecture.clone(),
             kind,
-            family,
             layers: number("num_hidden_layers")?,
             width,
             heads,
@@ -213,11 +197,9 @@ impl ModelShape {
             intermediate: number("intermediate_size")?,
             vocab: number("vocab_size")?,
             positions: number("max_position_embeddings")?,
-            type_rows: if family == Family::Qwen3 { 0 } else { number("type_vocab_size")? },
+            type_rows: number("type_vocab_size")?,
             position_offset,
-            eps: config
-                .number(if family == Family::Qwen3 { "rms_norm_eps" } else { "layer_norm_eps" })
-                .map_err(failure)?,
+            eps: config.number("layer_norm_eps").map_err(failure)?,
             rotary,
             dtype,
             pooling,
@@ -227,22 +209,19 @@ impl ModelShape {
         })
     }
 
-    fn norm_kind(&self) -> NormKind {
-        match self.family {
-            Family::Bert => NormKind::LayerNorm,
-            Family::Qwen3 => NormKind::RmsNorm,
-        }
+    /// The norm of the BERT family.
+    fn norm_kind() -> NormKind {
+        NormKind::LayerNorm
     }
 
-    fn activation(&self) -> Activation {
-        match self.family {
-            Family::Bert => Activation::Gelu,
-            Family::Qwen3 => Activation::Silu,
-        }
+    /// The activation of the BERT family.
+    fn activation() -> Activation {
+        Activation::Gelu
     }
 
-    fn has_bias(&self) -> bool {
-        self.family == Family::Bert
+    /// Whether the products carry a bias: always, on the BERT family.
+    fn has_bias() -> bool {
+        true
     }
 
     fn q_width(&self) -> u32 {
@@ -269,10 +248,10 @@ impl ModelShape {
             ("type_rows", Json::from(self.type_rows)),
             ("position_offset", Json::from(self.position_offset)),
             ("positions_in_model", Json::from(if self.rotary { "rotary" } else { "absolute" })),
-            ("norm", Json::from(format!("{:?}", self.norm_kind()))),
+            ("norm", Json::from(format!("{:?}", Self::norm_kind()))),
             ("eps", Json::from(self.eps)),
-            ("activation", Json::from(format!("{:?}", self.activation()))),
-            ("bias", Json::from(self.has_bias())),
+            ("activation", Json::from(format!("{:?}", Self::activation()))),
+            ("bias", Json::from(Self::has_bias())),
             ("weights", Json::from(format!("{:?}", self.dtype).to_lowercase())),
             ("pooling", Json::from(self.pooling.map(|pooling| format!("{pooling:?}")))),
             ("out_width", Json::from(self.out_width)),
@@ -292,14 +271,6 @@ impl ModelShape {
                 "rotary positions (step 29): the bound looks up {} absolute positions in a table in their place",
                 self.positions
             ));
-        }
-        match self.family {
-            Family::Bert => {}
-            Family::Qwen3 => {
-                out.push("the causal mask (step 35): every query attends to every key of its sequence, which costs more than the causal form, not less".to_string());
-                out.push("the gated MLP's elementwise product gate × up (step 49): the gate and up products run, the down product reads the gate alone".to_string());
-                out.push("the embedding has no position table and no norm in the model; the bound runs the lookup through embed_sum_norm with a stand-in table and a unit LayerNorm, which costs more, not less".to_string());
-            }
         }
         if self.kind == Kind::LabelPairs {
             out.push("the tanh between the two dense products of the classifier head".to_string());
@@ -325,9 +296,9 @@ pub struct PathChoice {
     /// The type of the product weights: the published one, or fp16 where
     /// the measured path copies them.
     pub weights: WeightDtype,
-    /// Whether the three projections of a layer are one product (always,
-    /// on the BERT family: the file's three tensors are fused by the copy
-    /// the runtime makes; the Qwen3 path dispatches three).
+    /// Whether the three projections of a layer are one product: always,
+    /// on the BERT family, whose three tensors the runtime's copy fuses;
+    /// the record carries it.
     pub fused_projection: bool,
 }
 
@@ -335,12 +306,7 @@ impl PathChoice {
     /// Step 23's path: fp32 activations, the weights at the published
     /// precision.
     pub fn fp32(shape: &ModelShape) -> PathChoice {
-        PathChoice {
-            name: "fp32",
-            precision: Precision::F32,
-            weights: shape.dtype,
-            fused_projection: shape.family == Family::Bert,
-        }
+        PathChoice { name: "fp32", precision: Precision::F32, weights: shape.dtype, fused_projection: true }
     }
 
     /// The path the runtime ships for `shape`, read from the runtime's own
@@ -357,23 +323,15 @@ impl PathChoice {
             types: shape.type_rows.max(1),
             position_offset: shape.position_offset,
             eps: shape.eps as f32,
-            activation: shape.activation(),
+            activation: ModelShape::activation(),
             dtype: shape.dtype,
         };
-        let options = match shape.family {
-            Family::Bert => PathOptions::measured(&bert),
-            Family::Qwen3 => DecoderQwen3::measured(&bert),
-        };
+        let options = PathOptions::measured(&bert);
         let weights = match options.weights {
             WeightCopy::F16 => WeightDtype::F16,
             WeightCopy::None | WeightCopy::Aligned => shape.dtype,
         };
-        PathChoice {
-            name: "measured",
-            precision: options.activations,
-            weights,
-            fused_projection: shape.family == Family::Bert,
-        }
+        PathChoice { name: "measured", precision: options.activations, weights, fused_projection: true }
     }
 
     /// The bytes of one activation.
@@ -534,19 +492,6 @@ impl Random {
     pub fn below(&mut self, bound: u32) -> u32 {
         (self.next_u64() % u64::from(bound.max(1))) as u32
     }
-
-    /// Fills `bytes` with random bytes, eight at a time.
-    pub fn fill_bytes(&mut self, bytes: &mut [u8]) {
-        let mut chunks = bytes.chunks_exact_mut(8);
-        for chunk in &mut chunks {
-            chunk.copy_from_slice(&self.next_u64().to_ne_bytes());
-        }
-        let rest = chunks.into_remainder();
-        if !rest.is_empty() {
-            let word = self.next_u64().to_ne_bytes();
-            rest.copy_from_slice(&word[..rest.len()]);
-        }
-    }
 }
 
 /// A buffer holding `bytes`.
@@ -606,18 +551,12 @@ struct Map {
 }
 
 impl Map {
-    fn new(
-        device: &Device,
-        random: &mut Random,
-        shape: &ModelShape,
-        dtype: WeightDtype,
-        n: u32,
-        k: u32,
-    ) -> Result<Map, Error> {
+    fn new(device: &Device, random: &mut Random, dtype: WeightDtype, n: u32, k: u32) -> Result<Map, Error> {
         let scale = (3.0 / k as f32).sqrt();
         let weight = random_table(device, random, dtype, n as usize * k as usize, scale)?;
-        let bias =
-            shape.has_bias().then(|| random_table(device, random, WeightDtype::F32, n as usize, 0.02)).transpose()?;
+        let bias = ModelShape::has_bias()
+            .then(|| random_table(device, random, WeightDtype::F32, n as usize, 0.02))
+            .transpose()?;
         Ok(Map { weight, bias })
     }
 
@@ -642,19 +581,11 @@ impl NormWeights {
 }
 
 struct LayerWeights {
-    /// The fused query-key-value map of the BERT family; the query map of Qwen3.
+    /// The fused query-key-value map.
     q: Map,
-    /// The key and value maps of Qwen3.
-    k: Option<Map>,
-    v: Option<Map>,
-    /// The per-head norms of Qwen3's queries and keys.
-    q_norm: Option<NormWeights>,
-    k_norm: Option<NormWeights>,
     o: Map,
     norm1: NormWeights,
     up: Map,
-    /// The gate of Qwen3's MLP; `up` is then the up map.
-    gate: Option<Map>,
     down: Map,
     norm2: NormWeights,
 }
@@ -665,7 +596,6 @@ pub struct Weights {
     position: Buffer,
     types: Option<Buffer>,
     embed_norm: NormWeights,
-    first_norm: Option<NormWeights>,
     layers: Vec<LayerWeights>,
     /// The label map of a label model, or the dense map of the pair classifier.
     head: Option<Map>,
@@ -680,35 +610,25 @@ impl Weights {
     pub fn random(device: &Device, shape: &ModelShape, dtype: WeightDtype) -> Result<Weights, Error> {
         let mut random = Random::new(0x5eed_0023);
         let width = shape.width;
-        let norm = shape.norm_kind();
+        let norm = ModelShape::norm_kind();
         let mut layers = Vec::with_capacity(shape.layers as usize);
         for _ in 0..shape.layers {
-            let qwen = shape.family == Family::Qwen3;
-            let map = |random: &mut Random, n, k| Map::new(device, random, shape, dtype, n, k);
+            let map = |random: &mut Random, n, k| Map::new(device, random, dtype, n, k);
             layers.push(LayerWeights {
-                q: if qwen {
-                    map(&mut random, shape.q_width(), width)?
-                } else {
-                    map(&mut random, shape.q_width() + 2 * shape.kv_width(), width)?
-                },
-                k: qwen.then(|| map(&mut random, shape.kv_width(), width)).transpose()?,
-                v: qwen.then(|| map(&mut random, shape.kv_width(), width)).transpose()?,
-                q_norm: qwen.then(|| NormWeights::new(device, shape.head_dim, norm)).transpose()?,
-                k_norm: qwen.then(|| NormWeights::new(device, shape.head_dim, norm)).transpose()?,
+                q: map(&mut random, shape.q_width() + 2 * shape.kv_width(), width)?,
                 o: map(&mut random, width, shape.q_width())?,
                 norm1: NormWeights::new(device, width, norm)?,
                 up: map(&mut random, shape.intermediate, width)?,
-                gate: qwen.then(|| map(&mut random, shape.intermediate, width)).transpose()?,
                 down: map(&mut random, width, shape.intermediate)?,
                 norm2: NormWeights::new(device, width, norm)?,
             });
         }
         let (head, head_out) = match shape.kind {
             Kind::Embed => (None, None),
-            Kind::LabelTokens => (Some(Map::new(device, &mut random, shape, dtype, shape.labels, width)?), None),
+            Kind::LabelTokens => (Some(Map::new(device, &mut random, dtype, shape.labels, width)?), None),
             Kind::LabelPairs => (
-                Some(Map::new(device, &mut random, shape, dtype, width, width)?),
-                Some(Map::new(device, &mut random, shape, dtype, shape.labels, width)?),
+                Some(Map::new(device, &mut random, dtype, width, width)?),
+                Some(Map::new(device, &mut random, dtype, shape.labels, width)?),
             ),
         };
         Ok(Weights {
@@ -718,7 +638,6 @@ impl Weights {
                 .then(|| random_table(device, &mut random, shape.dtype, shape.type_rows as usize * width as usize, 0.5))
                 .transpose()?,
             embed_norm: NormWeights::new(device, width, NormKind::LayerNorm)?,
-            first_norm: (shape.family == Family::Qwen3).then(|| NormWeights::new(device, width, norm)).transpose()?,
             layers,
             head,
             head_out,
@@ -730,15 +649,7 @@ impl Weights {
         let layers: usize = self
             .layers
             .iter()
-            .map(|layer| {
-                layer.q.bytes()
-                    + layer.k.as_ref().map_or(0, Map::bytes)
-                    + layer.v.as_ref().map_or(0, Map::bytes)
-                    + layer.o.bytes()
-                    + layer.up.bytes()
-                    + layer.gate.as_ref().map_or(0, Map::bytes)
-                    + layer.down.bytes()
-            })
+            .map(|layer| layer.q.bytes() + layer.o.bytes() + layer.up.bytes() + layer.down.bytes())
             .sum();
         layers
             + self.word.len()
@@ -760,14 +671,10 @@ pub struct Workspace {
     x: Buffer,
     x1: Buffer,
     qkv: Buffer,
-    k: Buffer,
-    v: Buffer,
     attention: Buffer,
     o: Buffer,
     ffn: Buffer,
-    ffn_up: Buffer,
     down: Buffer,
-    stream: [Buffer; 2],
     pooled: Buffer,
     /// The pair head's dense rows, fp32.
     dense: Buffer,
@@ -789,8 +696,7 @@ impl Workspace {
     ) -> Result<Workspace, Error> {
         let element = path.element();
         let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * element).max(4));
-        let qwen = shape.family == Family::Qwen3;
-        let qkv_width = if qwen { shape.q_width() } else { shape.q_width() + 2 * shape.kv_width() };
+        let qkv_width = shape.q_width() + 2 * shape.kv_width();
         let head_rows = match shape.kind {
             Kind::LabelTokens => tokens as usize,
             Kind::Embed | Kind::LabelPairs => sequences as usize,
@@ -801,14 +707,10 @@ impl Workspace {
             x: rows(shape.width)?,
             x1: rows(shape.width)?,
             qkv: rows(qkv_width)?,
-            k: rows(if qwen { shape.kv_width() } else { 1 })?,
-            v: rows(if qwen { shape.kv_width() } else { 1 })?,
             attention: rows(shape.q_width())?,
             o: rows(shape.width)?,
             ffn: rows(shape.intermediate)?,
-            ffn_up: rows(if qwen { shape.intermediate } else { 1 })?,
             down: rows(shape.width)?,
-            stream: [rows(if qwen { shape.width } else { 1 })?, rows(if qwen { shape.width } else { 1 })?],
             pooled: device.new_buffer((sequences as usize * shape.width as usize * 4).max(4))?,
             dense: device.new_buffer((sequences as usize * shape.width as usize * 4).max(4))?,
             head: device.new_buffer((head_rows * shape.labels.max(1) as usize * 4).max(4))?,
@@ -958,8 +860,6 @@ pub struct Libraries {
     pub embed: Library,
     /// `pool_normalise`.
     pub pool: Library,
-    /// `qlinear` (the generation part).
-    pub qlinear: Library,
 }
 
 impl Libraries {
@@ -971,7 +871,6 @@ impl Libraries {
             norm: device.compile(asirl::gpu::NORM_SOURCE)?,
             embed: device.compile(asirl::gpu::EMBED_SOURCE)?,
             pool: device.compile(asirl::gpu::POOL_SOURCE)?,
-            qlinear: device.compile(asirl::gpu::QLINEAR_SOURCE)?,
         })
     }
 }
@@ -1015,22 +914,16 @@ impl AttentionRule {
     }
 }
 
-/// The attention shape of one batch of the model: the BERT family reads
-/// q, k and v as column ranges of the fused projection, Qwen3 from three
-/// buffers.
+/// The attention shape of one batch of the model: q, k and v are column
+/// ranges of the fused projection.
 pub fn attention_shape(shape: &ModelShape, batch: &PackedBatch) -> AttentionShape {
     let mut attention =
         AttentionShape::packed(batch.tokens, batch.lengths.len() as u32, batch.max_length, shape.heads, shape.head_dim);
     attention.kv_heads = shape.kv_heads;
-    if shape.family == Family::Qwen3 {
-        attention.ldk = shape.kv_width();
-        attention.ldv = shape.kv_width();
-    } else {
-        let fused = shape.q_width() + 2 * shape.kv_width();
-        attention.ldq = fused;
-        attention.ldk = fused;
-        attention.ldv = fused;
-    }
+    let fused = shape.q_width() + 2 * shape.kv_width();
+    attention.ldq = fused;
+    attention.ldk = fused;
+    attention.ldv = fused;
     attention
 }
 
@@ -1081,7 +974,6 @@ pub struct Pipelines<'lib> {
     head_linear: Option<Linear<'lib>>,
     attention: [Attention<'lib>; 2],
     embed: Embed<'lib>,
-    norm_plain: Norm<'lib>,
     norm_residual: Norm<'lib>,
     pool: Option<Pool<'lib>>,
     path: PathChoice,
@@ -1092,22 +984,22 @@ impl<'lib> Pipelines<'lib> {
     pub fn new(libraries: &'lib Libraries, shape: &ModelShape, path: PathChoice) -> Result<Pipelines<'lib>, Error> {
         let precision = path.precision;
         let linear = |activation, tile, precision| {
-            Linear::with_precision(&libraries.linear, path.weights, shape.has_bias(), activation, tile, precision)
+            Linear::with_precision(&libraries.linear, path.weights, ModelShape::has_bias(), activation, tile, precision)
         };
         let head_precision = match shape.kind {
             Kind::LabelTokens => precision,
             Kind::Embed | Kind::LabelPairs => Precision::F32,
         };
-        let kind = shape.norm_kind();
+        let kind = ModelShape::norm_kind();
         Ok(Pipelines {
             linear: [
                 [
                     linear(Activation::None, Tile::T32X32, precision)?,
-                    linear(shape.activation(), Tile::T32X32, precision)?,
+                    linear(ModelShape::activation(), Tile::T32X32, precision)?,
                 ],
                 [
                     linear(Activation::None, Tile::DEFAULT, precision)?,
-                    linear(shape.activation(), Tile::DEFAULT, precision)?,
+                    linear(ModelShape::activation(), Tile::DEFAULT, precision)?,
                 ],
             ],
             head_linear: (shape.kind != Kind::Embed)
@@ -1134,18 +1026,12 @@ impl<'lib> Pipelines<'lib> {
                     position_table: true,
                     type_table: shape.type_rows > 0,
                     type_ids: false,
-                    norm: true,
                 },
-                precision,
-            )?,
-            norm_plain: Norm::with_precision(
-                &libraries.norm,
-                NormOptions { kind, residual: false, write_sum: false },
                 precision,
             )?,
             norm_residual: Norm::with_precision(
                 &libraries.norm,
-                NormOptions { kind, residual: true, write_sum: shape.family == Family::Qwen3 },
+                NormOptions { kind, residual: true, write_sum: false },
                 precision,
             )?,
             pool: shape
@@ -1245,13 +1131,8 @@ impl<'a> Forward<'a> {
             )));
         }
         self.encode_embedding(encoder, batch, buffers)?;
-        match self.shape.family {
-            Family::Bert => {
-                for layer in &self.weights.layers {
-                    self.encode_bert_layer(encoder, batch, buffers, layer)?;
-                }
-            }
-            Family::Qwen3 => self.encode_qwen3_layers(encoder, batch, buffers)?,
+        for layer in &self.weights.layers {
+            self.encode_bert_layer(encoder, batch, buffers, layer)?;
         }
         Ok(self.encode_head(encoder, batch, buffers)?)
     }
@@ -1275,11 +1156,8 @@ impl<'a> Forward<'a> {
             types: shape.type_rows,
             position_offset: shape.position_offset,
             ldy: shape.width,
-            eps: if shape.family == Family::Qwen3 { 1e-5 } else { shape.eps as f32 },
+            eps: shape.eps as f32,
         };
-        // Qwen3's residual stream starts at the embedding; the BERT family's
-        // layer input does.
-        let target = if shape.family == Family::Qwen3 { &ws.stream[0] } else { &ws.x };
         self.pipelines.embed.encode(
             encoder.pass(Stage::Embed)?,
             &embed_shape,
@@ -1290,11 +1168,9 @@ impl<'a> Forward<'a> {
                 position: Some(Operand::whole(&weights.position)),
                 types: weights.types.as_ref().map(Operand::whole),
                 type_ids: None,
-                gamma: Some(Operand::whole(&weights.embed_norm.gamma)),
-                beta: Some(Operand::whole(
-                    weights.embed_norm.beta.as_ref().expect("the embedding norm is a LayerNorm"),
-                )),
-                y: Operand::whole(target),
+                gamma: Operand::whole(&weights.embed_norm.gamma),
+                beta: Operand::whole(weights.embed_norm.beta.as_ref().expect("the embedding norm is a LayerNorm")),
+                y: Operand::whole(&ws.x),
             },
         )
     }
@@ -1362,61 +1238,6 @@ impl<'a> Forward<'a> {
         product(encoder, shape.intermediate, shape.width, ProductIo::activated(&ws.x1, &layer.up, &ws.ffn))?;
         product(encoder, shape.width, shape.intermediate, ProductIo::plain(&ws.ffn, &layer.down, &ws.down))?;
         encode_norm(encoder, residual, &norm_shape, NormIo::residual(&ws.down, &ws.x1, &layer.norm2, &ws.x))
-    }
-
-    fn encode_qwen3_layers(
-        &self,
-        encoder: &mut Encoder<'_>,
-        batch: &PackedBatch,
-        buffers: &BatchBuffers,
-    ) -> Result<(), Error> {
-        let shape = self.shape;
-        let ws = self.workspace;
-        let t = batch.tokens;
-        let (qw, kw) = (shape.q_width(), shape.kv_width());
-        let norm_shape = NormShape::packed(t, shape.width, shape.eps as f32);
-        let head_norm = |rows: u32| NormShape::packed(rows, shape.head_dim, shape.eps as f32);
-        let (plain, residual) = (&self.pipelines.norm_plain, &self.pipelines.norm_residual);
-        let product = |encoder: &mut Encoder<'_>, n, k, io| {
-            self.product(encoder, Stage::Linear, LinearShape::packed(t, n, k), io)
-        };
-        // The residual stream alternates between the two stream buffers.
-        let mut stream = 0;
-        let first_norm = self.weights.first_norm.as_ref().expect("Qwen3 has a first norm");
-        encode_norm(encoder, plain, &norm_shape, NormIo::plain(&ws.stream[0], first_norm, &ws.x))?;
-        for layer in &self.weights.layers {
-            let (k, v) =
-                (layer.k.as_ref().expect("Qwen3 has a key map"), layer.v.as_ref().expect("Qwen3 has a value map"));
-            let (q_norm, k_norm) = (
-                layer.q_norm.as_ref().expect("Qwen3 has a query norm"),
-                layer.k_norm.as_ref().expect("Qwen3 has a key norm"),
-            );
-            let gate = layer.gate.as_ref().expect("Qwen3 has a gate map");
-            product(encoder, qw, shape.width, ProductIo::plain(&ws.x, &layer.q, &ws.qkv))?;
-            product(encoder, kw, shape.width, ProductIo::plain(&ws.x, k, &ws.k))?;
-            product(encoder, kw, shape.width, ProductIo::plain(&ws.x, v, &ws.v))?;
-            encode_norm(encoder, plain, &head_norm(t * shape.heads), NormIo::plain(&ws.qkv, q_norm, &ws.qkv))?;
-            encode_norm(encoder, plain, &head_norm(t * shape.kv_heads), NormIo::plain(&ws.k, k_norm, &ws.k))?;
-            self.encode_attention(
-                encoder,
-                batch,
-                buffers,
-                [Operand::whole(&ws.qkv), Operand::whole(&ws.k), Operand::whole(&ws.v)],
-            )?;
-            product(encoder, shape.width, qw, ProductIo::plain(&ws.attention, &layer.o, &ws.o))?;
-            let (carried, next) = (&ws.stream[stream], &ws.stream[1 - stream]);
-            let io = NormIo { sum: Some(next), ..NormIo::residual(&ws.o, carried, &layer.norm1, &ws.x) };
-            encode_norm(encoder, residual, &norm_shape, io)?;
-            stream = 1 - stream;
-            product(encoder, shape.intermediate, shape.width, ProductIo::activated(&ws.x, gate, &ws.ffn))?;
-            product(encoder, shape.intermediate, shape.width, ProductIo::plain(&ws.x, &layer.up, &ws.ffn_up))?;
-            product(encoder, shape.width, shape.intermediate, ProductIo::plain(&ws.ffn, &layer.down, &ws.down))?;
-            let (carried, next) = (&ws.stream[stream], &ws.stream[1 - stream]);
-            let io = NormIo { sum: Some(next), ..NormIo::residual(&ws.down, carried, &layer.norm2, &ws.x) };
-            encode_norm(encoder, residual, &norm_shape, io)?;
-            stream = 1 - stream;
-        }
-        Ok(())
     }
 
     fn encode_head(&self, encoder: &mut Encoder<'_>, batch: &PackedBatch, buffers: &BatchBuffers) -> Result<(), Error> {
@@ -1502,24 +1323,19 @@ impl<'b> ProductIo<'b> {
     }
 }
 
-/// The operands of one norm: the input, an optional residual, the weights,
-/// the output and the optional sum output.
+/// The operands of one norm: the input, the residual, the weights and the
+/// output.
 #[derive(Clone, Copy)]
 struct NormIo<'b> {
     x: &'b Buffer,
-    residual: Option<&'b Buffer>,
+    residual: &'b Buffer,
     weights: &'b NormWeights,
     y: &'b Buffer,
-    sum: Option<&'b Buffer>,
 }
 
 impl<'b> NormIo<'b> {
-    fn plain(x: &'b Buffer, weights: &'b NormWeights, y: &'b Buffer) -> Self {
-        NormIo { x, residual: None, weights, y, sum: None }
-    }
-
     fn residual(x: &'b Buffer, residual: &'b Buffer, weights: &'b NormWeights, y: &'b Buffer) -> Self {
-        NormIo { x, residual: Some(residual), weights, y, sum: None }
+        NormIo { x, residual, weights, y }
     }
 }
 
@@ -1529,11 +1345,11 @@ fn encode_norm(encoder: &mut Encoder<'_>, pipeline: &Norm<'_>, shape: &NormShape
         shape,
         &NormOperands {
             x: Operand::whole(io.x),
-            residual: io.residual.map(Operand::whole),
+            residual: Some(Operand::whole(io.residual)),
             gamma: Operand::whole(&io.weights.gamma),
             beta: io.weights.beta.as_ref().map(Operand::whole),
             y: Operand::whole(io.y),
-            sum: io.sum.map(Operand::whole),
+            sum: None,
         },
     )
 }

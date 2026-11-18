@@ -122,8 +122,8 @@ impl Activation {
         Activation::Tanh,
     ];
 
-    /// The value of the kernels' activation function constant; the `qlinear`
-    /// routine shares it.
+    /// The value of the kernels' activation function constant; the
+    /// `gated_mlp` and `gated_activation` routines share it.
     pub(crate) fn constant(self) -> u32 {
         match self {
             Activation::None => 0,
@@ -267,8 +267,8 @@ impl Tile {
     }
 
     /// The tile's part of a kernel function's host name,
-    /// `<TM>x<TN>x<TK>_<SGR>x<SGC>`; the `qlinear` routine names its tiles
-    /// with the same suffix.
+    /// `<TM>x<TN>x<TK>_<SGR>x<SGC>`; the `gated_mlp` routine names its
+    /// tiles with the same suffix.
     #[must_use]
     pub fn suffix(&self) -> String {
         format!("{}x{}x{}_{}x{}", self.m, self.n, self.k, self.simdgroup_rows, self.simdgroup_cols)

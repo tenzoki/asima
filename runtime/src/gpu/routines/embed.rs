@@ -1,13 +1,11 @@
 //! The `embed_sum_norm` routine: the input embedding of an encoder over a
 //! packed batch, y = `LayerNorm`(word[id] + position[p] + type[t]), in fp32
 //! (`runtime/gpu/kernels/embed.metal`, whose header states the operand
-//! layout, the position rule and what an id beyond its table does), or the
-//! plain sum where [`EmbedOptions::norm`] is off (the Qwen3 decoder's
-//! lookup, `crate::model::decoder_qwen3`, step 41).
+//! layout, the position rule and what an id beyond its table does).
 //!
 //! An [`Embed`] is one table type, with or without a position table, with
-//! or without a token-type table, with or without per-token type ids and
-//! with or without the norm, bound to its pipeline. The tables are the model's own weights, read where
+//! or without a token-type table and with or without per-token type ids,
+//! bound to its pipeline. The tables are the model's own weights, read where
 //! they lie as the linear routine reads its weights. The position of a token
 //! is its index inside its sequence plus [`EmbedShape::position_offset`]: 0
 //! for BERT, `pad_token_id + 1` for XLM-RoBERTa (`models/*/config.json`: 2
@@ -23,9 +21,8 @@ use super::linear::WeightDtype;
 use super::norm::given_exactly;
 use super::{Extent, Operand, Precision, extent};
 
-/// What a pipeline is made for: four independent flags, one function
-/// constant of the kernel each.
-#[allow(clippy::struct_excessive_bools)]
+/// What a pipeline is made for: the table type and three independent
+/// flags, one function constant of the kernel each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmbedOptions {
     /// The element type of the three tables.
@@ -38,10 +35,6 @@ pub struct EmbedOptions {
     /// Whether a type id per token is given; without one, every token is
     /// type 0. Needs `type_table`.
     pub type_ids: bool,
-    /// Whether the `LayerNorm` with the gamma and beta operands follows the
-    /// sum; without it the sum is written as it is and the two operands are
-    /// not given.
-    pub norm: bool,
 }
 
 /// The shape of one dispatch: the batch, the tables and the output stride.
@@ -132,11 +125,10 @@ pub struct EmbedOperands<'a> {
     pub types: Option<Operand<'a>>,
     /// The type id per token, `tokens` of `u32`.
     pub type_ids: Option<Operand<'a>>,
-    /// The `LayerNorm` scale, `width` values; given exactly when the
-    /// configuration has the norm.
-    pub gamma: Option<Operand<'a>>,
-    /// The `LayerNorm` shift, `width` values; as `gamma`.
-    pub beta: Option<Operand<'a>>,
+    /// The `LayerNorm` scale, `width` values.
+    pub gamma: Operand<'a>,
+    /// The `LayerNorm` shift, `width` values.
+    pub beta: Operand<'a>,
     /// The output, `tokens` rows.
     pub y: Operand<'a>,
 }
@@ -176,7 +168,6 @@ impl<'library> Embed<'library> {
             Constant::Bool(1, options.type_table),
             Constant::Bool(2, options.type_ids),
             Constant::Bool(3, options.position_table),
-            Constant::Bool(4, options.norm),
         ];
         let name = format!("embed_sum_norm_w{}{}", Self::MAX_WIDTH, precision.suffix());
         let pipeline = library.pipeline(&name, &constants)?;
@@ -204,8 +195,6 @@ impl<'library> Embed<'library> {
         given_exactly("position table", operands.position.is_some(), self.options.position_table)?;
         given_exactly("type table", operands.types.is_some(), self.options.type_table)?;
         given_exactly("type id operand", operands.type_ids.is_some(), self.options.type_ids)?;
-        given_exactly("gamma", operands.gamma.is_some(), self.options.norm)?;
-        given_exactly("beta", operands.beta.is_some(), self.options.norm)?;
         if self.options.position_table && shape.positions == 0 {
             return Err(Error::new("the pipeline takes a position table and the shape has no position rows"));
         }
@@ -226,12 +215,8 @@ impl<'library> Embed<'library> {
         if let Some(type_ids) = operands.type_ids {
             type_ids.check_aligned("type_ids", shape.tokens as usize, 4)?;
         }
-        if let Some(gamma) = operands.gamma {
-            gamma.check_aligned("gamma", shape.width as usize, 4)?;
-        }
-        if let Some(beta) = operands.beta {
-            beta.check_aligned("beta", shape.width as usize, 4)?;
-        }
+        operands.gamma.check_aligned("gamma", shape.width as usize, 4)?;
+        operands.beta.check_aligned("beta", shape.width as usize, 4)?;
         operands.y.check_aligned("y", extent(shape.tokens, shape.width, shape.ldy), self.precision.size())?;
         let arguments = ShapeArguments {
             tokens: shape.tokens,
@@ -258,12 +243,8 @@ impl<'library> Embed<'library> {
         if let Some(type_ids) = operands.type_ids {
             pass.set_buffer(5, type_ids.buffer, type_ids.offset)?;
         }
-        if let Some(gamma) = operands.gamma {
-            pass.set_buffer(6, gamma.buffer, gamma.offset)?;
-        }
-        if let Some(beta) = operands.beta {
-            pass.set_buffer(7, beta.buffer, beta.offset)?;
-        }
+        pass.set_buffer(6, operands.gamma.buffer, operands.gamma.offset)?;
+        pass.set_buffer(7, operands.beta.buffer, operands.beta.offset)?;
         pass.set_buffer(8, operands.y.buffer, operands.y.offset)?;
         pass.set_bytes(9, &arguments)?;
         let blocks = shape.max_length.div_ceil(EmbedShape::ROWS_PER_GROUP);

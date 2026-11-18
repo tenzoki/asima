@@ -208,7 +208,7 @@ CLASS_MACHINES = {chip_class: machine for machine, chip_class in MEASUREMENT_MAC
 BACKENDS = ("own", "mlx", "llamacpp")
 BACKEND_CAPABILITIES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
     "own": {
-        "model_types": ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3"),
+        "model_types": ("bert", "xlm-roberta", "xlm-token", "gte"),
         "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
         "weights": ("f16",),
     },

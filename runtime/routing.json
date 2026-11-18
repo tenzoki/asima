@@ -36,8 +36,7 @@
         "bert",
         "xlm-roberta",
         "xlm-token",
-        "gte",
-        "qwen3"
+        "gte"
       ],
       "weights": [
         "f16"
@@ -55,8 +54,7 @@
           "own"
         ],
         "qwen3": [
-          "llamacpp",
-          "own"
+          "llamacpp"
         ],
         "xlm-roberta": [
           "mlx",
@@ -144,8 +142,7 @@
           "own"
         ],
         "qwen3": [
-          "llamacpp",
-          "own"
+          "llamacpp"
         ],
         "xlm-roberta": [
           "mlx",

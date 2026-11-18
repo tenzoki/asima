@@ -739,7 +739,7 @@ fn the_two_archives_of_the_model_set_are_read_against_their_configuration() {
         assert_eq!(aligned_16, weights_taken, "{model}: every weight at a 16-byte offset");
 
         // The budget counts the archive in full.
-        let need = Need::estimate(&config, weights.file_bytes(), encoder.max_position_embeddings);
+        let need = Need::estimate(&config, weights.file_bytes(), encoder.max_position_embeddings).expect("an encoder");
         assert_eq!(need.weights, fs::metadata(dir.join(TORCH_FILE)).expect("the archive").len());
         machine.admit(&need).unwrap_or_else(|error| panic!("{model}: {error}"));
         // The 8 GiB cap admits or refuses by the figure: both archives are

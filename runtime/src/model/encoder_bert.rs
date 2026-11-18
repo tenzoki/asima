@@ -63,9 +63,7 @@
 //!   half the bytes, and the wall-time gain of the copy on the fp32 path
 //!   (24.855 s to 24.161 s on bge-m3) is that halving. On all-MiniLM-L6-v2
 //!   (1.4 percent of the product weights fp16-exact) the copy rounds, and
-//!   the model's closeness run passes with it; on the bf16 file of the
-//!   Qwen3 embedder it would lose 896 704 weights below the half's normal
-//!   range, so that path makes no copy (`super::decoder_qwen3`).
+//!   the model's closeness run passes with it.
 //! - **The fused projection** ([`PathOptions::fuse_qkv`]): the query, key
 //!   and value weights of a layer concatenated into one `3w × w` weight with
 //!   one `3w` bias in the copy, so a layer dispatches one product instead of
@@ -110,7 +108,6 @@ use crate::gpu::routines::attention::{Attention, AttentionOperands, AttentionOpt
 use crate::gpu::routines::embed::{Embed, EmbedOperands, EmbedOptions, EmbedShape};
 use crate::gpu::routines::gate::{Gate, GateShape};
 use crate::gpu::routines::linear::{Activation, Linear, LinearShape, Tile, WeightDtype};
-use crate::gpu::routines::mlp::GatedMlp;
 use crate::gpu::routines::norm::{Norm, NormKind, NormOperands, NormOptions, NormShape};
 use crate::gpu::routines::pool::{Pool, PoolOptions, PoolShape};
 use crate::gpu::routines::{Operand, Precision};
@@ -309,12 +306,6 @@ impl PathOptions {
     /// a mean absolute difference of 0.000252 (largest 0.008829) against a
     /// bar of 0.01, at 6.525 s (spread 0.072 s) over its frozen request set
     /// against 7.175 s in fp32.
-    ///
-    /// The Qwen3 embedder (`super::decoder_qwen3`, width 1 024, bf16
-    /// weights where they lie) ships fp16 activations since step 44 too:
-    /// its closeness run passes with a minimum cosine of 0.999997187 over
-    /// the 257 compared texts (1.000000000 in fp32), at 32.277 s (spread
-    /// 0.243 s) over its frozen request set against 36.780 s in fp32.
     ///
     /// Measured on 2026-11-13 on the reference machine, median wall time
     /// over the frozen request set (`runtime/tests/closeness.rs`,
@@ -710,18 +701,6 @@ impl<'w> Binder<'w> {
         Ok(Map { weight, bias })
     }
 
-    /// Product weights of `k` columns concatenated in the copy, each named
-    /// with its rows, as one weight of their rows together; the decoders'
-    /// query, key and value projections, which carry no bias
-    /// (`super::decoder_qwen3`).
-    pub(super) fn fused_weight(&mut self, parts: &[(&str, usize)], k: usize) -> Result<Bound, Error> {
-        let mut weight_parts = Vec::with_capacity(parts.len());
-        for (name, n) in parts {
-            weight_parts.push(Part::Mapped(self.tensor(name, &[*n, k], false)?.bytes()));
-        }
-        Ok(self.copied(weight_parts, self.dtype, self.copy_dtype))
-    }
-
     /// A `LayerNorm`'s `prefix.weight` and `prefix.bias` of `width`.
     pub(super) fn norm(&mut self, prefix: &str, width: usize) -> Result<NormWeights, Error> {
         Ok(NormWeights {
@@ -887,18 +866,12 @@ impl EncoderBert {
             attention: Attention::with_precision(
                 &libraries.attention,
                 shape.head_dim,
-                AttentionOptions { form: Form::MEASURED, rotary: None, causal: false },
+                AttentionOptions { form: Form::MEASURED, rotary: None },
                 precision,
             )?,
             embed: Embed::with_precision(
                 &libraries.embed,
-                EmbedOptions {
-                    dtype: shape.dtype,
-                    position_table: true,
-                    type_table: true,
-                    type_ids: false,
-                    norm: true,
-                },
+                EmbedOptions { dtype: shape.dtype, position_table: true, type_table: true, type_ids: false },
                 precision,
             )?,
             norm: Norm::with_precision(
@@ -906,9 +879,7 @@ impl EncoderBert {
                 NormOptions { kind: NormKind::LayerNorm, residual: true, write_sum: false },
                 precision,
             )?,
-            norm_plain: None,
             gate: None,
-            gated_mlp: None,
             pool: pooling.map(|options| Pool::with_precision(&libraries.pool, options, precision)).transpose()?,
             head: self.head.as_ref().map(|head| head.pipelines(libraries, product_dtype, precision)).transpose()?,
         })
@@ -919,12 +890,7 @@ impl EncoderBert {
     /// the last layer lies in the workspace's `x`.
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         let ws = run.workspace;
-        let needs = WorkspaceNeeds {
-            tokens: batch.tokens,
-            sequences: batch.sequences,
-            max_length: batch.max_length,
-            scratch_bytes: 0,
-        };
+        let needs = WorkspaceNeeds { tokens: batch.tokens, sequences: batch.sequences, max_length: batch.max_length };
         if !ws.fits(&needs) {
             return Err(batch_exceeds(&needs, ws));
         }
@@ -983,8 +949,8 @@ impl EncoderBert {
                 position: Some(self.position.operand(buffers)),
                 types: Some(self.types.operand(buffers)),
                 type_ids: None,
-                gamma: Some(self.embed_norm.gamma.operand(buffers)),
-                beta: Some(self.embed_norm.beta.operand(buffers)),
+                gamma: self.embed_norm.gamma.operand(buffers),
+                beta: self.embed_norm.beta.operand(buffers),
                 y: Operand::whole(&run.workspace.x),
             },
         )?;
@@ -1040,28 +1006,20 @@ impl EncoderBert {
 
 /// The pipelines of one model, bound to the libraries. The BERT path makes
 /// the ones every encoder dispatches; the GTE path (`super::encoder_gte`)
-/// adds the product without a bias and the gate of its feed-forward block;
-/// the Qwen3 path (`super::decoder_qwen3`) the norm without a residual and
-/// the fused gated feed-forward block.
+/// adds the product without a bias and the gate of its feed-forward block.
 #[derive(Debug)]
 pub struct Pipelines<'l> {
     /// Indexed by [tile fills the GPU, activation fused].
     pub(super) linear: [[Linear<'l>; 2]; 2],
     /// The product without a bias, indexed by [tile fills the GPU]; the
-    /// GTE path's `up_gate_proj`, every product of the Qwen3 path.
+    /// GTE path's `up_gate_proj`.
     pub(super) linear_no_bias: Option<[Linear<'l>; 2]>,
     pub(super) attention: Attention<'l>,
     pub(super) embed: Embed<'l>,
-    /// The norm with a residual: the encoders' post-norms, the decoders'
-    /// pre-norms over the residual stream with the sum written back.
+    /// The norm with a residual: the encoders' post-norms.
     pub(super) norm: Norm<'l>,
-    /// The norm without a residual: the decoders' first pre-norm and their
-    /// per-head norms.
-    pub(super) norm_plain: Option<Norm<'l>>,
     /// The gate of a gated feed-forward block; the GTE path.
     pub(super) gate: Option<Gate<'l>>,
-    /// The fused gated feed-forward block; the Qwen3 path.
-    pub(super) gated_mlp: Option<GatedMlp<'l>>,
     pub(super) pool: Option<Pool<'l>>,
     /// The head's own pipelines, when the model carries a head.
     pub(super) head: Option<HeadPipelines<'l>>,
@@ -1082,35 +1040,28 @@ pub struct Workspace {
     attention: Buffer,
     o: Buffer,
     /// The feed-forward block's rows: `intermediate` columns on the BERT
-    /// and Qwen3 paths, `2 · intermediate` on the GTE path.
+    /// path, `2 · intermediate` on the GTE path.
     ffn: Buffer,
     down: Buffer,
     /// The longest sequence the buffers were sized for.
     max_length: u32,
-    /// The partials of the split attention of a batch with a long sequence
-    /// ([`ModelPath::long_batch_scratch_bytes`]); none when no batch needs
-    /// them.
-    attention_scratch: Option<Buffer>,
 }
 
 /// The columns of a row of the workspace's buffers that differ between the
 /// paths ([`ModelPath::columns`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceColumns {
-    /// The projections: `3w` on the encoder paths, `heads · d + 2 · kv_heads · d`
-    /// on the Qwen3 path.
+    /// The projections: `3w` on the encoder paths.
     pub qkv: u32,
-    /// The attention output: `w` on the encoder paths, `heads · d` on the
-    /// Qwen3 path, whose heads are wider than its hidden size together.
+    /// The attention output: `w` on the encoder paths.
     pub attention: u32,
     /// The feed-forward rows (the field of [`Workspace`]).
     pub ffn: u32,
 }
 
 /// What a workspace has to hold: the rows, sequences and longest sequence
-/// of the largest batch, and the scratch the split attention of a long
-/// batch needs ([`ModelPath::long_batch_scratch_bytes`]), each the maximum
-/// over the batches of a plan (`crate::pipeline::Plan::needs`).
+/// of the largest batch, each the maximum over the batches of a plan
+/// (`crate::pipeline::Plan::needs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceNeeds {
     /// The most rows in one batch.
@@ -1119,21 +1070,6 @@ pub struct WorkspaceNeeds {
     pub sequences: u32,
     /// The longest sequence of any batch.
     pub max_length: u32,
-    /// The largest scratch any one batch needs.
-    pub scratch_bytes: usize,
-}
-
-impl WorkspaceNeeds {
-    /// The needs of one batch of `path`.
-    #[must_use]
-    pub fn of_batch(path: &ModelPath, tokens: u32, sequences: u32, max_length: u32) -> WorkspaceNeeds {
-        WorkspaceNeeds {
-            tokens,
-            sequences,
-            max_length,
-            scratch_bytes: path.long_batch_scratch_bytes(sequences, max_length),
-        }
-    }
 }
 
 impl Workspace {
@@ -1144,7 +1080,6 @@ impl Workspace {
         let element = path.options().activations.size();
         let tokens = needs.tokens;
         let rows = |columns: u32| device.new_buffer((tokens as usize * columns as usize * element).max(4));
-        let scratch_bytes = needs.scratch_bytes;
         Ok(Workspace {
             tokens,
             sequences: needs.sequences,
@@ -1157,34 +1092,19 @@ impl Workspace {
             ffn: rows(columns.ffn)?,
             down: rows(shape.width)?,
             max_length: needs.max_length,
-            attention_scratch: (scratch_bytes > 0).then(|| device.new_buffer(scratch_bytes)).transpose()?,
         })
     }
 
     /// Whether the workspace holds `needs`.
     #[must_use]
     pub fn fits(&self, needs: &WorkspaceNeeds) -> bool {
-        needs.tokens <= self.tokens
-            && needs.sequences <= self.sequences
-            && needs.max_length <= self.max_length
-            && needs.scratch_bytes <= self.attention_scratch.as_ref().map_or(0, Buffer::len)
+        needs.tokens <= self.tokens && needs.sequences <= self.sequences && needs.max_length <= self.max_length
     }
 
     /// What the workspace holds.
     #[must_use]
     pub fn needs(&self) -> WorkspaceNeeds {
-        WorkspaceNeeds {
-            tokens: self.tokens,
-            sequences: self.sequences,
-            max_length: self.max_length,
-            scratch_bytes: self.attention_scratch.as_ref().map_or(0, Buffer::len),
-        }
-    }
-
-    /// The partials of the split attention, when a batch needs them.
-    #[must_use]
-    pub fn attention_scratch(&self) -> Option<&Buffer> {
-        self.attention_scratch.as_ref()
+        WorkspaceNeeds { tokens: self.tokens, sequences: self.sequences, max_length: self.max_length }
     }
 
     /// The hidden state after the last level, `tokens` rows of the width.
@@ -1193,8 +1113,8 @@ impl Workspace {
         &self.x
     }
 
-    /// The buffers a layer runs through, for the GTE and Qwen3 paths' stage
-    /// orders (`super::encoder_gte`, `super::decoder_qwen3`): the block
+    /// The buffers a layer runs through, for the GTE path's stage order
+    /// (`super::encoder_gte`): the block
     /// input `x`, the attention-normed `x1`, the projections `qkv`, the
     /// attention output, the output projection `o`, the feed-forward rows
     /// `ffn` and the down projection.
@@ -1219,12 +1139,7 @@ impl Workspace {
     /// The bytes of every buffer.
     #[must_use]
     pub fn bytes(&self) -> usize {
-        let scratch = self.attention_scratch.as_ref().map_or(0, Buffer::len);
-        [&self.x, &self.x1, &self.qkv, &self.attention, &self.o, &self.ffn, &self.down]
-            .iter()
-            .map(|b| b.len())
-            .sum::<usize>()
-            + scratch
+        [&self.x, &self.x1, &self.qkv, &self.attention, &self.o, &self.ffn, &self.down].iter().map(|b| b.len()).sum()
     }
 }
 
@@ -1233,15 +1148,8 @@ impl Workspace {
 pub(super) fn batch_exceeds(needs: &WorkspaceNeeds, workspace: &Workspace) -> Error {
     let held = workspace.needs();
     Error::argument(format!(
-        "a batch of {} tokens in {} sequences, the longest of {}, with {} bytes of attention partials, exceeds the workspace of {} tokens, {} sequences, {} and {} bytes",
-        needs.tokens,
-        needs.sequences,
-        needs.max_length,
-        needs.scratch_bytes,
-        held.tokens,
-        held.sequences,
-        held.max_length,
-        held.scratch_bytes
+        "a batch of {} tokens in {} sequences, the longest of {}, exceeds the workspace of {} tokens, {} sequences and {}",
+        needs.tokens, needs.sequences, needs.max_length, held.tokens, held.sequences, held.max_length
     ))
 }
 
@@ -1454,9 +1362,11 @@ pub trait Sink {
 /// attention dispatched per key head, 0.4 s each. What the system does not
 /// tolerate is the threadgroup that loops over 32 768 keys, about 20 ms,
 /// longer than a display frame (the attention routine's `# Split keys for
-/// long sequences`), so a long batch runs its attention per head with the
-/// keys split over threadgroups (`super::decoder_qwen3`) and one command
-/// buffer per dispatch, under 0.2 s each; three runs of three then passed.
+/// long sequences`, removed with that path by layer plan step 15), so a
+/// long batch of that path ran its attention per head with the keys split
+/// over threadgroups and one command buffer per dispatch, under 0.2 s each;
+/// three runs of three then passed. The encoders keep the split into one
+/// command buffer per dispatch above the threshold.
 /// The queue keeps the command buffers in order, and the few hundred of
 /// such a batch cost a fraction of a millisecond each. Below the threshold
 /// a batch is one command buffer as before.
@@ -1479,13 +1389,6 @@ impl<'d> OnePass<'d> {
     #[must_use]
     pub fn new(device: &'d Device, max_length: u32) -> Self {
         OnePass { device, pass: None, per_dispatch: max_length > Self::SPLIT_LENGTH, submitted: Vec::new() }
-    }
-
-    /// Whether the batch's attention over a long sequence is split by key
-    /// head as well (the type's doc comment).
-    #[must_use]
-    pub fn splits_long_sequences(max_length: u32) -> bool {
-        max_length > Self::SPLIT_LENGTH
     }
 
     fn commit_current(&mut self) -> Result<(), Error> {

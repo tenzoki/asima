@@ -300,23 +300,14 @@ impl Plan {
         self.batches.iter().map(|batch| batch.max_length).max().unwrap_or(0)
     }
 
-    /// What a workspace has to hold to run every batch of the plan on
-    /// `path`: the three maxima above and the largest scratch any one
-    /// batch needs, taken batch by batch, so that a batch of many short
-    /// sequences and a batch of one long one do not combine into a scratch
-    /// no batch needs ([`WorkspaceNeeds`]).
+    /// What a workspace has to hold to run every batch of the plan: the
+    /// three maxima above ([`WorkspaceNeeds`]).
     #[must_use]
-    pub fn needs(&self, path: &ModelPath) -> WorkspaceNeeds {
+    pub fn needs(&self) -> WorkspaceNeeds {
         WorkspaceNeeds {
             tokens: self.largest_tokens(),
             sequences: self.largest_sequences(),
             max_length: self.largest_max_length(),
-            scratch_bytes: self
-                .batches
-                .iter()
-                .map(|batch| path.long_batch_scratch_bytes(batch.sequences() as u32, batch.max_length))
-                .max()
-                .unwrap_or(0),
         }
     }
 }
@@ -502,7 +493,7 @@ pub(crate) fn run_plan<'o>(
     let device = model.device();
     let buffers = path.buffers(weight_buffers(model)?);
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
-    let workspace = workspace_for(&mut guard, device, path, &plan.needs(path))?;
+    let workspace = workspace_for(&mut guard, device, path, &plan.needs())?;
     let run = Run { pipelines, workspace, buffers: &buffers };
 
     let gpu_started = Instant::now();

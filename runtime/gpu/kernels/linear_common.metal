@@ -1,19 +1,17 @@
-// Helpers shared by the two product routines, linear.metal (dense weights)
-// and qlinear.metal (group-quantised weights, and the vector form for every
-// weight format). The host side puts this file behind common.metal and in
-// front of either kernel source; nothing here is a kernel.
+// Helpers shared by the two product routines, linear.metal and mlp.metal
+// (the fused gate and up products). The host side puts this file behind
+// common.metal and in front of either kernel source; nothing here is a
+// kernel.
 //
 // What is shared: the three function constants of a product pipeline, the
 // fused activation, the staging of the x slice, the dense weight loads, and
 // the whole tile body of the matrix form (`tile_product`), which is
-// templated over the weight stager so that the dense and the dequantising
-// kernels differ in the staging of W and in nothing else. The tile scheme
+// templated over the weight stager (`DenseWeights`). The tile scheme
 // itself (TM × TN tiles, a K step of TK, SGR × SGC SIMD-groups of 8 × 8
 // fragments) is described in the header of linear.metal, which measured it.
 //
 // Function constants, set when a pipeline is made:
-//   0  weight_format  0 fp32, 1 fp16, 2 bf16 (the DTYPE_* of common.metal);
-//                     qlinear.metal adds 4 and 8 for its code widths
+//   0  weight_format  0 fp32, 1 fp16, 2 bf16 (the DTYPE_* of common.metal)
 //   1  has_bias       whether the bias buffer is bound and added
 //   2  activation     the ACT_* of common.metal: 0 none, 1 GELU (erf form), 2 GELU (tanh form),
 //                     3 ReLU, 4 SiLU, 5 tanh (the dense stage of a sequence-classification head)

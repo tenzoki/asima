@@ -17,7 +17,6 @@ pub mod linear;
 pub mod mlp;
 pub mod norm;
 pub mod pool;
-pub mod qlinear;
 
 use super::Error;
 

@@ -64,11 +64,12 @@
 //! # The llama.cpp path
 //!
 //! Where the route names llama.cpp (Qwen3-Embedding-0.6B, layer plan step
-//! 11) the test gates on the own path as above and prints, in place of the
-//! third line, that the llama.cpp path has no per-level comparison: the
-//! library's graph exposes no hidden state between levels, and
+//! 11) the test prints that the llama.cpp path has no per-level comparison:
+//! the library's graph exposes no hidden state between levels, and
 //! `asirl::pipeline::embed::hidden_states` refuses that path. `closeness.rs`
-//! holds it to the bar of C7.
+//! holds it to the bar of C7. Since layer plan step 15 the own path no
+//! longer serves Qwen3-Embedding-0.6B, so the model has no gating line
+//! either and the test prints that one line for it.
 //!
 //! # Tolerance
 //!
@@ -175,28 +176,17 @@
 //! code rounds it), which the per-level figures through layer 8 put below
 //! the summation noise of the products.
 //!
-//! # The Qwen3 decoder path
+//! # The Qwen3 decoder path (removed)
 //!
-//! Qwen3-Embedding-0.6B (step 41: the pre-norm decoder with the causal
-//! mask, grouped keys, the per-head norms and the fused gated feed-forward
-//! block, `runtime/src/model/decoder_qwen3.rs`) joined on 2026-11-13, its
-//! record made by the publisher's `Qwen3Model` in float32 with the `sdpa`
-//! attention, one text at a time; level 0 of the record is the raw token
-//! lookup and level 28 the state after the model's final norm, which is
-//! what the path reports at those levels. In fp32 (the measured options:
-//! width 1 024) its largest deviation is 6.2e-6 through layer 2 and then
-//! a constant 4.88e-4 on the two short texts and 1.46e-3 on the 127-token
-//! text e-011 from layer 3 to layer 27, and 1.83e-4 after the final norm:
-//! the residual stream of this model carries a few elements of magnitude
-//! in the thousands from layer 3 on, where one float ulp is 2.4e-4 to
-//! 4.9e-4, so a deviation of one to three ulps on those elements is the
-//! whole of it, and the relative term of the tolerance covers it a hundred
-//! times over. The bf16 weights are read bit-exactly as the upper half of
-//! a float, so no rounding of a weight enters.
+//! Qwen3-Embedding-0.6B ran on an own pre-norm decoder path from step 41
+//! (2026-11-13) until layer plan step 15 removed it; its record stays under
+//! `bench/reference/`, and the model is served by the llama.cpp path
+//! (`# The llama.cpp path`).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use asirl::config::ModelConfig;
 use asirl::error::Code;
 use asirl::gpu::Device;
 use asirl::gpu::routines::Precision;
@@ -469,6 +459,21 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     // path`).
     let own = Some(Backend::Own);
     for dir in &dirs {
+        // Since layer plan step 15 the own path does not serve the Qwen3
+        // embedder (module header, `# The llama.cpp path`): there is no
+        // gating path to compare, and closeness.rs holds the route to C7.
+        let own_refuses =
+            ModelConfig::read(&models.join(dir)).is_ok_and(|config| Backend::Own.serves(&config).is_err());
+        if own_refuses {
+            let routed = route_of(&models.join(dir), &LoadOptions::default()).unwrap_or_else(|error| panic!("{error}"));
+            println!(
+                "layers {dir}: the own path does not serve the model; the route names {}, which has no per-level comparison; closeness.rs holds it to C7",
+                routed.backend.name()
+            );
+            // Accounted for, so a run selecting this model alone passes.
+            compared_models += 1;
+            continue;
+        }
         // The gating path: `ASIRL_PATH` where set, `f32,fuse` otherwise.
         let gating = overridden.or_else(|| Some(PathOptions::parse(GATING_PATH).expect("the gating path parses")));
         let Some((_, first_failure)) = compare_model(&models, &reference, dir, gating, own, selected, "gating path:")

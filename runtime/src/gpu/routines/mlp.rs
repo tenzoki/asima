@@ -5,10 +5,11 @@
 //! the tile scheme and why the down product stays a `linear` dispatch).
 //!
 //! A [`GatedMlp`] is one weight type, one activation and one [`Tile`] over
-//! one activation type, bound to its pipeline. The Qwen3 decoder path of
-//! plan step 41 (`crate::model::decoder_qwen3`) dispatches it between its
-//! post-attention norm and its `down_proj` product; the Mistral and Qwen3.5
-//! paths of steps 50 and 52 have the same block.
+//! one activation type, bound to its pipeline. The own Qwen3 decoder path
+//! of plan step 41 dispatched it between its post-attention norm and its
+//! `down_proj` product until layer plan step 15 removed that path; no model
+//! path dispatches it since, and `runtime/tests/kernel_decoder.rs` keeps it
+//! tested.
 //!
 //! # The measurement that chose the fused form
 //!
@@ -83,8 +84,8 @@ impl<'library> GatedMlp<'library> {
     /// separate form, by 0.19 ms per block on the best one; the request
     /// sets' batches run to hundreds of rows, where the gain is 0.4 ms per
     /// block and more. [`GatedMlp::MEASURED`] is therefore the 32 × 32 × 16
-    /// tile for every shape, and the Qwen3 path dispatches the fused form
-    /// on it.
+    /// tile for every shape, the one the own Qwen3 path dispatched the
+    /// fused form on until layer plan step 15.
     pub const TILES: [Tile; 4] = [Tile::T32X32, Self::T32X32K16, Tile::DEFAULT, Self::T64X64S8K16];
 
     /// 32 × 32 of `y` with a step of 16, 128 threads: the staging of x and

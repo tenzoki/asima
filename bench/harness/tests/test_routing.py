@@ -80,7 +80,7 @@ class TableTest(unittest.TestCase):
         self.assertEqual(families["m2"]["families"]["xlm-roberta"], ["mlx", "own"])
         self.assertEqual(families["m3"]["families"]["xlm-roberta"], ["own", "mlx"])
         self.assertEqual(families["m2"]["families"]["gte"], ["own"])
-        self.assertEqual(families["m2"]["families"]["qwen3"], ["llamacpp", "own"])
+        self.assertEqual(families["m2"]["families"]["qwen3"], ["llamacpp"])
 
     def test_the_capability_list_travels_in_the_table(self):
         capabilities = self.generate()["capabilities"]

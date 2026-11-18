@@ -263,7 +263,7 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
     let pipelines = path.pipelines(model.libraries(), None)?;
     let buffers = path.buffers(weight_buffers(model)?);
     let mut guard = model.workspace().lock().map_err(|_| Error::gpu("the workspace lock is poisoned"))?;
-    let workspace = workspace_for(&mut guard, device, path, &plan.needs(path))?;
+    let workspace = workspace_for(&mut guard, device, path, &plan.needs())?;
     let run = Run { pipelines: &pipelines, workspace, buffers: &buffers };
     let batch = &plan.batches[0];
     let batch_inputs = BatchInputs {

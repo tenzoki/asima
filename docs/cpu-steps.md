@@ -46,4 +46,6 @@ The GPU stages of the same timed pass, as shares of the GPU total: the four `lin
 | snowflake-arctic-embed-m-v2.0 | 8.508 s | 85.0 % | 11.6 % | 1.9 % | | 1.5 % | 0.1 % |
 | Qwen3-Embedding-0.6B | 36.734 s | 83.3 % | 13.1 % | 1.4 % | 2.1 % | | 0.0 % |
 
+The two Qwen3-Embedding-0.6B rows were measured on the own Qwen3 decoder path, which layer plan step 15 removed together with its `q/k head norm` stage timer; the model is served by the llama.cpp path since, and the rows stand as the record of 2026-11-13.
+
 For the three label models the kernel bound's stage split over the same request sets (an fp32 pass with random weights, `bench/results/kernel-bounds/encoders.json`) puts the products at 73 percent and the attention at 24 to 25 percent on the two token-label models with their 512-token windows, and the products at 92 percent on the zero-shot classifier.

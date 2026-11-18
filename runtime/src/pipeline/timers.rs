@@ -81,11 +81,8 @@ pub enum GpuStage {
     Output,
     /// `norm_residual`, both norms of a layer.
     Norm,
-    /// `norm_residual` over the head groups of the queries and the keys,
-    /// the Qwen3 path's per-head norms (`crate::model::decoder_qwen3`).
-    HeadNorm,
-    /// The intermediate product with the fused activation, the GTE path's
-    /// `up_gate_proj` product, or the Qwen3 path's fused `gated_mlp`.
+    /// The intermediate product with the fused activation, or the GTE
+    /// path's `up_gate_proj` product.
     Intermediate,
     /// `gated_activation`, the gate of the GTE path's feed-forward block.
     Gate,
@@ -101,13 +98,12 @@ pub enum GpuStage {
 
 impl GpuStage {
     /// Every GPU stage, in the order of a layer.
-    pub const ALL: [GpuStage; 11] = [
+    pub const ALL: [GpuStage; 10] = [
         GpuStage::Embedding,
         GpuStage::Projection,
         GpuStage::Attention,
         GpuStage::Output,
         GpuStage::Norm,
-        GpuStage::HeadNorm,
         GpuStage::Intermediate,
         GpuStage::Gate,
         GpuStage::Down,
@@ -124,7 +120,6 @@ impl GpuStage {
             GpuStage::Attention => "attention",
             GpuStage::Output => "output projection",
             GpuStage::Norm => "norm + residual",
-            GpuStage::HeadNorm => "q/k head norm",
             GpuStage::Intermediate => "intermediate (gelu)",
             GpuStage::Gate => "gate",
             GpuStage::Down => "down projection",
@@ -323,7 +318,7 @@ mod tests {
 
     #[test]
     fn every_stage_is_listed_once_and_the_linear_kinds_are_the_four_products() {
-        assert_eq!(GpuStage::ALL.len(), 11);
+        assert_eq!(GpuStage::ALL.len(), 10);
         assert_eq!(GpuStage::ALL.iter().filter(|stage| stage.is_linear()).count(), 4);
         for (index, stage) in GpuStage::ALL.iter().enumerate() {
             assert_eq!(stage.index(), index);

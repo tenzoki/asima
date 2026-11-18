@@ -225,13 +225,13 @@ fn attention_in_half_over_mixed_batches_as_column_ranges() {
         (&[1u32][..], 1, 32, 1.0, None),
         (&[1, 5, 37, 64, 100, 33, 256][..], 12, 32, 1.0, None),
         (&[31, 32, 33, 1, 65][..], 12, 64, 2.0, None),
-        (&[17, 1, 50][..], 4, 128, 1.0, None),
-        // Rotary positions (step 38) at the GTE shape and at the other two
-        // head dimensions; the rotated values are staged in half.
+        (&[17, 1, 50][..], 4, 64, 1.0, None),
+        // Rotary positions (step 38) at the GTE shape and at the other head
+        // dimension; the rotated values are staged in half.
         (&[1u32][..], 12, 64, 1.0, Some(160_000.0f32)),
         (&[1, 5, 37, 64, 100, 33, 256][..], 12, 64, 1.0, Some(160_000.0)),
         (&[31, 32, 33, 1, 65][..], 12, 32, 2.0, Some(10_000.0)),
-        (&[17, 1, 50][..], 4, 128, 1.0, Some(1_000_000.0)),
+        (&[17, 1, 50][..], 4, 64, 1.0, Some(1_000_000.0)),
     ] {
         let tokens: u32 = lengths.iter().sum();
         let max_length = *lengths.iter().max().expect("a length");
@@ -259,7 +259,7 @@ fn attention_in_half_over_mixed_batches_as_column_ranges() {
         let attention = Attention::with_precision(
             &library,
             head_dim,
-            AttentionOptions { form: Form::MEASURED, rotary, causal: false },
+            AttentionOptions { form: Form::MEASURED, rotary },
             Precision::F16,
         )
         .expect("a half pipeline");
@@ -450,7 +450,7 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
         let gamma_buffer = float_buffer(&device, &gamma);
         let beta_buffer = float_buffer(&device, &beta);
         let y_buffer = half_buffer(&device, &y_init);
-        let options = EmbedOptions { dtype, position_table: true, type_table: true, type_ids: false, norm: true };
+        let options = EmbedOptions { dtype, position_table: true, type_table: true, type_ids: false };
         let embed = Embed::with_precision(&library, options, Precision::F16).expect("a half pipeline");
         assert_eq!(embed.precision(), Precision::F16);
         let mut pass = device.begin_pass().expect("a pass");
@@ -465,8 +465,8 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
                     position: Some(Operand::whole(&position_buffer)),
                     types: Some(Operand::whole(&type_buffer)),
                     type_ids: None,
-                    gamma: Some(Operand::whole(&gamma_buffer)),
-                    beta: Some(Operand::whole(&beta_buffer)),
+                    gamma: Operand::whole(&gamma_buffer),
+                    beta: Operand::whole(&beta_buffer),
                     y: Operand::whole(&y_buffer),
                 },
             )
@@ -482,8 +482,8 @@ fn embedding_in_half_from_every_table_type_with_a_bad_id() {
                 position: Some(&position),
                 types: Some(&type_values),
                 type_ids: None,
-                gamma: Some(&gamma),
-                beta: Some(&beta),
+                gamma: &gamma,
+                beta: &beta,
             },
             &mut expected,
         );

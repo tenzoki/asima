@@ -353,7 +353,7 @@ fn the_budget_is_checked_before_anything_is_computed() {
         "num_hidden_layers": 12, "num_attention_heads": 12, "intermediate_size": 3072, "vocab_size": 30522,
         "max_position_embeddings": 512, "layer_norm_eps": 1e-12, "hidden_act": "gelu", "pad_token_id": 0}"#;
     let config = ModelConfig::from_value(&Value::parse(text.as_bytes()).expect("json")).expect("bert");
-    let need = Need::estimate(&config, 420 * 1024 * 1024, 512);
+    let need = Need::estimate(&config, 420 * 1024 * 1024, 512).expect("an encoder");
     // The largest batch the pipeline packs, BATCH_TOKENS rows of 512-token
     // sequences, one word of ids per token (the header of
     // runtime/src/weights/budget.rs).

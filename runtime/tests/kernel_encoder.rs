@@ -265,9 +265,8 @@ fn check_attention(device: &Device, library: &Library, case: &AttentionCase<'_>,
     let o_buffer = float_buffer(device, &o_init);
     let extents_buffer = buffer_with(device, &extents_as_bytes(&extents));
 
-    let attention =
-        Attention::new(library, shape.head_dim, AttentionOptions { form, rotary: case.rotary, causal: false })
-            .expect("an attention pipeline");
+    let attention = Attention::new(library, shape.head_dim, AttentionOptions { form, rotary: case.rotary })
+        .expect("an attention pipeline");
     let scratch = (attention.scratch_bytes(&shape) > 0)
         .then(|| device.new_buffer(attention.scratch_bytes(&shape)).expect("a scratch"));
     let mut pass = device.begin_pass().expect("a pass");
@@ -384,7 +383,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             lengths: &[17, 1, 50],
             heads: 4,
             kv_heads: 2,
-            head_dim: 128,
+            head_dim: 64,
             rows: None,
             q_scale: 1.0,
             strided: false,
@@ -414,7 +413,7 @@ fn attention_in_both_forms_over_short_and_mixed_batches() {
             lengths: &[13, 90],
             heads: 6,
             kv_heads: 2,
-            head_dim: 128,
+            head_dim: 64,
             rows: None,
             q_scale: 2.0,
             strided: true,
@@ -477,7 +476,7 @@ fn attention_with_rotary_positions_in_both_forms() {
             lengths: &[17, 1, 50],
             heads: 4,
             kv_heads: 2,
-            head_dim: 128,
+            head_dim: 64,
             rows: None,
             q_scale: 1.0,
             strided: false,
@@ -500,9 +499,8 @@ fn attention_with_rotary_positions_in_both_forms() {
             println!("{}: largest difference {worst:e}", case.label(form));
         }
     }
-    let error =
-        Attention::new(&library, 64, AttentionOptions { form: Form::Streaming, rotary: Some(0.0), causal: false })
-            .expect_err("a base of zero");
+    let error = Attention::new(&library, 64, AttentionOptions { form: Form::Streaming, rotary: Some(0.0) })
+        .expect_err("a base of zero");
     assert!(error.to_string().contains("rotary base"), "{error}");
 }
 
@@ -543,17 +541,15 @@ fn attention_at_the_longest_length_of_each_model() {
     let library = compile(&device, ATTENTION_SOURCE);
     // (length, heads, kv_heads, head_dim, forms, model): all-MiniLM-L6-v2
     // at its 256-token limit, bge-small-en-v1.5 and the XLM-RoBERTa base
-    // models at 512, bge-m3 at 8 192, Qwen3-Embedding-0.6B at 32 768. The
-    // tiled form's scratch is heads × L² × 4 bytes: 4 GiB at 8 192 tokens
-    // with 16 heads and 64 GiB at 32 768, so it runs at 8 192 with two heads
-    // (0.5 GiB) and not at 32 768.
-    let cases: [LongCase; 6] = [
+    // models at 512, bge-m3 at 8 192. The tiled form's scratch is
+    // heads × L² × 4 bytes: 4 GiB at 8 192 tokens with 16 heads, so it runs
+    // at 8 192 with two heads (0.5 GiB).
+    let cases: [LongCase; 5] = [
         (256, 12, 12, 32, &Form::ALL, "all-MiniLM-L6-v2"),
         (512, 12, 12, 32, &Form::ALL, "bge-small-en-v1.5"),
         (512, 12, 12, 64, &Form::ALL, "multilingual-e5-base"),
         (8192, 16, 16, 64, &[Form::Streaming], "bge-m3"),
         (8192, 2, 2, 64, &[Form::Tiled], "bge-m3, two heads"),
-        (32768, 16, 8, 128, &[Form::Streaming], "Qwen3-Embedding-0.6B"),
     ];
     for (length, heads, kv_heads, head_dim, forms, model) in cases {
         let case = AttentionCase {
@@ -589,8 +585,7 @@ fn attention_refuses_a_wrong_scratch_a_short_operand_and_an_unknown_head_dimensi
         scratch,
     };
     let streaming = Attention::new(&library, 32, AttentionOptions::default()).expect("a pipeline");
-    let tiled = Attention::new(&library, 32, AttentionOptions { form: Form::Tiled, rotary: None, causal: false })
-        .expect("a pipeline");
+    let tiled = Attention::new(&library, 32, AttentionOptions { form: Form::Tiled, rotary: None }).expect("a pipeline");
     let mut pass = device.begin_pass().expect("a pass");
 
     let error = tiled.encode(&mut pass, &shape, &operands(None)).expect_err("no scratch");
@@ -894,8 +889,8 @@ fn check_embed(device: &Device, library: &Library, options: EmbedOptions, case: 
                 position: position_buffer.as_ref().map(Operand::whole),
                 types: type_buffer.as_ref().map(Operand::whole),
                 type_ids: type_ids_buffer.as_ref().map(Operand::whole),
-                gamma: Some(Operand::whole(&gamma_buffer)),
-                beta: Some(Operand::whole(&beta_buffer)),
+                gamma: Operand::whole(&gamma_buffer),
+                beta: Operand::whole(&beta_buffer),
                 y: Operand::whole(&y_buffer),
             },
         )
@@ -912,8 +907,8 @@ fn check_embed(device: &Device, library: &Library, options: EmbedOptions, case: 
             position: position_table.as_ref().map(|(_, values)| values.as_slice()),
             types: type_table.as_ref().map(|(_, values)| values.as_slice()),
             type_ids: type_ids.as_deref(),
-            gamma: Some(&gamma),
-            beta: Some(&beta),
+            gamma: &gamma,
+            beta: &beta,
         },
         &mut expected,
     );
@@ -967,7 +962,7 @@ fn embeddings_of_every_table_type_with_and_without_types_over_mixed_batches() {
         for (position_table, type_table, type_ids) in
             [(true, false, false), (true, true, false), (true, true, true), (false, true, false)]
         {
-            let options = EmbedOptions { dtype, position_table, type_table, type_ids, norm: true };
+            let options = EmbedOptions { dtype, position_table, type_table, type_ids };
             for case in &cases {
                 let worst = check_embed(&device, &library, options, case);
                 println!("{options:?} lengths {:?} width {}: largest difference {worst:e}", case.lengths, case.width);
@@ -980,8 +975,7 @@ fn embeddings_of_every_table_type_with_and_without_types_over_mixed_batches() {
 fn embeddings_at_the_longest_lengths_and_a_position_beyond_the_table() {
     let device = device();
     let library = compile(&device, EMBED_SOURCE);
-    let options =
-        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: true, type_ids: false, norm: true };
+    let options = EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: true, type_ids: false };
     // bge-m3: 8 194 positions, offset 2, so 8 192 tokens fill the table.
     let worst = check_embed(
         &device,
@@ -998,15 +992,6 @@ fn embeddings_at_the_longest_lengths_and_a_position_beyond_the_table() {
         &EmbedCase { lengths: &[8193], width: 384, vocab: 500, positions: 8194, position_offset: 2, bad_ids: &[] },
     );
     println!("8193 tokens at offset 2: largest difference {worst:e}");
-    // Qwen3's limit, over a small table of positions (its positions are
-    // rotary and enter in step 29; here the lookup alone is exercised).
-    let worst = check_embed(
-        &device,
-        &library,
-        EmbedOptions { dtype: WeightDtype::Bf16, position_table: true, type_table: false, type_ids: false, norm: true },
-        &EmbedCase { lengths: &[32768], width: 1024, vocab: 500, positions: 32768, position_offset: 0, bad_ids: &[] },
-    );
-    println!("32768 tokens: largest difference {worst:e}");
 }
 
 #[test]
@@ -1015,13 +1000,13 @@ fn embed_refuses_type_ids_without_a_table_and_a_short_table() {
     let library = compile(&device, EMBED_SOURCE);
     let error = Embed::new(
         &library,
-        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: false, type_ids: true, norm: true },
+        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: false, type_ids: true },
     )
     .expect_err("ids without a table");
     assert!(error.to_string().contains("type"), "{error}");
     let embed = Embed::new(
         &library,
-        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: false, type_ids: false, norm: true },
+        EmbedOptions { dtype: WeightDtype::F32, position_table: true, type_table: false, type_ids: false },
     )
     .expect("a pipeline");
     let shape = EmbedShape {
@@ -1050,8 +1035,8 @@ fn embed_refuses_type_ids_without_a_table_and_a_short_table() {
                 position: Some(Operand::whole(&big)),
                 types: None,
                 type_ids: None,
-                gamma: Some(Operand::whole(&big)),
-                beta: Some(Operand::whole(&big)),
+                gamma: Operand::whole(&big),
+                beta: Operand::whole(&big),
                 y: Operand::whole(&big),
             },
         )
@@ -1295,8 +1280,7 @@ fn measure_attention() {
         let v_buffer = float_buffer(&device, &random.uniforms(length as usize * width, 1.0));
         let o_buffer = device.new_buffer(length as usize * width * 4).expect("a buffer");
         let extents_buffer = buffer_with(&device, &extents_as_bytes(&Extent::packed(&[length])));
-        let attention =
-            Attention::new(&library, 64, AttentionOptions { form, rotary: None, causal: false }).expect("a pipeline");
+        let attention = Attention::new(&library, 64, AttentionOptions { form, rotary: None }).expect("a pipeline");
         let scratch = (attention.scratch_bytes(&shape) > 0)
             .then(|| device.new_buffer(attention.scratch_bytes(&shape)).expect("a scratch"));
         let mut seconds = f64::INFINITY;

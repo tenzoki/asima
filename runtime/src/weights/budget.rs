@@ -39,9 +39,7 @@
 //!   [`crate::pipeline::BATCH_TOKENS`] tokens, unless one sequence of
 //!   `max_length` tokens is longer and stands alone, so `R = max(T, L)`
 //!   rows in fp32, the precision every path starts in and twice what the
-//!   fp16 paths allocate, plus the ids of that batch and, on the Qwen3
-//!   path, the partials of the split attention of a batch with a sequence
-//!   longer than [`crate::model::encoder_bert::OnePass::SPLIT_LENGTH`]. The
+//!   fp16 paths allocate, plus the ids of that batch. The
 //!   workspace is made at the first call and grown to the largest batch
 //!   seen (`crate::pipeline::workspace_for`), so the bound is what a call
 //!   that fills a batch to the bound allocates, and a call of shorter texts
@@ -70,11 +68,12 @@
 //! |---|---|---|
 //! | BERT, XLM-RoBERTa | `N (4 H² + 2 H I)` | `R (8 H + I + 1)`: four hidden-state rows, the packed query-key-value rows (`3 H`), the attention rows, the feed-forward rows, and one word of ids per token; the streaming attention stores no scores |
 //! | GTE | `N (4 H² + 3 H I)` | `R (8 H + 2 I + 1)`: the gated feed-forward block holds `2 I` rows |
-//! | Qwen3 (embedder) | `N (2 H A d + 2 H KV d + 3 H I)` | `R (4 H + 2 A d + 2 KV d + I + 1)`, plus the larger of the partials of the split attention of a batch of `S` sequences the longest of `min(T, L)` tokens and of a batch of the one sequence of `L` tokens, each nothing at or under the split length: the two shapes a batch under the bound can take |
-//! | Mistral | none yet (step 50 refines) | the prompt pass of one sequence, `L (4 H + A d + 2 KV d + 2 I)`, plus the key-value cache `N · 2 · L · KV · d`, plus the logits of one token `V`; the starting estimate until the path exists |
-//! | Qwen3.5 | none yet (step 52 refines) | the prompt pass of one sequence with the wider of the attention and the linear-attention projections, plus the cache of the full-attention layers, plus the recurrent and convolution states of the linear-attention layers, plus `V`; the starting estimate until the path exists |
 //!
 //! `tables = V · TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES` for every family.
+//! The own path has model code for the encoders alone (layer plan
+//! `261115-1524-…`, step 15, removed its Qwen3 decoder path and the starting
+//! rows of the generative families), so [`Need::estimate`] refuses every
+//! other family as `Backend::serves` refuses it.
 //! The harness transcribes the encoder lines for its memory record
 //! (`bench/harness/memory.py`, "The estimate"), because the library
 //! publishes no accessor for the figure; a change here is a change there.
@@ -182,8 +181,8 @@
 //! cell and 132 MiB beside them; the CPU's 16 426 bytes per batch row, 2
 //! bytes per row and cell (the mask's host copy), and under 2 MiB beside.
 //! The bound the estimate takes is `u (C + 4 H) · 4 + u R · 4 + R · 18 H ·
-//! 4 + 160 MiB` ([`LLAMA_CELL_COLUMNS`], [`LLAMA_COMPUTE_BYTES`]), with `C`
-//! the Qwen3 path's workspace columns of the formula's table; it lies above
+//! 4 + 160 MiB` ([`LLAMA_CELL_COLUMNS`], [`LLAMA_COMPUTE_BYTES`]), with `C =
+//! 4 H + 2 A d + 2 KV d + I` the columns of one batch row; it lies above
 //! every reading (at `R` 32 768: 2 856 MiB estimated against 2 690 MiB
 //! reported at `u` 2 048, 8 736 MiB against 8 337 MiB at `u` 32 768), which
 //! `runtime/tests/llama_threads.rs` holds for the value the load takes.
@@ -227,11 +226,9 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
-use crate::config::{Architecture, DecoderConfig, EncoderConfig, LayerType, ModelConfig, Qwen3_5Config};
+use crate::config::{Architecture, DecoderConfig, EncoderConfig, ModelConfig};
 use crate::error::Error;
-use crate::gpu::routines::attention::{Attention, AttentionShape};
 use crate::model::Backend;
-use crate::model::encoder_bert::OnePass;
 use crate::pipeline::{BATCH_SEQUENCES, BATCH_TOKENS};
 
 /// The bytes of one activation value: every path starts in fp32.
@@ -417,17 +414,16 @@ pub struct Need {
     /// The sequences of the batch the activations were estimated for.
     pub sequences: usize,
     /// The rows of the batch the activations were estimated for: `R` of
-    /// the module header on the encoders, the one sequence's length on
-    /// the decoders.
+    /// the module header.
     pub batch_tokens: usize,
 }
 
 impl Need {
-    /// The estimate for `config` with `weights` bytes of files at
-    /// `max_length` tokens, by the formula of the module header.
-    #[must_use]
-    pub fn estimate(config: &ModelConfig, weights: u64, max_length: usize) -> Need {
-        let length = max_length as u64;
+    /// The estimate of the own path for `config` with `weights` bytes of
+    /// files at `max_length` tokens, by the formula of the module header. A
+    /// family the own path has no model code for is refused as
+    /// `Backend::serves` refuses it.
+    pub fn estimate(config: &ModelConfig, weights: u64, max_length: usize) -> Result<Need, Error> {
         let rows = BATCH_TOKENS.max(max_length) as u64;
         let (copies, activations, sequences, batch_tokens, vocab) = match &config.architecture {
             Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => (
@@ -444,32 +440,15 @@ impl Need {
                 rows as usize,
                 gte.encoder.vocab_size,
             ),
-            Architecture::Qwen3(qwen) => {
-                let decoder = &qwen.decoder;
-                (
-                    qwen3_copies(decoder),
-                    rows * (qwen3_columns(decoder) + 1) * ACTIVATION_BYTES + qwen3_scratch(decoder, length),
-                    BATCH_SEQUENCES,
-                    rows as usize,
-                    decoder.vocab_size,
-                )
+            Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => {
+                return Err(Error::unsupported(format!(
+                    "the budget has no own-path terms for model_type {}; the own path serves the encoders",
+                    config.model_type
+                )));
             }
-            Architecture::Mistral3(mistral) => {
-                let decoder = &mistral.decoder;
-                (
-                    0,
-                    decoder_pass(decoder, attention_width(decoder), length)
-                        + kv_cache(decoder, decoder.num_hidden_layers as u64, length)
-                        + logits(decoder),
-                    1,
-                    max_length,
-                    decoder.vocab_size,
-                )
-            }
-            Architecture::Qwen3_5(qwen) => (0, qwen3_5_pass(qwen, length), 1, max_length, qwen.decoder.vocab_size),
         };
         let tables = vocab as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES;
-        Need {
+        Ok(Need {
             backend: Backend::Own,
             weights,
             copies,
@@ -480,7 +459,7 @@ impl Need {
             max_length,
             sequences,
             batch_tokens,
-        }
+        })
     }
 
     /// The estimate of the MLX path for `config` at `max_length` tokens with
@@ -622,7 +601,7 @@ fn llama_kv_bytes(decoder: &DecoderConfig, rows: u64) -> u64 {
 /// `u (C + 4 H) 4 + u R 4 + R · 18 H · 4 + LLAMA_COMPUTE_BYTES`.
 fn llama_compute_bytes(decoder: &DecoderConfig, rows: u64, ubatch: u64) -> u64 {
     let hidden = decoder.hidden_size as u64;
-    ubatch * (qwen3_columns(decoder) + 4 * hidden) * ACTIVATION_BYTES
+    ubatch * (llama_batch_columns(decoder) + 4 * hidden) * ACTIVATION_BYTES
         + ubatch * rows * 2 * LLAMA_KV_BYTES
         + rows * LLAMA_CELL_COLUMNS * hidden * ACTIVATION_BYTES
         + LLAMA_COMPUTE_BYTES
@@ -671,86 +650,13 @@ fn attention_width(decoder: &DecoderConfig) -> u64 {
     heads * head_dim + 2 * kv_heads * head_dim
 }
 
-/// `N (2 H A d + 2 H KV d + 3 H I)` product weights at [`COPY_BYTES`]: the
-/// query and output projections, the key and value projections, the gate,
-/// up and down products.
-fn qwen3_copies(decoder: &DecoderConfig) -> u64 {
-    let (hidden, intermediate, layers) =
-        (decoder.hidden_size as u64, decoder.intermediate_size as u64, decoder.num_hidden_layers as u64);
-    let (heads, head_dim) = (decoder.num_attention_heads as u64, decoder.head_dim as u64);
-    layers * (hidden * attention_width(decoder) + hidden * heads * head_dim + 3 * hidden * intermediate) * COPY_BYTES
-}
-
-/// The columns of one workspace row of the Qwen3 path: `4 H + 2 A d +
-/// 2 KV d + I` (`crate::model::decoder_qwen3::DecoderQwen3::columns`: four
-/// rows of the width, the projections, the attention output of `A d`, the
-/// fused gated feed-forward rows).
-fn qwen3_columns(decoder: &DecoderConfig) -> u64 {
+/// The columns of one batch row of the llama.cpp compute bound: `4 H +
+/// 2 A d + 2 KV d + I` (module header, `# The llama.cpp path`: four rows of
+/// the width, the projections, the attention output of `A d`, the gated
+/// feed-forward rows).
+fn llama_batch_columns(decoder: &DecoderConfig) -> u64 {
     let (heads, head_dim) = (decoder.num_attention_heads as u64, decoder.head_dim as u64);
     4 * decoder.hidden_size as u64 + attention_width(decoder) + heads * head_dim + decoder.intermediate_size as u64
-}
-
-/// The partials of the split attention the largest batch of the Qwen3
-/// path can need at `length` tokens (module header, `# The formula`): the
-/// larger of a batch of [`BATCH_SEQUENCES`] sequences the longest of
-/// `min(T, L)` tokens and a batch of the one sequence of `L` tokens, as
-/// the pipeline allocates them batch by batch
-/// (`crate::pipeline::Plan::needs`, `crate::model::decoder_qwen3`,
-/// `long_batch_scratch_bytes`); nothing at or under the split length.
-fn qwen3_scratch(decoder: &DecoderConfig, length: u64) -> u64 {
-    let full = split_scratch(decoder, BATCH_SEQUENCES as u64, length.min(BATCH_TOKENS as u64));
-    let alone = split_scratch(decoder, 1, length);
-    full.max(alone)
-}
-
-/// The partials of one batch of `sequences` sequences, the longest of
-/// `max_length` tokens, one head per dispatch (`crate::model::decoder_qwen3`,
-/// `long_attention_shape`).
-fn split_scratch(decoder: &DecoderConfig, sequences: u64, max_length: u64) -> u64 {
-    let (Ok(max_length), Ok(sequences)) = (u32::try_from(max_length), u32::try_from(sequences)) else {
-        return u64::MAX / 4;
-    };
-    if !OnePass::splits_long_sequences(max_length) {
-        return 0;
-    }
-    let shape = AttentionShape {
-        key_chunk: AttentionShape::LONG_KEY_CHUNK,
-        ..AttentionShape::packed(max_length, sequences, max_length, 1, decoder.head_dim as u32)
-    };
-    Attention::split_scratch_bytes(&shape) as u64
-}
-
-/// `4 L (4 H + projection + 2 I)`, the prompt pass of one sequence.
-fn decoder_pass(decoder: &DecoderConfig, projection_width: u64, length: u64) -> u64 {
-    let (hidden, intermediate) = (decoder.hidden_size as u64, decoder.intermediate_size as u64);
-    ACTIVATION_BYTES * length * (4 * hidden + projection_width + 2 * intermediate)
-}
-
-/// The key-value cache of `layers` attention layers over `length` tokens.
-fn kv_cache(decoder: &DecoderConfig, layers: u64, length: u64) -> u64 {
-    layers * 2 * length * decoder.num_key_value_heads as u64 * decoder.head_dim as u64 * ACTIVATION_BYTES
-}
-
-/// The logits of one token.
-fn logits(decoder: &DecoderConfig) -> u64 {
-    ACTIVATION_BYTES * decoder.vocab_size as u64
-}
-
-fn qwen3_5_pass(qwen: &Qwen3_5Config, length: u64) -> u64 {
-    let decoder = &qwen.decoder;
-    let (key_heads, key_dim) = (qwen.linear_num_key_heads as u64, qwen.linear_key_head_dim as u64);
-    let (value_heads, value_dim) = (qwen.linear_num_value_heads as u64, qwen.linear_value_head_dim as u64);
-    let conv = qwen.linear_conv_kernel_dim as u64;
-    // Query and key use the key heads, value and gate the value heads.
-    let linear_width = 2 * key_heads * key_dim + 2 * value_heads * value_dim;
-    let full_layers = qwen.layer_types.iter().filter(|kind| **kind == LayerType::FullAttention).count() as u64;
-    let linear_layers = qwen.layer_types.len() as u64 - full_layers;
-    let recurrent_state = value_heads * key_dim * value_dim;
-    let conv_state = conv * (2 * key_heads * key_dim + value_heads * value_dim);
-    decoder_pass(decoder, attention_width(decoder).max(linear_width), length)
-        + kv_cache(decoder, full_layers, length)
-        + linear_layers * (recurrent_state + conv_state) * ACTIVATION_BYTES
-        + logits(decoder)
 }
 
 /// What the machine provides, lowered by the caller where it says so.
@@ -890,7 +796,7 @@ mod tests {
         // BERT: the four attention and two feed-forward products copied; a
         // batch of 512-token sequences fills the token bound, 8 192 rows
         // with one word of ids each.
-        let need = Need::estimate(&config(BERT), 1000, 512);
+        let need = Need::estimate(&config(BERT), 1000, 512).expect("an encoder");
         assert_eq!(need.weights, 1000);
         assert_eq!(need.copies, 6 * (4 * 384 * 384 + 2 * 384 * 1536) * 2);
         assert_eq!(need.tables, 30522 * 1024 + (32 << 20));
@@ -900,38 +806,16 @@ mod tests {
 
         // GTE: three feed-forward products, two intermediate rows per token;
         // 8 192 positions fill the bound exactly.
-        let need = Need::estimate(&config(GTE), 0, 8192);
+        let need = Need::estimate(&config(GTE), 0, 8192).expect("an encoder");
         assert_eq!(need.copies, 12 * (4 * 768 * 768 + 3 * 768 * 3072) * 2);
         assert_eq!(need.activations, 8192 * (8 * 768 + 2 * 3072 + 1) * 4);
 
-        // Qwen3: the projections of the grouped-query attention, the gated
-        // feed-forward products; a sequence of 32 768 tokens stands alone
-        // above the bound, and the split attention's partials are the
-        // larger of that one sequence's and of sixteen sequences of 8 192
-        // (both split, both over the split length), none at the split
-        // length.
-        let need = Need::estimate(&config(QWEN3), 0, 32_768);
-        assert_eq!(need.copies, 28 * (1024 * 4096 + 1024 * 2048 + 3 * 1024 * 3072) * 2);
-        let rows = 32_768 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4;
-        let alone = (32_768 / 32) * (32_768 / 4096) * 32 * (128 + 2) * 4;
-        let full = 16 * (8192 / 32) * (8192 / 4096) * 32 * (128 + 2) * 4;
-        assert_eq!(alone, full, "the two shapes meet at this bound");
-        assert_eq!(need.activations, rows + alone);
-        assert_eq!(need.batch_tokens, 32_768);
-        let short = Need::estimate(&config(QWEN3), 0, 4096);
-        assert_eq!(short.activations, 8192 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4);
-        let middle = Need::estimate(&config(QWEN3), 0, 6000);
-        let middle_scratch = 16 * 6000u64.div_ceil(32) * 6000u64.div_ceil(4096) * 32 * (128 + 2) * 4;
-        assert_eq!(middle.activations, 8192 * (4 * 1024 + 2 * 2048 + 2 * 1024 + 3072 + 1) * 4 + middle_scratch);
-
-        // Mistral: the starting estimate of one sequence, no copies yet.
-        let need = Need::estimate(&config(MISTRAL), 0, 32_768);
-        let pass = 4 * 32_768 * (4 * 5120 + 32 * 128 + 2 * 8 * 128 + 2 * 16_384);
-        let cache = 40 * 2 * 32_768 * 8 * 128 * 4;
-        assert_eq!(need.activations, pass + cache + 4 * 131_072);
-        assert_eq!(need.copies, 0);
-        assert_eq!(need.tables, 131_072 * 1024 + (32 << 20));
-        assert_eq!((need.sequences, need.batch_tokens), (1, 32_768));
+        // The decoders: the own path has no model code for them.
+        for text in [QWEN3, MISTRAL] {
+            let error = Need::estimate(&config(text), 0, 32_768).unwrap_err();
+            assert_eq!(error.code(), Code::Unsupported);
+            assert!(error.reason().contains("the own path serves the encoders"), "{error}");
+        }
     }
 
     /// multilingual-e5-base's `config.json` in the fields the estimate reads
@@ -976,7 +860,7 @@ mod tests {
         assert_eq!(error.code(), Code::Unsupported);
 
         // The own path's estimate carries its four terms and no other.
-        let own = Need::estimate(&e5, 1_112_201_288, 514);
+        let own = Need::estimate(&e5, 1_112_201_288, 514).expect("an encoder");
         assert_eq!((own.backend, own.runtime, own.cache), (Backend::Own, 0, 0));
         assert_eq!(own.total(), 1_873_649_736, "the memory record of 2026-11-13");
     }
@@ -1050,7 +934,7 @@ mod tests {
 
     #[test]
     fn a_budget_admits_what_fits_and_refuses_the_rest_by_the_figures() {
-        let need = Need::estimate(&config(MISTRAL), 26 * GIB, 32_768);
+        let need = Need::estimate(&config(BERT), 26 * GIB, 512).expect("an encoder");
         let machine = Budget::over(64 * GIB);
         machine.admit(&need).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(machine.available(), 64 * GIB);
@@ -1065,7 +949,7 @@ mod tests {
         assert!(
             error
                 .reason()
-                .contains("for a batch of up to 32768 tokens in up to 1 sequence, the longest of 32768 tokens"),
+                .contains("for a batch of up to 8192 tokens in up to 16 sequences, the longest of 512 tokens"),
             "{error}"
         );
         assert!(
@@ -1077,15 +961,6 @@ mod tests {
 
         let error = Budget::over(16 * GIB).admit(&need).unwrap_err();
         assert!(error.reason().ends_with("16.00 GiB on the machine is available"), "{error}");
-
-        let batch = Need::estimate(&config(BERT), GIB, 512);
-        let error = Budget::over(GIB).admit(&batch).unwrap_err();
-        assert!(
-            error
-                .reason()
-                .contains("for a batch of up to 8192 tokens in up to 16 sequences, the longest of 512 tokens"),
-            "{error}"
-        );
         assert_eq!(gib(GIB / 2), "0.50 GiB");
     }
 }

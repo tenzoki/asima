@@ -32,18 +32,11 @@ pub const SELFTEST_SOURCE: &str = include_str!("../../gpu/kernels/selftest.metal
 
 /// The kernels of the `linear` routine ([`routines::linear`]); the product
 /// helpers of `linear_common.metal` stand between the common helpers and
-/// the kernel source, as they do for `qlinear`.
+/// the kernel source, as they do for `gated_mlp`.
 pub const LINEAR_SOURCE: &str = concat!(
     include_str!("../../gpu/kernels/common.metal"),
     include_str!("../../gpu/kernels/linear_common.metal"),
     include_str!("../../gpu/kernels/linear.metal")
-);
-
-/// The kernels of the `qlinear` routine ([`routines::qlinear`]).
-pub const QLINEAR_SOURCE: &str = concat!(
-    include_str!("../../gpu/kernels/common.metal"),
-    include_str!("../../gpu/kernels/linear_common.metal"),
-    include_str!("../../gpu/kernels/qlinear.metal")
 );
 
 /// The kernels of the `attention_packed` routine ([`routines::attention`]).
@@ -76,8 +69,8 @@ pub const MLP_SOURCE: &str = concat!(
 
 /// Every routine source, for a caller that compiles them all; each entry is
 /// a complete library source.
-pub const ROUTINE_SOURCES: [&str; 8] =
-    [LINEAR_SOURCE, QLINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE, GATE_SOURCE, MLP_SOURCE];
+pub const ROUTINE_SOURCES: [&str; 7] =
+    [LINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE, GATE_SOURCE, MLP_SOURCE];
 
 /// The largest number of bytes [`Pass::set_bytes`] binds; Metal's limit.
 pub const MAX_INLINE_BYTES: usize = 4096;

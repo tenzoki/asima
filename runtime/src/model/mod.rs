@@ -26,10 +26,7 @@
 //! module header), with the label head the class name announces bound on
 //! top where there is one (`heads`, step 37); [`ModelPath::EncoderGte`]
 //! serves `gte` (step 38: rotary positions, the packed projection and the
-//! gated feed-forward block, `encoder_gte`); [`ModelPath::DecoderQwen3`]
-//! serves `qwen3` (step 41: the pre-norm decoder with the causal mask,
-//! grouped keys and the per-head norms, run as an embedder with last-token
-//! pooling, `decoder_qwen3`). The pipelines run a path through the enum's
+//! gated feed-forward block, `encoder_gte`). The pipelines run a path through the enum's
 //! own methods, which delegate to the variant, so a pipeline names no
 //! variant. Every other architecture of the model set loads its
 //! configuration and is then refused as unsupported, naming the plan step
@@ -45,7 +42,7 @@
 //!
 //! # The backend
 //!
-//! A fourth variant, `ModelPath::EncoderBertMlx`
+//! A third variant, `ModelPath::EncoderBertMlx`
 //! (`crate::mlx::encoder_bert_mlx`), runs the BERT family over MLX's kernels
 //! through mlx-c: the embedders, and since layer plan step 9 the token-label
 //! and the sequence-label head on top (that module's `# The heads`), which
@@ -64,8 +61,8 @@
 //! and the architecture (spec C6): the predicate is [`Backend::serves`],
 //! the `model_type` among [`Backend::model_types`] and the kind among
 //! [`Backend::kinds`]: the own path serves every encoder architecture built
-//! so far (`bert`, `xlm-roberta`, `xlm-token`, `gte`, and `qwen3` as an
-//! embedder), the MLX path `model_type` `bert`, `xlm-roberta` and
+//! so far (`bert`, `xlm-roberta`, `xlm-token` and `gte`; its Qwen3 decoder
+//! path was removed by layer plan step 15), the MLX path `model_type` `bert`, `xlm-roberta` and
 //! `xlm-token` with any of the three head kinds, and
 //! the llama.cpp path `model_type` `qwen3` as an embedder (layer plan step
 //! 11, below). The router asks the same predicate, and holds it to the
@@ -96,7 +93,7 @@
 //!
 //! # The llama.cpp path and the cache
 //!
-//! A fifth variant, `ModelPath::EmbedderLlama` (`crate::llama::embedder`),
+//! A fourth variant, `ModelPath::EmbedderLlama` (`crate::llama::embedder`),
 //! runs Qwen3-Embedding over llama.cpp from an f16 GGUF file asirl's own
 //! converter writes (`crate::gguf::qwen3`) into the cache directory the
 //! caller names in [`LoadOptions::cache_dir`], the one directory for every
@@ -118,7 +115,6 @@
 //! measured physical batch for the screening it was chosen by
 //! ([`crate::llama::embedder::Ubatch`]); unset applies the measured value.
 
-pub mod decoder_qwen3;
 pub mod encoder_bert;
 pub mod encoder_gte;
 pub mod heads;
@@ -142,7 +138,6 @@ use crate::route::{Reason, Route, Table};
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, CacheRule, MlxLimits, Need};
-use decoder_qwen3::DecoderQwen3;
 use encoder_bert::{
     BatchInputs, BertShape, EncoderBert, PathOptions, Pipelines, Run, Sink, Workspace, WorkspaceColumns,
 };
@@ -190,13 +185,13 @@ impl Backend {
     /// load and the router ask ([`Backend::serves`]), and
     /// `crate::route` holds the three to the capability list the routing
     /// table carries from the generator. `xlm-token` is wtpsplit's name for
-    /// the XLM-RoBERTa encoder (`crate::config`). The own path's `qwen3` is
-    /// the decoder run as an embedder (`decoder_qwen3`); the two generative
-    /// families are refused before the backend is asked (`not_yet`).
+    /// the XLM-RoBERTa encoder (`crate::config`). `qwen3` is the llama.cpp
+    /// path's alone; the two generative families are refused before the
+    /// backend is asked (`not_yet`).
     #[must_use]
     pub fn model_types(self) -> &'static [&'static str] {
         match self {
-            Backend::Own => &["bert", "xlm-roberta", "xlm-token", "gte", "qwen3"],
+            Backend::Own => &["bert", "xlm-roberta", "xlm-token", "gte"],
             Backend::Mlx => &["bert", "xlm-roberta", "xlm-token"],
             Backend::LlamaCpp => &["qwen3"],
         }
@@ -401,8 +396,6 @@ pub struct Libraries {
     pub pool: Library,
     /// `gated_activation`.
     pub gate: Library,
-    /// `gated_mlp`.
-    pub mlp: Library,
 }
 
 impl Libraries {
@@ -415,7 +408,6 @@ impl Libraries {
             embed: device.compile(crate::gpu::EMBED_SOURCE)?,
             pool: device.compile(crate::gpu::POOL_SOURCE)?,
             gate: device.compile(crate::gpu::GATE_SOURCE)?,
-            mlp: device.compile(crate::gpu::MLP_SOURCE)?,
         })
     }
 }
@@ -428,8 +420,6 @@ pub enum ModelPath {
     EncoderBert(EncoderBert),
     /// GTE, from step 38.
     EncoderGte(EncoderGte),
-    /// Qwen3 as an embedder, from step 41.
-    DecoderQwen3(DecoderQwen3),
     /// The BERT family over MLX's kernels, embedders and label heads (module
     /// header, `# The backend`). The pipelines run this variant through its
     /// own methods and not through the Metal pipelines below
@@ -448,7 +438,6 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.shape(),
             ModelPath::EncoderGte(path) => path.shape(),
-            ModelPath::DecoderQwen3(path) => path.shape(),
             ModelPath::EncoderBertMlx(path) => path.shape(),
             ModelPath::EmbedderLlama(path) => path.shape(),
         }
@@ -460,7 +449,6 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.options(),
             ModelPath::EncoderGte(path) => path.options(),
-            ModelPath::DecoderQwen3(path) => path.options(),
             ModelPath::EncoderBertMlx(path) => path.options(),
             ModelPath::EmbedderLlama(path) => path.options(),
         }
@@ -474,10 +462,7 @@ impl ModelPath {
     pub fn head(&self) -> Option<&HeadPath> {
         match self {
             ModelPath::EncoderBert(path) => path.head(),
-            ModelPath::EncoderGte(_)
-            | ModelPath::DecoderQwen3(_)
-            | ModelPath::EncoderBertMlx(_)
-            | ModelPath::EmbedderLlama(_) => None,
+            ModelPath::EncoderGte(_) | ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => None,
         }
     }
 
@@ -488,7 +473,6 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.own_weight_bytes(),
             ModelPath::EncoderGte(path) => path.own_weight_bytes(),
-            ModelPath::DecoderQwen3(path) => path.own_weight_bytes(),
             ModelPath::EncoderBertMlx(path) => path.own_weight_bytes(),
             ModelPath::EmbedderLlama(_) => 0,
         }
@@ -507,7 +491,7 @@ impl ModelPath {
     /// the paths: the projections (`3w` on the encoders), the attention
     /// output (`w` on the encoders) and the feed-forward rows (the
     /// intermediate size, or twice it where the up and gate halves lie side
-    /// by side, `encoder_gte`); `decoder_qwen3` states its own.
+    /// by side, `encoder_gte`).
     #[must_use]
     pub fn columns(&self) -> WorkspaceColumns {
         match self {
@@ -519,7 +503,6 @@ impl ModelPath {
                 let shape = path.shape();
                 WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
             }
-            ModelPath::DecoderQwen3(path) => path.columns(),
             // The encoder's columns, for the budget's figure; no workspace
             // is made for this path.
             ModelPath::EncoderBertMlx(path) => {
@@ -542,23 +525,7 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.buffers(files),
             ModelPath::EncoderGte(path) => path.buffers(files),
-            ModelPath::DecoderQwen3(path) => path.buffers(files),
             ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => files,
-        }
-    }
-
-    /// The bytes of scratch the path needs for a batch of `sequences`
-    /// sequences, the longest of `max_length` tokens: the partials of the
-    /// split attention of a long batch on the Qwen3 path
-    /// (`decoder_qwen3`), nothing on the encoder paths.
-    #[must_use]
-    pub fn long_batch_scratch_bytes(&self, sequences: u32, max_length: u32) -> usize {
-        match self {
-            ModelPath::EncoderBert(_)
-            | ModelPath::EncoderGte(_)
-            | ModelPath::EncoderBertMlx(_)
-            | ModelPath::EmbedderLlama(_) => 0,
-            ModelPath::DecoderQwen3(path) => path.long_batch_scratch_bytes(sequences, max_length),
         }
     }
 
@@ -571,18 +538,15 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
-            ModelPath::DecoderQwen3(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => Err(Self::no_metal_pipelines()),
         }
     }
 
-    /// Encodes the whole path over one batch (`encoder_bert`, `encoder_gte`,
-    /// `decoder_qwen3`).
+    /// Encodes the whole path over one batch (`encoder_bert`, `encoder_gte`).
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         match self {
             ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
             ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
-            ModelPath::DecoderQwen3(path) => path.encode(run, batch, sink),
             ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => Err(Self::no_metal_pipelines()),
         }
     }
@@ -643,8 +607,8 @@ impl Model {
             // padding, so the offset is all that remains of that rule.
             Architecture::XlmRoberta(encoder) => (encoder.max_position_embeddings, encoder.pad_token_id + 1),
             // GTE's and Qwen3's positions are rotations inside the attention,
-            // counted from 0 in every sequence (`encoder_gte`,
-            // `decoder_qwen3`); no table, no offset.
+            // counted from 0 in every sequence (`encoder_gte`, and llama.cpp's
+            // graph for Qwen3); no table, no offset.
             Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
             Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
             Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
@@ -730,10 +694,7 @@ impl Model {
     pub fn backend_limits(&self) -> Option<MlxLimits> {
         match &self.path {
             ModelPath::EncoderBertMlx(path) => Some(path.limits()),
-            ModelPath::EncoderBert(_)
-            | ModelPath::EncoderGte(_)
-            | ModelPath::DecoderQwen3(_)
-            | ModelPath::EmbedderLlama(_) => None,
+            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::EmbedderLlama(_) => None,
         }
     }
 
@@ -996,7 +957,7 @@ fn load_over(backend: Backend, parts: &Parts<'_>, weights: Weights, device: &Dev
     }
     let mut llama = None;
     let (need, mlx_limits) = match backend {
-        Backend::Own => (Need::estimate(config, weights.file_bytes(), positions), None),
+        Backend::Own => (Need::estimate(config, weights.file_bytes(), positions)?, None),
         Backend::Mlx => {
             let (need, limits) = Need::estimate_mlx(config, positions, cache_rule()?, budget.available())?;
             (need, Some(limits))
@@ -1054,7 +1015,6 @@ fn load_own_path(
     weights.wrap(device)?;
     let path = match &config.architecture {
         Architecture::Gte(gte) => ModelPath::EncoderGte(EncoderGte::new(gte, weights, device, options.path)?),
-        Architecture::Qwen3(qwen) => ModelPath::DecoderQwen3(DecoderQwen3::new(qwen, weights, device, options.path)?),
         Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => {
             let prefix = EncoderBert::prefix(weights)?;
             ModelPath::EncoderBert(EncoderBert::new(
@@ -1066,6 +1026,10 @@ fn load_own_path(
                 device,
                 options.path,
             )?)
+        }
+        // The router admits no qwen3 to the own path (`Backend::serves`).
+        Architecture::Qwen3(_) => {
+            return Err(Backend::Own.serves(config).err().unwrap_or_else(|| Error::internal("served and refused")));
         }
         Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => unreachable!("refused by Model::load"),
     };

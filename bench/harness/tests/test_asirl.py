@@ -550,8 +550,10 @@ class ConfigurationTest(FakeRootTest):
         finally:
             adapter.unload()
         self.assertEqual((info.details["cache"]["dir"], info.details["cache"]["state"]), (str(scratch), "built"))
-        # The own path runs the same model without a cache directory.
-        self.assertNotIn("--cache-dir", self.info("own-f16", entry).settings["flags"])
+        # The own path no longer runs the model (layer plan step 15).
+        with self.assertRaises(CannotRun) as refused:
+            self.info("own-f16", entry)
+        self.assertIn("model_type qwen3", str(refused.exception))
         self.assertTrue(asirl.wraps_weight_files("llamacpp-f16"))
         self.assertTrue(asirl.builds_cached_file("llamacpp-f16"))
         for name in ("own-f16", *asirl.MLX_CONFIGURATIONS):

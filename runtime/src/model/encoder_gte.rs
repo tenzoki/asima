@@ -243,18 +243,12 @@ impl EncoderGte {
             attention: Attention::with_precision(
                 &libraries.attention,
                 shape.head_dim,
-                AttentionOptions { form: Form::MEASURED, rotary: Some(self.rope_base), causal: false },
+                AttentionOptions { form: Form::MEASURED, rotary: Some(self.rope_base) },
                 precision,
             )?,
             embed: Embed::with_precision(
                 &libraries.embed,
-                EmbedOptions {
-                    dtype: shape.dtype,
-                    position_table: false,
-                    type_table: true,
-                    type_ids: false,
-                    norm: true,
-                },
+                EmbedOptions { dtype: shape.dtype, position_table: false, type_table: true, type_ids: false },
                 precision,
             )?,
             norm: Norm::with_precision(
@@ -262,9 +256,7 @@ impl EncoderGte {
                 NormOptions { kind: NormKind::LayerNorm, residual: true, write_sum: false },
                 precision,
             )?,
-            norm_plain: None,
             gate: Some(Gate::with_precision(&libraries.gate, shape.activation, precision)?),
-            gated_mlp: None,
             pool: pooling.map(|options| Pool::with_precision(&libraries.pool, options, precision)).transpose()?,
             head: None,
         })
@@ -275,12 +267,7 @@ impl EncoderGte {
     /// after the last layer lies in the workspace's `x`.
     pub fn encode(&self, run: &Run<'_>, batch: &BatchInputs<'_>, sink: &mut dyn Sink) -> Result<(), Error> {
         let ws = run.workspace;
-        let needs = WorkspaceNeeds {
-            tokens: batch.tokens,
-            sequences: batch.sequences,
-            max_length: batch.max_length,
-            scratch_bytes: 0,
-        };
+        let needs = WorkspaceNeeds { tokens: batch.tokens, sequences: batch.sequences, max_length: batch.max_length };
         if !ws.fits(&needs) {
             return Err(batch_exceeds(&needs, ws));
         }
@@ -335,8 +322,8 @@ impl EncoderGte {
                 position: None,
                 types: Some(self.types.operand(buffers)),
                 type_ids: None,
-                gamma: Some(self.embed_norm.gamma.operand(buffers)),
-                beta: Some(self.embed_norm.beta.operand(buffers)),
+                gamma: self.embed_norm.gamma.operand(buffers),
+                beta: self.embed_norm.beta.operand(buffers),
                 y: Operand::whole(run.workspace.x()),
             },
         )?;

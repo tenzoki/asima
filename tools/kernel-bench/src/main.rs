@@ -3,29 +3,26 @@
 //! the model's frozen request set, and writes one bound per model. The
 //! figure is a lower bound on asirl's time per request set, because
 //! tokenisation and every other CPU stage are missing; it is not a
-//! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`); step 24
-//! (`PART=generation`, `generation.rs`) times the decoding step and the
-//! prompt pass of the two generative models at three weight sizes and
-//! reports tokens per second as an upper bound.
+//! comparison. Plan step 23 (`PART=encoders`, `encoders.rs`). Step 24's
+//! generation part, which timed the own decoding kernels, was removed with
+//! them by layer plan step 15; its records under
+//! `bench/results/kernel-bounds/` stay as machine output.
 //!
 //! ```text
-//! kernel-bench --part encoders|generation --out bench/results/kernel-bounds/<part>.json [--root <project root>] [--passes 5] [--warm-up 1] [--prompt-passes 3] [--model <name>]...
+//! kernel-bench --part encoders --out bench/results/kernel-bounds/<part>.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]...
 //! ```
 //!
 //! Per model the tool reads `models/<dir>/config.json` and the manifest
 //! entry for the shape, the step-10 record `bench/reference/<dir>/request-lengths.json`
-//! (encoders) or the request set's facts file and request file (generation)
 //! for the token counts of the frozen set, and the fastest timed records
-//! under `bench/results/baseline/<dir>/` and, for the encoders, of the
-//! newest interim session under `bench/results/interim/<dir>/` for the
-//! headroom. The encoder part times two paths per model since plan step 44:
+//! under `bench/results/baseline/<dir>/` and of the newest interim session
+//! under `bench/results/interim/<dir>/` for the headroom. The encoder part times two paths per model since plan step 44:
 //! the fp32 path of step 23 and the path the runtime ships (`encoders.rs`,
 //! `# The two paths`). It writes nothing but the result file. Exit 0 when
 //! every model of the part got its bound, 1 on a failure, 2 on a usage
 //! error.
 
 mod encoders;
-mod generation;
 mod json;
 mod manifest;
 
@@ -61,19 +58,16 @@ pub(crate) struct Options {
     out: PathBuf,
     /// The project root, which every path below is relative to.
     pub(crate) root: PathBuf,
-    /// The timed passes over a set, and over the decoding tokens.
+    /// The timed passes over a set.
     pub(crate) passes: usize,
     /// The warm-up passes before them.
     pub(crate) warm_up: usize,
-    /// The timed passes of the generation part's prompt pass, which costs
-    /// minutes per pass on the 14B model.
-    pub(crate) prompt_passes: usize,
     /// The models to run; every model of the part when empty.
     pub(crate) models: Vec<String>,
 }
 
 fn usage() -> String {
-    "usage: kernel-bench --part encoders|generation --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--prompt-passes <n>] [--model <name>]..."
+    "usage: kernel-bench --part encoders --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--model <name>]..."
         .to_string()
 }
 
@@ -84,7 +78,6 @@ fn parse_options() -> Result<Options, String> {
         root: PathBuf::from("."),
         passes: 5,
         warm_up: 1,
-        prompt_passes: 3,
         models: Vec::new(),
     };
     let mut arguments = std::env::args().skip(1);
@@ -96,9 +89,6 @@ fn parse_options() -> Result<Options, String> {
             "--root" => options.root = PathBuf::from(value()?),
             "--passes" => options.passes = value()?.parse().map_err(|_| "--passes takes a number".to_string())?,
             "--warm-up" => options.warm_up = value()?.parse().map_err(|_| "--warm-up takes a number".to_string())?,
-            "--prompt-passes" => {
-                options.prompt_passes = value()?.parse().map_err(|_| "--prompt-passes takes a number".to_string())?;
-            }
             "--model" => options.models.push(value()?),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
         }
@@ -106,8 +96,8 @@ fn parse_options() -> Result<Options, String> {
     if options.part.is_empty() || options.out.as_os_str().is_empty() {
         return Err(usage());
     }
-    if options.passes == 0 || options.prompt_passes == 0 {
-        return Err("--passes and --prompt-passes must be at least 1".to_string());
+    if options.passes == 0 {
+        return Err("--passes must be at least 1".to_string());
     }
     Ok(options)
 }
@@ -122,9 +112,8 @@ fn main() -> ExitCode {
     };
     let result = match options.part.as_str() {
         "encoders" => run_encoders(&options),
-        "generation" => generation::run(&options),
         other => {
-            eprintln!("kernel-bench: unknown part {other}; PART is encoders or generation");
+            eprintln!("kernel-bench: unknown part {other}; PART is encoders");
             return ExitCode::from(2);
         }
     };
@@ -561,6 +550,9 @@ fn run_encoders(options: &Options) -> Result<(), Failure> {
     let entries: Vec<manifest::ModelEntry> = manifest::read(&manifest_file.text)?
         .into_iter()
         .filter(|entry| entry.kind != "generate")
+        // The Qwen3 embedder's row timed the own Qwen3 decoder path, which
+        // layer plan step 15 removed (`encoders.rs`, module header).
+        .filter(|entry| entry.architecture != "qwen3")
         .filter(|entry| options.models.is_empty() || options.models.contains(&entry.name))
         .collect();
     if entries.is_empty() {

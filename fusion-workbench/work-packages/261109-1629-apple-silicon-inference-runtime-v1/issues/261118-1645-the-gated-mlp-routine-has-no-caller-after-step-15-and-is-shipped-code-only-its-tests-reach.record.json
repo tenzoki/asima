@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "95b26b5c-29bd-42c0-a425-bde46e405d43",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261118-1645-the-gated-mlp-routine-has-no-caller-after-step-15-and-is-shipped-code-only-its-tests-reach.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}
