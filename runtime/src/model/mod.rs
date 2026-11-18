@@ -61,7 +61,8 @@
 //! and the architecture (spec C6): the own path serves every architecture
 //! built so far, the MLX path `model_type` `bert`, `xlm-roberta` and
 //! `xlm-token` with any of the three head kinds, and
-//! the llama.cpp path none yet. On the MLX path the shader library's
+//! the llama.cpp path `model_type` `qwen3` as an embedder (layer plan step
+//! 11, below). On the MLX path the shader library's
 //! location is set before any MLX operation, from
 //! [`LoadOptions::shader_library`] or beside the executable (`crate::mlx`,
 //! `# The shader library`); the weight files stay mapped and are wrapped as
@@ -77,6 +78,30 @@
 //! measurement the rule was chosen by (a multiple, or `none` for a cache
 //! limit equal to the memory limit); unset applies the rule. The
 //! experiment's `ASIRL_MLX_CACHE_LIMIT` is retired and no longer read.
+//!
+//! # The llama.cpp path and the cache
+//!
+//! A fifth variant, `ModelPath::EmbedderLlama` (`crate::llama::embedder`),
+//! runs Qwen3-Embedding over llama.cpp from an f16 GGUF file asirl's own
+//! converter writes (`crate::gguf::qwen3`) into the cache directory the
+//! caller names in [`LoadOptions::cache_dir`], the one directory for every
+//! path that derives a file (`crate::cache`). Without a directory the load
+//! is refused as [`Code::Argument`](crate::error::Code::Argument); the cache
+//! refuses a missing or unusable one naming the location and the reason.
+//! The load runs four checks against the budget, each before what it
+//! guards: the path's estimate (the GGUF's length read before anything is
+//! hashed or built, the key-value cache of the context, the estimated
+//! compute buffers, llama.cpp's runtime state) before the cache is touched;
+//! the build term, on a miss, before the build starts
+//! ([`crate::cache::Cache::open_or_build_within`]); and, once the context
+//! exists, the estimate with the buffers llama.cpp reported in place of the
+//! estimated ones, which frees the model and refuses where it does not fit
+//! (`crate::weights::budget`, `# The llama.cpp path`). How the load used the
+//! cache is [`Model::cache_state`], with the build's duration in
+//! [`Model::cache_build_seconds`] (C5.9); a load over the other paths
+//! reports [`CacheState::Unused`]. `ASIRL_LLAMACPP_UBATCH` replaces the
+//! measured physical batch for the screening it was chosen by
+//! ([`crate::llama::embedder::Ubatch`]); unset applies the measured value.
 
 pub mod decoder_qwen3;
 pub mod encoder_bert;
@@ -86,12 +111,15 @@ pub mod heads;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::cache::{Cache, CacheState, Request};
 use crate::config::{Architecture, Head, ModelConfig};
 use crate::device::ChipClass;
 use crate::error::Error;
+use crate::gguf::qwen3::Qwen3Gguf;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
+use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
@@ -112,7 +140,7 @@ pub enum Backend {
     Own,
     /// MLX's kernels through mlx-c.
     Mlx,
-    /// llama.cpp as a linked library; no model code runs on it yet.
+    /// llama.cpp as a linked library: the Qwen3 embedder.
     LlamaCpp,
 }
 
@@ -152,7 +180,7 @@ impl Backend {
             // BERT family; `xlm-token` is read as `Architecture::XlmRoberta`
             // (`crate::config`), so wtpsplit's sat-3l-sm is served too.
             Backend::Mlx => matches!(config.architecture, Architecture::Bert(_) | Architecture::XlmRoberta(_)),
-            Backend::LlamaCpp => false,
+            Backend::LlamaCpp => matches!(config.architecture, Architecture::Qwen3(_)) && config.head == Head::None,
         };
         if served {
             return Ok(());
@@ -161,7 +189,8 @@ impl Backend {
             Backend::Mlx => {
                 "model_type bert, xlm-roberta and xlm-token, as embedders and with the token-label or the sequence-label head"
             }
-            Backend::Own | Backend::LlamaCpp => "no architecture yet",
+            Backend::LlamaCpp => "model_type qwen3 as an embedder",
+            Backend::Own => "no architecture yet",
         };
         Err(Error::unsupported(format!(
             "the backend {} has no model code for model_type {} (class {}); it serves {what}",
@@ -189,6 +218,11 @@ pub struct LoadOptions {
     /// the caller's executable (`crate::mlx`, `# The shader library`). Read
     /// by a load over the MLX path alone.
     pub shader_library: Option<PathBuf>,
+    /// The cache directory, the one directory for every path that derives a
+    /// file from the published weights (module header, `# The llama.cpp
+    /// path and the cache`); a load whose path needs a cached file is
+    /// refused without one.
+    pub cache_dir: Option<PathBuf>,
 }
 
 /// What the sentence-transformers files of an embedder prescribe:
@@ -318,6 +352,10 @@ pub enum ModelPath {
     /// own methods and not through the Metal pipelines below
     /// (`crate::pipeline::embed`, `label_tokens`, `label_pairs`).
     EncoderBertMlx(EncoderBertMlx),
+    /// Qwen3 as an embedder over llama.cpp (module header, `# The llama.cpp
+    /// path and the cache`); the embed pipeline runs it through its own
+    /// call per batch.
+    EmbedderLlama(EmbedderLlama),
 }
 
 impl ModelPath {
@@ -329,6 +367,7 @@ impl ModelPath {
             ModelPath::EncoderGte(path) => path.shape(),
             ModelPath::DecoderQwen3(path) => path.shape(),
             ModelPath::EncoderBertMlx(path) => path.shape(),
+            ModelPath::EmbedderLlama(path) => path.shape(),
         }
     }
 
@@ -340,6 +379,7 @@ impl ModelPath {
             ModelPath::EncoderGte(path) => path.options(),
             ModelPath::DecoderQwen3(path) => path.options(),
             ModelPath::EncoderBertMlx(path) => path.options(),
+            ModelPath::EmbedderLlama(path) => path.options(),
         }
     }
 
@@ -351,7 +391,10 @@ impl ModelPath {
     pub fn head(&self) -> Option<&HeadPath> {
         match self {
             ModelPath::EncoderBert(path) => path.head(),
-            ModelPath::EncoderGte(_) | ModelPath::DecoderQwen3(_) | ModelPath::EncoderBertMlx(_) => None,
+            ModelPath::EncoderGte(_)
+            | ModelPath::DecoderQwen3(_)
+            | ModelPath::EncoderBertMlx(_)
+            | ModelPath::EmbedderLlama(_) => None,
         }
     }
 
@@ -364,14 +407,16 @@ impl ModelPath {
             ModelPath::EncoderGte(path) => path.own_weight_bytes(),
             ModelPath::DecoderQwen3(path) => path.own_weight_bytes(),
             ModelPath::EncoderBertMlx(path) => path.own_weight_bytes(),
+            ModelPath::EmbedderLlama(_) => 0,
         }
     }
 
-    /// The error of a Metal-pipeline method called on the MLX path, which
-    /// the pipelines run through the variant's own methods instead.
+    /// The error of a Metal-pipeline method called on the MLX or the
+    /// llama.cpp path, which the pipelines run through the variant's own
+    /// methods instead.
     fn no_metal_pipelines() -> Error {
         Error::internal(
-            "the MLX path has no Metal pipelines; crate::pipeline runs it through EncoderBertMlx and never reaches this",
+            "the MLX and the llama.cpp path have no Metal pipelines; crate::pipeline runs them through EncoderBertMlx and EmbedderLlama and never reaches this",
         )
     }
 
@@ -398,6 +443,12 @@ impl ModelPath {
                 let shape = path.shape();
                 WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: shape.intermediate }
             }
+            // No workspace is made for this path either; the decoder's
+            // columns stand for the figure.
+            ModelPath::EmbedderLlama(path) => {
+                let shape = path.shape();
+                WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
+            }
         }
     }
 
@@ -409,7 +460,7 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.buffers(files),
             ModelPath::EncoderGte(path) => path.buffers(files),
             ModelPath::DecoderQwen3(path) => path.buffers(files),
-            ModelPath::EncoderBertMlx(_) => files,
+            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => files,
         }
     }
 
@@ -420,7 +471,10 @@ impl ModelPath {
     #[must_use]
     pub fn long_batch_scratch_bytes(&self, sequences: u32, max_length: u32) -> usize {
         match self {
-            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::EncoderBertMlx(_) => 0,
+            ModelPath::EncoderBert(_)
+            | ModelPath::EncoderGte(_)
+            | ModelPath::EncoderBertMlx(_)
+            | ModelPath::EmbedderLlama(_) => 0,
             ModelPath::DecoderQwen3(path) => path.long_batch_scratch_bytes(sequences, max_length),
         }
     }
@@ -435,7 +489,7 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
             ModelPath::DecoderQwen3(path) => path.pipelines(libraries, pooling),
-            ModelPath::EncoderBertMlx(_) => Err(Self::no_metal_pipelines()),
+            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => Err(Self::no_metal_pipelines()),
         }
     }
 
@@ -446,7 +500,7 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
             ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
             ModelPath::DecoderQwen3(path) => path.encode(run, batch, sink),
-            ModelPath::EncoderBertMlx(_) => Err(Self::no_metal_pipelines()),
+            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => Err(Self::no_metal_pipelines()),
         }
     }
 }
@@ -468,6 +522,11 @@ pub struct Model {
     load_seconds: f64,
     /// The chip class the load ran under ([`crate::device`]).
     chip_class: ChipClass,
+    /// How the load used the cache (module header, `# The llama.cpp path
+    /// and the cache`).
+    cache_state: CacheState,
+    /// The build's duration in seconds, where the load built.
+    cache_build_seconds: Option<f64>,
     /// The activation buffers, made on the first call and grown when a
     /// batch needs more; one per model, so calls on one model run one at a
     /// time.
@@ -528,49 +587,29 @@ impl Model {
         if let Some(limit) = options.memory_limit {
             budget = budget.cap(limit);
         }
+        let mut llama = None;
         let (need, mlx_limits) = match backend {
             Backend::Own => (Need::estimate(&config, weights.file_bytes(), positions), None),
             Backend::Mlx => {
                 let (need, limits) = Need::estimate_mlx(&config, positions, cache_rule()?, budget.available())?;
                 (need, Some(limits))
             }
-            Backend::LlamaCpp => unreachable!("refused by Backend::serves"),
+            Backend::LlamaCpp => {
+                let prepared = LlamaLoad::prepare(dir, &config, positions, options)?;
+                let need = prepared.need;
+                llama = Some(prepared);
+                (need, None)
+            }
         };
         budget.admit(&need)?;
 
         let mut weights = weights;
         let libraries = Libraries::compile(&device)?;
+        let (mut cache_state, mut cache_build_seconds) = (CacheState::Unused, None);
         let path = match backend {
             Backend::Own => {
-                weights.wrap(&device)?;
-                let path = match &config.architecture {
-                    Architecture::Gte(gte) => ModelPath::EncoderGte(
-                        EncoderGte::new(gte, &weights, &device, options.path).map_err(|error| error.in_file(dir))?,
-                    ),
-                    Architecture::Qwen3(qwen) => ModelPath::DecoderQwen3(
-                        DecoderQwen3::new(qwen, &weights, &device, options.path).map_err(|error| error.in_file(dir))?,
-                    ),
-                    Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => {
-                        let prefix = EncoderBert::prefix(&weights).map_err(|error| error.in_file(dir))?;
-                        ModelPath::EncoderBert(
-                            EncoderBert::new(
-                                encoder,
-                                position_offset,
-                                prefix,
-                                &config.head,
-                                &weights,
-                                &device,
-                                options.path,
-                            )
-                            .map_err(|error| error.in_file(dir))?,
-                        )
-                    }
-                    Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => unreachable!("refused above"),
-                };
-                // Every pipeline is made once here, so that a routine the GPU
-                // cannot run fails the load and not the first call.
-                path.pipelines(&libraries, modules.as_ref().map(SentenceModules::pooling))?;
-                path
+                load_own_path(&config, position_offset, &mut weights, &device, options, &libraries, modules.as_ref())
+                    .map_err(|error| error.in_file(dir))?
             }
             // The files stay mapped and unwrapped: the MLX path copies every
             // parameter (module header, `# The backend`).
@@ -579,7 +618,13 @@ impl Model {
                 load_mlx_path(&config, position_offset, &weights, options, limits)
                     .map_err(|error| error.in_file(dir))?
             }
-            Backend::LlamaCpp => unreachable!("refused by Backend::serves"),
+            Backend::LlamaCpp => {
+                let prepared = llama.take().ok_or_else(|| Error::internal("the llama.cpp load was not prepared"))?;
+                let (path, state, seconds) = prepared.load(&config, modules.as_ref(), &budget)?;
+                cache_state = state;
+                cache_build_seconds = seconds;
+                path
+            }
         };
 
         Ok(Model {
@@ -594,6 +639,8 @@ impl Model {
             token_limit,
             load_seconds: started.elapsed().as_secs_f64(),
             chip_class,
+            cache_state,
+            cache_build_seconds,
             workspace: Mutex::new(None),
         })
     }
@@ -612,8 +659,27 @@ impl Model {
     pub fn backend_limits(&self) -> Option<MlxLimits> {
         match &self.path {
             ModelPath::EncoderBertMlx(path) => Some(path.limits()),
-            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::DecoderQwen3(_) => None,
+            ModelPath::EncoderBert(_)
+            | ModelPath::EncoderGte(_)
+            | ModelPath::DecoderQwen3(_)
+            | ModelPath::EmbedderLlama(_) => None,
         }
+    }
+
+    /// How the load used the cache: [`CacheState::Hit`] or
+    /// [`CacheState::Built`] on a path that loads a cached file,
+    /// [`CacheState::Unused`] on the others (module header, `# The
+    /// llama.cpp path and the cache`).
+    #[must_use]
+    pub fn cache_state(&self) -> CacheState {
+        self.cache_state
+    }
+
+    /// The build's duration in seconds where the load built the cached
+    /// file, `None` otherwise.
+    #[must_use]
+    pub fn cache_build_seconds(&self) -> Option<f64> {
+        self.cache_build_seconds
     }
 
     /// The model directory.
@@ -782,6 +848,157 @@ fn backend_of(options: &LoadOptions) -> Result<Backend, Error> {
             Ok(word) if !word.is_empty() => Backend::parse(&word),
             _ => Ok(Backend::Own),
         },
+    }
+}
+
+/// The configuration of the cached file of the llama.cpp path: f16, the
+/// cast of the published weights (`crate::gguf::qwen3`).
+const LLAMA_WEIGHTS: &str = "f16";
+
+/// A load over the llama.cpp path between its estimate and its context
+/// (module header, `# The llama.cpp path and the cache`).
+/// The own Metal path of `config`: the mapped files wrapped as GPU buffers,
+/// the typed path of the architecture bound to them, and every pipeline it
+/// runs made (module header, `# The backend`).
+fn load_own_path(
+    config: &ModelConfig,
+    position_offset: u32,
+    weights: &mut Weights,
+    device: &Device,
+    options: &LoadOptions,
+    libraries: &Libraries,
+    modules: Option<&SentenceModules>,
+) -> Result<ModelPath, Error> {
+    weights.wrap(device)?;
+    let path = match &config.architecture {
+        Architecture::Gte(gte) => ModelPath::EncoderGte(EncoderGte::new(gte, weights, device, options.path)?),
+        Architecture::Qwen3(qwen) => ModelPath::DecoderQwen3(DecoderQwen3::new(qwen, weights, device, options.path)?),
+        Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => {
+            let prefix = EncoderBert::prefix(weights)?;
+            ModelPath::EncoderBert(EncoderBert::new(
+                encoder,
+                position_offset,
+                prefix,
+                &config.head,
+                weights,
+                device,
+                options.path,
+            )?)
+        }
+        Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => unreachable!("refused by Model::load"),
+    };
+    // Every pipeline is made once here, so that a routine the GPU
+    // cannot run fails the load and not the first call.
+    path.pipelines(libraries, modules.map(SentenceModules::pooling))?;
+    Ok(path)
+}
+
+struct LlamaLoad {
+    /// The converter over the model directory, which the cache builds from.
+    converter: Qwen3Gguf,
+    /// The model's name, the first part of the cached file's name.
+    name: String,
+    /// The published weight files in index order.
+    sources: Vec<PathBuf>,
+    /// The cache over the caller's directory.
+    cache: Cache,
+    /// What the context is made with.
+    settings: ContextSettings,
+    /// The path's estimate before the context exists.
+    need: Need,
+}
+
+impl LlamaLoad {
+    /// Reads what the load needs and estimates it, before any file is
+    /// hashed, built or loaded.
+    fn prepare(dir: &Path, config: &ModelConfig, positions: usize, options: &LoadOptions) -> Result<LlamaLoad, Error> {
+        let cache_dir = options.cache_dir.as_deref().ok_or_else(|| {
+            Error::argument(
+                "the llama.cpp path loads a GGUF file it builds into the cache directory, and no cache directory is named (asirl_load_options.cache_dir)",
+            )
+        })?;
+        let name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| Error::argument("the model directory has no name to key the cached file by").in_file(dir))?;
+        let converter = Qwen3Gguf::open(dir)?;
+        let sources: Vec<PathBuf> = converter.weights().files().map(Path::to_path_buf).collect();
+        let ubatch = match std::env::var(Ubatch::VARIABLE) {
+            Ok(word) => Ubatch::parse(&word)?,
+            Err(std::env::VarError::NotPresent) => UBATCH,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(Error::argument(format!("{} is not UTF-8", Ubatch::VARIABLE)));
+            }
+        };
+        let settings = ContextSettings::for_length(positions, ubatch)?;
+        let request = Request { model_name: &name, weights: LLAMA_WEIGHTS, source_files: &sources };
+        let gguf_bytes = Cache::expected_len(&request, &converter)?;
+        let need = Need::estimate_llama(config, gguf_bytes, positions, u64::from(settings.ubatch))?;
+        Ok(LlamaLoad { converter, name, sources, cache: Cache::new(cache_dir), settings, need })
+    }
+
+    /// Opens or builds the cached file under the build term, loads it into
+    /// the context and holds the reported buffers to the budget.
+    fn load(
+        self,
+        config: &ModelConfig,
+        modules: Option<&SentenceModules>,
+        budget: &Budget,
+    ) -> Result<(ModelPath, CacheState, Option<f64>), Error> {
+        let Architecture::Qwen3(qwen) = &config.architecture else {
+            return Err(Error::internal("the llama.cpp load reached a model other than qwen3"));
+        };
+        let modules = modules.ok_or_else(|| Error::internal("the llama.cpp path serves embedders alone"))?;
+        if modules.pooling != Pooling::Last {
+            return Err(Error::unsupported(
+                "a Qwen3 embedder whose Pooling module is not last-token pooling; the llama.cpp context pools the last token",
+            ));
+        }
+        let build = Need::estimate_build(config)?;
+        let request = Request { model_name: &self.name, weights: LLAMA_WEIGHTS, source_files: &self.sources };
+        let admit_build = || {
+            budget.admit(&build).map_err(|error| {
+                Error::new(
+                    error.code(),
+                    format!("the build of the cached GGUF file does not fit the budget: {}", error.reason()),
+                )
+            })
+        };
+        let cached = self.cache.open_or_build_within(&request, &self.converter, &admit_build)?;
+        drop(self.converter);
+        let decoder = &qwen.decoder;
+        let dimension = |name: &str, value: usize| -> Result<u32, Error> {
+            u32::try_from(value)
+                .ok()
+                .filter(|&value| value > 0)
+                .ok_or_else(|| Error::format(format!("{name} is {value}, which the model path cannot take")))
+        };
+        let shape = BertShape {
+            width: dimension("hidden_size", decoder.hidden_size)?,
+            heads: dimension("num_attention_heads", decoder.num_attention_heads)?,
+            head_dim: dimension("head_dim", decoder.head_dim)?,
+            intermediate: dimension("intermediate_size", decoder.intermediate_size)?,
+            layers: dimension("num_hidden_layers", decoder.num_hidden_layers)?,
+            vocab: dimension("vocab_size", decoder.vocab_size)?,
+            positions: dimension("max_position_embeddings", decoder.max_position_embeddings)?,
+            types: 0,
+            position_offset: 0,
+            eps: decoder.rms_norm_eps as f32,
+            activation: encoder_bert::activation_of(decoder.hidden_act),
+            dtype: crate::gpu::routines::linear::WeightDtype::F16,
+        };
+        let embedder = EmbedderLlama::load(&cached.path, shape, self.settings, modules.normalise)?;
+        let reported = embedder.buffers();
+        budget.admit(&self.need.with_reported_buffers(reported.kv, reported.compute, reported.output)).map_err(
+            |error| {
+                Error::new(
+                    error.code(),
+                    format!("with the buffers llama.cpp reported for the context: {}", error.reason()),
+                )
+            },
+        )?;
+        Ok((ModelPath::EmbedderLlama(embedder), cached.state, cached.build_seconds))
     }
 }
 

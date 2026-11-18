@@ -6,15 +6,18 @@
 // The package wraps the C interface of runtime/include/asirl.h through cgo
 // and nothing else; docs/interface.md describes both. It requires no other
 // Go module. The link line names the static library target/release/libasirl.a
-// (`make build`), the mlx-c archives the library's MLX path runs on, from
-// the build directory runtime/foreign-libraries.json names (`make mlxc`),
-// and the system frameworks and libraries the two call into, so the package
+// (`make build`), the mlx-c archives the library's MLX path runs on and the
+// llama.cpp archives its llama.cpp path runs on, each from the build
+// directory runtime/foreign-libraries.json names (`make mlxc`, `make
+// llamacpp`), and the system frameworks and libraries the two call into, so the package
 // builds from this repository as it lies; a consumer elsewhere sets
 // CGO_CFLAGS and CGO_LDFLAGS to its copies of the header and the archives.
 // The package is built for macOS 27.0, the minimum system, the deployment
 // target of the list. A model loaded over MLX needs MLX's shader library
 // mlx.metallib beside the executable, or where LoadOptions.ShaderLibrary
-// names it.
+// names it; a model loaded over llama.cpp needs LoadOptions.CacheDir, where
+// the load builds the GGUF file it runs on once and finds it afterwards
+// (CacheState says which).
 //
 // A text over the token limit is shortened to it by default and its entry
 // says so (Shortened); with RefuseOverLimit set in the options the call
@@ -37,7 +40,9 @@ package asirl
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../runtime/include -mmacosx-version-min=27.0
 #cgo LDFLAGS: -L${SRCDIR}/../../target/release -lasirl -lobjc -framework Foundation -framework Metal
-#cgo LDFLAGS: -L${SRCDIR}/../../bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
+#cgo LDFLAGS: -L${SRCDIR}/../../bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib
+#cgo LDFLAGS: -L${SRCDIR}/../../bench/vendor/llama.cpp/install-lib/lib -lllama -lggml -lggml-base -lggml-cpu -lggml-blas -lggml-metal
+#cgo LDFLAGS: -framework Accelerate -lc++
 #include <stdlib.h>
 #include "asirl.h"
 */
@@ -246,6 +251,43 @@ type LoadOptions struct {
 	// process, so a later load naming another file is CodeArgument naming
 	// both. Empty: mlx.metallib beside the executable.
 	ShaderLibrary string
+	// CacheDir is the cache directory, the one directory for every file the
+	// runtime derives from a model's published weights (the GGUF file of a
+	// load over llama.cpp), each written once, keyed by its source's hash.
+	// A missing directory is CodeArgument, one that cannot be written on a
+	// miss or lacks the space CodeIO, each naming the directory and the
+	// reason. Empty: none, which a load whose backend needs a cached file
+	// refuses with CodeArgument.
+	CacheDir string
+}
+
+// CacheState is how a load used the cache directory, the integer of the C
+// interface's ASIRL_CACHE_* constants.
+type CacheState int32
+
+// The cache states of the C interface, by number.
+const (
+	// CacheUnused: the load needed no cached file.
+	CacheUnused CacheState = 0
+	// CacheHit: the load found the cached file and accepted it.
+	CacheHit CacheState = 1
+	// CacheBuilt: the load built the cached file.
+	CacheBuilt CacheState = 2
+)
+
+var cacheStateNames = map[CacheState]string{
+	CacheUnused: "unused",
+	CacheHit:    "hit",
+	CacheBuilt:  "built",
+}
+
+// String names the state as the runner's info reports it (unused, hit,
+// built); an unknown number is printed as such.
+func (s CacheState) String() string {
+	if name, ok := cacheStateNames[s]; ok {
+		return name
+	}
+	return fmt.Sprintf("cache state %d", int32(s))
 }
 
 // Model is a loaded model on the default GPU.
@@ -274,6 +316,14 @@ func Load(dir string, options *LoadOptions) (*Model, error) {
 			cShaderLibrary := C.CString(options.ShaderLibrary)
 			defer C.free(unsafe.Pointer(cShaderLibrary))
 			cOptions.shader_library = cShaderLibrary
+		}
+		if options.CacheDir != "" {
+			if strings.ContainsRune(options.CacheDir, 0) {
+				return nil, &Error{Code: CodeArgument, Message: "CacheDir holds a NUL character"}
+			}
+			cCacheDir := C.CString(options.CacheDir)
+			defer C.free(unsafe.Pointer(cCacheDir))
+			cOptions.cache_dir = cCacheDir
 		}
 	}
 	var handle *C.asirl_model
@@ -367,6 +417,29 @@ func (m *Model) BackendLimits() (memoryLimit, cacheLimit uint64, set bool) {
 		return 0, 0, false
 	}
 	return uint64(memory), uint64(cache), true
+}
+
+// CacheState returns how the load used the cache directory: CacheHit or
+// CacheBuilt on a backend that runs from a cached file, CacheUnused on the
+// others and after Close.
+func (m *Model) CacheState() CacheState {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return CacheUnused
+	}
+	return CacheState(C.asirl_model_cache_state(m.handle))
+}
+
+// CacheBuildSeconds returns the seconds the load spent building the cached
+// file, part of LoadSeconds; 0 where it built nothing and after Close.
+func (m *Model) CacheBuildSeconds() float64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0
+	}
+	return float64(C.asirl_model_cache_build_seconds(m.handle))
 }
 
 // EmbedOptions is what a caller may set for an embedding call. The zero

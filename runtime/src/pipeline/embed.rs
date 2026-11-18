@@ -36,12 +36,20 @@
 //! uploads, the pooled rows back in float32, nothing of stages 1, 2 and 5
 //! changed. Stage timers are not implemented for it; a timed call on that
 //! path is refused as an argument error naming the path.
+//!
+//! The llama.cpp path (`crate::llama::embedder`, `ModelPath::EmbedderLlama`)
+//! is fed the same way ([`pooled_rows_llama`]): per packed batch the ids
+//! and the extents, one pooled row of `dimension` values per sequence back,
+//! scaled to unit length by the path where the model normalises. Stage
+//! timers are refused on it as on the MLX path, and so is
+//! [`hidden_states`]: the library's graph exposes no per-level state.
 
 use std::time::Instant;
 
 use crate::error::Error;
 use crate::gpu::routines::Operand;
 use crate::gpu::routines::pool::PoolOptions;
+use crate::llama::embedder::EmbedderLlama;
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, timers_not_implemented};
 use crate::model::encoder_bert::{BatchInputs, BatchOutput, PoolOutput, Run, Trace};
 use crate::model::{Model, ModelPath};
@@ -125,6 +133,14 @@ fn embed_with(
             }
             pooled_rows_mlx(mlx, &plan, &encodings, modules.pooling(), dimension)?
         }
+        ModelPath::EmbedderLlama(llama) => {
+            if timers.is_some() {
+                return Err(Error::argument(
+                    "stage timers are not implemented for the llama.cpp path (ASIRL_BACKEND=llamacpp): the library schedules its own command buffers, so no dispatch can be timed on its own; run the call without timers",
+                ));
+            }
+            pooled_rows_llama(llama, &plan, &encodings, dimension)?
+        }
         _ => pooled_rows_metal(model, path, &plan, &encodings, modules.pooling(), dimension, &mut timers)?,
     };
     let embeddings = timed(&mut timers, CpuStage::Reorder, || {
@@ -202,6 +218,26 @@ fn pooled_rows_mlx(
     Ok(rows)
 }
 
+/// Stages 3 and 4 on the llama.cpp path (module header): per packed batch
+/// the ids of its sequences in the plan's order and its extent table,
+/// handed to `EmbedderLlama::encode_batch`; one vector of `dimension` per
+/// sequence in the plan's order.
+fn pooled_rows_llama(
+    path: &EmbedderLlama,
+    plan: &Plan,
+    encodings: &[Encoding],
+    dimension: usize,
+) -> Result<Vec<Vec<f32>>, Error> {
+    let mut rows = Vec::with_capacity(plan.order.len());
+    for batch in &plan.batches {
+        let sequences = &plan.order[batch.first..batch.first + batch.sequences()];
+        let ids: Vec<u32> = sequences.iter().flat_map(|&original| encodings[original].ids.iter().copied()).collect();
+        let pooled = path.encode_batch(&ids, &batch.extents, dimension)?;
+        rows.extend(pooled.chunks_exact(dimension).map(<[f32]>::to_vec));
+    }
+    Ok(rows)
+}
+
 /// The hidden state of one sequence after every level (module header).
 pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error> {
     if ids.is_empty() || ids.len() > model.positions() {
@@ -214,6 +250,11 @@ pub fn hidden_states(model: &Model, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error>
     let path = model.path();
     if let ModelPath::EncoderBertMlx(mlx) = path {
         return mlx.hidden_states(ids);
+    }
+    if let ModelPath::EmbedderLlama(_) = path {
+        return Err(Error::unsupported(
+            "the llama.cpp path exposes no hidden state per level; its graph is the library's (crate::llama::embedder)",
+        ));
     }
     let device = model.device();
     let encoding = Encoding { ids: ids.to_vec(), type_ids: vec![0; ids.len()], shortened: false };

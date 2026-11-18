@@ -150,7 +150,7 @@ examples: build
 # not read the archive's content: with the output in place a rebuilt
 # libasirl.a would not be linked again. The shader library is linked beside
 # the four programs, so that a program run over MLX finds it.
-ASIRL_LINK_LIBS = -lobjc -framework Foundation -framework Metal -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -framework Accelerate -lc++
+ASIRL_LINK_LIBS = -lobjc -framework Foundation -framework Metal -L$(CURDIR)/bench/vendor/mlx-c/build -lmlxc -lmlx -ljaccl -lgguflib -L$(CURDIR)/bench/vendor/llama.cpp/install-lib/lib -lllama -lggml -lggml-base -lggml-cpu -lggml-blas -lggml-metal -framework Accelerate -lc++
 EXAMPLE_EMBED_MODEL = all-MiniLM-L6-v2
 EXAMPLE_TOKENS_MODEL = sat-3l-sm
 EXAMPLE_PAIRS_MODEL = bge-m3-zeroshot-v2.0-c

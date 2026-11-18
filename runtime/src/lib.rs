@@ -56,6 +56,13 @@
 //! first GPU operation, and own model code over MLX's kernels. The archives
 //! of the mlx-c build are linked from the directory
 //! `runtime/foreign-libraries.json` names (`build.rs`).
+//!
+//! `llama` is the llama.cpp path: hand-written bindings to the functions of
+//! `llama.h` the embedder needs, the backend initialised once per process
+//! with its log routed into the runtime's errors, and the Qwen3 embedder fed
+//! asirl's own token ids from the GGUF file `gguf` wrote into the cache
+//! directory. The archives of the library build are linked from the
+//! directory the list names for llama.cpp (`build.rs`).
 
 pub mod cache;
 pub mod capi;
@@ -65,6 +72,7 @@ pub mod error;
 pub mod gguf;
 pub mod gpu;
 pub mod json;
+pub mod llama;
 pub mod mlx;
 pub mod model;
 pub mod pipeline;

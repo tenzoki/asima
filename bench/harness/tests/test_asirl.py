@@ -185,7 +185,18 @@ for line in sys.stdin:
             cache = memory_limit if multiple == "none" else int(multiple) * activations
             cache += int(os.environ.get("FAKE_CACHE_SKEW", "0"))
             backend = {"backend": "mlx", "mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_multiple": override, "memory_limit_bytes": memory_limit, "cache_limit_bytes": cache}
-        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": "m2", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend}}
+        cache = {"dir": None, "state": "unused", "build_seconds": None}
+        if os.environ.get("ASIRL_BACKEND") == "llamacpp":
+            backend["backend"] = "llamacpp"
+            # The runner builds into the directory --cache-dir names on the
+            # first load and hits it afterwards (bench/asirl-go, cacheDetails).
+            directory = flags["--cache-dir"]
+            os.makedirs(directory, exist_ok=True)
+            marker = os.path.join(directory, "fake.gguf")
+            built = not os.path.exists(marker)
+            open(marker, "a").close()
+            cache = {"dir": directory, "state": "built" if built else "hit", "build_seconds": 1.5 if built else None}
+        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": "m2", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend, "cache": cache}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
     elif op == "single":
@@ -406,6 +417,61 @@ class BackendSwitchTest(unittest.TestCase):
             info = self.info("default")
             self.assertNotIn("backend", info.settings)
             self.assertEqual(info.details["backend"]["backend"], "own")
+
+    def test_the_llamacpp_switch_offers_one_configuration_with_the_cache_directory(self):
+        # Layer plan step 11: one configuration, the runner given
+        # build/asirl-cache/ and the variable, the screening override dropped.
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "llamacpp", "ASIRL_LLAMACPP_UBATCH": "rows"}):
+            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["llamacpp-f16"])
+            adapter = asirl.create(context(model_entry(), self.root))
+            self.assertEqual(adapter.configuration, "llamacpp-f16")
+            environment = asirl.runner_environment("llamacpp-f16")
+            self.assertEqual(environment["ASIRL_BACKEND"], "llamacpp")
+            self.assertNotIn("ASIRL_LLAMACPP_UBATCH", environment)
+            self.assertNotIn("ASIRL_LLAMACPP_UBATCH", asirl.runner_environment("default"))
+            with self.assertRaises(CannotRun):
+                asirl.create(context(model_entry(), self.root, "default"))
+            first = self.info("llamacpp-f16")
+            self.assertEqual(first.settings["flags"]["--cache-dir"], str(self.root / "build" / "asirl-cache"))
+            self.assertEqual((first.details["cache"]["state"], first.details["cache"]["build_seconds"]), ("built", 1.5))
+            self.assertEqual(first.settings["backend"], "llamacpp")
+            self.assertEqual(first.settings["n_ubatch"], memory.LLAMA_UBATCH)
+            self.assertIn("GGUF", first.settings["load"])
+            self.assertNotIn("cache_state", first.settings)
+            second = self.info("llamacpp-f16")
+            self.assertEqual(second.details["cache"]["state"], "hit")
+            # The memory run's build reading hands the adapter its own directory.
+            adapter = asirl.create(context(model_entry(), self.root))
+            scratch = self.root / "scratch-cache"
+            adapter.use_cache_dir(scratch)
+            adapter.load()
+            try:
+                info = adapter.info()
+            finally:
+                adapter.unload()
+            self.assertEqual((info.details["cache"]["dir"], info.details["cache"]["state"]), (str(scratch), "built"))
+        self.assertTrue(asirl.wraps_weight_files("llamacpp-f16"))
+        self.assertTrue(asirl.builds_cached_file("llamacpp-f16"))
+        for name in ("default", *asirl.MLX_CONFIGURATIONS):
+            self.assertFalse(asirl.builds_cached_file(name), name)
+        with self.assertRaises(AdapterContractError):
+            asirl.builds_cached_file("llamacpp-q8")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ASIRL_BACKEND", None)
+            with self.assertRaises(AdapterContractError):
+                asirl.create(context(model_entry(), self.root)).use_cache_dir(self.root)
+
+    def test_a_llamacpp_runner_that_did_not_take_the_switch_is_refused(self):
+        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "llamacpp"}):
+            adapter = asirl.create(context(model_entry(), self.root))
+            adapter._environment.pop("ASIRL_BACKEND")
+            adapter.load()
+            try:
+                with self.assertRaises(AdapterError) as caught:
+                    adapter.info()
+            finally:
+                adapter.unload()
+            self.assertIn("llamacpp", str(caught.exception))
 
     def test_a_runner_that_did_not_take_the_switch_is_refused(self):
         with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):

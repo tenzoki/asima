@@ -69,7 +69,61 @@ class MemoryFakeAdapter(FakeAdapter):
         return ProjectInfo(version=info.version, settings=info.settings, model_files=self.files, details=info.details)
 
 
+class CachingFakeAdapter(MemoryFakeAdapter):
+    """The fake adapter of a configuration that runs from a cached file: the
+    first load into the cache directory `use_cache_dir` named writes the
+    file and reports `built`, every later one `hit`, as the runner reports
+    them under `details.cache`."""
+
+    GGUF_BYTES = 4096
+
+    def __init__(self, *arguments, build_footprint=2 * GIB, **options):
+        super().__init__(*arguments, **options)
+        self.cache_dir = None
+        self.build_footprint = build_footprint
+        self.state = None
+
+    def use_cache_dir(self, path):
+        self.cache_dir = Path(path)
+
+    def load(self) -> float:
+        seconds = super().load()
+        file = self.cache_dir / "tiny-embedder-f16-0123456789ab.gguf"
+        self.state = "hit" if file.is_file() else "built"
+        if self.state == "built":
+            file.write_bytes(b"g" * self.GGUF_BYTES)
+        return seconds
+
+    def info(self) -> ProjectInfo:
+        info = super().info()
+        cache = {"dir": str(self.cache_dir), "state": self.state, "build_seconds": 1.25 if self.state == "built" else None}
+        return ProjectInfo(version=info.version, settings=info.settings, model_files=self.files, details={**info.details, "cache": cache})
+
+
 class EstimateTest(unittest.TestCase):
+    def test_the_llama_transcription_gives_the_figures_of_the_budget_tests(self):
+        # `budget.rs`'s test
+        # `the_llama_estimate_holds_the_file_the_cache_and_the_compute_buffers_pinned_to_the_harness`.
+        need = memory.llama_estimate(QWEN3, 1000, 2048)
+        self.assertEqual((need["backend"], need["weight_bytes"], need["copy_bytes"]), ("llamacpp", 1000, 0))
+        self.assertEqual(need["table_bytes"], 151669 * 1024 + (32 << 20))
+        self.assertEqual(need["activation_bytes"], 3_758_096_384 + 2_994_733_056)
+        self.assertEqual(need["runtime_bytes"], 536_870_912)
+        self.assertEqual(need["bytes"], sum(need[key] for key in memory.ESTIMATE_TERMS_LLAMA))
+        self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (32768, 16, 32768))
+        self.assertEqual(memory.llama_estimate(QWEN3, 1000, None)["activation_bytes"], 3_758_096_384 + 9_160_359_936)
+        self.assertEqual(memory.llama_estimate(QWEN3, 1000, 1 << 20)["activation_bytes"], 3_758_096_384 + 9_160_359_936)
+        build = memory.build_estimate(QWEN3)
+        self.assertEqual(build["table_bytes"], 2 * 151669 * 1024 + (32 << 20))
+        self.assertEqual(build["activation_bytes"], (8 << 20) + (1 << 16) * 4)
+        self.assertEqual(build["bytes"], build["table_bytes"] + build["activation_bytes"])
+        settings = {"backend": "llamacpp"}
+        self.assertEqual(memory.configuration_estimate(QWEN3, 1000, settings), memory.llama_estimate(QWEN3, 1000))
+        for function in (lambda: memory.llama_estimate(BERT, 1000), lambda: memory.build_estimate(BERT)):
+            with self.assertRaises(memory.MemoryRunError) as caught:
+                function()
+            self.assertIn("bert", str(caught.exception))
+
     def test_the_transcription_gives_the_figures_of_the_budget_tests(self):
         need = memory.estimate(BERT, WEIGHT_BYTES)
         self.assertEqual(need["weight_bytes"], WEIGHT_BYTES)
@@ -217,10 +271,12 @@ class CommandTest(unittest.TestCase):
         self.output = ""
         self.errors = ""
 
-    def module(self, memory_bytes=GIB, refuse=None, candidates=None, wraps=lambda configuration: True, settings=None):
+    def module(self, memory_bytes=GIB, refuse=None, candidates=None, wraps=lambda configuration: True, settings=None, caching=False):
         """The fake asirl module: without `candidates` the single
         configuration `default`; with them, one adapter per name, each
-        reporting `settings`. `wraps` answers `wraps_weight_files`."""
+        reporting `settings`. `wraps` answers `wraps_weight_files`; with
+        `caching` every configuration runs from a cached file
+        (`builds_cached_file`), through `CachingFakeAdapter`."""
 
         def create(context):
             if refuse is not None:
@@ -229,7 +285,7 @@ class CommandTest(unittest.TestCase):
                 self.assertIsNone(context.configuration)
             else:
                 self.assertIn(context.configuration, candidates)
-            adapter = MemoryFakeAdapter(
+            adapter = (CachingFakeAdapter if caching else MemoryFakeAdapter)(
                 "asirl",
                 self.log,
                 memory_bytes=memory_bytes,
@@ -241,7 +297,10 @@ class CommandTest(unittest.TestCase):
             return adapter
 
         names = None if candidates is None else (lambda context: [Candidate(name) for name in candidates])
-        return fake_module(create, candidates=names, wraps_weight_files=wraps)
+        module = fake_module(create, candidates=names, wraps_weight_files=wraps)
+        if caching:
+            module.builds_cached_file = lambda configuration: True
+        return module
 
     def run_cli(self, module, *arguments, machine_check=ready_machine):
         output, errors = io.StringIO(), io.StringIO()
@@ -396,10 +455,71 @@ class CommandTest(unittest.TestCase):
 
         self.assertIn("estimate.weight_bytes is not 0", memory.problems(broken(estimate__weight_bytes=7, estimate__bytes=estimate["bytes"] + 7, estimate__difference_bytes=estimate["difference_bytes"] + 7)))
         self.assertIn("estimate.bytes is not the sum of its six terms", memory.problems(broken(estimate__bytes=7)))
-        self.assertIn("estimate.backend is 'own'; only 'mlx' is written", memory.problems(broken(estimate__backend="own")))
+        self.assertIn("estimate.backend is 'own'; only 'mlx' and 'llamacpp' are written", memory.problems(broken(estimate__backend="own")))
         self.assertIn("estimate.cache_rule is not a non-empty string", memory.problems(broken(estimate__cache_rule="")))
         wrapping = broken(file_term__rule=memory.FILE_TERM_RULE)
         self.assertTrue(any("estimate.backend names the MLX path" in problem for problem in memory.problems(wrapping)))
+
+    def test_a_cached_configuration_records_the_build_reading_beside_the_load_that_hits(self):
+        # The llama.cpp configuration of layer plan step 11: a load into an
+        # empty cache directory under the run's own temporary directory
+        # builds, the ordinary run's load hits, the file term is the cached
+        # file and the estimate the llama.cpp path's.
+        (self.model_dir / "config.json").write_text(json.dumps(QWEN3), encoding="utf-8")
+        module = self.module(candidates=["llamacpp-f16"], settings={"backend": "llamacpp"}, caching=True)
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-llamacpp-f16.json")
+        # The build's load and unload, then the ordinary run.
+        self.assertEqual([event for _, event, _ in self.log], ["load", "unload", "load", "run", "run", "unload"])
+        adapter = self.readers.adapters[0]
+        self.assertFalse(adapter.cache_dir.exists(), "the run's temporary cache directory is removed")
+        self.assertNotIn(str(self.root), str(adapter.cache_dir))
+        gguf = CachingFakeAdapter.GGUF_BYTES
+        self.assertEqual(record["file_term"]["rule"], memory.FILE_TERM_RULE_CACHED)
+        self.assertEqual(record["file_term"]["bytes"], gguf)
+        self.assertEqual(record["reading"], {"rule": memory.READING_RULE, "bytes": GIB + gguf})
+        self.assertEqual(record["estimate"]["backend"], "llamacpp")
+        self.assertEqual(record["estimate"]["bytes"], memory.llama_estimate(QWEN3, gguf)["bytes"])
+        build = record["build"]
+        self.assertEqual((build["cache_state"], build["build_seconds"]), ("built", 1.25))
+        self.assertEqual(build["readings"], {"peak_footprint_bytes": GIB})
+        self.assertEqual(build["file_term"], {"rule": memory.BUILD_FILE_TERM_RULE, "files": [], "bytes": 0})
+        self.assertEqual(build["reading"], {"rule": memory.BUILD_READING_RULE, "bytes": GIB})
+        self.assertEqual(build["hit_load_footprint_bytes"], GIB)
+        self.assertEqual(build["estimate"], memory.build_estimate(QWEN3))
+        self.assertEqual([entry["verdict"] for entry in build["budgets"]], ["within", "within"])
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+
+        def broken(**changes):
+            copy = json.loads(json.dumps(record))
+            for key, value in changes.items():
+                section, field = key.split("__")
+                copy["build"][section][field] = value
+            return copy
+
+        self.assertIn("build.reading.bytes is not the build's peak footprint plus its file term", memory.problems(broken(reading__bytes=GIB + 1)))
+        self.assertIn("build.file_term.bytes is not 0", memory.problems(broken(file_term__bytes=7)))
+        self.assertIn("build.estimate.bytes is not the sum of its two terms", memory.problems(broken(estimate__bytes=7)))
+        state = json.loads(json.dumps(record))
+        state["build"]["cache_state"] = "hit"
+        self.assertIn("build.cache_state is not 'built'", "; ".join(memory.problems(state)))
+        wrapping = json.loads(json.dumps(record))
+        wrapping["file_term"]["rule"] = memory.FILE_TERM_RULE
+        self.assertIn("estimate.backend names the llama.cpp path, and the file term is not the cached file's", memory.problems(wrapping))
+
+    def test_a_cached_configuration_whose_first_load_does_not_build_is_refused(self):
+        (self.model_dir / "config.json").write_text(json.dumps(QWEN3), encoding="utf-8")
+        module = self.module(candidates=["llamacpp-f16"], settings={"backend": "llamacpp"}, caching=True)
+        original = CachingFakeAdapter.use_cache_dir
+
+        def prefilled(adapter, path):
+            original(adapter, path)
+            (Path(path) / "tiny-embedder-f16-0123456789ab.gguf").write_bytes(b"g")
+
+        with mock.patch.object(CachingFakeAdapter, "use_cache_dir", prefilled):
+            self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 1)
+        self.assertIn("not 'built'", self.errors)
+        self.assertFalse((self.out / "tiny-embedder").exists())
 
     def test_a_module_without_the_wrapping_answer_is_refused_before_any_load(self):
         module = self.module()

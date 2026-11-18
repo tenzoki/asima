@@ -307,6 +307,10 @@ fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     expected.insert("ASIRL_BACKEND_LLAMACPP".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_LLAMACPP));
     expected.insert("ASIRL_CHIP_CLASS_M2".to_string(), i64::from(asirl::capi::ASIRL_CHIP_CLASS_M2));
     expected.insert("ASIRL_CHIP_CLASS_M3".to_string(), i64::from(asirl::capi::ASIRL_CHIP_CLASS_M3));
+    // The cache states `asirl_model_cache_state` answers (layer plan step 11).
+    expected.insert("ASIRL_CACHE_UNUSED".to_string(), i64::from(asirl::capi::ASIRL_CACHE_UNUSED));
+    expected.insert("ASIRL_CACHE_HIT".to_string(), i64::from(asirl::capi::ASIRL_CACHE_HIT));
+    expected.insert("ASIRL_CACHE_BUILT".to_string(), i64::from(asirl::capi::ASIRL_CACHE_BUILT));
     assert_eq!(header.constants, expected, "the header's constants and the Rust side differ");
     // The numbers are the sequence 1.. with no gap, and 0 is never a code.
     let mut numbers: Vec<i32> = CODES.iter().map(|code| code.number()).collect();
@@ -381,12 +385,18 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
         assert_eq!(fields, &rust.repr_c[name], "{name}: the fields differ");
     }
     // The load options of layer plan step 7: the backend override and the
-    // shader library's location beside the memory limit.
+    // shader library's location beside the memory limit; and the cache
+    // directory of step 11.
     let load_fields: Vec<(&str, &str)> =
         header.structs["asirl_load_options"].iter().map(|(name, kind)| (name.as_str(), kind.as_str())).collect();
     assert_eq!(
         load_fields,
-        [("memory_limit", "uint64_t"), ("backend", "int32_t"), ("shader_library", "constchar*")],
+        [
+            ("memory_limit", "uint64_t"),
+            ("backend", "int32_t"),
+            ("shader_library", "constchar*"),
+            ("cache_dir", "constchar*")
+        ],
         "the fields of asirl_load_options"
     );
 }

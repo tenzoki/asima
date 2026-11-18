@@ -154,6 +154,65 @@
 //! lies within the 12 GiB of the 16 GB tier and the 5 GiB of the 8 GB tier,
 //! and its estimate, 2 757 130 752 bytes, lies 109 751 616 above it.
 //!
+//! # The llama.cpp path
+//!
+//! On the llama.cpp path (`crate::llama::embedder`, Qwen3-Embedding as an
+//! embedder, layer plan step 11) the library maps the cached f16 GGUF and
+//! the Metal backend wraps the mapping as buffers without a copy, so the
+//! file is the path's file term, as the safetensors files are the own
+//! path's. [`Need::estimate_llama`] holds:
+//!
+//! - **weights**: the GGUF's length, read before the file is hashed or
+//!   built (`crate::cache::Cache::expected_len`);
+//! - **copies 0**: the library copies no weight;
+//! - **tables** as the own path;
+//! - **activations**: the key-value cache of the context, `N · 2 · R · KV ·
+//!   d` values at [`LLAMA_KV_BYTES`] (the context holds `R` cells, the
+//!   rows of the largest batch, the same `R` as above), plus the compute
+//!   buffers the library reserves for its worst-case graph;
+//! - **the runtime** of llama.cpp, [`LLAMA_RUNTIME_BYTES`].
+//!
+//! The compute buffers follow from the graph the library builds and are
+//! not derived here: they were read off the library's own report
+//! (`sched_reserve: <device> compute buffer size`) on 2026-11-18 on the M2
+//! Max for Qwen3-Embedding-0.6B at eight pairs of the context's cells `R`
+//! and the physical batch `u` (`n_ubatch`), and are linear in `u`, in `R`
+//! and in their product: the GPU's buffer is 45 214 bytes per batch row,
+//! 2 bytes per row and cell (the attention mask in f16), 69 700 bytes per
+//! cell and 132 MiB beside them; the CPU's 16 426 bytes per batch row, 2
+//! bytes per row and cell (the mask's host copy), and under 2 MiB beside.
+//! The bound the estimate takes is `u (C + 4 H) · 4 + u R · 4 + R · 18 H ·
+//! 4 + 160 MiB` ([`LLAMA_CELL_COLUMNS`], [`LLAMA_COMPUTE_BYTES`]), with `C`
+//! the Qwen3 path's workspace columns of the formula's table; it lies above
+//! every reading (at `R` 32 768: 2 856 MiB estimated against 2 690 MiB
+//! reported at `u` 2 048, 8 736 MiB against 8 337 MiB at `u` 32 768), which
+//! `runtime/tests/llama_threads.rs` holds for the value the load takes.
+//!
+//! **Three checks**, each before what it guards (`crate::model`, `# The
+//! llama.cpp path and the cache`): the estimate before the cache is
+//! touched; the build term, on a miss, before the build starts (below);
+//! and, once the context exists, the estimate with the buffers the library
+//! reported in its log in place of the estimated ones
+//! ([`Need::with_reported_buffers`]: the key-value, compute and output
+//! buffers, each rounded up to the whole MiB it printed), which frees the
+//! model and refuses where it does not fit.
+//!
+//! # The build
+//!
+//! A load that misses the cache builds the GGUF before llama.cpp loads it
+//! (`crate::gguf::qwen3`): every tensor streamed from the mapped safetensors
+//! through its cast into the cache's write buffer, on the CPU, no range of
+//! the source wrapped as a GPU buffer. What the build holds beside what the
+//! load holds already is the converter's copy of the vocabulary and the
+//! merges for the GGUF's metadata, bounded as the runtime's own tables are
+//! ([`TABLE_BYTES_PER_ENTRY`] per vocabulary entry), and the two buffers
+//! it writes through ([`BUILD_BUFFER_BYTES`]). [`Need::estimate_build`]
+//! holds those with the runtime's own tables, is checked before the build
+//! starts, and refuses a build that does not fit; its file term is zero,
+//! since the cast reads the source through the mapping and wraps none of
+//! it. The memory run records the build's reading beside the load's
+//! (`bench/harness/memory.py`, "The build reading").
+//!
 //! # What the machine provides
 //!
 //! [`machine_memory`] reads `hw.memsize` through `sysctlbyname`, the
@@ -203,6 +262,30 @@ pub const ID_BYTES: u64 = 4;
 /// MLX's runtime state beside the path's terms (module header, `# The MLX
 /// path`, "The runtime constant"): 1.5 GiB.
 pub const MLX_RUNTIME_BYTES: u64 = 3 << 29;
+
+/// The bytes of one key or value element of the llama.cpp context: f16,
+/// the library's default `type_k` and `type_v`, which the path keeps.
+pub const LLAMA_KV_BYTES: u64 = 2;
+
+/// llama.cpp's runtime state beside the path's terms (module header, `# The
+/// llama.cpp path`): 512 MiB, a starting figure the memory record of the
+/// path (layer plan step 16) holds to its reading.
+pub const LLAMA_RUNTIME_BYTES: u64 = 1 << 29;
+
+/// The columns of the hidden width per context cell the compute buffers of
+/// the llama.cpp context take beside the batch's terms, measured (module
+/// header, `# The llama.cpp path`).
+pub const LLAMA_CELL_COLUMNS: u64 = 18;
+
+/// The part of the llama.cpp compute buffers that grows with neither the
+/// context nor the batch, measured and rounded up (module header, `# The
+/// llama.cpp path`): 160 MiB.
+pub const LLAMA_COMPUTE_BYTES: u64 = 160 << 20;
+
+/// The buffers the converter writes through while it builds the cached
+/// file: the cache's 8 MiB write buffer and the cast's chunk of 65 536
+/// values widened to f32 (module header, `# The build`).
+pub const BUILD_BUFFER_BYTES: u64 = (8 << 20) + (1 << 16) * 4;
 
 /// The limit of MLX's buffer cache a load over the MLX path applies (module
 /// header, `# The MLX path`).
@@ -447,11 +530,102 @@ impl Need {
         Ok((need, limits))
     }
 
+    /// The estimate of the llama.cpp path for the Qwen3 embedder of
+    /// `config`, its cached GGUF `gguf_bytes` long, at `max_length` tokens
+    /// with a physical batch of `ubatch` rows (module header, `# The
+    /// llama.cpp path`), before the context exists. A family the path has no
+    /// model code for is refused as `Backend::serves` refuses it.
+    pub fn estimate_llama(
+        config: &ModelConfig,
+        gguf_bytes: u64,
+        max_length: usize,
+        ubatch: u64,
+    ) -> Result<Need, Error> {
+        let Architecture::Qwen3(qwen) = &config.architecture else {
+            return Err(Error::unsupported(format!(
+                "the budget has no llama.cpp terms for model_type {}; the llama.cpp path serves the qwen3 embedder",
+                config.model_type
+            )));
+        };
+        let decoder = &qwen.decoder;
+        let rows = BATCH_TOKENS.max(max_length) as u64;
+        Ok(Need {
+            backend: Backend::LlamaCpp,
+            weights: gguf_bytes,
+            copies: 0,
+            tables: decoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations: llama_kv_bytes(decoder, rows) + llama_compute_bytes(decoder, rows, ubatch.min(rows)),
+            runtime: LLAMA_RUNTIME_BYTES,
+            cache: 0,
+            max_length,
+            sequences: BATCH_SEQUENCES,
+            batch_tokens: rows as usize,
+        })
+    }
+
+    /// The same estimate with the buffers the library reported once the
+    /// context exists in place of the estimated ones: the key-value cache,
+    /// the compute buffers and the output buffer, in bytes (module header,
+    /// `# The llama.cpp path`).
+    #[must_use]
+    pub fn with_reported_buffers(self, kv: u64, compute: u64, output: u64) -> Need {
+        Need { activations: kv + compute + output, ..self }
+    }
+
+    /// The build term of the cached f16 GGUF of the Qwen3 embedder of
+    /// `config` (module header, `# The build`): what the converter holds
+    /// beside the load's own tables while it writes.
+    pub fn estimate_build(config: &ModelConfig) -> Result<Need, Error> {
+        let Architecture::Qwen3(qwen) = &config.architecture else {
+            return Err(Error::unsupported(format!(
+                "the budget has no build term for model_type {}; the cached GGUF is written for qwen3",
+                config.model_type
+            )));
+        };
+        let vocab = qwen.decoder.vocab_size as u64;
+        Ok(Need {
+            backend: Backend::LlamaCpp,
+            weights: 0,
+            copies: 0,
+            tables: 2 * vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations: BUILD_BUFFER_BYTES,
+            runtime: 0,
+            cache: 0,
+            max_length: 0,
+            sequences: 0,
+            batch_tokens: 0,
+        })
+    }
+
     /// Every term together.
     #[must_use]
     pub fn total(&self) -> u64 {
         self.weights + self.copies + self.tables + self.activations + self.runtime + self.cache
     }
+}
+
+/// The key-value cache of the llama.cpp context: every layer's keys and
+/// values over `rows` cells at [`LLAMA_KV_BYTES`] (module header, `# The
+/// llama.cpp path`).
+fn llama_kv_bytes(decoder: &DecoderConfig, rows: u64) -> u64 {
+    decoder.num_hidden_layers as u64
+        * 2
+        * rows
+        * decoder.num_key_value_heads as u64
+        * decoder.head_dim as u64
+        * LLAMA_KV_BYTES
+}
+
+/// The compute buffers of the llama.cpp context for a context of `rows`
+/// cells and a physical batch of `ubatch` rows, the GPU's and the CPU's
+/// together (module header, `# The llama.cpp path`):
+/// `u (C + 4 H) 4 + u R 4 + R · 18 H · 4 + LLAMA_COMPUTE_BYTES`.
+fn llama_compute_bytes(decoder: &DecoderConfig, rows: u64, ubatch: u64) -> u64 {
+    let hidden = decoder.hidden_size as u64;
+    ubatch * (qwen3_columns(decoder) + 4 * hidden) * ACTIVATION_BYTES
+        + ubatch * rows * 2 * LLAMA_KV_BYTES
+        + rows * LLAMA_CELL_COLUMNS * hidden * ACTIVATION_BYTES
+        + LLAMA_COMPUTE_BYTES
 }
 
 /// The floating-point parameters the MLX path copies for an encoder of the
@@ -642,7 +816,8 @@ impl Budget {
             Backend::Mlx => {
                 format!(", {} of MLX's runtime state and {} of its buffer cache", gib(need.runtime), gib(need.cache))
             }
-            Backend::Own | Backend::LlamaCpp => String::new(),
+            Backend::LlamaCpp => format!(", {} of llama.cpp's runtime state", gib(need.runtime)),
+            Backend::Own => String::new(),
         };
         Err(Error::memory(format!(
             "the model needs {} on the {} path ({} of weight files, {} of weight copies, {} of tables and {} of activations for a batch of up to {} tokens in up to {} sequence{}, the longest of {} tokens{backend_terms}) and {provided} is available",
@@ -834,6 +1009,43 @@ mod tests {
         assert!(error.reason().contains("on the mlx path"), "{error}");
         assert!(error.reason().contains("0.00 GiB of weight files"), "{error}");
         assert!(error.reason().contains("of MLX's runtime state and 0.56 GiB of its buffer cache"), "{error}");
+    }
+
+    #[test]
+    fn the_llama_estimate_holds_the_file_the_cache_and_the_compute_buffers_pinned_to_the_harness() {
+        // The figures `bench/harness/tests/test_memory.py` pins its
+        // transcription to (`memory.llama_estimate`, `memory.build_estimate`):
+        // a change here is a change there.
+        let qwen = config(QWEN3);
+        let need = Need::estimate_llama(&qwen, 1000, 32_768, 2048).expect("the qwen3 embedder");
+        assert_eq!(need.backend, Backend::LlamaCpp);
+        assert_eq!((need.weights, need.copies, need.cache), (1000, 0, 0));
+        assert_eq!(need.tables, 151_669 * 1024 + (32 << 20));
+        // The key-value cache of 32 768 cells, 3 758 096 384 bytes, and the
+        // compute bound at a physical batch of 2 048 rows.
+        assert_eq!(need.activations, 3_758_096_384 + 2_994_733_056);
+        assert_eq!(need.runtime, LLAMA_RUNTIME_BYTES);
+        assert_eq!((need.max_length, need.sequences, need.batch_tokens), (32_768, 16, 32_768));
+        let whole = Need::estimate_llama(&qwen, 1000, 32_768, 32_768).expect("the qwen3 embedder");
+        assert_eq!(whole.activations, 3_758_096_384 + 9_160_359_936);
+        // A batch above the context's rows is the context's rows.
+        assert_eq!(Need::estimate_llama(&qwen, 1000, 32_768, 1 << 20).expect("qwen3").activations, whole.activations);
+        let reported = need.with_reported_buffers(7, 11, 13);
+        assert_eq!((reported.activations, reported.weights), (31, 1000));
+        let refused = Need::estimate_llama(&config(E5), 1000, 514, 2048).unwrap_err();
+        assert_eq!(refused.code(), Code::Unsupported);
+        let error = Budget::over(GIB).admit(&need).unwrap_err();
+        assert!(error.reason().contains("on the llamacpp path"), "{error}");
+        assert!(error.reason().contains("0.50 GiB of llama.cpp's runtime state"), "{error}");
+
+        let build = Need::estimate_build(&qwen).expect("the qwen3 embedder");
+        assert_eq!((build.weights, build.copies, build.runtime), (0, 0, 0));
+        assert_eq!(build.tables, 2 * 151_669 * 1024 + (32 << 20));
+        assert_eq!(build.activations, (8 << 20) + (1 << 16) * 4);
+        assert_eq!(
+            (LLAMA_KV_BYTES, LLAMA_RUNTIME_BYTES, LLAMA_CELL_COLUMNS, LLAMA_COMPUTE_BYTES),
+            (2, 536_870_912, 18, 167_772_160)
+        );
     }
 
     #[test]

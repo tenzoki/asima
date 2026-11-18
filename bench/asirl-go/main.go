@@ -11,7 +11,7 @@
 // the same):
 //
 //	{"op": "load"}                       -> {"ok": true, "seconds": s}
-//	{"op": "info"}                       -> {"ok": true, "version": "<asirl.Version()>", "chip_class": "m2"|"m3", "settings": {...}, "details": {...}}
+//	{"op": "info"}                       -> {"ok": true, "version": "<asirl.Version()>", "chip_class": "m2"|"m3", "settings": {...}, "details": {..., "cache": {"dir", "state", "build_seconds"}}}
 //	{"op": "run", "requests": [...]}     -> {"ok": true, "seconds": s, "outcomes": [{"id": ...}, ...]}
 //	{"op": "single", "requests": [...]}  -> {"ok": true, "seconds": [s, ...]}
 //	{"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}
@@ -82,6 +82,7 @@ type options struct {
 	lastWindow    string
 	special       string
 	threshold     float64
+	cacheDir      string
 }
 
 func parseOptions() (options, error) {
@@ -95,6 +96,7 @@ func parseOptions() (options, error) {
 	flag.IntVar(&o.stride, "stride", 0, "label_tokens: the stride between windows over a text longer than the window")
 	flag.StringVar(&o.lastWindow, "last-window", "", "label_tokens: full (the last window is pulled back to hold a full body) | remainder (it holds the rest)")
 	flag.StringVar(&o.special, "special-positions", "", "label_tokens: keep (ids and labels carry the two special positions) | drop (they do not)")
+	flag.StringVar(&o.cacheDir, "cache-dir", "", "the cache directory a load over a backend that runs from a cached file builds it into and finds it in; made where missing")
 	flag.Float64Var(&o.threshold, "threshold", 0, "label_tokens with one score per token: sigmoid(score) > threshold labels 1")
 	flag.Parse()
 	if o.model == "" {
@@ -261,7 +263,14 @@ type group interface {
 }
 
 func newGroup(o options) (group, error) {
-	model, err := asirl.Load(o.model, nil)
+	var loadOptions *asirl.LoadOptions
+	if o.cacheDir != "" {
+		if err := os.MkdirAll(o.cacheDir, 0o755); err != nil {
+			return nil, fmt.Errorf("the cache directory %s: %w", o.cacheDir, err)
+		}
+		loadOptions = &asirl.LoadOptions{CacheDir: o.cacheDir}
+	}
+	model, err := asirl.Load(o.model, loadOptions)
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", o.model, err)
 	}
@@ -558,14 +567,32 @@ func details(o options, model *asirl.Model) map[string]any {
 		"build":      asirl.Build(),
 		"model_dir":  o.model,
 		"backend":    backendDetails(model),
+		"cache":      cacheDetails(o, model),
 	}
+}
+
+// cacheDetails is the details entry "cache" (spec C5.9): the directory the
+// load was given (null without one), how the load used it (unused, hit or
+// built, asirl.Model.CacheState) and the build's seconds where it built
+// (null otherwise).
+func cacheDetails(o options, model *asirl.Model) map[string]any {
+	entry := map[string]any{"dir": nil, "state": model.CacheState().String(), "build_seconds": nil}
+	if o.cacheDir != "" {
+		entry["dir"] = o.cacheDir
+	}
+	if model.CacheState() == asirl.CacheBuilt {
+		entry["build_seconds"] = model.CacheBuildSeconds()
+	}
+	return entry
 }
 
 // The backend variable of the runtime (runtime/src/model/mod.rs, "The
 // backend"): ASIRL_BACKEND=mlx selects the MLX path of a routed load,
 // ASIRL_MLX_MASK_FORM its attention mask form, ASIRL_MLX_CACHE_MULTIPLE
 // the cache rule in place of the one runtime/src/weights/budget.rs fixes
-// (layer plan step 8). The MLX path reads its shader library from
+// (layer plan step 8); ASIRL_BACKEND=llamacpp selects the llama.cpp path
+// (layer plan step 11), which runs from the GGUF file the load builds into
+// the --cache-dir directory. The MLX path reads its shader library from
 // mlx.metallib beside this program, where `make asirl-go` places it. The
 // library has no call that reports the backend or the mask form it took, so
 // this program reports what the environment told the library, which is
@@ -575,6 +602,7 @@ func details(o options, model *asirl.Model) map[string]any {
 const (
 	backendVariable   = "ASIRL_BACKEND"
 	backendMLX        = "mlx"
+	backendLlamaCpp   = "llamacpp"
 	backendOwn        = "own"
 	maskFormVariable  = "ASIRL_MLX_MASK_FORM"
 	cacheMultipleVar  = "ASIRL_MLX_CACHE_MULTIPLE"
@@ -593,6 +621,10 @@ func backendDetails(model *asirl.Model) map[string]any {
 	if memory, cache, set := model.BackendLimits(); set {
 		entry["memory_limit_bytes"] = memory
 		entry["cache_limit_bytes"] = cache
+	}
+	if os.Getenv(backendVariable) == backendLlamaCpp {
+		entry["backend"] = backendLlamaCpp
+		return entry
 	}
 	if os.Getenv(backendVariable) != backendMLX {
 		return entry

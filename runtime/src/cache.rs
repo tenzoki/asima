@@ -40,7 +40,9 @@
 //! **The file's format is a value** ([`CachedFormat`]): the GGUF writer of
 //! the llama.cpp path here, the safetensors writer of the MLX path from
 //! plan step 25. The module returns the opened file and the [`CacheState`]
-//! the load reports (C5.9).
+//! the load reports (C5.9). A load that holds a budget passes its build
+//! term ([`Cache::open_or_build_within`]): it is checked on a miss before
+//! the build starts, and a build that does not fit is refused unbuilt.
 //!
 //! The three system calls are hand-written declarations, as the host module
 //! calls the system's other functions: `flock(2)`, `statvfs(3)` and
@@ -241,6 +243,19 @@ impl Cache {
     /// Opens the file `request` names, building it with `format` where it
     /// is missing or not accepted.
     pub fn open_or_build(&self, request: &Request<'_>, format: &dyn CachedFormat) -> Result<Cached, Error> {
+        self.open_or_build_within(request, format, &|| Ok(()))
+    }
+
+    /// [`Cache::open_or_build`] with the budget's build term: on a miss,
+    /// `admit` runs under the lock before anything is removed or written,
+    /// and its error refuses the build with the directory left as it was
+    /// (`crate::weights::budget`, `# The build`). A hit never calls it.
+    pub fn open_or_build_within(
+        &self,
+        request: &Request<'_>,
+        format: &dyn CachedFormat,
+        admit: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<Cached, Error> {
         self.check_dir()?;
         let source_sha256 = hash_sources(request.source_files)?;
         let source_files = request
@@ -288,6 +303,7 @@ impl Cache {
         if let Some(file) = accepted(&path, &stamp, format) {
             return Ok(Cached { path, file, state: CacheState::Hit, build_seconds: None });
         }
+        admit()?;
         let started = Instant::now();
         self.remove_partials(&name)?;
         let free = (self.free_space)(&self.dir)?;
@@ -313,6 +329,28 @@ impl Cache {
         let file = File::open(&path).map_err(|error| Error::io(error.to_string()).in_file(&path))?;
         drop(lock);
         Ok(Cached { path, file, state: CacheState::Built, build_seconds: Some(build_seconds) })
+    }
+
+    /// The length the file `request` names will have, before its source is
+    /// hashed: the stamp with a placeholder of the hash's 64 digits, which
+    /// the file carries as a string of fixed length, so the length is the
+    /// built file's. The budget's weight term of a load is read from it
+    /// before anything is hashed, built or loaded.
+    pub fn expected_len(request: &Request<'_>, format: &dyn CachedFormat) -> Result<u64, Error> {
+        let mut stamp = Stamp {
+            source_sha256: "0".repeat(64),
+            source_files: request
+                .source_files
+                .iter()
+                .map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())
+                .collect(),
+            weights: request.weights.to_owned(),
+            format_version: format.format_version(),
+            quantiser_version: format.quantiser_version(),
+            total_bytes: 0,
+        };
+        stamp.total_bytes = format.total_len(&stamp)?;
+        Ok(stamp.total_bytes)
     }
 
     /// A directory is named and is one.

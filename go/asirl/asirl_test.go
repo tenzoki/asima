@@ -48,6 +48,15 @@ func TestTheDeviceChipClassIsAClassAndAClosedModelHasNone(t *testing.T) {
 	}
 }
 
+func TestTheCacheStatesCarryTheirNamesAndAClosedModelUsedNone(t *testing.T) {
+	if CacheUnused.String() != "unused" || CacheHit.String() != "hit" || CacheBuilt.String() != "built" || CacheState(7).String() != "cache state 7" {
+		t.Fatalf("CacheState.String: %q %q %q %q", CacheUnused.String(), CacheHit.String(), CacheBuilt.String(), CacheState(7).String())
+	}
+	if (&Model{}).CacheState() != CacheUnused || (&Model{}).CacheBuildSeconds() != 0 {
+		t.Fatal("a model without a handle reports a cache state or a build")
+	}
+}
+
 func TestAMissingDirectoryGivesACodeAndAMessage(t *testing.T) {
 	model, err := Load(filepath.Join(t.TempDir(), "nowhere"), nil)
 	if model != nil {

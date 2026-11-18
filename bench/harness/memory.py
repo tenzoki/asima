@@ -137,6 +137,40 @@ its budget, the estimate's sum and difference are consistent; a file term
 under `FILE_TERM_RULE_COPIED` is zero with no file, its reading carries
 `READING_RULE_COPIED`, and its settings carry `cache_limit_bytes`) and
 compares the request set's hash with the frozen one for the model's set.
+
+The llama.cpp configuration and the build reading
+-------------------------------------------------
+
+A configuration whose settings name the backend `llamacpp` (layer plan
+`261115-1524-…`, step 11; the adapter's `llamacpp-f16`) runs Qwen3-Embedding
+over llama.cpp from an f16 GGUF file the runtime builds into its cache
+directory. llama.cpp maps that file whole and the Metal backend wraps the
+mapping without a copy, so the configuration's file term is the cached file
+(`FILE_TERM_RULE_CACHED`), not the published safetensors; its estimate is
+`Need::estimate_llama` of `budget.rs` `# The llama.cpp path`, transcribed by
+`llama_estimate`: the GGUF's bytes, no copies, the tables, the key-value
+cache of the context and the bound of its compute buffers, and
+`LLAMA_RUNTIME_BYTES`, five terms under `estimate.backend` `llamacpp`.
+
+**The build reading.** Where the adapter module says, through
+`builds_cached_file(configuration)`, that a configuration loads a cached
+file, the run gives the adapter an empty cache directory under the run's own
+temporary directory (`use_cache_dir`) and makes one load before the ordinary
+run: that load builds the file, and its peak footprint, read after the load,
+is the build's reading. The footprint is a peak over the process, so it
+bounds the build's own peak from above: it counts the load that follows the
+build as well. The file term of the build is the largest range it wrapped at
+once as a GPU buffer, zero for the f16 cast, which reads the source on the
+CPU through its mapping (`BUILD_FILE_TERM_RULE`; `budget.rs` `# The build`).
+The record's `build` block carries that reading with its rule and its budget
+verdicts, the build's duration as the runtime reported it
+(`asirl_model_cache_build_seconds`), the footprint of the ordinary run's load
+after it, which hits the file the first load built, and the build term of
+`Need::estimate_build` (`build_estimate`) beside them. The ordinary run is
+then the run of every configuration, its load a hit; the run refuses a first
+load that did not build or a second that did not hit. The temporary
+directory and the file in it are removed afterwards; `models/` and
+`build/asirl-cache/` are not touched.
 """
 
 from __future__ import annotations
@@ -145,6 +179,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -211,6 +246,26 @@ def _spellings(rule: str) -> set[str]:
 
 
 ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)"
+ESTIMATE_SOURCE_LLAMA = (
+    "runtime/src/weights/budget.rs, Need::estimate_llama at the model's configured length (Model::load), "
+    "with the physical batch llama::embedder::UBATCH"
+)
+BUILD_ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate_build (# The build)"
+# The file term of a configuration that runs from a cached file, and the two
+# rules of the build reading (module header, "The llama.cpp configuration and
+# the build reading").
+FILE_TERM_RULE_CACHED = (
+    "the cached GGUF file llama.cpp maps whole, which the Metal backend wraps as buffers without a copy: "
+    "the one file of the configuration in the cache directory the run gave the runtime"
+)
+BUILD_FILE_TERM_RULE = (
+    "the largest range the build wrapped at once as a GPU buffer: zero, the f16 cast reads every tensor on the CPU "
+    "through the source's mapping and wraps none of it (runtime/src/weights/budget.rs, # The build)"
+)
+BUILD_READING_RULE = (
+    "the peak footprint of a load that built the cached file into an empty cache directory, which bounds the build's "
+    "own peak from above, plus the build's file term (ruling 4.6 of 2026-11-12)"
+)
 ESTIMATE_SOURCE_MLX = (
     "runtime/src/weights/budget.rs, Need::estimate_mlx at the model's configured length (Model::load), "
     "with the cache rule the configuration names"
@@ -276,6 +331,16 @@ def file_term(files: Sequence[Mapping[str, Any]], wraps_weight_files: bool) -> d
     return {"rule": FILE_TERM_RULE_COPIED, "files": [], "bytes": 0}
 
 
+def cached_files(cache_dir: Path) -> list[dict]:
+    """The cached GGUF file in `cache_dir` with its size on disk, the file
+    term's file of a configuration that runs from a cached file (module
+    header); none, or more than one, is an error."""
+    files = sorted(path for path in cache_dir.glob("*.gguf") if path.is_file())
+    if len(files) != 1:
+        raise MemoryRunError(f"{cache_dir} holds {len(files)} cached GGUF files after the load; the run expects one")
+    return [{"path": str(path), "bytes": os.stat(path).st_size} for path in files]
+
+
 def copies_weights(file_term_: Mapping[str, Any]) -> bool:
     """Whether a file term is the zero term of a copying configuration."""
     return file_term_.get("rule") == FILE_TERM_RULE_COPIED
@@ -313,6 +378,20 @@ MLX_RUNTIME_BYTES = 3 << 29
 MLX_CACHE_RULE = 1
 BACKEND_MLX = "mlx"
 CACHE_RULE_UNLIMITED = "none"
+
+# The llama.cpp path's constants of `budget.rs` (`# The llama.cpp path`, `#
+# The build`): one key or value element in f16, the library's runtime state,
+# the measured columns of the hidden width per context cell and the measured
+# constant of the compute buffers, the converter's two write buffers, and the
+# physical batch `UBATCH` of `runtime/src/llama/embedder.rs` (`None`: the
+# context's rows). The backend's name in the records.
+LLAMA_KV_BYTES = 2
+LLAMA_RUNTIME_BYTES = 1 << 29
+LLAMA_CELL_COLUMNS = 18
+LLAMA_COMPUTE_BYTES = 160 << 20
+LLAMA_UBATCH: int | None = 2048
+BUILD_BUFFER_BYTES = (8 << 20) + (1 << 16) * 4
+BACKEND_LLAMACPP = "llamacpp"
 
 BERT_TYPES = ("bert", "xlm-roberta", "xlm-token")
 GTE_TYPE = "gte"
@@ -470,10 +549,73 @@ def mlx_estimate(config: Mapping[str, Any], cache_multiple: int | None, memory_l
     }
 
 
+def _llama_family(config: Mapping[str, Any]) -> None:
+    if config.get("model_type") != QWEN3_TYPE:
+        raise MemoryRunError(
+            f"no transcription of the llama.cpp estimate for the model_type {config.get('model_type')!r}; "
+            f"the llama.cpp path serves {QWEN3_TYPE}"
+        )
+
+
+def llama_estimate(config: Mapping[str, Any], gguf_bytes: int, ubatch: int | None = LLAMA_UBATCH) -> dict:
+    """`Need::estimate_llama` of `budget.rs` for the Qwen3 embedder of
+    `config` with its cached GGUF of `gguf_bytes`, at the length `Model::load`
+    configures, with the physical batch `ubatch` (`None`: the context's rows;
+    module header, "The llama.cpp configuration and the build reading")."""
+    _llama_family(config)
+    hidden = _field(config, "hidden_size")
+    intermediate = _field(config, "intermediate_size")
+    layers = _field(config, "num_hidden_layers")
+    vocab = _field(config, "vocab_size")
+    max_length = _field(config, "max_position_embeddings")
+    heads = _field(config, "num_attention_heads")
+    kv_heads = _field(config, "num_key_value_heads", heads)
+    head_dim = _field(config, "head_dim", hidden // max(heads, 1))
+    rows = max(BATCH_TOKENS, max_length)
+    batch = rows if ubatch is None else min(ubatch, rows)
+    columns = 4 * hidden + heads * head_dim + 2 * kv_heads * head_dim + heads * head_dim + intermediate
+    kv = layers * 2 * rows * kv_heads * head_dim * LLAMA_KV_BYTES
+    compute = (
+        batch * (columns + 4 * hidden) * ACTIVATION_BYTES
+        + batch * rows * 2 * LLAMA_KV_BYTES
+        + rows * LLAMA_CELL_COLUMNS * hidden * ACTIVATION_BYTES
+        + LLAMA_COMPUTE_BYTES
+    )
+    terms = {
+        "weight_bytes": gguf_bytes,
+        "copy_bytes": 0,
+        "table_bytes": vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+        "activation_bytes": kv + compute,
+        "runtime_bytes": LLAMA_RUNTIME_BYTES,
+    }
+    return {
+        "source": ESTIMATE_SOURCE_LLAMA,
+        "backend": BACKEND_LLAMACPP,
+        "max_length": max_length,
+        "sequences": BATCH_SEQUENCES,
+        "batch_tokens": rows,
+        **terms,
+        "bytes": sum(terms.values()),
+    }
+
+
+def build_estimate(config: Mapping[str, Any]) -> dict:
+    """`Need::estimate_build` of `budget.rs` for the cached f16 GGUF of the
+    Qwen3 embedder of `config`: the runtime's tables and the converter's copy
+    of the vocabulary, and the two buffers the build writes through."""
+    _llama_family(config)
+    vocab = _field(config, "vocab_size")
+    terms = {"table_bytes": 2 * vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES, "activation_bytes": BUILD_BUFFER_BYTES}
+    return {"source": BUILD_ESTIMATE_SOURCE, **terms, "bytes": sum(terms.values())}
+
+
 def configuration_estimate(config: Mapping[str, Any], weight_bytes: int, settings: Mapping[str, Any]) -> dict:
     """The estimate of the configuration whose record carries `settings`:
     the MLX path's where `settings.backend` names it, with the cache rule
-    and the memory limit its settings carry, else the own path's."""
+    and the memory limit its settings carry, the llama.cpp path's over the
+    cached file's `weight_bytes` where it names that, else the own path's."""
+    if settings.get("backend") == BACKEND_LLAMACPP:
+        return llama_estimate(config, weight_bytes)
     if settings.get("backend") != BACKEND_MLX:
         return estimate(config, weight_bytes)
     multiple = settings.get("cache_multiple")
@@ -569,6 +711,7 @@ def run_model(
         raise AdapterContractError(
             f"{PROJECT}: the adapter module has no function wraps_weight_files(configuration), which the file term needs"
         )
+    builds = getattr(module, "builds_cached_file", None)
     readers = readers or SystemReaders()
     written = []
     for name in names:
@@ -584,6 +727,7 @@ def run_model(
                 model=model,
                 adapter=adapter,
                 wraps_weight_files=bool(wraps(adapter.configuration)),
+                builds_cached_file=builds is not None and bool(builds(adapter.configuration)),
                 request_set=request_set,
                 models_root=models_root,
                 out=out,
@@ -606,27 +750,71 @@ def run_configuration(
     started: datetime,
     readers: protocol.Readers,
     machine_check: Callable[[], machine.MachineReport],
+    builds_cached_file: bool = False,
 ) -> Path:
-    """One run of `adapter` behind the machine check, and its record."""
+    """One run of `adapter` behind the machine check, and its record; for a
+    configuration that loads a cached file, the build reading first, in an
+    empty cache directory under the run's own temporary directory (module
+    header, "The build reading")."""
     report = machine_check()
     if report.checked and report.failures:
         raise protocol.MachineNotReady("the machine is not ready: " + "; ".join(report.failures))
+    model_dir = models_root / model["dir"]
+    if not builds_cached_file:
+        measured = _measure(adapter, request_set.requests, readers)
+        files = mapped_weight_files(model_dir, [{"path": file.path} for file in measured.info.model_files])
+        term = file_term(files, wraps_weight_files)
+        weight_bytes = sum(entry["bytes"] for entry in files)
+        return _write_record(model, adapter, measured, request_set, started, report, term, weight_bytes, model_dir, out, build=None)
+    use_cache_dir = getattr(adapter, "use_cache_dir", None)
+    if use_cache_dir is None:
+        raise AdapterContractError(
+            f"{PROJECT}: the configuration {adapter.configuration} loads a cached file, and the adapter has no "
+            "use_cache_dir(path), which the build reading needs"
+        )
+    with tempfile.TemporaryDirectory(prefix="asirl-memory-cache-") as scratch:
+        cache_dir = Path(scratch)
+        use_cache_dir(cache_dir)
+        build = _build_reading(adapter, readers)
+        measured = _measure(adapter, request_set.requests, readers)
+        state = _cache_state(measured.info)
+        if state != "hit":
+            raise MemoryRunError(f"{PROJECT}: the load after the build reports the cache state {state!r}, not 'hit'")
+        build["hit_load_footprint_bytes"] = measured.load_footprint
+        build["estimate"] = build_estimate(read_config(model_dir))
+        term = {"rule": FILE_TERM_RULE_CACHED, "files": cached_files(cache_dir), "bytes": 0}
+        term["bytes"] = sum(entry["bytes"] for entry in term["files"])
+        return _write_record(
+            model, adapter, measured, request_set, started, report, term, term["bytes"], model_dir, out, build=build
+        )
 
-    requests = request_set.requests
+
+class _Measured:
+    """What one ordinary run read: the info, the times and the readings."""
+
+    def __init__(self, **fields: Any) -> None:
+        self.__dict__.update(fields)
+
+
+def _measure(adapter: Adapter, requests: Sequence[Any], readers: protocol.Readers) -> _Measured:
+    """Load, warm-up, the timed pass, unload, with the memory read after the
+    load and after each pass (module header, "The run")."""
     peak_footprint = 0
     largest_resident = 0
     loaded = False
 
-    def read_memory() -> None:
+    def read_memory() -> int:
         nonlocal peak_footprint, largest_resident
         memory = readers.memory(adapter.process_id())
         peak_footprint = max(peak_footprint, memory.peak_footprint_bytes)
         largest_resident = max(largest_resident, memory.resident_bytes)
+        return memory.peak_footprint_bytes
 
     loading_seconds = adapter.load()
     loaded = True
     try:
         info = protocol.checked_info(PROJECT, adapter.info())
+        load_footprint = read_memory()
         warmup = adapter.run(requests)
         read_memory()
         timed = adapter.run(requests)
@@ -639,14 +827,74 @@ def run_configuration(
     for result in (warmup, timed):
         if [outcome.request_id for outcome in result.outcomes] != [request.id for request in requests]:
             raise AdapterContractError(f"{PROJECT}: a run does not report one outcome per request in order")
-
     if wait4_peak is not None:
         resident, source = max(wait4_peak, largest_resident), records.RESIDENT_FROM_WAIT4
     else:
         resident, source = largest_resident, records.RESIDENT_FROM_SAMPLES
-    model_dir = models_root / model["dir"]
-    files = mapped_weight_files(model_dir, [{"path": file.path} for file in info.model_files])
-    term = file_term(files, wraps_weight_files)
+    return _Measured(
+        info=info,
+        loading_seconds=loading_seconds,
+        warmup=warmup,
+        timed=timed,
+        load_footprint=load_footprint,
+        readings={"peak_footprint_bytes": peak_footprint, "peak_resident_bytes": resident, "peak_resident_source": source},
+    )
+
+
+def _cache_state(info: ProjectInfo) -> Any:
+    """The cache state the runner reports under `details.cache.state`."""
+    cache = info.details.get("cache") if isinstance(info.details, Mapping) else None
+    return cache.get("state") if isinstance(cache, Mapping) else None
+
+
+def _build_reading(adapter: Adapter, readers: protocol.Readers) -> dict:
+    """The load that builds the cached file, its footprint read after the
+    load, and the build block of the record (module header, "The build
+    reading")."""
+    loading_seconds = adapter.load()
+    loaded = True
+    try:
+        info = protocol.checked_info(PROJECT, adapter.info())
+        footprint = readers.memory(adapter.process_id()).peak_footprint_bytes
+        loaded = False
+        adapter.unload()
+    finally:
+        if loaded:
+            adapter.unload()
+    state = _cache_state(info)
+    if state != "built":
+        raise MemoryRunError(f"{PROJECT}: the load into the empty cache directory reports the cache state {state!r}, not 'built'")
+    seconds = info.details["cache"].get("build_seconds")
+    if type(seconds) not in (int, float) or seconds < 0:
+        raise MemoryRunError(f"{PROJECT}: the load that built reports the build's seconds {seconds!r}")
+    return {
+        "cache_state": state,
+        "build_seconds": seconds,
+        "loading_seconds": loading_seconds,
+        "readings": {"peak_footprint_bytes": footprint},
+        "file_term": {"rule": BUILD_FILE_TERM_RULE, "files": [], "bytes": 0},
+        "reading": {"rule": BUILD_READING_RULE, "bytes": footprint},
+        "budgets": budget_verdicts(footprint),
+    }
+
+
+def _write_record(
+    model: Mapping[str, Any],
+    adapter: Adapter,
+    measured: _Measured,
+    request_set: Any,
+    started: datetime,
+    report: machine.MachineReport,
+    term: Mapping[str, Any],
+    weight_bytes: int,
+    model_dir: Path,
+    out: Path,
+    *,
+    build: Mapping[str, Any] | None,
+) -> Path:
+    """The record of one measured run, with the build block where the run
+    made one; the estimate's weight term is `weight_bytes`."""
+    info = measured.info
     record = memory_record(
         model=model["name"],
         configuration=adapter.configuration,
@@ -654,11 +902,17 @@ def run_configuration(
         started=started,
         request_set=request_set,
         machine_report=report,
-        run={"loading_seconds": loading_seconds, "warmup_seconds": warmup.seconds, "timed_seconds": timed.seconds},
-        readings={"peak_footprint_bytes": peak_footprint, "peak_resident_bytes": resident, "peak_resident_source": source},
+        run={
+            "loading_seconds": measured.loading_seconds,
+            "warmup_seconds": measured.warmup.seconds,
+            "timed_seconds": measured.timed.seconds,
+        },
+        readings=measured.readings,
         file_term_=term,
-        estimate_=configuration_estimate(read_config(model_dir), sum(entry["bytes"] for entry in files), info.settings),
+        estimate_=configuration_estimate(read_config(model_dir), weight_bytes, info.settings),
     )
+    if build is not None:
+        record["build"] = dict(build)
     return write(record, out / model["dir"])
 
 
@@ -792,14 +1046,23 @@ def problems(record: Any) -> list[str]:
         if "batch_tokens" in estimate_:
             inner.count("batch_tokens", minimum=1)
         # The MLX path's estimate carries its six terms, the weight term zero
-        # and the cache term zero under the tight limit; the own path's
-        # carries four, and so does every record written before step 8.
+        # and the cache term zero under the tight limit; the llama.cpp path's
+        # five, its copy term zero; the own path's four, and so does every
+        # record written before step 8.
         mlx = estimate_.get("backend") == BACKEND_MLX
-        if "backend" in estimate_ and not mlx:
-            found.append(f"estimate.backend is {estimate_.get('backend')!r}; only {BACKEND_MLX!r} is written")
-        terms = ESTIMATE_TERMS_MLX if mlx else ESTIMATE_TERMS
+        llama = estimate_.get("backend") == BACKEND_LLAMACPP
+        if "backend" in estimate_ and not (mlx or llama):
+            found.append(
+                f"estimate.backend is {estimate_.get('backend')!r}; only {BACKEND_MLX!r} and {BACKEND_LLAMACPP!r} are written"
+            )
+        terms = ESTIMATE_TERMS_MLX if mlx else ESTIMATE_TERMS_LLAMA if llama else ESTIMATE_TERMS
         for key in terms:
-            inner.count(key, minimum=0 if key in ("weight_bytes", "runtime_bytes", "cache_bytes") and mlx else 1)
+            zero_allowed = (key in ("weight_bytes", "runtime_bytes", "cache_bytes") and mlx) or (key == "copy_bytes" and llama)
+            inner.count(key, minimum=0 if zero_allowed else 1)
+        if llama:
+            inner.equal("copy_bytes", 0)
+            if term is not None and term.get("rule") != FILE_TERM_RULE_CACHED:
+                found.append("estimate.backend names the llama.cpp path, and the file term is not the cached file's")
         if mlx:
             inner.equal("weight_bytes", 0)
             inner.text("cache_rule")
@@ -810,7 +1073,7 @@ def problems(record: Any) -> list[str]:
         inner.typed("above_reading", bool)
         if all(type(estimate_.get(key)) is int for key in terms + ("bytes",)):
             if estimate_["bytes"] != sum(estimate_[key] for key in terms):
-                found.append(f"estimate.bytes is not the sum of its {'six' if mlx else 'four'} terms")
+                found.append(f"estimate.bytes is not the sum of its {'six' if mlx else 'five' if llama else 'four'} terms")
             # A copying configuration's weight term is the files' bytes, which
             # its zero file term no longer states; the term is then held to
             # being a count alone (above).
@@ -821,11 +1084,64 @@ def problems(record: Any) -> list[str]:
                     found.append("estimate.difference_bytes is not the estimate minus the reading")
                 if estimate_.get("above_reading") != (estimate_["difference_bytes"] >= 0):
                     found.append("estimate.above_reading does not follow from difference_bytes")
+    if "build" in record:
+        found.extend(build_problems(record["build"]))
+    return found
+
+
+def build_problems(build: Any) -> list[str]:
+    """Name everything in which a record's `build` block departs from its
+    layout and arithmetic (module header, "The build reading")."""
+    if not isinstance(build, dict):
+        return ["build is not an object"]
+    found: list[str] = []
+    check = records._Check(build, found, "build.")
+    check.equal("cache_state", "built")
+    check.seconds("build_seconds")
+    check.seconds("loading_seconds")
+    check.count("hit_load_footprint_bytes", minimum=1)
+    readings = check.mapping("readings")
+    footprint = None
+    if readings is not None:
+        records._Check(readings, found, "build.readings.").count("peak_footprint_bytes", minimum=1)
+        footprint = readings.get("peak_footprint_bytes")
+    term = check.mapping("file_term")
+    if term is not None:
+        inner = records._Check(term, found, "build.file_term.")
+        inner.equal("rule", BUILD_FILE_TERM_RULE)
+        inner.equal("bytes", 0)
+        if term.get("files") != []:
+            found.append("build.file_term.files is not empty under the rule of the f16 cast")
+    reading = check.mapping("reading")
+    reading_bytes = None
+    if reading is not None:
+        inner = records._Check(reading, found, "build.reading.")
+        inner.equal("rule", BUILD_READING_RULE)
+        inner.count("bytes", minimum=1)
+        reading_bytes = reading.get("bytes")
+        if type(footprint) is int and term is not None and type(term.get("bytes")) is int:
+            if reading_bytes != footprint + term["bytes"]:
+                found.append("build.reading.bytes is not the build's peak footprint plus its file term")
+    budgets = build.get("budgets")
+    if type(reading_bytes) is int and budgets != budget_verdicts(reading_bytes):
+        found.append("build.budgets do not follow from the build's reading and the budgets of C8")
+    estimate_ = check.mapping("estimate")
+    if estimate_ is not None:
+        inner = records._Check(estimate_, found, "build.estimate.")
+        inner.text("source")
+        for key in BUILD_ESTIMATE_TERMS:
+            inner.count(key, minimum=1)
+        inner.count("bytes", minimum=1)
+        if all(type(estimate_.get(key)) is int for key in BUILD_ESTIMATE_TERMS + ("bytes",)):
+            if estimate_["bytes"] != sum(estimate_[key] for key in BUILD_ESTIMATE_TERMS):
+                found.append("build.estimate.bytes is not the sum of its two terms")
     return found
 
 
 ESTIMATE_TERMS = ("weight_bytes", "copy_bytes", "table_bytes", "activation_bytes")
 ESTIMATE_TERMS_MLX = ESTIMATE_TERMS + ("runtime_bytes", "cache_bytes")
+ESTIMATE_TERMS_LLAMA = ESTIMATE_TERMS + ("runtime_bytes",)
+BUILD_ESTIMATE_TERMS = ("table_bytes", "activation_bytes")
 
 
 def check(record: Any) -> None:

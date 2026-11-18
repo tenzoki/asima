@@ -1,6 +1,7 @@
 //! Compiles the Objective-C Metal host module with the system clang and links
 //! it, with the frameworks it needs, into every crate that uses this library;
-//! links the archives of the mlx-c build that the MLX path runs on; and bakes
+//! links the archives of the mlx-c build that the MLX path runs on and those
+//! of the llama.cpp library build that the llama.cpp path runs on; and bakes
 //! the build's identity into the library for `asirl_version` and
 //! `asirl_build` of the C interface (plan step 31).
 //!
@@ -64,6 +65,26 @@
 //! MLX's shader library `mlx.metallib` is not linked: the caller places it,
 //! and the MLX path names its location to MLX before the first GPU
 //! operation (`crate::mlx`, `# The shader library`).
+//!
+//! # The llama.cpp archives
+//!
+//! The script links the archives `bench/tools/build_llamacpp.sh` installed
+//! for the library build (`make llamacpp`, rebuilt at the M2 baseline by
+//! step 28 of the layer plan): [`LLAMACPP_ARCHIVES`] from the `build_dir`
+//! the list names for llama.cpp, with the same `-bundle` modifier. Their
+//! undefined symbols, read with `nm -g -u` on 2026-11-18, need nothing
+//! beyond what is linked already: Metal (`MTLCreateSystemDefaultDevice`,
+//! `MTLCopyAllDevices` and the `MTL*` classes), Foundation (`NSString`,
+//! `NSURL`, `NSLock` and four more classes), Accelerate (`cblas_sgemm` of
+//! `libggml-blas.a`), libobjc, libc++ and libSystem (libdispatch and pthread
+//! among it). The Metal shaders are embedded in `libggml-metal.a`
+//! (`GGML_METAL_EMBED_LIBRARY`), so no shader file is placed. Neither
+//! project's archives define a symbol the other's linked members define:
+//! `libggml-base.a` and mlx-c's `libgguflib.a` share the name `gguf_get_key`,
+//! and no object linked from mlx-c references it, so its member is never
+//! loaded (the `make audit-own-code` link line shows both archives and the
+//! link succeeds without a duplicate). A missing archive fails the build,
+//! naming it and `make llamacpp`.
 
 use std::env;
 use std::fs;
@@ -80,6 +101,10 @@ const ARCHIVE_NAME: &str = "metal_host";
 /// MLX's GGUF loader, which its build leaves as an archive of its own (the
 /// build records under `bench/results/mlxc-build/`).
 const MLXC_ARCHIVES: &[&str] = &["mlxc", "mlx", "jaccl", "gguflib"];
+/// The archives of the llama.cpp library build, by the names `-l` takes, each
+/// a static library in the build directory of the list (module header,
+/// `# The llama.cpp archives`).
+const LLAMACPP_ARCHIVES: &[&str] = &["llama", "ggml", "ggml-base", "ggml-cpu", "ggml-blas", "ggml-metal"];
 /// The list of admitted foreign archives, relative to the workspace root.
 const FOREIGN_LIST: &str = "runtime/foreign-libraries.json";
 /// The CPU target of the own objects (module header, `# The targets`); the
@@ -139,6 +164,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=Metal");
 
     link_mlxc(&workspace.join(list_string(&list, Some("mlx-c"), "build_dir", &list_path)));
+    link_llamacpp(&workspace.join(list_string(&list, Some("llama.cpp"), "build_dir", &list_path)));
 
     build_identity(&workspace, &deployment_target);
 }
@@ -203,6 +229,24 @@ fn link_mlxc(directory: &Path) {
     }
     println!("cargo:rustc-link-lib=framework=Accelerate");
     println!("cargo:rustc-link-lib=dylib=c++");
+}
+
+/// Emits the link line of the llama.cpp archives in `directory` (module
+/// header, `# The llama.cpp archives`); fails the build when one is missing.
+fn link_llamacpp(directory: &Path) {
+    for name in LLAMACPP_ARCHIVES {
+        let archive = directory.join(format!("lib{name}.a"));
+        println!("cargo:rerun-if-changed={}", archive.display());
+        assert!(
+            archive.is_file(),
+            "{} is missing; the llama.cpp path links the library build's archives from the build directory {FOREIGN_LIST} names (run `make llamacpp`)",
+            archive.display()
+        );
+    }
+    println!("cargo:rustc-link-search=native={}", directory.display());
+    for name in LLAMACPP_ARCHIVES {
+        println!("cargo:rustc-link-lib=static:-bundle={name}");
+    }
 }
 
 /// Whether `target` exists and is at least as new as every input.

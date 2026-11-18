@@ -61,6 +61,14 @@
 //! run shows on bge-m3 as well. Both lines are reported and gate nothing;
 //! each model passes C7 through the MLX path in `closeness.rs`.
 //!
+//! # The llama.cpp path
+//!
+//! With `ASIRL_BACKEND=llamacpp` (layer plan step 11) the test gates on the
+//! own path as above and prints, in place of the third line, that the
+//! llama.cpp path has no per-level comparison: the library's graph exposes
+//! no hidden state between levels, and `asirl::pipeline::embed::hidden_states`
+//! refuses that path. `closeness.rs` holds it to the bar of C7.
+//!
 //! # Tolerance
 //!
 //! |Δ| ≤ 3e-3 + 1e-4 · |reference| per element. The relative term and,
@@ -458,6 +466,7 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     let mut compared_models = 0usize;
     let overridden = path_from_env();
     let mlx_selected = std::env::var_os(Backend::VARIABLE).is_some_and(|value| !value.is_empty());
+    let llamacpp_selected = std::env::var(Backend::VARIABLE).is_ok_and(|value| value == Backend::LlamaCpp.name());
     // The own path, whatever the variable selects (module header, `# The
     // MLX path of the experiment`).
     let own = Some(Backend::Own);
@@ -479,7 +488,13 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
         // runtime ships for the model, under the tolerance of its
         // activation type.
         report_not_gating(&models, &reference, dir, own, selected, "measured path:");
-        if mlx_selected {
+        if llamacpp_selected {
+            // The llama.cpp path exposes no hidden state per level (module
+            // header, `# The llama.cpp path`); closeness.rs holds it to C7.
+            println!(
+                "layers {dir}: llama.cpp path: no per-level comparison, its graph is the library's; closeness.rs holds it to C7"
+            );
+        } else if mlx_selected {
             // The MLX path, reported and not gating, under the variable.
             report_not_gating(&models, &reference, dir, None, selected, "MLX path:");
         }

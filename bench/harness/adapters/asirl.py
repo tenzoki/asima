@@ -102,6 +102,26 @@ limit the runtime did not apply or a transcription that drifted from
 `default` wraps the mapped weight files as GPU buffers (the invariant its
 file term rests on), the MLX configurations copy every weight and wrap none.
 
+The llama.cpp configuration (layer plan `261115-1524-…`, step 11). With
+`ASIRL_BACKEND=llamacpp` in the environment the adapter offers the one
+configuration `llamacpp-f16` in place of `default`, for the models the
+runtime's llama.cpp path serves (`model_type` `qwen3` as an embedder); the
+runner's environment carries the variable, and its flags carry
+`--cache-dir` with the cache directory `build/asirl-cache/` (git-ignored,
+made by the runner where missing), where the load builds the f16 GGUF file
+the path runs on and finds it on every later load. The runner reports the
+cache state and the build's duration under `details.cache` (spec C5.9); the
+adapter takes the backend's facts into `settings`. `wraps_weight_files`
+answers that the configuration wraps a mapped file, the cached GGUF, and
+`builds_cached_file` answers that it runs from a cached file, so that
+`memory.py` makes its build reading in an empty directory of its own, which
+it hands the adapter through `use_cache_dir`. The configuration is keyed by
+the environment as the MLX ones are, which issue `261117-1311-…` (the
+adapter picks the backend by environment) names; it is one candidate, so
+the selection question of issue `261117-2122-…` does not arise for it.
+`ASIRL_LLAMACPP_UBATCH`, the runtime's screening override, is removed from
+the runner's environment, so a record carries the runtime's own value.
+
 The chip class (companion plan
 `261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`,
 steps 29 and 30). The runner's `info` reply names the class the load ran
@@ -164,6 +184,8 @@ KINDS_NOT_YET = {"generate": "step 53"}
 # beside it, and the configuration names of the MLX path.
 BACKEND_VARIABLE = "ASIRL_BACKEND"
 BACKEND_MLX = "mlx"
+BACKEND_LLAMACPP = "llamacpp"
+BACKENDS = (BACKEND_MLX, BACKEND_LLAMACPP)
 MASK_FORM_VARIABLE = "ASIRL_MLX_MASK_FORM"
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
 
@@ -204,6 +226,18 @@ def mlx_configurations() -> dict[str, int | None]:
 
 MLX_CONFIGURATIONS = tuple(mlx_configurations())
 
+# The llama.cpp configuration (module header): its name, the cache
+# directory the runner is given, the runtime's screening override the
+# runner's environment drops, and what the path does in words.
+LLAMACPP_CONFIGURATION = "llamacpp-f16"
+CACHE_DIR = Path("build/asirl-cache")
+UBATCH_VARIABLE = "ASIRL_LLAMACPP_UBATCH"
+LLAMACPP_LOAD = (
+    "the published weights cast to f16 by the runtime's own converter into a GGUF file in the cache directory, "
+    "mapped by llama.cpp with every layer on the GPU"
+)
+LLAMACPP_NORMALISE = "L2, in the runtime's llama.cpp path over the pooled float32 vector, accumulated in float64"
+
 # What the MLX path does, in the words the MLX runner's record uses for the
 # same facts (bench/results/compare-encoders/<model>/*-mlx.json, `settings`).
 MLX_LOAD = "every floating-point parameter copied into MLX arrays as fp16; the three projections fused"
@@ -224,36 +258,54 @@ def _refuse_kind_not_served(model: Mapping[str, Any]) -> None:
 
 
 def backend() -> str | None:
-    """The backend `ASIRL_BACKEND` selects: `mlx`, or `None` when the
-    variable is unset or empty (the own path). Any other value is refused,
-    as the runtime refuses it."""
+    """The backend `ASIRL_BACKEND` selects: `mlx` or `llamacpp`, or `None`
+    when the variable is unset or empty (the own path). Any other value is
+    refused, as the runtime refuses it."""
     value = os.environ.get(BACKEND_VARIABLE, "")
     if value == "":
         return None
-    if value != BACKEND_MLX:
-        raise AdapterError(f"{BACKEND_VARIABLE} is {value!r}; the experiment switch takes {BACKEND_MLX}, and unset selects the own path")
-    return BACKEND_MLX
+    if value not in BACKENDS:
+        raise AdapterError(
+            f"{BACKEND_VARIABLE} is {value!r}; the switch takes {' or '.join(BACKENDS)}, and unset selects the own path"
+        )
+    return value
 
 
 def configuration_names() -> list[str]:
     """The configurations the adapter offers under the environment (module
-    header): `default`, or the MLX names while the switch stands."""
-    if backend() != BACKEND_MLX:
-        return [DEFAULT_CONFIGURATION]
-    return list(MLX_CONFIGURATIONS)
+    header): `default`, the MLX names while `mlx` stands, or
+    `llamacpp-f16` while `llamacpp` stands."""
+    selected = backend()
+    if selected == BACKEND_MLX:
+        return list(MLX_CONFIGURATIONS)
+    if selected == BACKEND_LLAMACPP:
+        return [LLAMACPP_CONFIGURATION]
+    return [DEFAULT_CONFIGURATION]
+
+
+def _all_configurations() -> list[str]:
+    return [DEFAULT_CONFIGURATION, *MLX_CONFIGURATIONS, LLAMACPP_CONFIGURATION]
 
 
 def wraps_weight_files(configuration: str) -> bool:
-    """Whether `configuration` wraps the mapped weight files as GPU buffers
-    (module header): `default` does, the MLX configurations copy every
-    weight and do not. `memory.py` asks this for the file term of its record."""
-    if configuration == DEFAULT_CONFIGURATION:
+    """Whether `configuration` wraps a mapped weight file as GPU buffers
+    (module header): `default` its weight files, `llamacpp-f16` the cached
+    GGUF; the MLX configurations copy every weight and do not. `memory.py`
+    asks this for the file term of its record."""
+    if configuration in (DEFAULT_CONFIGURATION, LLAMACPP_CONFIGURATION):
         return True
     if configuration in MLX_CONFIGURATIONS:
         return False
-    raise AdapterContractError(
-        f"{PROJECT}: no configuration {configuration}; the names are {DEFAULT_CONFIGURATION}, {', '.join(MLX_CONFIGURATIONS)}"
-    )
+    raise AdapterContractError(f"{PROJECT}: no configuration {configuration}; the names are {', '.join(_all_configurations())}")
+
+
+def builds_cached_file(configuration: str) -> bool:
+    """Whether `configuration` runs from a file the runtime builds into the
+    cache directory (module header): `llamacpp-f16` does. `memory.py` asks
+    this for the build reading."""
+    if configuration not in _all_configurations():
+        raise AdapterContractError(f"{PROJECT}: no configuration {configuration}; the names are {', '.join(_all_configurations())}")
+    return configuration == LLAMACPP_CONFIGURATION
 
 
 def expected_cache_limit(configuration: str, model_dir: Path) -> int | None:
@@ -277,8 +329,12 @@ def runner_environment(configuration: str) -> dict[str, str]:
     needs them and removed otherwise, so that the runtime takes the path and
     the rule the configuration names whatever else the environment holds."""
     environment = {
-        key: value for key, value in os.environ.items() if key not in (BACKEND_VARIABLE, CACHE_MULTIPLE_VARIABLE)
+        key: value
+        for key, value in os.environ.items()
+        if key not in (BACKEND_VARIABLE, CACHE_MULTIPLE_VARIABLE, UBATCH_VARIABLE)
     }
+    if configuration == LLAMACPP_CONFIGURATION:
+        environment[BACKEND_VARIABLE] = BACKEND_LLAMACPP
     if configuration in MLX_CONFIGURATIONS:
         environment[BACKEND_VARIABLE] = BACKEND_MLX
         if configuration != MLX_CONFIGURATION:
@@ -301,8 +357,9 @@ def mlx_versions(root: Path) -> dict[str, str]:
 
 
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
-    """The configuration `default`, or the MLX configurations while
-    `ASIRL_BACKEND=mlx` stands (module header)."""
+    """The configuration `default`, the MLX configurations while
+    `ASIRL_BACKEND=mlx` stands, or `llamacpp-f16` while
+    `ASIRL_BACKEND=llamacpp` stands (module header)."""
     _refuse_kind_not_served(context.model)
     return [Candidate(name) for name in configuration_names()]
 
@@ -335,6 +392,7 @@ def create(context: AdapterContext) -> Adapter:
     if not runner.is_file():
         raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
     cache_limit = expected_cache_limit(configuration, model_dir) if configuration in MLX_CONFIGURATIONS else None
+    cache_dir = root / CACHE_DIR if configuration == LLAMACPP_CONFIGURATION else None
     return AsirlAdapter(
         root=root,
         runner=runner,
@@ -342,6 +400,7 @@ def create(context: AdapterContext) -> Adapter:
         model_files=tuple(files),
         kind=kind,
         arguments=arguments(model, token_limit(context)),
+        cache_dir=cache_dir,
         configuration=configuration,
         environment=runner_environment(configuration),
         pooling=model.get("pooling"),
@@ -438,6 +497,7 @@ class AsirlAdapter(Adapter):
         environment: Mapping[str, str] | None = None,
         pooling: str | None = None,
         cache_limit: int | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
         self._root = root
         self._runner = runner
@@ -449,7 +509,16 @@ class AsirlAdapter(Adapter):
         self._environment = dict(os.environ if environment is None else environment)
         self._pooling = pooling
         self._cache_limit = cache_limit
+        self._cache_dir = cache_dir
         self._process: subprocess.Popen | None = None
+
+    def use_cache_dir(self, path: Path) -> None:
+        """Gives the runner the cache directory `path` in place of
+        `build/asirl-cache/` from the next load on: `memory.py`'s build
+        reading hands it an empty directory of its own (module header)."""
+        if self._cache_dir is None:
+            raise AdapterContractError(f"{PROJECT}: the configuration {self.configuration} runs from no cached file")
+        self._cache_dir = Path(path)
 
     # --- The child process ---------------------------------------------------------
 
@@ -457,6 +526,8 @@ class AsirlAdapter(Adapter):
         if self._process is not None:
             raise AdapterContractError(f"{PROJECT}: load called while the runner is running")
         command = [str(self._runner), "--model", str(self._model_dir), *self._arguments]
+        if self._cache_dir is not None:
+            command += ["--cache-dir", str(self._cache_dir)]
         try:
             self._process = subprocess.Popen(
                 command,
@@ -547,6 +618,8 @@ class AsirlAdapter(Adapter):
         details["model_dir"] = str(self._model_dir)
         if self.configuration in MLX_CONFIGURATIONS:
             settings.update(self._mlx_settings(details))
+        if self.configuration == LLAMACPP_CONFIGURATION:
+            settings.update(self._llamacpp_settings(details))
         return ProjectInfo(version=version, settings=settings, model_files=self._model_files, details=details)
 
     def _mlx_settings(self, details: Mapping[str, Any]) -> dict[str, Any]:
@@ -607,6 +680,33 @@ class AsirlAdapter(Adapter):
             "memory_limit_bytes": memory_limit,
             "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
             **mlx_versions(self._root),
+        }
+
+    def _llamacpp_settings(self, details: Mapping[str, Any]) -> dict[str, Any]:
+        """The record's `settings` of the llama.cpp configuration (module
+        header): the backend the runner reports and the path's facts; the
+        cache state stays in `details.cache`, where the runner reports it,
+        since it differs between two loads of one configuration."""
+        reported = details.get("backend")
+        if not isinstance(reported, Mapping) or reported.get("backend") != BACKEND_LLAMACPP:
+            got = reported.get("backend") if isinstance(reported, Mapping) else None
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_LLAMACPP} and the runner "
+                f"reports {got!r}; the runner did not take {BACKEND_VARIABLE} from its environment"
+            )
+        cache = details.get("cache")
+        if not isinstance(cache, Mapping) or cache.get("state") not in ("hit", "built"):
+            state = cache.get("state") if isinstance(cache, Mapping) else None
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} runs from a cached file and the runner reports the "
+                f"cache state {state!r}; rebuild it with {BUILD_TARGET}"
+            )
+        return {
+            "backend": BACKEND_LLAMACPP,
+            "load": LLAMACPP_LOAD,
+            "pooling": self._pooling,
+            "normalise": LLAMACPP_NORMALISE,
+            "n_ubatch": memory.LLAMA_UBATCH,
         }
 
     def run(self, requests: Sequence[Request]) -> RunResult:

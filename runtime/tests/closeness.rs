@@ -76,6 +76,17 @@
 //! 27 953 (share 1.0); bge-m3-zeroshot-v2.0-c 999 of 1 000 pair labels
 //! identical, mean absolute probability difference 0.000467.
 //!
+//! # The llama.cpp path
+//!
+//! With `ASIRL_BACKEND=llamacpp` (layer plan step 11) both tests run
+//! Qwen3-Embedding-0.6B over llama.cpp (`runtime/src/llama/embedder.rs`)
+//! from an f16 GGUF the load builds into a scratch cache directory under the
+//! system's temporary directory, removed afterwards, never `models/`: the
+//! test loads twice, holds the first load to the cache state `Built` and
+//! the second to `Hit`, prints both with the build's duration, and runs the
+//! check set on the second. `every_text` gates on C7 through that path as
+//! through the others.
+//!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it runs the model's frozen request set
 //! (`bench/requests/<model>/requests.jsonl`, one call per request, as the
@@ -88,11 +99,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use asirl::cache::CacheState;
 use asirl::error::Code;
 use asirl::gpu::Device;
 use asirl::json::Value;
 use asirl::model::encoder_bert::PathOptions;
-use asirl::model::{LoadOptions, Model};
+use asirl::model::{Backend, LoadOptions, Model};
 use asirl::pipeline::timers::Timers;
 use asirl::pipeline::{EmbedOptions, LabelOptions};
 
@@ -338,6 +350,13 @@ fn path_from_env() -> Option<PathOptions> {
 /// (`ASIRL_BACKEND=mlx`) its mask form and the linked MLX's version.
 fn describe(model: &Model) -> String {
     let path = model.path();
+    if let asirl::model::ModelPath::EmbedderLlama(llama) = path {
+        let settings = llama.settings();
+        return format!(
+            "llama.cpp, n_ctx {} n_ubatch {} n_seq_max {}",
+            settings.rows, settings.ubatch, settings.sequences
+        );
+    }
     if let asirl::model::ModelPath::EncoderBertMlx(mlx) = path {
         return format!(
             "{} over MLX {}, mask form {}",
@@ -349,9 +368,70 @@ fn describe(model: &Model) -> String {
     path.options().describe()
 }
 
+/// A scratch cache directory, removed when dropped (module header, `# The
+/// llama.cpp path`).
+struct ScratchCache(PathBuf);
+
+impl ScratchCache {
+    fn new() -> ScratchCache {
+        let dir = std::env::temp_dir().join(format!("asirl-closeness-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+        ScratchCache(dir)
+    }
+}
+
+impl Drop for ScratchCache {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Whether `ASIRL_BACKEND` selects the llama.cpp path.
+fn llamacpp_selected() -> bool {
+    std::env::var(Backend::VARIABLE).is_ok_and(|value| value == Backend::LlamaCpp.name())
+}
+
+/// The llama.cpp path's two loads into an empty scratch cache (module
+/// header, `# The llama.cpp path`): the first builds, the second hits, and
+/// the second is the model the test runs.
+fn load_llamacpp(models: &Path, dir: &str, selected: bool, cache: &ScratchCache) -> Option<Model> {
+    let options = LoadOptions { path: path_from_env(), cache_dir: Some(cache.0.clone()), ..LoadOptions::default() };
+    let mut loaded = None;
+    for (attempt, expected) in [(1, CacheState::Built), (2, CacheState::Hit)] {
+        let device = Device::open().expect("a Metal device");
+        // The first model is released before the second loads, so that two
+        // contexts are never held at once.
+        drop(loaded.take());
+        match Model::load(&models.join(dir), device, &options) {
+            Ok(model) => {
+                println!(
+                    "closeness {dir}: load {attempt} over llama.cpp in {:.3} s, cache state {:?} ({}){}",
+                    model.load_seconds(),
+                    model.cache_state(),
+                    model.cache_state().number(),
+                    model.cache_build_seconds().map(|seconds| format!(", built in {seconds:.3} s")).unwrap_or_default()
+                );
+                assert_eq!(model.cache_state(), expected, "load {attempt} into the scratch cache");
+                loaded = Some(model);
+            }
+            Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
+                println!("closeness {dir}: skipped, {error}");
+                return None;
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+    loaded
+}
+
 /// Loads `dir` with the options `ASIRL_PATH` names and on the backend
 /// `ASIRL_BACKEND` selects (`Model::load` reads it; unset is the own path).
 fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
+    if llamacpp_selected() {
+        let cache = ScratchCache::new();
+        return load_llamacpp(models, dir, selected, &cache);
+    }
     let device = Device::open().expect("a Metal device");
     let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
     match Model::load(&models.join(dir), device, &options) {

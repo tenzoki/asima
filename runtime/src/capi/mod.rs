@@ -65,6 +65,13 @@ pub const ASIRL_BACKEND_MLX: i32 = 2;
 /// `ASIRL_BACKEND_LLAMACPP` of the header: llama.cpp.
 pub const ASIRL_BACKEND_LLAMACPP: i32 = 3;
 
+/// `ASIRL_CACHE_UNUSED` of the header: the load needed no cached file.
+pub const ASIRL_CACHE_UNUSED: i32 = 0;
+/// `ASIRL_CACHE_HIT` of the header: the load found the cached file.
+pub const ASIRL_CACHE_HIT: i32 = 1;
+/// `ASIRL_CACHE_BUILT` of the header: the load built the cached file.
+pub const ASIRL_CACHE_BUILT: i32 = 2;
+
 /// `ASIRL_CHIP_CLASS_M2` of the header: a GPU of the Apple8 family.
 pub const ASIRL_CHIP_CLASS_M2: i32 = ChipClass::M2 as i32;
 /// `ASIRL_CHIP_CLASS_M3` of the header: a GPU of the Apple9 family or later.
@@ -140,22 +147,31 @@ pub struct asirl_load_options {
     pub backend: i32,
     /// The location of `mlx.metallib`; NULL for beside the executable.
     pub shader_library: *const c_char,
+    /// The cache directory; NULL for none, which a load whose path needs a
+    /// cached file refuses.
+    pub cache_dir: *const c_char,
 }
 
 impl Default for asirl_load_options {
     fn default() -> Self {
-        asirl_load_options { memory_limit: 0, backend: ASIRL_BACKEND_ROUTED, shader_library: ptr::null() }
+        asirl_load_options {
+            memory_limit: 0,
+            backend: ASIRL_BACKEND_ROUTED,
+            shader_library: ptr::null(),
+            cache_dir: ptr::null(),
+        }
     }
 }
 
 impl asirl_load_options {
     /// The options as the loader takes them; an unknown backend number, or a
-    /// shader-library location that is not UTF-8, is an argument error.
+    /// shader-library or cache location that is not UTF-8, is an argument
+    /// error.
     ///
     /// # Safety
     ///
-    /// `shader_library` is NULL or a NUL-terminated string that outlives the
-    /// call.
+    /// `shader_library` and `cache_dir` are each NULL or a NUL-terminated
+    /// string that outlives the call.
     unsafe fn to_options(self) -> Result<LoadOptions, Error> {
         let backend = match self.backend {
             ASIRL_BACKEND_ROUTED => None,
@@ -174,10 +190,17 @@ impl asirl_load_options {
             // SAFETY: the caller's contract above.
             Some(PathBuf::from(unsafe { text_argument(self.shader_library, "shader_library") }?))
         };
+        let cache_dir = if self.cache_dir.is_null() {
+            None
+        } else {
+            // SAFETY: the caller's contract above.
+            Some(PathBuf::from(unsafe { text_argument(self.cache_dir, "cache_dir") }?))
+        };
         Ok(LoadOptions {
             memory_limit: (self.memory_limit > 0).then_some(self.memory_limit),
             backend,
             shader_library,
+            cache_dir,
             ..LoadOptions::default()
         })
     }
@@ -287,8 +310,8 @@ pub extern "C" fn asirl_build() -> *const c_char {
 /// # Safety
 ///
 /// `dir` is a NUL-terminated string; `options` is NULL or points to a
-/// `asirl_load_options` whose `shader_library` is NULL or a NUL-terminated
-/// string; `out` is a valid pointer to write; `error` is NULL
+/// `asirl_load_options` whose `shader_library` and `cache_dir` are each NULL
+/// or a NUL-terminated string; `out` is a valid pointer to write; `error` is NULL
 /// or one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn asirl_model_load(
@@ -473,6 +496,32 @@ pub unsafe extern "C" fn asirl_model_backend_limits(
     1
 }
 
+/// How the model's load used the cache (header: `asirl_model_cache_state`):
+/// `ASIRL_CACHE_HIT` or `ASIRL_CACHE_BUILT` on a path that loads a cached
+/// file, `ASIRL_CACHE_UNUSED` on the others and for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_cache_state(model: *const asirl_model) -> i32 {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(|model| model.cache_state().number())).unwrap_or(ASIRL_CACHE_UNUSED)
+}
+
+/// The seconds the load spent building the cached file (header:
+/// `asirl_model_cache_build_seconds`); 0 where the load built nothing and
+/// for NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_cache_build_seconds(model: *const asirl_model) -> f64 {
+    // SAFETY: the caller's contract above.
+    guarded(|| unsafe { model_ref(model) }.map(|model| model.cache_build_seconds().unwrap_or(0.0))).unwrap_or(0.0)
+}
+
 /// The code of an error (header: `asirl_error_code`); 0 for NULL.
 ///
 /// # Safety
@@ -517,18 +566,25 @@ pub unsafe extern "C" fn asirl_error_free(error: *mut asirl_error) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::CacheState;
 
     #[test]
     fn the_load_options_carry_the_backend_and_the_shader_library() {
         let routed = unsafe { asirl_load_options::default().to_options() }.expect("the defaults");
         assert_eq!(routed, LoadOptions::default());
         let location = c"/somewhere/mlx.metallib";
-        let named =
-            asirl_load_options { memory_limit: 7, backend: ASIRL_BACKEND_MLX, shader_library: location.as_ptr() };
+        let cache = c"/somewhere/asirl-cache";
+        let named = asirl_load_options {
+            memory_limit: 7,
+            backend: ASIRL_BACKEND_MLX,
+            shader_library: location.as_ptr(),
+            cache_dir: cache.as_ptr(),
+        };
         let options = unsafe { named.to_options() }.expect("the options");
         assert_eq!(options.memory_limit, Some(7));
         assert_eq!(options.backend, Some(Backend::Mlx));
         assert_eq!(options.shader_library, Some(PathBuf::from("/somewhere/mlx.metallib")));
+        assert_eq!(options.cache_dir, Some(PathBuf::from("/somewhere/asirl-cache")));
         for (number, backend) in [(ASIRL_BACKEND_OWN, Backend::Own), (ASIRL_BACKEND_LLAMACPP, Backend::LlamaCpp)] {
             let options = asirl_load_options { backend: number, ..asirl_load_options::default() };
             assert_eq!(unsafe { options.to_options() }.expect("a backend").backend, Some(backend));
@@ -608,6 +664,14 @@ mod tests {
         // SAFETY: NULL is accepted; the two pointers are valid to write.
         assert_eq!(unsafe { asirl_model_backend_limits(ptr::null(), &raw mut memory, &raw mut cache) }, 0);
         assert_eq!((memory, cache), (7, 7));
+        // SAFETY: NULL is accepted.
+        assert_eq!(unsafe { asirl_model_cache_state(ptr::null()) }, ASIRL_CACHE_UNUSED);
+        // SAFETY: NULL is accepted.
+        assert!(unsafe { asirl_model_cache_build_seconds(ptr::null()) }.to_bits() == 0, "0 seconds for NULL");
+        assert_eq!(
+            [ASIRL_CACHE_UNUSED, ASIRL_CACHE_HIT, ASIRL_CACHE_BUILT],
+            [CacheState::Unused.number(), CacheState::Hit.number(), CacheState::Built.number()]
+        );
     }
 
     /// A scratch model directory holding one `config.json` of `text`, under

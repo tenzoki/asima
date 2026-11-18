@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "f06a574a-dead-4644-a1cb-b1e04b47531e",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261118-1001-gguf-get-key-is-defined-in-both-mlx-cs-libgguflib-and-llamacpps-libggml-base-so-link-order-picks-the-definition.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

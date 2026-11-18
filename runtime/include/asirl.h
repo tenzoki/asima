@@ -16,13 +16,18 @@
  * archives of the two foreign projects runtime/foreign-libraries.json
  * lists. Beside the archive, the link line names `-lobjc -framework
  * Foundation -framework Metal`, the mlx-c archives `-lmlxc -lmlx -ljaccl
- * -lgguflib` from the build directory the list names (`make mlxc`), and
- * `-framework Accelerate -lc++`, which those archives need (and the C
- * library, which every link has). `make audit-own-code` holds it to that.
+ * -lgguflib` from the build directory the list names (`make mlxc`), the
+ * llama.cpp archives `-lllama -lggml -lggml-base -lggml-cpu -lggml-blas
+ * -lggml-metal` from the build directory the list names for it (`make
+ * llamacpp`), and `-framework Accelerate -lc++`, which those archives need
+ * (and the C library, which every link has). `make audit-own-code` holds
+ * it to that.
  * The library and the archives are built for macOS 27.0, the minimum
  * system. A model that runs over MLX needs MLX's shader library
  * `mlx.metallib` at run time: beside the caller's executable, or where the
- * load option `shader_library` names it.
+ * load option `shader_library` names it. A model that runs over llama.cpp
+ * needs a cache directory, the load option `cache_dir`, where the load
+ * builds the GGUF file it runs on once and finds it every later time.
  *
  * Types. Every type is ABI stable: the opaque handles, the option structs
  * and the pair struct of fixed-width integers, `float` and pointers,
@@ -146,6 +151,15 @@ extern "C" {
 /* A GPU of the Apple9 family or later: the M3 generation and after. */
 #define ASIRL_CHIP_CLASS_M3 2
 
+/* --- Cache states, what `asirl_model_cache_state` answers ------------------ */
+
+/* The load needed no cached file. */
+#define ASIRL_CACHE_UNUSED 0
+/* The load found the cached file and accepted it. */
+#define ASIRL_CACHE_HIT 1
+/* The load built the cached file. */
+#define ASIRL_CACHE_BUILT 2
+
 /* --- Opaque handles --------------------------------------------------------- */
 
 /* A loaded model; `asirl_model_load` makes one, `asirl_model_release` ends it. */
@@ -176,6 +190,18 @@ typedef struct asirl_load_options {
      * process: a later load naming another file is `ASIRL_ERROR_ARGUMENT`
      * naming both. NULL: `mlx.metallib` beside the caller's executable. */
     const char *shader_library;
+    /* The cache directory, the one directory for every file the runtime
+     * derives from a model's published weights (the GGUF file of a load
+     * over llama.cpp). Each file is written once, keyed by the hash of its
+     * source, and found by every later load; a build interrupted leaves
+     * nothing a load accepts. A directory that is missing or no directory
+     * is `ASIRL_ERROR_ARGUMENT`, one that cannot be written on a miss or
+     * whose disk lacks the space is `ASIRL_ERROR_IO`, each naming the
+     * directory and the reason; a build that does not fit the memory check
+     * is `ASIRL_ERROR_MEMORY` before any byte is written. NULL: none, which
+     * a load whose backend needs a cached file refuses with
+     * `ASIRL_ERROR_ARGUMENT`. */
+    const char *cache_dir;
 } asirl_load_options;
 
 /* What a caller may set for an embedding call. NULL or zero means "not set". */
@@ -290,6 +316,13 @@ int32_t asirl_model_chip_class(const asirl_model *model);
  * per process, so a later load over the MLX path sets them anew. On a path
  * that sets no limits, and for NULL, returns 0 and writes nothing. */
 int32_t asirl_model_backend_limits(const asirl_model *model, uint64_t *memory_limit, uint64_t *cache_limit);
+/* How the load used the cache directory, one of `ASIRL_CACHE_*`:
+ * `ASIRL_CACHE_HIT` or `ASIRL_CACHE_BUILT` on a backend that runs from a
+ * cached file, `ASIRL_CACHE_UNUSED` on the others and for NULL. */
+int32_t asirl_model_cache_state(const asirl_model *model);
+/* The seconds the load spent building the cached file, part of
+ * `asirl_model_load_seconds`; 0 where it built nothing and for NULL. */
+double asirl_model_cache_build_seconds(const asirl_model *model);
 
 /* --- Embedding -------------------------------------------------------------- */
 
