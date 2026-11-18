@@ -441,6 +441,12 @@ fn every_function_of_ffi_is_declared_in_the_headers_with_the_same_signature() {
     ] {
         assert!(rust.functions.contains_key(name), "{name} is missing from ffi.rs");
     }
+    // The pair head's activation (layer plan step 9). The heads end at the
+    // scores, as the own heads do, and the pipelines take the sigmoid and the
+    // softmax on the CPU for both backends, so `mlx_sigmoid` and the softmax
+    // family are not declared (`runtime/src/mlx/encoder_bert_mlx.rs`,
+    // `# The heads`).
+    assert!(rust.functions.contains_key("mlx_tanh"), "mlx_tanh is missing from ffi.rs");
     println!(
         "mlx_layout: {} functions of ffi.rs held to {} declarations in {}",
         rust.functions.len(),

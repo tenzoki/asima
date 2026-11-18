@@ -67,7 +67,14 @@
 //! path, and `every_text` gates on C7 through it as it does through the own
 //! path; `ASIRL_MLX_MASK_FORM` selects the attention's mask form for the
 //! wall-time measurement of the two forms, which that module's header
-//! records.
+//! records. Since layer plan step 9 that holds for the label models too: the
+//! two label calls run the MLX path's heads (`# The heads` there) and are
+//! held to the token-label and pair-label bars above. Measured through the
+//! MLX path on 2026-11-18 on the reference machine: bge-m3 cosine minimum
+//! 0.999638 over 254 texts; sat-3l-sm 28 467 of 28 468 token labels
+//! identical (share 0.999965); xlm-roberta-base-mapa_coarse-ner 27 953 of
+//! 27 953 (share 1.0); bge-m3-zeroshot-v2.0-c 999 of 1 000 pair labels
+//! identical, mean absolute probability difference 0.000467.
 //!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it runs the model's frozen request set

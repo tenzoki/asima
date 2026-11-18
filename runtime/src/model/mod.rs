@@ -46,8 +46,11 @@
 //! # The backend
 //!
 //! A fourth variant, `ModelPath::EncoderBertMlx`
-//! (`crate::mlx::encoder_bert_mlx`), runs the embedders of the BERT family
-//! over MLX's kernels through mlx-c, with no head. Which [`Backend`] a load
+//! (`crate::mlx::encoder_bert_mlx`), runs the BERT family over MLX's kernels
+//! through mlx-c: the embedders, and since layer plan step 9 the token-label
+//! and the sequence-label head on top (that module's `# The heads`), which
+//! end at the scores the label pipelines decide from as they do for the own
+//! path. Which [`Backend`] a load
 //! takes is the caller's override in [`LoadOptions::backend`] where set;
 //! unset, the load is routed, and until the router of layer plan step 14
 //! exists the route is the own path unless the environment variable
@@ -56,7 +59,8 @@
 //! three). A backend without model code for the configuration is refused as
 //! [`Code::Unsupported`](crate::error::Code::Unsupported) naming the backend
 //! and the architecture (spec C6): the own path serves every architecture
-//! built so far, the MLX path the BERT-family embedders without a head, and
+//! built so far, the MLX path `model_type` `bert`, `xlm-roberta` and
+//! `xlm-token` with any of the three head kinds, and
 //! the llama.cpp path none yet. On the MLX path the shader library's
 //! location is set before any MLX operation, from
 //! [`LoadOptions::shader_library`] or beside the executable (`crate::mlx`,
@@ -144,17 +148,19 @@ impl Backend {
     pub fn serves(self, config: &ModelConfig) -> Result<(), Error> {
         let served = match self {
             Backend::Own => true,
-            Backend::Mlx => {
-                matches!(config.architecture, Architecture::Bert(_) | Architecture::XlmRoberta(_))
-                    && config.head == Head::None
-            }
+            // Every head kind (none, token labels, sequence labels) over the
+            // BERT family; `xlm-token` is read as `Architecture::XlmRoberta`
+            // (`crate::config`), so wtpsplit's sat-3l-sm is served too.
+            Backend::Mlx => matches!(config.architecture, Architecture::Bert(_) | Architecture::XlmRoberta(_)),
             Backend::LlamaCpp => false,
         };
         if served {
             return Ok(());
         }
         let what = match self {
-            Backend::Mlx => "the embedders of model_type bert and xlm-roberta without a head",
+            Backend::Mlx => {
+                "model_type bert, xlm-roberta and xlm-token, as embedders and with the token-label or the sequence-label head"
+            }
             Backend::Own | Backend::LlamaCpp => "no architecture yet",
         };
         Err(Error::unsupported(format!(
@@ -307,10 +313,10 @@ pub enum ModelPath {
     EncoderGte(EncoderGte),
     /// Qwen3 as an embedder, from step 41.
     DecoderQwen3(DecoderQwen3),
-    /// The BERT-family embedders over MLX's kernels (module header, `# The
-    /// backend`). The pipelines run this
-    /// variant through its own methods and not through the Metal pipelines
-    /// below (`crate::pipeline::embed`).
+    /// The BERT family over MLX's kernels, embedders and label heads (module
+    /// header, `# The backend`). The pipelines run this variant through its
+    /// own methods and not through the Metal pipelines below
+    /// (`crate::pipeline::embed`, `label_tokens`, `label_pairs`).
     EncoderBertMlx(EncoderBertMlx),
 }
 
@@ -337,7 +343,10 @@ impl ModelPath {
         }
     }
 
-    /// The label head, when the model carries one.
+    /// The own path's bound label head, when the model carries one; `None`
+    /// on the MLX path, whose head is its own (`crate::mlx::encoder_bert_mlx`,
+    /// `# The heads`). Which head a model carries, whatever its backend, is
+    /// [`Model::config`]'s.
     #[must_use]
     pub fn head(&self) -> Option<&HeadPath> {
         match self {
@@ -785,8 +794,9 @@ fn cache_rule() -> Result<CacheRule, Error> {
     }
 }
 
-/// The MLX path of `config`, an embedder of the BERT family that
-/// `Backend::serves` admitted; the own path's options are refused naming
+/// The MLX path of `config`, a model of the BERT family that
+/// `Backend::serves` admitted, with the head it carries bound on top (layer
+/// plan step 9); the own path's options are refused naming
 /// the path. The mask form is `ASIRL_MLX_MASK_FORM`'s where set, the limits
 /// those of the estimate the budget check admitted (module header, `# The
 /// backend`).
@@ -797,9 +807,8 @@ fn load_mlx_path(
     options: &LoadOptions,
     limits: MlxLimits,
 ) -> Result<ModelPath, Error> {
-    let encoder = match &config.architecture {
-        Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) if config.head == Head::None => encoder,
-        _ => return Err(Backend::Mlx.serves(config).err().unwrap_or_else(|| Error::internal("served and refused"))),
+    let (Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder)) = &config.architecture else {
+        return Err(Backend::Mlx.serves(config).err().unwrap_or_else(|| Error::internal("served and refused")));
     };
     if options.path.is_some() {
         return Err(Error::argument(
@@ -813,7 +822,7 @@ fn load_mlx_path(
     let prefix = EncoderBert::prefix(weights)?;
     let dtype = weights.tensor(&format!("{prefix}{}", EncoderBertMlx::WORD_TABLE))?.weight_dtype();
     let shape = BertShape::of(encoder, position_offset, dtype)?;
-    Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, weights, mask_form, limits)?))
+    Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, &config.head, weights, mask_form, limits)?))
 }
 
 #[cfg(test)]

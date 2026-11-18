@@ -54,6 +54,38 @@
 //! last hidden state. One `eval` per batch, in the readback of the pooled
 //! rows.
 //!
+//! # The heads
+//!
+//! Since layer plan step 9 the path carries the two label heads of
+//! `crate::model::heads` (the reference for both) over the same hidden state,
+//! bound to the same tensor names, which stand without the encoder's prefix
+//! (`classifier.weight`; `classifier.dense.weight`,
+//! `classifier.out_proj.weight`), and copied to float16 like every other
+//! parameter:
+//!
+//! - **The token head** ([`EncoderBertMlx::token_scores`]): one `addmm` of
+//!   `classifier` over every row of the batch, `t × labels` scores in
+//!   float16, read back as float32. The one-score form of sat-3l-sm and the
+//!   thirteen labels of the named-entity model are the same product.
+//! - **The pair head** ([`EncoderBertMlx::pair_scores`]): the `<s>` row of
+//!   every sequence (`take_axis` at the extents' starts), cast to float32;
+//!   `classifier.dense` with `tanh`, then `classifier.out_proj`, both in
+//!   float32 over the float16 copies cast for the product, as the own head
+//!   runs its two products in fp32 whatever the activation type;
+//!   `sequences × labels` scores.
+//!
+//! Both end at the scores, which is the seam of the decision
+//! `261115-1524-where-does-the-mlx-paths-seam-lie-…` (a packed batch in,
+//! pooled rows, token scores or pair scores out), and the label pipelines
+//! decide on the CPU from them exactly as they do for the own path: the
+//! sigmoid against the threshold for one score, the argmax with its softmax
+//! probability for several (`crate::model::heads::token_label`), the softmax
+//! in f64 for a pair. The sigmoid and the softmax are therefore not taken on
+//! the GPU here: a token-label call in windows averages a token's **scores**
+//! over the windows that hold it before the sigmoid, as wtpsplit does, so a
+//! sigmoid inside the head would average probabilities instead and change
+//! the labels.
+//!
 //! # The configuration: fp16 throughout
 //!
 //! Every floating-point parameter is copied at load into an MLX array in
@@ -173,6 +205,7 @@ use std::fmt;
 use std::sync::Mutex;
 use std::thread;
 
+use crate::config::Head;
 use crate::error::{Code, Error};
 use crate::gpu::reference::{bf16_to_f32, f32_to_f16};
 use crate::gpu::routines::linear::{Activation, WeightDtype};
@@ -259,6 +292,48 @@ struct GeluConstants {
     half: Array,
 }
 
+/// The label head a model carries on this path (module header, `# The
+/// heads`).
+enum MlxHead {
+    /// `classifier` over every row.
+    Tokens { classifier: Map },
+    /// `classifier.dense` with `tanh` and `classifier.out_proj` over the
+    /// `<s>` rows.
+    Sequence { dense: Map, out_proj: Map },
+}
+
+impl MlxHead {
+    /// Binds the head `config.json` announces, if any, to the tensors
+    /// `crate::model::heads::HeadPath::bind` binds.
+    fn bind(binder: &mut Binder<'_>, head: &Head, width: usize) -> Result<Option<MlxHead>, Error> {
+        let labels = |names: &[String]| {
+            if names.is_empty() {
+                Err(Error::format("a head with 0 labels, which the path cannot take"))
+            } else {
+                Ok(names.len())
+            }
+        };
+        Ok(match head {
+            Head::None => None,
+            Head::TokenLabels(names) => {
+                Some(MlxHead::Tokens { classifier: binder.map("classifier", labels(names)?, width)? })
+            }
+            Head::SequenceLabels(names) => Some(MlxHead::Sequence {
+                dense: binder.map("classifier.dense", width, width)?,
+                out_proj: binder.map("classifier.out_proj", labels(names)?, width)?,
+            }),
+        })
+    }
+
+    /// The head's name in the debug output.
+    fn name(&self) -> &'static str {
+        match self {
+            MlxHead::Tokens { .. } => "tokens",
+            MlxHead::Sequence { .. } => "sequence",
+        }
+    }
+}
+
 /// The path of one model over MLX: its shape, its float16 arrays, and the
 /// lock every forward runs under.
 pub struct EncoderBertMlx {
@@ -276,6 +351,8 @@ pub struct EncoderBertMlx {
     type_row: Array,
     embed_norm: NormWeights,
     layers: Vec<Layer>,
+    /// The label head, `None` for an embedder.
+    head: Option<MlxHead>,
     gelu: GeluConstants,
     /// The bytes of every array the weights were copied into.
     weight_bytes: usize,
@@ -296,6 +373,7 @@ impl fmt::Debug for EncoderBertMlx {
             .field("mask_form", &self.mask_form)
             .field("limits", &self.limits)
             .field("layers", &self.layers.len())
+            .field("head", &self.head.as_ref().map(MlxHead::name))
             .field("weight_bytes", &self.weight_bytes)
             .finish_non_exhaustive()
     }
@@ -442,12 +520,13 @@ impl EncoderBertMlx {
     /// arrays (module header). `shape` is `BertShape::of` the configuration,
     /// computed by the caller. `limits` are the budget's two limits (`# The
     /// memory and cache limits`), applied before the stream and the first
-    /// array exist. The path's
-    /// stream is one any thread may run on (`# Threads`); the caller's thread
-    /// binds nothing.
+    /// array exist. `head` is the head `config.json` announces, bound on top
+    /// where there is one (`# The heads`). The path's stream is one any
+    /// thread may run on (`# Threads`); the caller's thread binds nothing.
     pub fn new(
         shape: BertShape,
         prefix: &str,
+        head: &Head,
         weights: &Weights,
         mask_form: MaskForm,
         limits: MlxLimits,
@@ -498,6 +577,7 @@ impl EncoderBertMlx {
         let type_row = mlx::slice(&types, &[0, 0], &[1, width], &[1, 1], &stream)?;
         type_row.eval()?;
         let embed_norm = binder.norm(&format!("{prefix}embeddings.LayerNorm"), width)?;
+        let head = MlxHead::bind(&mut binder, head, width)?;
         let gelu = GeluConstants {
             inv_sqrt2: Array::scalar_f16(std::f32::consts::FRAC_1_SQRT_2)?,
             one: Array::scalar_f16(1.0)?,
@@ -515,6 +595,7 @@ impl EncoderBertMlx {
             type_row,
             embed_norm,
             layers,
+            head,
             gelu,
             weight_bytes,
             lock: Mutex::new(()),
@@ -768,6 +849,55 @@ impl EncoderBertMlx {
         let hidden = self.forward(&batch, |_, _| Ok(()))?;
         let pooled = self.pool(&hidden, extents, pooling, width)?;
         pooled.to_f32()
+    }
+
+    /// The error of a head call on a model that carries another head or none.
+    fn no_head(call: &str, head: &str) -> Error {
+        Error::argument(format!("the MLX path's {call} needs a {head} head, which the model does not carry"))
+    }
+
+    /// `x · Wᵀ + b` in float32 over the float16 copies of `map`, cast for the
+    /// product: the pair head's two products (module header, `# The heads`).
+    fn product_f32(&self, x: &Array, map: &Map) -> Result<Array, Error> {
+        let s = &self.stream;
+        let weight_t = mlx::astype(&map.weight_t, Dtype::Float32, s)?;
+        let bias = mlx::astype(&map.bias, Dtype::Float32, s)?;
+        mlx::addmm(&bias, x, &weight_t, 1.0, 1.0, s)
+    }
+
+    /// The token head over one packed batch (module header, `# The heads`):
+    /// `t × labels` scores, row by row in the batch's order, back to back in
+    /// float32. `ids` and `extents` as [`EncoderBertMlx::encode_batch`] takes
+    /// them; one evaluation per batch, in the readback.
+    pub fn token_scores(&self, ids: &[u32], extents: &[Extent]) -> Result<Vec<f32>, Error> {
+        let Some(MlxHead::Tokens { classifier }) = &self.head else {
+            return Err(Self::no_head("token scores", "token-label"));
+        };
+        let _guard = self.lock.lock().map_err(|_| Error::gpu("the MLX path's lock is poisoned"))?;
+        let batch = self.batch(ids, extents)?;
+        let hidden = self.forward(&batch, |_, _| Ok(()))?;
+        let scores = self.product(&hidden, classifier)?;
+        mlx::astype(&scores, Dtype::Float32, &self.stream)?.to_f32()
+    }
+
+    /// The pair head over one packed batch (module header, `# The heads`):
+    /// `sequences × labels` scores, one row per sequence in the extents'
+    /// order, back to back in float32; one evaluation per batch.
+    pub fn pair_scores(&self, ids: &[u32], extents: &[Extent]) -> Result<Vec<f32>, Error> {
+        let Some(MlxHead::Sequence { dense, out_proj }) = &self.head else {
+            return Err(Self::no_head("pair scores", "sequence-label"));
+        };
+        let _guard = self.lock.lock().map_err(|_| Error::gpu("the MLX path's lock is poisoned"))?;
+        let batch = self.batch(ids, extents)?;
+        let s = &self.stream;
+        let hidden = self.forward(&batch, |_, _| Ok(()))?;
+        // The table check of `batch` bounds every start by the rows.
+        let starts: Vec<i32> = extents.iter().map(|extent| extent.start.cast_signed()).collect();
+        let starts = Array::from_i32(&starts, &[extents.len()])?;
+        let first = mlx::take_axis(&hidden, &starts, 0, s)?;
+        let first = mlx::astype(&first, Dtype::Float32, s)?;
+        let dense = mlx::tanh(&self.product_f32(&first, dense)?, s)?;
+        self.product_f32(&dense, out_proj)?.to_f32()
     }
 
     /// The hidden state of one sequence after the embedding (entry 0) and

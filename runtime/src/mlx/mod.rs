@@ -685,6 +685,12 @@ pub fn erf(a: &Array, s: &Stream) -> Result<Array, Error> {
     op("mlx_erf", |res| unsafe { ffi::mlx_erf(res, a.0, s.0) })
 }
 
+/// `mlx_tanh`.
+pub fn tanh(a: &Array, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call.
+    op("mlx_tanh", |res| unsafe { ffi::mlx_tanh(res, a.0, s.0) })
+}
+
 /// `mlx_add`.
 pub fn add(a: &Array, b: &Array, s: &Stream) -> Result<Array, Error> {
     // SAFETY: every handle is live for the call.

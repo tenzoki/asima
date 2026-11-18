@@ -29,21 +29,33 @@
 //! the sentinel lead every text, the ids after it trail it, and a text's
 //! own tokens are what [`Tokenizer::encode`] gives between the two. A
 //! template that places the text more than once is refused.
+//!
+//! # The MLX path
+//!
+//! On the MLX path (`crate::mlx::encoder_bert_mlx`, `# The heads`, layer
+//! plan step 9) the GPU section is one call per packed batch
+//! ([`EncoderBertMlx::token_scores`]) over the same windows, packed by the
+//! same plan, which returns the scores the Metal path reads back; the
+//! windows, their geometry and the decision from the averaged scores are
+//! this module's on both paths. Stage timers are not implemented for that
+//! path, and a timed call on it is refused as the embedding call refuses it.
 
 use std::time::Instant;
 
+use crate::config::Head;
 use crate::error::Error;
 use crate::gpu::routines::Operand;
-use crate::model::Model;
+use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, timers_not_implemented};
 use crate::model::encoder_bert::BatchOutput;
-use crate::model::heads::{HeadOutput, HeadPath, token_label};
+use crate::model::heads::{HeadOutput, token_label};
+use crate::model::{Model, ModelPath};
 use crate::tokenizer::postprocess::TemplateProcessing;
 use crate::tokenizer::{Encoding, PostProcessor, Tokenizer};
 
 use super::timers::{CpuStage, Timers};
 use super::{
-    LabelOptions, LabelTokensResult, LabelledText, PlanBuffers, limit_for, over_limit, pack, read_values, run_plan,
-    timed, tokenise_parallel,
+    LabelOptions, LabelTokensResult, LabelledText, Plan, PlanBuffers, limit_for, over_limit, pack, read_values,
+    run_plan, timed, tokenise_parallel,
 };
 
 /// Labels every token of `texts` with `model` (module header).
@@ -212,14 +224,15 @@ fn label_tokens_with(
 ) -> Result<LabelTokensResult, Error> {
     let started = Instant::now();
     let path = model.path();
-    let Some(HeadPath::Tokens(_)) = path.head() else {
+    // The head the configuration announces, which both backends bind.
+    let Head::TokenLabels(head_names) = &model.config().head else {
         return Err(Error::argument(format!(
             "{} carries no token-label head; it takes {}",
             model.config().class,
             if model.modules().is_some() { "embed" } else { "the pair-label call" }
         )));
     };
-    let labels = path.head().map_or(0, HeadPath::labels) as usize;
+    let labels = head_names.len();
     let names = label_names_for(model.label_names());
     let limit = limit_for(model, options.token_limit)?;
     let tokenizer = model.tokenizer();
@@ -265,26 +278,16 @@ fn label_tokens_with(
         (windows, pack(&lengths))
     });
 
-    let device = model.device();
-    let precision = path.options().activations;
-    let element = precision.size();
-    let (inputs, scores) = timed(&mut timers, CpuStage::Upload, || {
-        let encodings: Vec<Encoding> = windows.iter().map(|window| window.encoding.clone()).collect();
-        Ok::<_, Error>((
-            PlanBuffers::new(device, &plan, &encodings)?,
-            device.new_buffer((plan.tokens * labels * element).max(4))?,
-        ))
-    })?;
-    let pipelines = path.pipelines(model.libraries(), None)?;
-    run_plan(model, path, &pipelines, &plan, &inputs, &mut timers, |batch| {
-        Some(BatchOutput::Head(HeadOutput::Tokens {
-            scores: Operand { buffer: &scores, offset: batch.token_start * labels * element },
-        }))
-    })?;
-
-    // SAFETY: every pass that wrote the scores has completed.
-    let values =
-        timed(&mut timers, CpuStage::Download, || unsafe { read_values(&scores, precision, plan.tokens * labels) });
+    // The scores of every row of every window, in the plan's order.
+    let values = match path {
+        ModelPath::EncoderBertMlx(mlx) => {
+            if timers.is_some() {
+                return Err(timers_not_implemented());
+            }
+            token_scores_mlx(mlx, &plan, &windows)?
+        }
+        _ => token_scores_metal(model, path, &plan, &windows, labels, &mut timers)?,
+    };
     let texts_out = timed(&mut timers, CpuStage::Reorder, || {
         // The first row of every window in the sorted order: the sum of
         // the lengths of the windows sorted before it.
@@ -369,6 +372,55 @@ fn label_tokens_with(
         timers.add_call(started.elapsed().as_secs_f64());
     }
     Ok(LabelTokensResult { names, texts: texts_out })
+}
+
+/// The scores on the Metal path: the ids and extents uploaded, one command
+/// buffer per packed batch with the token head at its end, the scores read
+/// back once every pass has completed, `plan.tokens × labels` in the plan's
+/// order.
+fn token_scores_metal(
+    model: &Model,
+    path: &ModelPath,
+    plan: &Plan,
+    windows: &[Window],
+    labels: usize,
+    timers: &mut Option<&mut Timers>,
+) -> Result<Vec<f32>, Error> {
+    let device = model.device();
+    let precision = path.options().activations;
+    let element = precision.size();
+    let (inputs, scores) = timed(timers, CpuStage::Upload, || {
+        let encodings: Vec<Encoding> = windows.iter().map(|window| window.encoding.clone()).collect();
+        Ok::<_, Error>((
+            PlanBuffers::new(device, plan, &encodings)?,
+            device.new_buffer((plan.tokens * labels * element).max(4))?,
+        ))
+    })?;
+    let pipelines = path.pipelines(model.libraries(), None)?;
+    run_plan(model, path, &pipelines, plan, &inputs, timers, |batch| {
+        Some(BatchOutput::Head(HeadOutput::Tokens {
+            scores: Operand { buffer: &scores, offset: batch.token_start * labels * element },
+        }))
+    })?;
+    // SAFETY: every pass that wrote the scores has completed.
+    Ok(timed(timers, CpuStage::Download, || unsafe { read_values(&scores, precision, plan.tokens * labels) }))
+}
+
+/// The scores on the MLX path (`crate::mlx::encoder_bert_mlx`, `# The
+/// heads`): per packed batch the ids of its windows in the plan's order and
+/// its extent table, the same the Metal path uploads, handed to
+/// `EncoderBertMlx::token_scores`; the batches' scores back to back are
+/// `plan.tokens × labels` in the plan's order, as the Metal path reads them.
+fn token_scores_mlx(path: &EncoderBertMlx, plan: &Plan, windows: &[Window]) -> Result<Vec<f32>, Error> {
+    let mut values = Vec::new();
+    for batch in &plan.batches {
+        let ids: Vec<u32> = plan.order[batch.first..batch.first + batch.sequences()]
+            .iter()
+            .flat_map(|&window| windows[window].encoding.ids.iter().copied())
+            .collect();
+        values.extend(path.token_scores(&ids, &batch.extents)?);
+    }
+    Ok(values)
 }
 
 #[cfg(test)]

@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "62c41aac-af5f-4f4e-b2ee-988f5e9b27f8",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261118-0719-the-mlx-budget-estimate-leaves-out-the-head-parameters-the-mlx-path-now-copies.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

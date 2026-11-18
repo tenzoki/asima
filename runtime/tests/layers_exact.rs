@@ -48,6 +48,19 @@
 //! C7 by `closeness.rs` through the same variable. Measured on 2026-11-14 on
 //! multilingual-e5-base: see the module header of `encoder_bert_mlx.rs`.
 //!
+//! Layer plan step 9 brought the other four models of the MLX set up on that
+//! path, the three label models with their heads (which the test leaves out,
+//! as the record does). Measured on 2026-11-18 on the reference machine, the
+//! MLX path's largest deviation over the three texts: sat-3l-sm 2.44e-2
+//! after layer 2; xlm-roberta-base-mapa_coarse-ner 1.02e-1 after layer 12,
+//! inside the fp16 tolerance; bge-m3-zeroshot-v2.0-c 2.69e-1 after layer 16
+//! on the 128-token pair (on an element of magnitude 8.1, whose tolerance
+//! is 0.18), and bge-m3 7.47e-1 after layer 19, first outside the tolerance
+//! after layer 12, both on the long text and both the deep-layer
+//! amplification `# bge-m3` describes for fp16, which the own path's fp16
+//! run shows on bge-m3 as well. Both lines are reported and gate nothing;
+//! each model passes C7 through the MLX path in `closeness.rs`.
+//!
 //! # Tolerance
 //!
 //! |Δ| ≤ 3e-3 + 1e-4 · |reference| per element. The relative term and,

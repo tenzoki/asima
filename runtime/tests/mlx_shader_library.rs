@@ -55,8 +55,10 @@ use asirl::{Code, Error};
 const CASE_VARIABLE: &str = "ASIRL_SHADER_LIBRARY_CASE";
 /// The embedder the cases load over MLX.
 const MODEL: &str = "all-MiniLM-L6-v2";
-/// A model with a head, which the MLX path does not serve.
-const HEAD_MODEL: &str = "sat-3l-sm";
+/// A model of an architecture the MLX path does not serve: GTE, which the
+/// ruling keeps on the own path (the MLX path serves the BERT family with
+/// every head kind since layer plan step 9).
+const UNSERVED_MODEL: &str = "snowflake-arctic-embed-m-v2.0";
 /// The cases, by the names of their tests.
 const CASES: [&str; 4] = [
     "case_i_a_missing_file_is_refused_before_mlx_is_called",
@@ -289,9 +291,9 @@ fn an_override_without_model_code_is_refused_naming_the_backend_and_the_architec
         assert_eq!(error.code(), Code::Unsupported, "{error}");
         assert!(error.to_string().contains("llamacpp") && error.to_string().contains("bert"), "{error}");
     }
-    if let Some(dir) = model_dir(HEAD_MODEL) {
-        let error = load(&dir, Backend::Mlx, None).expect_err("the MLX path serves no head");
+    if let Some(dir) = model_dir(UNSERVED_MODEL) {
+        let error = load(&dir, Backend::Mlx, None).expect_err("the MLX path serves no GTE model");
         assert_eq!(error.code(), Code::Unsupported, "{error}");
-        assert!(error.to_string().contains("mlx") && error.to_string().contains("xlm-token"), "{error}");
+        assert!(error.to_string().contains("mlx") && error.to_string().contains("gte"), "{error}");
     }
 }

@@ -263,6 +263,9 @@ unsafe extern "C" {
     pub fn mlx_astype(res: *mut mlx_array, a: mlx_array, dtype: mlx_dtype, s: mlx_stream) -> c_int;
     /// The error function, element by element.
     pub fn mlx_erf(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
+    /// The hyperbolic tangent, element by element: the activation of the
+    /// pair head's dense stage (layer plan step 9).
+    pub fn mlx_tanh(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
     /// `a + b` with broadcasting.
     pub fn mlx_add(res: *mut mlx_array, a: mlx_array, b: mlx_array, s: mlx_stream) -> c_int;
     /// `a - b` with broadcasting.
