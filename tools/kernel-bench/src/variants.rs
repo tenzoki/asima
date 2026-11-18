@@ -25,11 +25,24 @@
 //!
 //! # Timing
 //!
-//! One command buffer per (candidate, model, batch) holds one dispatch of
-//! each shape; after the warm-up passes, the timed passes give the median
-//! GPU seconds and the spread (slowest minus fastest), as
-//! `bench/harness/stats.py` defines them. A candidate's figure is the sum
-//! of its medians over every model and batch; the record keeps each.
+//! One command buffer per (candidate, model, batch, pass) holds one
+//! dispatch of each shape. The candidates run interleaved and rotated
+//! ([`ORDER`]): per (model, batch) every candidate runs once per round, and
+//! each round starts at another candidate, so that none, the M2 defaults
+//! included, takes whatever a first run costs (issue 261118-1735: the
+//! defaults used to run first in every kernel). After the warm-up rounds,
+//! the timed rounds give each candidate's median GPU seconds and spread
+//! (slowest minus fastest), as `bench/harness/stats.py` defines them. A
+//! candidate's figure is the sum of its medians over every model and batch;
+//! the record keeps each.
+//!
+//! # Findings
+//!
+//! Since each round runs every candidate, a candidate's round totals pair
+//! with the defaults'; [`FINDING_RULE`] names the best a finding only when
+//! it is faster in every timed round. With `--previous` (the Makefile passes
+//! the machine's newest record) each kernel also says whether the previous
+//! record's best survives by the same rule, or is not a finding.
 //!
 //! # Closeness
 //!
@@ -388,35 +401,131 @@ struct Point {
     outputs: Vec<Vec<f32>>,
 }
 
-fn run_point(
+/// The order the candidates run in, stated in the record: per (model,
+/// batch), round after round, each round one command buffer per candidate,
+/// the warm-up rounds first; round `r` of the `j`-th (model, batch) of a
+/// kernel runs the candidate list rotated by `r + j`.
+pub const ORDER: &str = "interleaved and rotated: per (model, batch) the candidates run round after round, one command buffer each per round, the warm-up rounds first and the timed rounds after; round r of the j-th (model, batch) of a kernel runs the candidate list (the M2 defaults are its entry 0, a candidate like any other) rotated left by r + j, so over the rounds every candidate runs in every position of the round, and each candidate's warm-up and timed passes alternate with every other's; every library is compiled before the first round";
+
+/// The candidate indices of one round: `0..count` rotated left by `shift`
+/// ([`ORDER`]).
+pub fn rotated(count: usize, shift: usize) -> Vec<usize> {
+    (0..count).map(|index| (index + shift) % count).collect()
+}
+
+/// One command buffer of `kernel`'s shapes for `shape` over `inputs`, its
+/// GPU seconds.
+fn run_once(
     device: &Device,
     library: &Library,
     kernel: Kernel,
     shape: &ModelShape,
     inputs: &Inputs,
+    outputs: &mut Option<Outputs>,
+) -> Result<f64, Failure> {
+    let mut pass = device.begin_pass()?;
+    encode(device, library, kernel, shape, inputs, outputs, &mut pass)?;
+    Ok(pass.commit()?.wait()?)
+}
+
+/// A candidate while its rounds run: its library (or why it has none), the
+/// points finished so far and the timed rounds it ran first in.
+struct Running {
+    library: Result<Library, String>,
+    points: Vec<Point>,
+    runs_first: usize,
+}
+
+/// Runs every candidate over every (model, batch) of `kernel` in the order
+/// of [`ORDER`]; per candidate its points, or the reason it has none.
+fn run_interleaved(
+    device: &Device,
+    kernel: Kernel,
+    sets: &[(String, MacroSet)],
+    models: &[(ModelShape, Vec<Inputs>)],
     passes: usize,
     warm_up: usize,
-) -> Result<Point, Failure> {
-    let mut outputs = None;
-    let mut seconds = Vec::new();
-    for index in 0..warm_up + passes {
-        let mut pass = device.begin_pass()?;
-        encode(device, library, kernel, shape, inputs, &mut outputs, &mut pass)?;
-        let elapsed = pass.commit()?.wait()?;
-        if index >= warm_up {
-            seconds.push(elapsed);
+) -> Vec<(Result<Vec<Point>, String>, usize)> {
+    let mut running: Vec<Running> = sets
+        .iter()
+        .map(|(label, macros)| Running {
+            library: device.compile_variant(kernel, label, macros).map_err(|error| error.to_string()),
+            points: Vec::new(),
+            runs_first: 0,
+        })
+        .collect();
+    let points = models
+        .iter()
+        .filter(|(shape, _)| dispatches(shape, kernel))
+        .flat_map(|(shape, batches)| batches.iter().map(move |inputs| (shape, inputs)));
+    for (index, (shape, inputs)) in points.enumerate() {
+        let mut outputs: Vec<Option<Outputs>> = sets.iter().map(|_| None).collect();
+        let mut seconds: Vec<Vec<f64>> = sets.iter().map(|_| Vec::new()).collect();
+        for round in 0..warm_up + passes {
+            let mut first = true;
+            for candidate in rotated(sets.len(), round + index) {
+                let slot = &mut running[candidate];
+                let Ok(library) = &slot.library else { continue };
+                match run_once(device, library, kernel, shape, inputs, &mut outputs[candidate]) {
+                    Ok(elapsed) if round >= warm_up => {
+                        seconds[candidate].push(elapsed);
+                        if first {
+                            slot.runs_first += 1;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => slot.library = Err(error.to_string()),
+                }
+                first = false;
+            }
+        }
+        for (candidate, slot) in running.iter_mut().enumerate() {
+            if slot.library.is_err() {
+                continue;
+            }
+            let Some(out) = outputs[candidate].take() else {
+                slot.library = Err("no dispatch".to_string());
+                continue;
+            };
+            slot.points.push(Point {
+                model: shape.name.clone(),
+                batch: (inputs.sequences, inputs.max_length),
+                seconds: std::mem::take(&mut seconds[candidate]),
+                worst: 0.0,
+                close: true,
+                outputs: out.buffers.iter().map(|(buffer, precision)| read(buffer, *precision)).collect(),
+            });
         }
     }
-    let outputs = outputs.ok_or("no dispatch")?;
-    let read_back = outputs.buffers.iter().map(|(buffer, precision)| read(buffer, *precision)).collect();
-    Ok(Point {
-        model: shape.name.clone(),
-        batch: (inputs.sequences, inputs.max_length),
-        seconds,
-        worst: 0.0,
-        close: true,
-        outputs: read_back,
-    })
+    running.into_iter().map(|slot| (slot.library.map(|_| slot.points), slot.runs_first)).collect()
+}
+
+/// The timed rounds in which `candidate`'s command buffers, summed over
+/// every (model, batch), took less GPU time than the defaults' of the same
+/// round: the paired comparison the interleaved order allows.
+fn faster_rounds(candidate: &[Point], defaults: &[Point]) -> usize {
+    let rounds = defaults.first().map_or(0, |point| point.seconds.len());
+    (0..rounds)
+        .filter(|&round| {
+            let total = |points: &[Point]| points.iter().map(|point| point.seconds[round]).sum::<f64>();
+            total(candidate) < total(defaults)
+        })
+        .count()
+}
+
+/// The rule by which a kernel's best candidate is a finding, stated in the
+/// record.
+pub const FINDING_RULE: &str = "a candidate other than the M2 defaults is a finding when it is within tolerance and its command buffers, summed over every model and batch of the kernel, took less GPU time than the defaults' in every timed round (the rounds pair the two, since both run in each round); otherwise its ratio is not a finding";
+
+/// The previous record's verdict for one kernel, carried into this one so
+/// that the record says whether the previous best survives.
+pub struct Previous {
+    /// The previous record's path, relative to the project root.
+    pub path: String,
+    /// Its SHA-256.
+    pub sha256: String,
+    /// The previous record's `kernels`.
+    pub kernels: Vec<Json>,
 }
 
 /// Compares `candidate`'s outputs with `reference`'s and records the
@@ -444,9 +553,20 @@ struct Candidate {
     label: String,
     macros: MacroSet,
     points: Result<Vec<Point>, String>,
+    /// The timed rounds it ran first in ([`ORDER`]).
+    runs_first: usize,
+    /// The timed rounds it was faster than the defaults in
+    /// ([`faster_rounds`]); `None` when it or the defaults have no points.
+    faster_rounds: Option<usize>,
 }
 
 impl Candidate {
+    /// Whether it is a finding by [`FINDING_RULE`]; `defaults` is whether it
+    /// is the defaults themselves, `rounds` the timed rounds.
+    fn is_finding(&self, defaults: bool, rounds: usize) -> bool {
+        !defaults && self.close() == Some(true) && self.faster_rounds == Some(rounds)
+    }
+
     fn total(&self) -> Option<f64> {
         self.points.as_ref().ok().map(|points| points.iter().map(|point| median(&point.seconds)).sum())
     }
@@ -491,6 +611,8 @@ impl Candidate {
             ("total_median_seconds", Json::from(self.total())),
             ("total_spread_seconds", Json::from(self.total_spread())),
             ("over_defaults", Json::from(self.total().zip(defaults).map(|(total, base)| total / base))),
+            ("runs_first_in_timed_rounds", Json::from(self.runs_first)),
+            ("faster_than_defaults_in_timed_rounds", Json::from(self.faster_rounds)),
             ("max_abs_difference", Json::from(self.worst())),
             ("within_tolerance", Json::from(self.close())),
             ("points", points),
@@ -498,41 +620,67 @@ impl Candidate {
     }
 }
 
-/// The sweep of one kernel over every model that dispatches it; the M2
-/// defaults first.
+/// The previous record's best for `kernel` and whether it survives in this
+/// run's `candidates` by [`FINDING_RULE`]; `None` when the previous record
+/// has no entry for the kernel.
+fn previous_verdict(previous: &Previous, kernel: Kernel, candidates: &[Candidate], rounds: usize) -> Option<Json> {
+    let entry =
+        previous.kernels.iter().find(|entry| entry.get("kernel").and_then(Json::as_str) == Some(kernel.name()))?;
+    let best_macros = entry.get("best_macros").and_then(Json::as_str)?;
+    let defaults = candidates[0].total();
+    let (index, now) = candidates.iter().enumerate().find(|(_, candidate)| candidate.macros.text() == best_macros)?;
+    let survives = if index == 0 {
+        // The defaults were best: that stands while no candidate is a finding.
+        !candidates.iter().enumerate().any(|(index, candidate)| candidate.is_finding(index == 0, rounds))
+    } else {
+        now.is_finding(false, rounds)
+    };
+    Some(Json::object([
+        ("record", Json::from(previous.path.as_str())),
+        ("sha256", Json::from(previous.sha256.as_str())),
+        ("best", entry.get("best").cloned().unwrap_or(Json::Null)),
+        ("best_macros", Json::from(best_macros)),
+        ("best_over_defaults", entry.get("best_over_defaults").cloned().unwrap_or(Json::Null)),
+        ("same_macros_over_defaults_now", Json::from(now.total().zip(defaults).map(|(total, base)| total / base))),
+        ("same_macros_within_tolerance_now", Json::from(now.close())),
+        ("same_macros_faster_than_defaults_in_timed_rounds_now", Json::from(now.faster_rounds)),
+        ("survives", Json::from(survives)),
+        ("verdict", Json::from(if survives { "survives" } else { "not a finding" })),
+    ]))
+}
+
+/// The sweep of one kernel over every model that dispatches it, in the
+/// order of [`ORDER`].
 fn sweep_kernel(
     device: &Device,
     kernel: Kernel,
     models: &[(ModelShape, Vec<Inputs>)],
     passes: usize,
     warm_up: usize,
+    previous: Option<&Previous>,
 ) -> Result<Json, Failure> {
     let mut sets = vec![("m2".to_string(), kernel.m2_defaults())];
     for (index, candidate) in kernel.sweep_grid().into_iter().enumerate() {
         sets.push((format!("sweep{}", index + 1), candidate));
     }
+    let runs = run_interleaved(device, kernel, &sets, models, passes, warm_up);
     let mut candidates: Vec<Candidate> = Vec::new();
-    for (label, macros) in sets {
-        let run = || -> Result<Vec<Point>, Failure> {
-            let library = device.compile_variant(kernel, &label, &macros)?;
-            let mut points = Vec::new();
-            for (shape, batches) in models.iter().filter(|(shape, _)| dispatches(shape, kernel)) {
-                for inputs in batches {
-                    points.push(run_point(device, &library, kernel, shape, inputs, passes, warm_up)?);
-                }
-            }
-            Ok(points)
-        };
-        let mut points = run().map_err(|error| error.to_string());
+    for ((label, macros), (mut points, runs_first)) in sets.into_iter().zip(runs) {
+        let mut faster = None;
         if let (Ok(points), Some(Ok(reference))) = (&mut points, candidates.first().map(|first| &first.points)) {
             for (point, reference) in points.iter_mut().zip(reference) {
                 compare(point, reference);
             }
+            faster = Some(faster_rounds(points, reference));
         }
         if let Err(reason) = &points {
             eprintln!("{kernel} {label} ({macros}): {reason}");
         }
-        candidates.push(Candidate { label, macros, points });
+        candidates.push(Candidate { label, macros, points, runs_first, faster_rounds: faster });
+    }
+    if candidates[0].points.is_ok() {
+        // The defaults are never faster than themselves.
+        candidates[0].faster_rounds = Some(0);
     }
     let defaults = candidates[0].total().ok_or_else(|| {
         format!(
@@ -540,18 +688,28 @@ fn sweep_kernel(
             candidates[0].points.as_ref().err().cloned().unwrap_or_default()
         )
     })?;
-    let best = candidates
+    let (best_index, best) = candidates
         .iter()
-        .filter(|candidate| candidate.close() == Some(true))
-        .min_by(|a, b| a.total().unwrap_or(f64::INFINITY).total_cmp(&b.total().unwrap_or(f64::INFINITY)))
+        .enumerate()
+        .filter(|(_, candidate)| candidate.close() == Some(true))
+        .min_by(|(_, a), (_, b)| a.total().unwrap_or(f64::INFINITY).total_cmp(&b.total().unwrap_or(f64::INFINITY)))
         .expect("the defaults are within tolerance of themselves");
+    let best_is_finding = best.is_finding(best_index == 0, passes);
+    let previous = previous.and_then(|previous| previous_verdict(previous, kernel, &candidates, passes));
     eprintln!(
-        "{kernel}: best {} ({}) {:.6} s against the defaults' {defaults:.6} s, ratio {:.4}, spread {:.6} s",
+        "{kernel}: best {} ({}) {:.6} s against the defaults' {defaults:.6} s, ratio {:.4}, spread {:.6} s, faster in {}/{passes} timed rounds, {}{}",
         best.label,
         best.macros,
         best.total().unwrap_or(f64::NAN),
         best.total().unwrap_or(f64::NAN) / defaults,
-        best.total_spread().unwrap_or(f64::NAN)
+        best.total_spread().unwrap_or(f64::NAN),
+        best.faster_rounds.unwrap_or(0),
+        if best_is_finding { "a finding" } else { "not a finding" },
+        previous
+            .as_ref()
+            .and_then(|verdict| verdict.get("verdict").and_then(Json::as_str))
+            .map(|verdict| format!("; the previous best: {verdict}"))
+            .unwrap_or_default()
     );
     let tunables: Vec<Json> = kernel.tunables().into_iter().map(Json::from).collect();
     Ok(Json::object([
@@ -577,6 +735,9 @@ fn sweep_kernel(
         ("best_over_defaults", Json::from(best.total().map(|total| total / defaults))),
         ("best_total_spread_seconds", Json::from(best.total_spread())),
         ("best_within_tolerance", Json::from(best.close())),
+        ("best_faster_than_defaults_in_timed_rounds", Json::from(best.faster_rounds)),
+        ("best_is_finding", Json::from(best_is_finding)),
+        ("previous", previous.unwrap_or(Json::Null)),
         (
             "candidates",
             Json::from(candidates.iter().map(|candidate| candidate.to_json(Some(defaults))).collect::<Vec<_>>()),
@@ -586,7 +747,13 @@ fn sweep_kernel(
 
 /// The sweep over every kernel with tunables and every model of `shapes`:
 /// the record's `kernels` entry.
-pub fn sweep(device: &Device, shapes: &[ModelShape], passes: usize, warm_up: usize) -> Result<Vec<Json>, Failure> {
+pub fn sweep(
+    device: &Device,
+    shapes: &[ModelShape],
+    passes: usize,
+    warm_up: usize,
+    previous: Option<&Previous>,
+) -> Result<Vec<Json>, Failure> {
     let mut models = Vec::new();
     for (index, shape) in shapes.iter().enumerate() {
         let path = PathChoice::measured(shape);
@@ -597,5 +764,40 @@ pub fn sweep(device: &Device, shapes: &[ModelShape], passes: usize, warm_up: usi
             .collect::<Result<Vec<_>, _>>()?;
         models.push((shape.clone(), batches));
     }
-    Kernel::ALL.into_iter().map(|kernel| sweep_kernel(device, kernel, &models, passes, warm_up)).collect()
+    Kernel::ALL.into_iter().map(|kernel| sweep_kernel(device, kernel, &models, passes, warm_up, previous)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rotated;
+
+    #[test]
+    fn every_candidate_runs_in_every_position_once_over_as_many_rounds_as_candidates() {
+        for count in 1..=8 {
+            for start in 0..count {
+                let rounds: Vec<Vec<usize>> = (start..start + count).map(|round| rotated(count, round)).collect();
+                for round in &rounds {
+                    let mut sorted = round.clone();
+                    sorted.sort_unstable();
+                    assert_eq!(sorted, (0..count).collect::<Vec<_>>(), "each round runs every candidate once");
+                }
+                for position in 0..count {
+                    let mut at: Vec<usize> = rounds.iter().map(|round| round[position]).collect();
+                    at.sort_unstable();
+                    assert_eq!(
+                        at,
+                        (0..count).collect::<Vec<_>>(),
+                        "position {position} of {count} holds every candidate once"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_defaults_do_not_run_first_in_every_round() {
+        assert_eq!(rotated(3, 0), [0, 1, 2]);
+        assert_eq!(rotated(3, 1), [1, 2, 0]);
+        assert_eq!(rotated(3, 5), [2, 0, 1]);
+    }
 }

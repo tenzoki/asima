@@ -8,10 +8,18 @@
 //! MLX is called, and a set location MLX cannot load fails the load rather
 //! than falling through to the compiled-in file.
 //!
-//! The cases run where the compiled-in file exists: each reads the newest
-//! build record and first asserts that the file its
-//! `compiled_in_metallib_path` names is present, so that a fallback would
-//! find one. MLX takes the location once per process, so each case runs in
+//! Each case reads the newest build record and first looks for the file its
+//! `compiled_in_metallib_path` names, so that a fallback would find one. On
+//! the build machine, whose mlx-c build directory holds the `CMake` tree
+//! (`_deps/`), that file has to be present, and its absence fails the case.
+//! A tree holding only the foreign bundle (`make foreign-unpack` on the
+//! second measurement machine) carries the shipped `mlx.metallib` and no
+//! `_deps/`, so the compiled-in location, an absolute path into the build
+//! machine's tree, holds nothing there: the check of the compiled-in path is
+//! skipped by name and the cases run against the shipped file, which every
+//! tree has to hold. Case (ii) then shows only that MLX does not fall
+//! through to the file beside the executable, since a compiled-in file to
+//! fall through to is absent. MLX takes the location once per process, so each case runs in
 //! a process of its own: [`each_case_runs_in_its_own_process`] starts this
 //! test binary once per case with that case's ignored test alone and the
 //! variable [`CASE_VARIABLE`] naming it, and a case test run any other way
@@ -100,9 +108,17 @@ fn built_shader_library() -> PathBuf {
     mlxc_path("build_dir").join(mlx::SHADER_LIBRARY_FILE)
 }
 
-/// The location the newest build record says MLX compiled into `libmlx.a`,
-/// asserted to hold a file (module header).
-fn compiled_in_file_is_present() -> PathBuf {
+/// The location the newest build record says MLX compiled into `libmlx.a`
+/// when it holds a file, `None` on a tree holding only the foreign bundle
+/// (module header); a build tree whose compiled-in file is absent fails.
+/// Either way the shipped shader library has to be present.
+fn compiled_in_file_is_present() -> Option<PathBuf> {
+    let shipped = built_shader_library();
+    assert!(
+        shipped.is_file(),
+        "the shipped shader library {} is absent; run make mlxc or make foreign-unpack",
+        shipped.display()
+    );
     let records = mlxc_path("build_records");
     let mut names: Vec<PathBuf> = std::fs::read_dir(&records)
         .unwrap_or_else(|error| panic!("{}: {error}", records.display()))
@@ -121,13 +137,25 @@ fn compiled_in_file_is_present() -> PathBuf {
         .and_then(|entry| entry.get("path"))
         .and_then(Value::as_str)
         .map_or_else(|| panic!("{} names no compiled-in path", newest.display()), PathBuf::from);
+    if path.is_file() {
+        return Some(path);
+    }
+    let build_tree = mlxc_path("build_dir").join("_deps");
     assert!(
-        path.is_file(),
-        "the compiled-in shader library {} that {} names is absent, so a fallback would find nothing and the cases prove nothing",
+        !build_tree.exists(),
+        "the compiled-in shader library {} that {} names is absent although the build tree {} is present, so a fallback would find nothing and the cases prove nothing",
         path.display(),
-        newest.display()
+        newest.display(),
+        build_tree.display()
     );
-    path
+    println!(
+        "mlx_shader_library: the compiled-in path check is skipped: {} that {} names is absent and {} holds no build tree, a tree of the foreign bundle; the cases run against the shipped {}",
+        path.display(),
+        newest.display(),
+        build_tree.display(),
+        shipped.display()
+    );
+    None
 }
 
 /// The directory of `name` under `ASIRL_MODELS` or the workspace's
@@ -182,8 +210,9 @@ fn embeds(model: &Model) {
 
 #[test]
 fn each_case_runs_in_its_own_process() {
-    let compiled_in = compiled_in_file_is_present();
-    println!("mlx_shader_library: the compiled-in shader library {} is present", compiled_in.display());
+    if let Some(compiled_in) = compiled_in_file_is_present() {
+        println!("mlx_shader_library: the compiled-in shader library {} is present", compiled_in.display());
+    }
     let executable = std::env::current_exe().expect("this test binary");
     for case in CASES {
         let output = Command::new(&executable)

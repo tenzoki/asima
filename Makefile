@@ -532,7 +532,7 @@ baseline-check:
 ## kernel-bench: Time a synthetic forward pass with random weights, a bound and not a comparison, or sweep the kernel variants (PART=encoders|variants)
 kernel-bench:
 	@test "$(PART)" = encoders -o "$(PART)" = variants || { echo "PART=encoders or PART=variants is required; the generation part was removed by layer plan step 15" >&2; exit 2; }
-	@if [ "$(PART)" = variants ]; then machine=$$(python3 -B -m bench.harness.machine --id) || exit 1; session=$$(date -u +%Y%m%dT%H%M%SZ); echo "kernel-bench variants: bench/results/kernel-variants/$$machine/$$session.json"; cargo run --release --offline -p kernel-bench -- --part variants --out bench/results/kernel-variants/$$machine/$$session.json $(if $(MODEL),--model $(MODEL)) --passes $(if $(PASSES),$(PASSES),10) --warm-up 2; else cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES)); fi
+	@if [ "$(PART)" = variants ]; then machine=$$(python3 -B -m bench.harness.machine --id) || exit 1; session=$$(date -u +%Y%m%dT%H%M%SZ); previous=$$(ls bench/results/kernel-variants/$$machine/*.json 2>/dev/null | tail -n 1); echo "kernel-bench variants: bench/results/kernel-variants/$$machine/$$session.json$${previous:+, read beside $$previous}"; cargo run --release --offline -p kernel-bench -- --part variants --out bench/results/kernel-variants/$$machine/$$session.json $(if $(MODEL),--model $(MODEL)) --passes $(if $(PASSES),$(PASSES),10) --warm-up 2 $${previous:+--previous $$previous}; else cargo run --release --offline -p kernel-bench -- --part $(PART) --out bench/results/kernel-bounds/$(PART).json $(if $(MODEL),--model $(MODEL)) $(if $(PASSES),--passes $(PASSES)); fi
 # PART=variants (companion plan 261116-2028, step 32; tools/kernel-bench,
 # variants.rs) writes bench/results/kernel-variants/<machine id>/<session
 # id>.json: per kernel with tunables (runtime/src/gpu/variants.rs), the M2
@@ -540,7 +540,11 @@ kernel-bench:
 # shapes of one layer of each own-capable encoder with random weights, ten
 # timed passes after two warm-up passes by default, each candidate's median
 # and spread, and its output held to the defaults' within the tolerance of
-# runtime/tests/kernel_f16.rs. The machine id is
+# runtime/tests/kernel_f16.rs. The candidates run interleaved and rotated,
+# the defaults a candidate like any other (issue 261118-1735; the record's
+# method.order), and the machine's newest earlier record is passed as
+# --previous, so each kernel says whether that record's best survives or is
+# not a finding (method.finding_rule). The machine id is
 # `python3 -B -m bench.harness.machine --id`, the session id the UTC start.
 # Writes bench/results/kernel-bounds/<PART>.json (plan step 23;
 # tools/kernel-bench). PART=encoders writes two bounds per model, the fp32

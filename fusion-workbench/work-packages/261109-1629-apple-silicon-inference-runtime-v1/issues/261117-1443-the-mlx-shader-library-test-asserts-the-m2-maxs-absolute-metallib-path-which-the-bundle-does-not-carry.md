@@ -7,3 +7,5 @@ Companion step 31 (`261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-varian
 Evidence: step 31's report, 2026-11-17; `runtime/tests/mlx_shader_library.rs`; `bench/results/mlxc-build/20261116T220054Z.json`; `bench/results/foreign-bundle/20261117T132644Z.json`.
 
 Acceptance: on a tree holding only the unpacked bundle (no `_deps/mlx-build/`), `runtime/tests/mlx_shader_library.rs` either finds the metallib the bundle places or skips the compiled-in-path case by name, and `make test` exits 0 on the M2 Max as before. To be taken up before companion step 33.
+
+Resolved: 2026-11-18 — the test always requires the shipped `bench/vendor/mlx-c/build/mlx.metallib`; the compiled-in path case is checked when present, skipped by name when absent and the build tree has no `_deps/`, and still fails when `_deps/` exists without it. Shown on a scratch tree holding only the unpacked bundle (`make foreign-unpack`, reads of the live `_deps` denied by sandbox-exec): `make test` exit 0, the skip line printed, cases (i)-(v) pass.

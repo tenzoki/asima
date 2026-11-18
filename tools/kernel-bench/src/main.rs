@@ -13,7 +13,7 @@
 //!
 //! ```text
 //! kernel-bench --part encoders --out bench/results/kernel-bounds/<part>.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]...
-//! kernel-bench --part variants --out bench/results/kernel-variants/<machine id>/<session id>.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]...
+//! kernel-bench --part variants --out bench/results/kernel-variants/<machine id>/<session id>.json [--root <project root>] [--passes 5] [--warm-up 1] [--model <name>]... [--previous <earlier variants record>]
 //! ```
 //!
 //! Per model the tool reads `models/<dir>/config.json` and the manifest
@@ -69,10 +69,13 @@ pub(crate) struct Options {
     pub(crate) warm_up: usize,
     /// The models to run; every model of the part when empty.
     pub(crate) models: Vec<String>,
+    /// `variants` only: an earlier sweep record, relative to the root, whose
+    /// best per kernel this run says survives or not.
+    pub(crate) previous: Option<String>,
 }
 
 fn usage() -> String {
-    "usage: kernel-bench --part encoders|variants --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--model <name>]..."
+    "usage: kernel-bench --part encoders|variants --out <file> [--root <dir>] [--passes <n>] [--warm-up <n>] [--model <name>]... [--previous <variants record>]"
         .to_string()
 }
 
@@ -84,6 +87,7 @@ fn parse_options() -> Result<Options, String> {
         passes: 5,
         warm_up: 1,
         models: Vec::new(),
+        previous: None,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -95,6 +99,7 @@ fn parse_options() -> Result<Options, String> {
             "--passes" => options.passes = value()?.parse().map_err(|_| "--passes takes a number".to_string())?,
             "--warm-up" => options.warm_up = value()?.parse().map_err(|_| "--warm-up takes a number".to_string())?,
             "--model" => options.models.push(value()?),
+            "--previous" => options.previous = Some(value()?),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
         }
     }
@@ -634,9 +639,18 @@ fn run_encoders(options: &Options) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The earlier variants record `path` (relative to `root`) whose best per
+/// kernel the sweep says survives or not.
+fn previous_record(root: &Path, path: &str) -> Result<variants::Previous, Failure> {
+    let (record, sha256) = read_json(&root.join(path))?;
+    let kernels = record.array("kernels").map_err(|error| format!("{path}: {error}"))?.to_vec();
+    Ok(variants::Previous { path: path.to_string(), sha256, kernels })
+}
+
 /// The part `variants` (`variants.rs`): the sweep of the kernel variants
 /// over the encoders the own path serves, one record at `options.out`,
 /// whose file stem is the session id.
+#[allow(clippy::too_many_lines)]
 fn run_variants(options: &Options) -> Result<(), Failure> {
     let root = &options.root;
     let manifest_file = read_file(&root.join("bench/models.toml"))?;
@@ -657,9 +671,10 @@ fn run_variants(options: &Options) -> Result<(), Failure> {
         shapes.push(ModelShape::read(entry, &config)?);
         configs.push(file_record(&config_path, &config_sha));
     }
+    let previous = options.previous.as_deref().map(|path| previous_record(root, path)).transpose()?;
     let device = Device::open()?;
     eprintln!("device: {}, Apple{} family; {} models", device.name(), device.gpu_family(), shapes.len());
-    let kernels = variants::sweep(&device, &shapes, options.passes, options.warm_up)?;
+    let kernels = variants::sweep(&device, &shapes, options.passes, options.warm_up, previous.as_ref())?;
     let session = options.out.file_stem().map(|stem| stem.to_string_lossy().into_owned());
     let record = Json::object([
         ("schema", Json::from(1u32)),
@@ -683,6 +698,9 @@ fn run_variants(options: &Options) -> Result<(), Failure> {
             Json::object([
                 ("warm_up_passes", Json::from(options.warm_up)),
                 ("timed_passes", Json::from(options.passes)),
+                ("order", Json::from(variants::ORDER)),
+                ("finding_rule", Json::from(variants::FINDING_RULE)),
+                ("previous_record", Json::from(options.previous.clone())),
                 (
                     "batches",
                     Json::from(
