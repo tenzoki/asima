@@ -34,7 +34,11 @@ mod composition;
 mod decomposition;
 mod emit;
 mod grapheme;
-#[path = "../../kernel-bench/src/sha256.rs"]
+// The runtime's SHA-256, included as source: the tool generates sources the
+// runtime compiles, so it cannot depend on the runtime's crate. It uses
+// `hex` alone.
+#[path = "../../../runtime/src/sha256.rs"]
+#[allow(dead_code, reason = "the tool uses `hex` alone of the runtime's module")]
 mod sha256;
 mod ucd;
 mod white_space;

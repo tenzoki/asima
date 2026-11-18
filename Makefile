@@ -201,6 +201,22 @@ tok-check:
 # differing text with both id sequences. The rule knows no model: steps 34,
 # 40 and 46 run it for theirs as it stands.
 .PHONY: tok-check
+## gguf-check: Convert Qwen3-Embedding-0.6B to GGUF through the cache and compare it with the Python converter's file, key for key and tensor for tensor
+gguf-check:
+	cargo test --offline --release --test gguf -- --ignored --nocapture
+# The ignored part of runtime/tests/gguf.rs (plan step 10) needs
+# models/Qwen3-Embedding-0.6B and bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf,
+# the file convert_hf_to_gguf.py wrote at the pinned llama.cpp commit. It
+# converts the model through the cache module into a scratch directory under
+# the system's temporary directory, loads it again (a hit), and compares:
+# every metadata key with its value, the expected differences listed (the
+# general.* provenance keys and the asirl.* stamp), and every tensor's name,
+# shape, type and bytes. It also reports the SHA-256 throughput over the
+# model's weight file and the projection to the 9B's 17 GB. The writer's
+# unit tests (runtime/src/gguf/mod.rs, a synthetic file read back) and
+# runtime/tests/cache.rs (the cache's properties, over a synthetic format in
+# scratch directories) need no model and run under `make test`.
+.PHONY: gguf-check
 ## template-check: Compare rendered chat prompts with the reference's, character for character (MODEL)
 ## next-token-check: Compare the most likely next token with the uncompressed original's (MODEL)
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)

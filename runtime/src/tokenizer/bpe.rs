@@ -145,6 +145,23 @@ impl Bpe {
         self.merges.len()
     }
 
+    /// The merges in rank order, the file's order, as the two strings of
+    /// each pair: what a GGUF file's `tokenizer.ggml.merges` lists
+    /// (`crate::gguf::qwen3`).
+    #[must_use]
+    pub fn merges(&self) -> Vec<(&str, &str)> {
+        let mut ranked: Vec<(u32, u32, u32)> = self.merges.iter().map(|(&(a, b), &(rank, _))| (rank, a, b)).collect();
+        ranked.sort_unstable();
+        ranked
+            .into_iter()
+            .map(|(_, a, b)| {
+                // Both ids came from the vocabulary when the merge was read, so both have entries.
+                let entry = |id| self.by_id.get(&id).map_or("", String::as_str);
+                (entry(a), entry(b))
+            })
+            .collect()
+    }
+
     /// The id of a vocabulary entry.
     #[must_use]
     pub fn token_to_id(&self, token: &str) -> Option<u32> {

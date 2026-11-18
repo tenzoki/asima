@@ -28,12 +28,12 @@ mod encoders;
 mod generation;
 mod json;
 mod manifest;
-mod sha256;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use asirl::gpu::Device;
+use asirl::sha256;
 
 use encoders::{
     AttentionRule, BatchBuffers, BatchNeeds, Failure, Forward, Layout, Libraries, Mode, ModelShape, PassTiming,

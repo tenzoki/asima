@@ -43,21 +43,32 @@
 //! Apple8 the M2 class, Apple9 and later the M3 class, run first in every
 //! load and cached for the process.
 //!
+//! `cache` is the one directory the caller names for every file asirl
+//! derives from published weights, each written once, keyed by the
+//! source's `sha256` (the workspace's one SHA-256, on the `ARMv8` SHA-2
+//! instructions), locked against two builds and renamed into place so that
+//! an interrupted build leaves nothing accepted. `gguf` writes the files of
+//! the llama.cpp path: the streaming GGUF writer, the header reader, and the
+//! converter for `qwen3`.
+//!
 //! `mlx` is the MLX path: hand-written bindings to mlx-c and safe wrappers
 //! over them, the shader-library location set once per process before the
 //! first GPU operation, and own model code over MLX's kernels. The archives
 //! of the mlx-c build are linked from the directory
 //! `runtime/foreign-libraries.json` names (`build.rs`).
 
+pub mod cache;
 pub mod capi;
 pub mod config;
 pub mod device;
 pub mod error;
+pub mod gguf;
 pub mod gpu;
 pub mod json;
 pub mod mlx;
 pub mod model;
 pub mod pipeline;
+pub mod sha256;
 pub mod tokenizer;
 pub mod unicode;
 pub mod weights;

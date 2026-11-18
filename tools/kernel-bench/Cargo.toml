@@ -13,8 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 # The runtime and nothing else, by the rule of CLAUDE.md; `make audit-own-code`
-# checks it. The JSON reader and writer, the manifest reader and SHA-256 the
-# tool needs are its own modules.
+# checks it. The JSON reader and writer and the manifest reader the tool needs
+# are its own modules; SHA-256 is the runtime's (`asirl::sha256`).
 asirl = { path = "../../runtime" }
 
 [lints.rust]
