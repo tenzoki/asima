@@ -7,3 +7,5 @@ Layer step 8 (`261115-1524-plan-asirl-three-backend-layer-v1.md`) fixed the MLX 
 Evidence: step 8's report, 2026-11-17; `bench/results/selection/multilingual-e5-base/20261117T200846Z-asirl.json`; `bench/results/memory/multilingual-e5-base/20261117T200636Z-asirl-mlx-f16-nocache.json`; `bench/harness/adapters/asirl.py`.
 
 Acceptance: an ordinary `make configurations PROJECT=asirl` or `make compare` offers only routing configurations; the cache-limit candidates are reachable only by naming them for a measurement, with a test in `bench/harness/tests/test_asirl.py`. To be taken up no later than layer step 14 (asirl's candidates named by backend) or 16 (the encoders' records), whichever reaches the adapter first.
+
+Resolved: layer step 14, 2026-11-18 — `candidates` returns only the routed configuration; the cache-limit configurations are accepted by name only (`make mem CONFIGURATIONS=…`, `make asirl-session`); tests `CandidateTest.test_selection_is_never_offered_a_measurement_configuration` (test_asirl.py) and `test_named_configurations_replace_the_candidates_for_a_measurement` (test_memory.py).

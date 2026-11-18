@@ -60,32 +60,35 @@
 //! runs of 2026-11-13 in which the system ended the longer command buffers
 //! and threadgroups).
 //!
-//! With `ASIRL_BACKEND=mlx` set (the backend variable of
-//! `runtime/src/model/mod.rs`; the shader library is the one `make` places
-//! beside the test binary), both tests run the
-//! MLX path of `runtime/src/mlx/encoder_bert_mlx.rs` in place of the own
-//! path, and `every_text` gates on C7 through it as it does through the own
-//! path; `ASIRL_MLX_MASK_FORM` selects the attention's mask form for the
-//! wall-time measurement of the two forms, which that module's header
-//! records. Since layer plan step 9 that holds for the label models too: the
-//! two label calls run the MLX path's heads (`# The heads` there) and are
-//! held to the token-label and pair-label bars above. Measured through the
-//! MLX path on 2026-11-18 on the reference machine: bge-m3 cosine minimum
-//! 0.999638 over 254 texts; sat-3l-sm 28 467 of 28 468 token labels
-//! identical (share 0.999965); xlm-roberta-base-mapa_coarse-ner 27 953 of
-//! 27 953 (share 1.0); bge-m3-zeroshot-v2.0-c 999 of 1 000 pair labels
-//! identical, mean absolute probability difference 0.000467.
+//! # The backend
+//!
+//! Each model loads over its routed backend (layer plan step 14): the
+//! routing entry of the device's chip class (`runtime/src/route.rs`), the
+//! backend `make closeness PART=encoders` holds to C7. The load option
+//! `backend` names the own path only where `ASIRL_PATH` names path options,
+//! which no other path takes; no variable chooses the backend. On the MLX
+//! path (`runtime/src/mlx/encoder_bert_mlx.rs`; the shader library is the
+//! one `make` places beside the test binary) `ASIRL_MLX_MASK_FORM` selects
+//! the attention's mask form for the wall-time measurement of the two forms,
+//! which that module's header records. Since layer plan step 9 the label
+//! models run the MLX path's heads (`# The heads` there) and are held to the
+//! token-label and pair-label bars above. Measured through the MLX path on
+//! 2026-11-18 on the reference machine: bge-m3 cosine minimum 0.999638 over
+//! 254 texts; sat-3l-sm 28 467 of 28 468 token labels identical (share
+//! 0.999965); xlm-roberta-base-mapa_coarse-ner 27 953 of 27 953 (share
+//! 1.0); bge-m3-zeroshot-v2.0-c 999 of 1 000 pair labels identical, mean
+//! absolute probability difference 0.000467. The report line of each load
+//! names the backend, the route and the chip class.
 //!
 //! # The llama.cpp path
 //!
-//! With `ASIRL_BACKEND=llamacpp` (layer plan step 11) both tests run
-//! Qwen3-Embedding-0.6B over llama.cpp (`runtime/src/llama/embedder.rs`)
-//! from an f16 GGUF the load builds into a scratch cache directory under the
-//! system's temporary directory, removed afterwards, never `models/`: the
-//! test loads twice, holds the first load to the cache state `Built` and
-//! the second to `Hit`, prints both with the build's duration, and runs the
-//! check set on the second. `every_text` gates on C7 through that path as
-//! through the others.
+//! Qwen3-Embedding-0.6B routes to llama.cpp (`runtime/src/llama/embedder.rs`)
+//! and runs from an f16 GGUF the load builds into a scratch cache directory
+//! under the system's temporary directory, removed afterwards, never
+//! `models/`: a load that reports the cache state `Built` is released and
+//! made again, the second held to `Hit`; both are printed with the build's
+//! duration, and the check set runs on the second. `every_text` gates on C7
+//! through that path as through the others.
 //!
 //! The second test, `the_wall_time_over_the_frozen_request_set`, is a
 //! measurement and not a check: it runs the model's frozen request set
@@ -347,7 +350,7 @@ fn path_from_env() -> Option<PathOptions> {
 }
 
 /// The path in words for the report line: the options, and on the MLX path
-/// (`ASIRL_BACKEND=mlx`) its mask form and the linked MLX's version.
+/// its mask form and the linked MLX's version.
 fn describe(model: &Model) -> String {
     let path = model.path();
     if let asirl::model::ModelPath::EmbedderLlama(llama) = path {
@@ -387,69 +390,59 @@ impl Drop for ScratchCache {
     }
 }
 
-/// Whether `ASIRL_BACKEND` selects the llama.cpp path.
-fn llamacpp_selected() -> bool {
-    std::env::var(Backend::VARIABLE).is_ok_and(|value| value == Backend::LlamaCpp.name())
+/// The options of a load: `ASIRL_PATH`'s path options where set, which only
+/// the own path takes, so they name the own path as the override; else
+/// none, and the load is routed (module header, `# The backend`). The cache
+/// directory is the scratch one either way.
+fn load_options(cache: &ScratchCache) -> LoadOptions {
+    let path = path_from_env();
+    LoadOptions {
+        backend: path.map(|_| Backend::Own),
+        path,
+        cache_dir: Some(cache.0.clone()),
+        ..LoadOptions::default()
+    }
 }
 
-/// The llama.cpp path's two loads into an empty scratch cache (module
-/// header, `# The llama.cpp path`): the first builds, the second hits, and
-/// the second is the model the test runs.
-fn load_llamacpp(models: &Path, dir: &str, selected: bool, cache: &ScratchCache) -> Option<Model> {
-    let options = LoadOptions { path: path_from_env(), cache_dir: Some(cache.0.clone()), ..LoadOptions::default() };
-    let mut loaded = None;
-    for (attempt, expected) in [(1, CacheState::Built), (2, CacheState::Hit)] {
+/// Loads `dir` over its routed backend, or the own path under `ASIRL_PATH`
+/// (module header, `# The backend`). A load that builds a cached file (the
+/// llama.cpp path) is released and made once more, the second held to a
+/// hit (`# The llama.cpp path`), and the second is the model the test runs.
+fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
+    let cache = ScratchCache::new();
+    let options = load_options(&cache);
+    let mut loaded: Option<Model> = None;
+    for attempt in 1..=2 {
         let device = Device::open().expect("a Metal device");
         // The first model is released before the second loads, so that two
         // contexts are never held at once.
         drop(loaded.take());
-        match Model::load(&models.join(dir), device, &options) {
-            Ok(model) => {
-                println!(
-                    "closeness {dir}: load {attempt} over llama.cpp in {:.3} s, cache state {:?} ({}){}",
-                    model.load_seconds(),
-                    model.cache_state(),
-                    model.cache_state().number(),
-                    model.cache_build_seconds().map(|seconds| format!(", built in {seconds:.3} s")).unwrap_or_default()
-                );
-                assert_eq!(model.cache_state(), expected, "load {attempt} into the scratch cache");
-                loaded = Some(model);
-            }
+        let model = match Model::load(&models.join(dir), device, &options) {
+            Ok(model) => model,
             Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
                 println!("closeness {dir}: skipped, {error}");
                 return None;
             }
             Err(error) => panic!("{error}"),
+        };
+        println!(
+            "closeness {dir}: load {attempt} over {} (route {}, chip class {}) in {:.3} s with {}; weight copy {} bytes; cache state {:?}{}",
+            model.backend().name(),
+            model.reason().map_or("none", |reason| reason.name()),
+            model.chip_class().name(),
+            model.load_seconds(),
+            describe(&model),
+            model.path().own_weight_bytes(),
+            model.cache_state(),
+            model.cache_build_seconds().map(|seconds| format!(", built in {seconds:.3} s")).unwrap_or_default()
+        );
+        match (attempt, model.cache_state()) {
+            (1, CacheState::Built) => loaded = Some(model),
+            (1, CacheState::Unused) | (2, CacheState::Hit) => return Some(model),
+            (attempt, state) => panic!("{dir}: load {attempt} into the scratch cache reports {state:?}"),
         }
     }
-    loaded
-}
-
-/// Loads `dir` with the options `ASIRL_PATH` names and on the backend
-/// `ASIRL_BACKEND` selects (`Model::load` reads it; unset is the own path).
-fn load(models: &Path, dir: &str, selected: bool) -> Option<Model> {
-    if llamacpp_selected() {
-        let cache = ScratchCache::new();
-        return load_llamacpp(models, dir, selected, &cache);
-    }
-    let device = Device::open().expect("a Metal device");
-    let options = LoadOptions { path: path_from_env(), ..LoadOptions::default() };
-    match Model::load(&models.join(dir), device, &options) {
-        Ok(model) => {
-            println!(
-                "closeness {dir}: loaded in {:.3} s with {}; weight copy {} bytes",
-                model.load_seconds(),
-                describe(&model),
-                model.path().own_weight_bytes()
-            );
-            Some(model)
-        }
-        Err(error) if !selected && matches!(error.code(), Code::Unsupported | Code::Missing) => {
-            println!("closeness {dir}: skipped, {error}");
-            None
-        }
-        Err(error) => panic!("{error}"),
-    }
+    unreachable!("the second load returns or panics")
 }
 
 /// What asirl answered for one text or pair, in the record's terms.

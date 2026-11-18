@@ -1,6 +1,9 @@
 package asirl
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -280,7 +283,7 @@ func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
 				t.Skipf("%s is not fetched: %v", dir, err)
 			}
-			model, err := Load(dir, nil)
+			model, err := Load(dir, routedOptions(t))
 			if err != nil {
 				t.Fatalf("Load(%s): %v", dir, err)
 			}
@@ -291,8 +294,8 @@ func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
 			if device, err := DeviceChipClass(); err != nil || model.ChipClass() != device {
 				t.Fatalf("the load ran under chip class %v, the device answers %v (%v)", model.ChipClass(), device, err)
 			}
-			// No override and no router at load yet (layer plan step 14).
-			if backend, route := model.Backend(); backend == BackendRouted || route != RouteNone || model.Weights() != "f16" {
+			// Routed: the entry of the device's chip class (layer plan step 14).
+			if backend, route := model.Backend(); backend.String() != routedBackend(t, name, dir, model.ChipClass()) || route != RouteMember || model.Weights() != "f16" {
 				t.Fatalf("the load took %v by %v and runs %q", backend, route, model.Weights())
 			}
 			switch kind := model.Kind(); kind {
@@ -421,12 +424,63 @@ func loadNamedModel(t *testing.T, name string) *Model {
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
 		t.Skipf("%s is not fetched: %v", dir, err)
 	}
-	model, err := Load(dir, nil)
+	model, err := Load(dir, routedOptions(t))
 	if err != nil {
 		t.Fatalf("Load(%s): %v", dir, err)
 	}
 	t.Cleanup(func() { _ = model.Close() })
 	return model
+}
+
+// routedOptions are the options of a routed load from the test binary,
+// which go test builds outside the tree: the shader library of make mlxc
+// for a model the router sends to MLX, since none lies beside the binary,
+// and the cache directory build/asirl-cache/ for one it sends to llama.cpp.
+// The backend is left to the router (layer plan step 14).
+func routedOptions(t *testing.T) *LoadOptions {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(root, "build", "asirl-cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &LoadOptions{ShaderLibrary: filepath.Join(root, "bench", "vendor", "mlx-c", "build", "mlx.metallib"), CacheDir: cacheDir}
+}
+
+// routedBackend is the backend the embedded routing table names for the
+// model in dir on chip class class: its entry, found by the SHA-256 of its
+// config.json in runtime/routing.json, which make routing-check holds to
+// bench/models.toml. The entry must name the model by name.
+func routedBackend(t *testing.T, name, dir string, class ChipClass) string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join("..", "..", "runtime", "routing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Classes map[string]struct {
+			Members map[string]struct {
+				Name    string `json:"name"`
+				Backend string `json:"backend"`
+			} `json:"members"`
+		} `json:"classes"`
+	}
+	if err := json.Unmarshal(text, &table); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(config)
+	member, ok := table.Classes[class.String()].Members[hex.EncodeToString(digest[:])]
+	if !ok || member.Name != name {
+		t.Fatalf("%s: no member of chip class %v under its config.json's hash (found %q)", name, class, member.Name)
+	}
+	return member.Backend
 }
 
 func loadTestModel(t *testing.T) *Model {

@@ -156,9 +156,8 @@ extern "C" {
 
 /* --- Routes, why the backend `asirl_model_backend` answers was taken -------- */
 
-/* No route chose it: NULL, or a load without the option `backend` while the
- * load does not yet ask the router (it uses the own path, or the backend the
- * environment variable ASIRL_BACKEND names). */
+/* No route chose it: the model is NULL. Every load is routed, so a loaded
+ * model answers one of the three below. */
 #define ASIRL_ROUTE_NONE 0
 /* The model is one of the set: its routing entry for the device's chip
  * class, recognised by the SHA-256 of its config.json. */

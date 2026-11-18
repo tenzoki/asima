@@ -37,16 +37,16 @@
 //!
 //! # The MLX path
 //!
-//! With `ASIRL_BACKEND=mlx` set (the backend variable of
-//! `runtime/src/model/mod.rs`)
-//! the test loads the model a third time under that variable, which selects
-//! the MLX path (`runtime/src/mlx/encoder_bert_mlx.rs`), and **prints** its
-//! per-level maxima under the fp16 tolerance as a reported line that gates
-//! nothing, as it does for the measured own path; the gate stays on the own
-//! `f32,fuse` path, which the test selects through `LoadOptions::backend`
-//! while the variable stands. The MLX path is held to the closeness bar of
-//! C7 by `closeness.rs` through the same variable. Measured on 2026-11-14 on
-//! multilingual-e5-base: see the module header of `encoder_bert_mlx.rs`.
+//! Where the model's route (`asirl::model::route_of`: the routing entry of
+//! the device's chip class, layer plan step 14) names the MLX path
+//! (`runtime/src/mlx/encoder_bert_mlx.rs`), the test loads the model a
+//! third time, routed, and **prints** its per-level maxima under the fp16
+//! tolerance as a reported line that gates nothing, as it does for the
+//! measured own path; the gate stays on the own `f32,fuse` path, which the
+//! test names through `LoadOptions::backend`. The MLX path is held to the
+//! closeness bar of C7 by `closeness.rs`, which loads the same route.
+//! Measured on 2026-11-14 on multilingual-e5-base: see the module header of
+//! `encoder_bert_mlx.rs`.
 //!
 //! Layer plan step 9 brought the other four models of the MLX set up on that
 //! path, the three label models with their heads (which the test leaves out,
@@ -63,11 +63,12 @@
 //!
 //! # The llama.cpp path
 //!
-//! With `ASIRL_BACKEND=llamacpp` (layer plan step 11) the test gates on the
-//! own path as above and prints, in place of the third line, that the
-//! llama.cpp path has no per-level comparison: the library's graph exposes
-//! no hidden state between levels, and `asirl::pipeline::embed::hidden_states`
-//! refuses that path. `closeness.rs` holds it to the bar of C7.
+//! Where the route names llama.cpp (Qwen3-Embedding-0.6B, layer plan step
+//! 11) the test gates on the own path as above and prints, in place of the
+//! third line, that the llama.cpp path has no per-level comparison: the
+//! library's graph exposes no hidden state between levels, and
+//! `asirl::pipeline::embed::hidden_states` refuses that path. `closeness.rs`
+//! holds it to the bar of C7.
 //!
 //! # Tolerance
 //!
@@ -201,7 +202,7 @@ use asirl::gpu::Device;
 use asirl::gpu::routines::Precision;
 use asirl::json::Value;
 use asirl::model::encoder_bert::PathOptions;
-use asirl::model::{Backend, LoadOptions, Model};
+use asirl::model::{Backend, LoadOptions, Model, route_of};
 
 const ABSOLUTE_TOLERANCE: f32 = 3e-3;
 const RELATIVE_TOLERANCE: f32 = 1e-4;
@@ -364,8 +365,7 @@ fn describe(model: &Model) -> String {
     path.options().describe()
 }
 
-/// Loads `dir` under `options` on `backend` (`None`: what `ASIRL_BACKEND`
-/// selects) and compares every level of the three texts with the record:
+/// Loads `dir` under `options` on `backend` (`None`: the route) and compares every level of the three texts with the record:
 /// the per-level maxima over the texts and the first deviation outside the
 /// tolerance of the loaded path's activation type. `None` when the model is
 /// skipped (an architecture without a path, a directory without a readable
@@ -465,10 +465,8 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
     let mut failures = Vec::new();
     let mut compared_models = 0usize;
     let overridden = path_from_env();
-    let mlx_selected = std::env::var_os(Backend::VARIABLE).is_some_and(|value| !value.is_empty());
-    let llamacpp_selected = std::env::var(Backend::VARIABLE).is_ok_and(|value| value == Backend::LlamaCpp.name());
-    // The own path, whatever the variable selects (module header, `# The
-    // MLX path of the experiment`).
+    // The own path, whatever the route names (module header, `# The MLX
+    // path`).
     let own = Some(Backend::Own);
     for dir in &dirs {
         // The gating path: `ASIRL_PATH` where set, `f32,fuse` otherwise.
@@ -488,14 +486,21 @@ fn every_level_of_the_three_texts_equals_the_recorded_hidden_state() {
         // runtime ships for the model, under the tolerance of its
         // activation type.
         report_not_gating(&models, &reference, dir, own, selected, "measured path:");
-        if llamacpp_selected {
+        let routed = route_of(&models.join(dir), &LoadOptions::default()).unwrap_or_else(|error| panic!("{error}"));
+        println!(
+            "layers {dir}: the route names {} ({}, chip class {})",
+            routed.backend.name(),
+            routed.reason.name(),
+            asirl::device::chip_class().map_or_else(|error| error.to_string(), |class| class.name().to_string())
+        );
+        if routed.backend == Backend::LlamaCpp {
             // The llama.cpp path exposes no hidden state per level (module
             // header, `# The llama.cpp path`); closeness.rs holds it to C7.
             println!(
                 "layers {dir}: llama.cpp path: no per-level comparison, its graph is the library's; closeness.rs holds it to C7"
             );
-        } else if mlx_selected {
-            // The MLX path, reported and not gating, under the variable.
+        } else if routed.backend == Backend::Mlx {
+            // The MLX path, reported and not gating, routed.
             report_not_gating(&models, &reference, dir, None, selected, "MLX path:");
         }
     }

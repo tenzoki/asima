@@ -136,7 +136,7 @@ fn embed_with(
         ModelPath::EmbedderLlama(llama) => {
             if timers.is_some() {
                 return Err(Error::argument(
-                    "stage timers are not implemented for the llama.cpp path (ASIRL_BACKEND=llamacpp): the library schedules its own command buffers, so no dispatch can be timed on its own; run the call without timers",
+                    "stage timers are not implemented for the llama.cpp path: the library schedules its own command buffers, so no dispatch can be timed on its own; run the call without timers",
                 ));
             }
             pooled_rows_llama(llama, &plan, &encodings, dimension)?

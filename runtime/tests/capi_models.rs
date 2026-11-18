@@ -35,10 +35,15 @@ use asirl::capi::result::{
 };
 use asirl::capi::{
     ASIRL_BACKEND_LLAMACPP, ASIRL_BACKEND_MLX, ASIRL_BACKEND_OWN, ASIRL_KIND_EMBED, ASIRL_KIND_LABEL_PAIRS,
-    ASIRL_KIND_LABEL_TOKENS, ASIRL_OK, ASIRL_ROUTE_NONE, ASIRL_ROUTE_OVERRIDE, asirl_error, asirl_error_code,
-    asirl_error_free, asirl_error_message, asirl_load_options, asirl_model, asirl_model_backend, asirl_model_dimension,
-    asirl_model_kind, asirl_model_load, asirl_model_release, asirl_model_token_limit, asirl_model_weights,
+    ASIRL_KIND_LABEL_TOKENS, ASIRL_OK, ASIRL_ROUTE_MEMBER, ASIRL_ROUTE_OVERRIDE, asirl_error, asirl_error_code,
+    asirl_error_free, asirl_error_message, asirl_load_options, asirl_model, asirl_model_backend,
+    asirl_model_chip_class, asirl_model_dimension, asirl_model_kind, asirl_model_load, asirl_model_release,
+    asirl_model_token_limit, asirl_model_weights,
 };
+use asirl::config::ModelConfig;
+use asirl::device::ChipClass;
+use asirl::model::Backend;
+use asirl::route::Member;
 
 /// The models directory, when `ASIRL_MODELS` names one.
 fn models_root() -> Option<PathBuf> {
@@ -215,23 +220,63 @@ const PAIRS: [(&str, &str); 2] = [
     ("The weather was mild.", "This sentence describes a cybersecurity incident."),
 ];
 
+/// What a load is held to report (module header).
+struct Expected {
+    /// The chip class of the device.
+    class: ChipClass,
+    /// `asirl_model_backend`'s answer and the route it writes.
+    backend_and_route: (i32, i32),
+}
+
+/// The number of `ASIRL_BACKEND_*` of `backend`.
+fn backend_number(backend: Backend) -> i32 {
+    match backend {
+        Backend::Own => ASIRL_BACKEND_OWN,
+        Backend::Mlx => ASIRL_BACKEND_MLX,
+        Backend::LlamaCpp => ASIRL_BACKEND_LLAMACPP,
+    }
+}
+
+/// The routing entry of the device's chip class for the model in `dir`,
+/// found by the SHA-256 of its `config.json` in the embedded table, held to
+/// name the model `name` (module header).
+fn class_entry(name: &str, dir: &Path) -> (ChipClass, Member) {
+    let class = asirl::device::chip_class().unwrap_or_else(|error| panic!("the chip class: {error}"));
+    let table = asirl::route::embedded().unwrap_or_else(|error| panic!("the routing table: {error}"));
+    let key = asirl::route::config_key(dir).unwrap_or_else(|error| panic!("{error}"));
+    let member = table
+        .class(class)
+        .members
+        .get(&key)
+        .unwrap_or_else(|| panic!("{name}: config.json (SHA-256 {key}) is no member of chip class {}", class.name()))
+        .clone();
+    assert_eq!(member.name, name, "{name}: the member its config.json is recognised as");
+    (class, member)
+}
+
+/// The cache directory the loads over llama.cpp build into (module
+/// header), made where missing.
+fn cache_dir() -> CString {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("build").join("asirl-cache");
+    std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+    CString::new(dir.to_str().expect("UTF-8")).expect("a C string")
+}
+
 /// Calls `model` through the call its kind names and checks the shape of
-/// what comes back.
-fn walk_one(name: &str, model: &Loaded) {
+/// what comes back, and the class, backend and route the load reports.
+fn walk_one(name: &str, model: &Loaded, expected: &Expected) {
     // SAFETY: a live model.
     let (kind, dimension, limit) =
         unsafe { (asirl_model_kind(model.0), asirl_model_dimension(model.0), asirl_model_token_limit(model.0)) };
     assert!(dimension > 0 && limit > 0, "{name}: dimension {dimension}, token limit {limit}");
-    // The backend and the weights the load took; no override and, until the
-    // load asks the router (layer plan step 14), no route.
+    // The chip class, the backend and the route the load reports, and the
+    // weights it runs.
     let mut reason = -1;
     // SAFETY: a live model and a valid pointer to write.
     let backend = unsafe { asirl_model_backend(model.0, &raw mut reason) };
-    assert!(
-        [ASIRL_BACKEND_OWN, ASIRL_BACKEND_MLX, ASIRL_BACKEND_LLAMACPP].contains(&backend),
-        "{name}: backend {backend}"
-    );
-    assert_eq!(reason, ASIRL_ROUTE_NONE, "{name}");
+    assert_eq!((backend, reason), expected.backend_and_route, "{name}: the backend and the route");
+    // SAFETY: a live model.
+    assert_eq!(unsafe { asirl_model_chip_class(model.0) }, expected.class.number(), "{name}: the chip class");
     // SAFETY: a live model; the string belongs to it.
     assert_eq!(unsafe { CStr::from_ptr(asirl_model_weights(model.0)) }.to_str(), Ok("f16"), "{name}");
     match kind {
@@ -308,22 +353,50 @@ fn walk_one(name: &str, model: &Loaded) {
 }
 
 #[test]
-fn every_encoder_model_of_the_set_loads_and_answers_its_call_through_the_c_interface() {
+fn every_encoder_model_of_the_set_loads_over_its_routed_backend_and_each_override_and_answers_its_call() {
     let Some(root) = models_root() else {
         println!("skipped: ASIRL_MODELS does not name the models directory");
         return;
     };
+    let cache = cache_dir();
     let mut walked = 0usize;
     for name in encoder_models() {
-        match fetched(&root, &name) {
-            Err(reason) => println!("walk {name}: skipped, {reason}"),
-            Ok(dir) => {
-                let model = load(&dir, None)
-                    .unwrap_or_else(|(code, message)| panic!("{name}: asirl_model_load failed with {code}: {message}"));
-                walk_one(&name, &model);
-                walked += 1;
+        let dir = match fetched(&root, &name) {
+            Err(reason) => {
+                println!("walk {name}: skipped, {reason}");
+                continue;
             }
+            Ok(dir) => dir,
+        };
+        let (class, member) = class_entry(&name, &dir);
+        let routed = asirl_load_options { cache_dir: cache.as_ptr(), ..asirl_load_options::default() };
+        let model = load(&dir, Some(routed)).unwrap_or_else(|(code, message)| {
+            panic!("{name}: the routed asirl_model_load failed with {code}: {message}")
+        });
+        let expected = Expected { class, backend_and_route: (backend_number(member.backend), ASIRL_ROUTE_MEMBER) };
+        walk_one(&name, &model, &expected);
+        drop(model);
+        println!("walk {name}: routed over {} by the {} entry", member.backend.name(), class.name());
+
+        let config = ModelConfig::read(&dir).unwrap_or_else(|error| panic!("{error}"));
+        for backend in Backend::ALL {
+            let overridden = asirl_load_options { backend: backend_number(backend), ..routed };
+            if backend.serves(&config).is_err() {
+                let (code, message) = load(&dir, Some(overridden)).err().unwrap_or_else(|| {
+                    panic!("{name}: an override of {} without model code is refused", backend.name())
+                });
+                assert_eq!(code, asirl::Code::Unsupported.number(), "{name}: {message}");
+                println!("walk {name}: override {} refused, {message}", backend.name());
+                continue;
+            }
+            let model = load(&dir, Some(overridden)).unwrap_or_else(|(code, message)| {
+                panic!("{name}: asirl_model_load over the override {} failed with {code}: {message}", backend.name())
+            });
+            let expected = Expected { class, backend_and_route: (backend_number(backend), ASIRL_ROUTE_OVERRIDE) };
+            walk_one(&name, &model, &expected);
+            println!("walk {name}: override {} answered", backend.name());
         }
+        walked += 1;
     }
     println!("walked {walked} of {} models", encoder_models().len());
 }

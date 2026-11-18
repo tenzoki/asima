@@ -47,8 +47,9 @@
 //!
 //! `runtime/routing.json` is the table of the routing entries of
 //! `bench/models.toml`, which carry the nine encoders (layer plan step 13).
-//! `crate::model::Model::load` does not call the router yet (layer plan
-//! step 14).
+//! `crate::model::Model::load` asks the router on every load, with the
+//! device's chip class, and loads the backend it answers (layer plan step
+//! 14; `crate::model::route_load`).
 
 use std::collections::HashMap;
 use std::path::Path;

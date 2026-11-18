@@ -5,15 +5,15 @@ asirl is the fifth project of the harness and is driven as the four
 comparison projects are: `create(context)` builds the adapter, `run` times
 the session, `results` serves the closeness measurement, and `make
 configurations PROJECT=asirl MODEL=<m>` writes its closeness record and
-selection record beside theirs. For every encoder model the project has the
-single configuration `default`, which `candidates` names as the one
-candidate: the command writes a selection record for a project with
-candidates only (`bench/harness/configurations.py`), the step asks for
-asirl's selection record and the `compare-check` of step 32 reads it, and a
-single candidate is selected without a screening, so naming it costs no
-run. Step 54 adds the compression schemes of the generative models beside
-it. The closeness record of asirl carries the flag "the verdict does not
-decide participation" unset, because asirl's verdict decides.
+selection record beside theirs. For every encoder model `candidates` names
+one candidate, the routed configuration (module header, "The configuration
+names"): the command writes a selection record for a project with
+candidates only (`bench/harness/configurations.py`), the `compare-check` of
+step 32 reads it, and a single candidate is selected without a screening,
+so naming it costs no run. Step 54 adds the compression schemes of the
+generative models beside it. The closeness record of asirl carries the flag
+"the verdict does not decide participation" unset, because asirl's verdict
+decides.
 
 The adapter starts the Go program `build/asirl-go/asirl-runner`
 (`bench/asirl-go/`, built by `make asirl-go` against the runtime library of
@@ -60,24 +60,37 @@ positions are kept in the ids and labels, and the threshold of a head with
 one score. The runtime implements the windows itself
 (`runtime/src/pipeline/label_tokens.rs`), so the runner passes them on.
 
-The experiment switch (plan
-`261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
-step 3). With `ASIRL_BACKEND=mlx` in the environment the adapter offers
-the MLX configurations in place of `default`; `create` accepts those names
-and refuses `default` while the variable stands, and the runner's
-environment carries the variable, so that the runtime takes its MLX path
-(`runtime/src/model/mod.rs`, "The backend"; the MLX path is part of every
-build since layer plan step 7, and its shader library is the
-`mlx.metallib` that `make asirl-go` places beside the runner). The result
-record's `settings` then carry the backend, the mask form the runner
-reports from the environment, the load (every floating-point parameter
-copied into MLX arrays as fp16, the three projections fused), the pooling
-and the normalisation in the words the MLX runner's record uses for the
-same facts, the cache rule with the two limits the runtime applied, and the
-mlx-c and MLX versions the archives were built from, read from the newest
-build record under `bench/results/mlxc-build/`. Unset, the adapter names
-`default` and nothing else changes; any other value of the variable is
-refused naming the accepted one.
+The configuration names (layer plan `261115-1524-…`, step 14). A
+configuration is named `<backend>-<weights>`: `own-f16`, `mlx-f16` and
+`llamacpp-f16`, the backend and the weights of a routing entry of the
+manifest (`[models.routing.<class>]` of `bench/models.toml`). `candidates`
+names exactly one, the entry of the chip class the runner reports
+(`asirl-runner --chip-class`, the device's class from
+`asirl.DeviceChipClass`), so `make configurations PROJECT=asirl` on either
+machine measures the configuration the router loads there. `create` takes a
+named configuration or, unnamed, the same routed one, and passes the
+configuration's backend and weights to the runner as `--backend` and
+`--weights`, which the runner hands the runtime as the load options
+`backend` and `weights`: the configuration, and never the environment,
+picks the backend, so one process can create adapters of several backends
+(`make asirl-session`, issue `261117-1311-…`). A configuration whose
+backend has no model code for the model's architecture or kind
+(`manifest.BACKEND_CAPABILITIES`, the capability list the routing table
+carries) cannot run. The runner reports the backend, route and weights the
+library took (`details.backend`), and `info` holds them, and the class it
+reports, to the configuration. The record's `settings` carry the backend,
+the weights and the class. The experiment's names `default` and
+`mlx-f16-cache` are not produced; the records that name them stay as
+written.
+
+The MLX path. Its shader library is the `mlx.metallib` that `make asirl-go`
+places beside the runner. The result record's `settings` carry, besides the
+backend, the mask form the runner reports from the environment, the load
+(every floating-point parameter copied into MLX arrays as fp16, the three
+projections fused), the pooling and the normalisation in the words the MLX
+runner's record uses for the same facts, the cache rule with the two limits
+the runtime applied, and the mlx-c and MLX versions the archives were built
+from, read from the newest build record under `bench/results/mlxc-build/`.
 
 The cache rule (layer plan `261115-1524-…`, step 8). The runtime sets MLX's
 memory limit to the budget's available amount and its cache limit by the
@@ -86,27 +99,30 @@ model's MLX activation term, and reports both through
 `asirl_model_backend_limits`; the runner carries them into
 `details.backend`. The configuration `mlx-f16` is the runtime's own load
 over MLX, the rule in force, and the runner's environment carries no
-override. Beside it the adapter offers the candidates the rule was chosen
-from, each the same load with `ASIRL_MLX_CACHE_MULTIPLE` set: the multiples
-of `MLX_CACHE_MULTIPLES` other than the rule's, named
-`mlx-f16-cache<k>x` (0, the tight limit the runtime constant is measured
-under, then 1, 2 and 4), and `mlx-f16-nocache`, whose cache limit is the
-memory limit. The adapter holds the cache limit the runtime reports to the
-one `bench/harness/memory.py`'s transcription of the formula gives for the
+override. **The measurement configurations** the rule was chosen from are
+each the same load with `ASIRL_MLX_CACHE_MULTIPLE` set: the multiples of
+`MLX_CACHE_MULTIPLES` other than the rule's, named `mlx-f16-cache<k>x` (0,
+the tight limit the runtime constant is measured under, then 1, 2 and 4),
+and `mlx-f16-nocache`, whose cache limit is the memory limit. They are no
+routing configuration: `candidates` never names them, so neither
+`make configurations` nor `make compare` can select one (issue
+`261117-2122-…`; `mlx-f16-nocache` read 41.15 GiB). `create` accepts them
+by name alone (`MEASUREMENT_CONFIGURATIONS`), which is how a measurement
+reaches them: `make mem MODEL=<m> CONFIGURATIONS=mlx-f16,mlx-f16-nocache`
+(`bench/harness/memory.py --configurations`) or `make asirl-session`. The
+adapter holds the cache limit the runtime reports to the one
+`bench/harness/memory.py`'s transcription of the formula gives for the
 configuration (the multiple times `memory.mlx_activation_bytes`, or the
 reported memory limit for `mlx-f16-nocache`), so a record cannot carry a
 limit the runtime did not apply or a transcription that drifted from
-`budget.rs`. The experiment's `ASIRL_MLX_CACHE_LIMIT` and its candidate
-`mlx-f16-cache` are retired; the records that name them stay as written.
-`wraps_weight_files` answers `memory.py`'s question per configuration:
-`default` wraps the mapped weight files as GPU buffers (the invariant its
-file term rests on), the MLX configurations copy every weight and wrap none.
+`budget.rs`. `wraps_weight_files` answers `memory.py`'s question per
+configuration: `own-f16` wraps the mapped weight files as GPU buffers (the
+invariant its file term rests on), the MLX configurations copy every weight
+and wrap none.
 
-The llama.cpp configuration (layer plan `261115-1524-…`, step 11). With
-`ASIRL_BACKEND=llamacpp` in the environment the adapter offers the one
-configuration `llamacpp-f16` in place of `default`, for the models the
-runtime's llama.cpp path serves (`model_type` `qwen3` as an embedder); the
-runner's environment carries the variable, and its flags carry
+The llama.cpp configuration (layer plan `261115-1524-…`, step 11).
+`llamacpp-f16` serves the models the runtime's llama.cpp path serves
+(`model_type` `qwen3` as an embedder); the runner's flags carry
 `--cache-dir` with the cache directory `build/asirl-cache/` (git-ignored,
 made by the runner where missing), where the load builds the f16 GGUF file
 the path runs on and finds it on every later load. The runner reports the
@@ -115,12 +131,9 @@ adapter takes the backend's facts into `settings`. `wraps_weight_files`
 answers that the configuration wraps a mapped file, the cached GGUF, and
 `builds_cached_file` answers that it runs from a cached file, so that
 `memory.py` makes its build reading in an empty directory of its own, which
-it hands the adapter through `use_cache_dir`. The configuration is keyed by
-the environment as the MLX ones are, which issue `261117-1311-…` (the
-adapter picks the backend by environment) names; it is one candidate, so
-the selection question of issue `261117-2122-…` does not arise for it.
-`ASIRL_LLAMACPP_UBATCH`, the runtime's screening override, is removed from
-the runner's environment, so a record carries the runtime's own value.
+it hands the adapter through `use_cache_dir`. `ASIRL_LLAMACPP_UBATCH`, the
+runtime's screening override, is removed from the runner's environment, so
+a record carries the runtime's own value.
 
 The chip class (companion plan
 `261116-2028-plan-asirl-m2-floor-m3-machine-and-apple9-variants-v1.md`,
@@ -143,7 +156,6 @@ from typing import Any, Mapping, Sequence
 
 from bench.harness import manifest, memory, raw, readers
 from bench.harness.adapters.base import (
-    DEFAULT_CONFIGURATION,
     Adapter,
     AdapterContext,
     AdapterContractError,
@@ -179,22 +191,34 @@ CHIP_CLASSES = ("m2", "m3")
 # The kinds the runner serves today, with the step that adds the others.
 KINDS_NOT_YET = {"generate": "step 53"}
 
-# The experiment switch (module header): the variable the runtime and this
-# adapter read, its one accepted value, the variables the MLX path reads
-# beside it, and the configuration names of the MLX path.
-BACKEND_VARIABLE = "ASIRL_BACKEND"
+# The configuration names (module header): one per backend and weights of
+# the routing entries, `<backend>-<weights>`.
+BACKEND_OWN = "own"
 BACKEND_MLX = "mlx"
 BACKEND_LLAMACPP = "llamacpp"
-BACKENDS = (BACKEND_MLX, BACKEND_LLAMACPP)
 MASK_FORM_VARIABLE = "ASIRL_MLX_MASK_FORM"
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
 
+
+def configuration_name(backend: str, weights: str) -> str:
+    """The configuration of a routing entry: `<backend>-<weights>`."""
+    return f"{backend}-{weights}"
+
+
+# Every routing configuration: each backend with each weights it offers.
+ROUTING_CONFIGURATIONS = {
+    configuration_name(backend, weights): (backend, weights)
+    for backend in manifest.BACKENDS
+    for weights in manifest.BACKEND_CAPABILITIES[backend]["weights"]
+}
+OWN_CONFIGURATION = configuration_name(BACKEND_OWN, "f16")
+
 # The cache rule (module header): the variable that replaces the runtime's
 # rule for one load, the configuration of the rule in force, and the
-# candidates the rule was chosen from, each a multiple of the model's MLX
-# activation term or `None` for no cache limit of its own.
+# measurement configurations the rule was chosen from, each a multiple of the
+# model's MLX activation term or `None` for no cache limit of its own.
 CACHE_MULTIPLE_VARIABLE = "ASIRL_MLX_CACHE_MULTIPLE"
-MLX_CONFIGURATION = "mlx-f16"
+MLX_CONFIGURATION = configuration_name(BACKEND_MLX, "f16")
 MLX_NO_CACHE_CONFIGURATION = "mlx-f16-nocache"
 MLX_CACHE_MULTIPLES = (0, 1, 2, 4)
 CACHE_LIMIT_SOURCE_RULE = (
@@ -214,7 +238,8 @@ CACHE_LIMIT_SOURCE_NONE = (
 def mlx_configurations() -> dict[str, int | None]:
     """The MLX configurations by name with the cache multiple each runs
     under (`None`: no cache limit of its own), the rule's first (module
-    header, "The cache rule")."""
+    header, "The cache rule"): `mlx-f16`, then the measurement
+    configurations."""
     rule = memory.MLX_CACHE_RULE
     names: dict[str, int | None] = {MLX_CONFIGURATION: rule}
     for multiple in MLX_CACHE_MULTIPLES:
@@ -225,11 +250,15 @@ def mlx_configurations() -> dict[str, int | None]:
 
 
 MLX_CONFIGURATIONS = tuple(mlx_configurations())
+# The configurations a measurement names and selection never sees (module
+# header, "The measurement configurations"): the backend and weights each
+# runs with.
+MEASUREMENT_CONFIGURATIONS = {name: (BACKEND_MLX, "f16") for name in MLX_CONFIGURATIONS if name != MLX_CONFIGURATION}
 
 # The llama.cpp configuration (module header): its name, the cache
 # directory the runner is given, the runtime's screening override the
 # runner's environment drops, and what the path does in words.
-LLAMACPP_CONFIGURATION = "llamacpp-f16"
+LLAMACPP_CONFIGURATION = configuration_name(BACKEND_LLAMACPP, "f16")
 CACHE_DIR = Path("build/asirl-cache")
 UBATCH_VARIABLE = "ASIRL_LLAMACPP_UBATCH"
 LLAMACPP_LOAD = (
@@ -257,55 +286,66 @@ def _refuse_kind_not_served(model: Mapping[str, Any]) -> None:
         raise CannotRun(f"asirl serves the kind {kind} from {later} on; this build serves the encoder kinds")
 
 
-def backend() -> str | None:
-    """The backend `ASIRL_BACKEND` selects: `mlx` or `llamacpp`, or `None`
-    when the variable is unset or empty (the own path). Any other value is
-    refused, as the runtime refuses it."""
-    value = os.environ.get(BACKEND_VARIABLE, "")
-    if value == "":
-        return None
-    if value not in BACKENDS:
+def _all_configurations() -> dict[str, tuple[str, str]]:
+    return {**ROUTING_CONFIGURATIONS, **MEASUREMENT_CONFIGURATIONS}
+
+
+def backend_and_weights(configuration: str) -> tuple[str, str]:
+    """The backend and the weights `configuration` runs (module header):
+    those of its name for a routing configuration, `mlx` and `f16` for a
+    measurement configuration. Any other name is a contract error."""
+    try:
+        return _all_configurations()[configuration]
+    except KeyError:
+        raise AdapterContractError(
+            f"{PROJECT}: no configuration {configuration}; the names are {', '.join(_all_configurations())}"
+        ) from None
+
+
+def runner_chip_class(root: Path) -> str:
+    """The chip class the runner reports for this device
+    (`asirl-runner --chip-class`, module header): `m2` or `m3`."""
+    runner = root / RUNNER
+    if not runner.is_file():
+        raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
+    try:
+        done = subprocess.run([str(runner), "--chip-class"], cwd=root, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise AdapterError(f"{runner} could not be started: {error}") from error
+    chip_class = done.stdout.strip()
+    if done.returncode != 0 or chip_class not in CHIP_CLASSES:
         raise AdapterError(
-            f"{BACKEND_VARIABLE} is {value!r}; the switch takes {' or '.join(BACKENDS)}, and unset selects the own path"
+            f"{PROJECT}: {runner} --chip-class answered {chip_class!r} with exit code {done.returncode} "
+            f"({done.stderr.strip()}), not one of {', '.join(CHIP_CLASSES)}; rebuild it with {BUILD_TARGET}"
         )
-    return value
+    return chip_class
 
 
-def configuration_names() -> list[str]:
-    """The configurations the adapter offers under the environment (module
-    header): `default`, the MLX names while `mlx` stands, or
-    `llamacpp-f16` while `llamacpp` stands."""
-    selected = backend()
-    if selected == BACKEND_MLX:
-        return list(MLX_CONFIGURATIONS)
-    if selected == BACKEND_LLAMACPP:
-        return [LLAMACPP_CONFIGURATION]
-    return [DEFAULT_CONFIGURATION]
-
-
-def _all_configurations() -> list[str]:
-    return [DEFAULT_CONFIGURATION, *MLX_CONFIGURATIONS, LLAMACPP_CONFIGURATION]
+def routed_configuration(model: Mapping[str, Any], chip_class: str) -> str:
+    """The configuration of the model's routing entry for `chip_class`
+    (module header): `<backend>-<weights>` of `[models.routing.<class>]`."""
+    entry = (model.get("routing") or {}).get(chip_class)
+    if not isinstance(entry, Mapping):
+        raise CannotRun(f"{model['name']} has no routing entry for chip class {chip_class} in the manifest")
+    name = configuration_name(str(entry.get("backend")), str(entry.get("weights")))
+    if name not in ROUTING_CONFIGURATIONS:
+        raise AdapterContractError(f"{PROJECT}: the routing entry of {model['name']} for {chip_class} names {name}, no configuration")
+    return name
 
 
 def wraps_weight_files(configuration: str) -> bool:
     """Whether `configuration` wraps a mapped weight file as GPU buffers
-    (module header): `default` its weight files, `llamacpp-f16` the cached
+    (module header): `own-f16` its weight files, `llamacpp-f16` the cached
     GGUF; the MLX configurations copy every weight and do not. `memory.py`
     asks this for the file term of its record."""
-    if configuration in (DEFAULT_CONFIGURATION, LLAMACPP_CONFIGURATION):
-        return True
-    if configuration in MLX_CONFIGURATIONS:
-        return False
-    raise AdapterContractError(f"{PROJECT}: no configuration {configuration}; the names are {', '.join(_all_configurations())}")
+    return backend_and_weights(configuration)[0] != BACKEND_MLX
 
 
 def builds_cached_file(configuration: str) -> bool:
     """Whether `configuration` runs from a file the runtime builds into the
     cache directory (module header): `llamacpp-f16` does. `memory.py` asks
     this for the build reading."""
-    if configuration not in _all_configurations():
-        raise AdapterContractError(f"{PROJECT}: no configuration {configuration}; the names are {', '.join(_all_configurations())}")
-    return configuration == LLAMACPP_CONFIGURATION
+    return backend_and_weights(configuration)[0] == BACKEND_LLAMACPP
 
 
 def expected_cache_limit(configuration: str, model_dir: Path) -> int | None:
@@ -325,21 +365,17 @@ def expected_cache_limit(configuration: str, model_dir: Path) -> int | None:
 
 def runner_environment(configuration: str) -> dict[str, str]:
     """The environment the runner runs in for `configuration`: the process's
-    own, with the backend switch and the cache rule set as the configuration
-    needs them and removed otherwise, so that the runtime takes the path and
-    the rule the configuration names whatever else the environment holds."""
+    own, with the cache rule set as a measurement configuration needs it and
+    the runtime's measurement overrides removed otherwise, so that the
+    runtime applies the rule and the physical batch the configuration names
+    whatever else the environment holds. The backend is no part of it: the
+    runner's flags name it (module header)."""
     environment = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in (BACKEND_VARIABLE, CACHE_MULTIPLE_VARIABLE, UBATCH_VARIABLE)
+        key: value for key, value in os.environ.items() if key not in (CACHE_MULTIPLE_VARIABLE, UBATCH_VARIABLE)
     }
-    if configuration == LLAMACPP_CONFIGURATION:
-        environment[BACKEND_VARIABLE] = BACKEND_LLAMACPP
-    if configuration in MLX_CONFIGURATIONS:
-        environment[BACKEND_VARIABLE] = BACKEND_MLX
-        if configuration != MLX_CONFIGURATION:
-            multiple = mlx_configurations()[configuration]
-            environment[CACHE_MULTIPLE_VARIABLE] = memory.CACHE_RULE_UNLIMITED if multiple is None else str(multiple)
+    if configuration in MEASUREMENT_CONFIGURATIONS:
+        multiple = mlx_configurations()[configuration]
+        environment[CACHE_MULTIPLE_VARIABLE] = memory.CACHE_RULE_UNLIMITED if multiple is None else str(multiple)
     return environment
 
 
@@ -357,23 +393,23 @@ def mlx_versions(root: Path) -> dict[str, str]:
 
 
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
-    """The configuration `default`, the MLX configurations while
-    `ASIRL_BACKEND=mlx` stands, or `llamacpp-f16` while
-    `ASIRL_BACKEND=llamacpp` stands (module header)."""
+    """The one routed configuration: the model's routing entry for the
+    chip class the runner reports (module header, "The configuration
+    names"). The measurement configurations are never candidates."""
     _refuse_kind_not_served(context.model)
-    return [Candidate(name) for name in configuration_names()]
+    chip_class = runner_chip_class(context.repository_root)
+    return [Candidate(routed_configuration(context.model, chip_class))]
 
 
 def create(context: AdapterContext) -> Adapter:
     model = context.model
     kind = model["kind"]
     _refuse_kind_not_served(model)
-    names = configuration_names()
-    configuration = names[0] if context.configuration is None else context.configuration
-    if configuration not in names:
+    configuration = context.configuration
+    if configuration is not None and configuration not in _all_configurations():
         raise CannotRun(
-            f"asirl has the configuration{'s' if len(names) > 1 else ''} {', '.join(names)} under "
-            f"{BACKEND_VARIABLE}={os.environ.get(BACKEND_VARIABLE, '') or 'unset'}, not {configuration}"
+            f"asirl has the configurations {', '.join(ROUTING_CONFIGURATIONS)} and, for a measurement, "
+            f"{', '.join(MEASUREMENT_CONFIGURATIONS)}; not {configuration}"
         )
     root = context.repository_root
     files = [
@@ -391,20 +427,34 @@ def create(context: AdapterContext) -> Adapter:
     runner = root / RUNNER
     if not runner.is_file():
         raise AdapterError(f"{runner} is missing; build it with {BUILD_TARGET}")
-    cache_limit = expected_cache_limit(configuration, model_dir) if configuration in MLX_CONFIGURATIONS else None
-    cache_dir = root / CACHE_DIR if configuration == LLAMACPP_CONFIGURATION else None
+    # Unnamed, the routed configuration of the class the runner reports,
+    # which `info` holds the runner to.
+    chip_class = None
+    if configuration is None:
+        chip_class = runner_chip_class(root)
+        configuration = routed_configuration(model, chip_class)
+    backend, weights = backend_and_weights(configuration)
+    capability = manifest.BACKEND_CAPABILITIES[backend]
+    if model_type not in capability["model_types"] or kind not in capability["kinds"]:
+        raise CannotRun(
+            f"the backend {backend} of {configuration} has no model code for model_type {model_type} of kind {kind}; "
+            f"it serves model_type {', '.join(capability['model_types'])} of kind {', '.join(capability['kinds'])}"
+        )
+    cache_limit = expected_cache_limit(configuration, model_dir) if backend == BACKEND_MLX else None
+    cache_dir = root / CACHE_DIR if builds_cached_file(configuration) else None
     return AsirlAdapter(
         root=root,
         runner=runner,
         model_dir=model_dir,
         model_files=tuple(files),
         kind=kind,
-        arguments=arguments(model, token_limit(context)),
+        arguments=[*arguments(model, token_limit(context)), "--backend", backend, "--weights", weights],
         cache_dir=cache_dir,
         configuration=configuration,
         environment=runner_environment(configuration),
         pooling=model.get("pooling"),
         cache_limit=cache_limit,
+        chip_class=chip_class,
     )
 
 
@@ -482,7 +532,7 @@ def arguments(model: Mapping[str, Any], limit: int) -> list[str]:
 
 class AsirlAdapter(Adapter):
     project = PROJECT
-    configuration = DEFAULT_CONFIGURATION
+    configuration = OWN_CONFIGURATION
 
     def __init__(
         self,
@@ -493,11 +543,12 @@ class AsirlAdapter(Adapter):
         model_files: tuple[ModelFile, ...],
         kind: str,
         arguments: Sequence[str],
-        configuration: str = DEFAULT_CONFIGURATION,
+        configuration: str = OWN_CONFIGURATION,
         environment: Mapping[str, str] | None = None,
         pooling: str | None = None,
         cache_limit: int | None = None,
         cache_dir: Path | None = None,
+        chip_class: str | None = None,
     ) -> None:
         self._root = root
         self._runner = runner
@@ -510,6 +561,9 @@ class AsirlAdapter(Adapter):
         self._pooling = pooling
         self._cache_limit = cache_limit
         self._cache_dir = cache_dir
+        # The class the routed configuration was read for; `None` where the
+        # caller named the configuration.
+        self._chip_class = chip_class
         self._process: subprocess.Popen | None = None
 
     def use_cache_dir(self, path: Path) -> None:
@@ -611,30 +665,38 @@ class AsirlAdapter(Adapter):
                 f"{PROJECT}: the runner reports the chip class {chip_class!r}, not one of {', '.join(CHIP_CLASSES)}; "
                 f"rebuild it with {BUILD_TARGET}"
             )
+        if self._chip_class is not None and chip_class != self._chip_class:
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} is the routing entry of chip class {self._chip_class} "
+                f"and the loaded model reports the class {chip_class}"
+            )
         settings = dict(reply["settings"])
         settings["configuration"] = self.configuration
         settings["chip_class"] = chip_class
         details = dict(reply["details"])
         details["model_dir"] = str(self._model_dir)
-        if self.configuration in MLX_CONFIGURATIONS:
+        backend, weights = backend_and_weights(self.configuration)
+        reported = details.get("backend")
+        taken = (reported.get("backend"), reported.get("weights")) if isinstance(reported, Mapping) else (None, None)
+        if taken != (backend, weights):
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} asks for the backend {backend} with the weights {weights} "
+                f"and the runner reports {taken[0]!r} with {taken[1]!r}; rebuild it with {BUILD_TARGET}"
+            )
+        settings["backend"] = backend
+        settings["weights"] = weights
+        if backend == BACKEND_MLX:
             settings.update(self._mlx_settings(details))
-        if self.configuration == LLAMACPP_CONFIGURATION:
+        if backend == BACKEND_LLAMACPP:
             settings.update(self._llamacpp_settings(details))
         return ProjectInfo(version=version, settings=settings, model_files=self._model_files, details=details)
 
     def _mlx_settings(self, details: Mapping[str, Any]) -> dict[str, Any]:
         """The record's `settings` of an MLX configuration (module header):
-        what the runner reports from the environment under `details.backend`,
-        the path's facts in the MLX runner's words, and the versions of the
-        build record."""
-        reported = details.get("backend")
-        if not isinstance(reported, Mapping):
-            raise AdapterError(f"{PROJECT}: the runner reports no backend details; rebuild it with {BUILD_TARGET}")
-        if reported.get("backend") != BACKEND_MLX:
-            raise AdapterError(
-                f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_MLX} and the runner "
-                f"reports {reported.get('backend')!r}; the runner did not take {BACKEND_VARIABLE} from its environment"
-            )
+        what the runner reports under `details.backend` (the backend `info`
+        has held to the configuration), the path's facts in the MLX runner's
+        words, and the versions of the build record."""
+        reported = details["backend"]
         # The runner reports the rule its environment names and the limits
         # the runtime applied; the adapter set the one and computed the other
         # (module header, "The cache rule"), so the three have to agree for
@@ -687,13 +749,6 @@ class AsirlAdapter(Adapter):
         header): the backend the runner reports and the path's facts; the
         cache state stays in `details.cache`, where the runner reports it,
         since it differs between two loads of one configuration."""
-        reported = details.get("backend")
-        if not isinstance(reported, Mapping) or reported.get("backend") != BACKEND_LLAMACPP:
-            got = reported.get("backend") if isinstance(reported, Mapping) else None
-            raise AdapterError(
-                f"{PROJECT}: the configuration {self.configuration} asks for the backend {BACKEND_LLAMACPP} and the runner "
-                f"reports {got!r}; the runner did not take {BACKEND_VARIABLE} from its environment"
-            )
         cache = details.get("cache")
         if not isinstance(cache, Mapping) or cache.get("state") not in ("hit", "built"):
             state = cache.get("state") if isinstance(cache, Mapping) else None

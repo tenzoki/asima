@@ -78,9 +78,8 @@ pub const ASIRL_CHIP_CLASS_M2: i32 = ChipClass::M2 as i32;
 /// `ASIRL_CHIP_CLASS_M3` of the header: a GPU of the Apple9 family or later.
 pub const ASIRL_CHIP_CLASS_M3: i32 = ChipClass::M3 as i32;
 
-/// `ASIRL_ROUTE_NONE` of the header: no route chose the backend (a load
-/// without an override until the router is called at load, layer plan step
-/// 14), or a NULL model.
+/// `ASIRL_ROUTE_NONE` of the header: no route chose the backend, which only
+/// a NULL model answers, since every load is routed (layer plan step 14).
 pub const ASIRL_ROUTE_NONE: i32 = 0;
 /// `ASIRL_ROUTE_MEMBER` of the header: the routing entry of a model of the set.
 pub const ASIRL_ROUTE_MEMBER: i32 = Reason::Member as i32;

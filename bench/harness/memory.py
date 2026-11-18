@@ -37,7 +37,8 @@ or copied a file, is the one thing that would have to keep or change this
 term; nothing else in the harness touches it.
 
 **A configuration that copies its weights has a file term of zero.** The
-invariant holds for the configuration `default`; the MLX configurations of
+invariant holds for the own path's configuration (`default` until layer
+plan step 14, `own-f16` since); the MLX configurations of
 the asirl experiment (plan
 `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
 step 6) copy every parameter into MLX's buffers, which the footprint counts,
@@ -63,10 +64,15 @@ The run
 One run per model and configuration through asirl's adapter
 (`bench/harness/adapters/asirl.py`, the runner `bench/asirl-go` as its
 child): every candidate the adapter module's `candidates` names for the
-model gets its own record under one session id, so under `ASIRL_BACKEND=mlx`
-the module's five MLX configurations (`mlx-f16`, the cache rule in force,
-and the candidates the rule was chosen from) write five, a module without
-`candidates` one in its single configuration. Each run is on an idle machine behind the
+model gets its own record under one session id, which for asirl is the one
+routed configuration (`own-f16`, `mlx-f16` or `llamacpp-f16`, the routing
+entry of the device's chip class), a module without `candidates` one in its
+single configuration. `--configurations a,b` (`make mem
+CONFIGURATIONS=a,b`) names the configurations in place of the candidates:
+that is how a measurement reaches the configurations the cache rule was
+chosen from (`mlx-f16-cache0x`, `-cache2x`, `-cache4x`, `-nocache`), which
+the adapter accepts by name and never offers as candidates, so no selection
+can take one (issue `261117-2122-…`). Each run is on an idle machine behind the
 machine check as every timed session: load, the whole frozen request set
 once as a warm-up, once more as the timed pass, then unload. No protocol
 session, no record of times; both memory figures of step 4 are read after
@@ -114,7 +120,7 @@ under `bench/results/memory/<model directory>/`, written once and never
 overwritten (the plan's `## Data Structures`, "Memory record"):
 
     {
-      "schema": 1, "model", "project": "asirl", "configuration": "default",
+      "schema": 1, "model", "project": "asirl", "configuration": "own-f16",
       "project_version", "date", "session": {"id"},
       "request_set": {"path", "sha256", "kind", "requests"},
       "machine": the machine report, naming the machine by its id from plan
@@ -687,10 +693,12 @@ def run_model(
     started: datetime,
     readers: protocol.Readers | None,
     machine_check: Callable[[], machine.MachineReport],
+    configurations: Sequence[str] | None = None,
 ) -> list[Path]:
-    """Run one model in every configuration the adapter module names and
-    write one record each (module header, "The run"); an empty list where
-    asirl cannot run the model, with the reason printed."""
+    """Run one model in every configuration the adapter module names, or in
+    the `configurations` a measurement names in their place, and write one
+    record each (module header, "The run"); an empty list where asirl cannot
+    run the model, with the reason printed."""
     request_set, _ = protocol.read_request_set(requests_root, model)
 
     def context(configuration: str | None) -> AdapterContext:
@@ -700,7 +708,12 @@ def run_model(
 
     candidates = getattr(module, "candidates", None)
     try:
-        names: list[str | None] = [None] if candidates is None else [entry.name for entry in candidates(context(None))]
+        if configurations:
+            names: list[str | None] = list(configurations)
+        elif candidates is None:
+            names = [None]
+        else:
+            names = [entry.name for entry in candidates(context(None))]
     except (DoesNotTakePart, CannotRun) as reason:
         print(f"{model['name']}: no memory record, {PROJECT} cannot run it: {reason}")
         return []
@@ -1219,6 +1232,11 @@ def main(
     parser.add_argument("--models", default=MODELS_ROOT, help="the directory of the downloaded models")
     parser.add_argument("--out", default=MEMORY_ROOT, help="the directory the records go to, one subdirectory per model")
     parser.add_argument(
+        "--configurations",
+        help="asirl's configurations to measure, separated by commas, in place of the adapter's candidates: "
+        "how a measurement reaches the cache-limit configurations, which no candidate list names",
+    )
+    parser.add_argument(
         "--skip-machine-checks",
         action="store_true",
         help="record the machine state without checking it; the record says so",
@@ -1253,6 +1271,7 @@ def main(
                 started=started,
                 readers=readers,
                 machine_check=machine_check,
+                configurations=[name for name in (options.configurations or "").split(",") if name] or None,
             )
             for path in paths:
                 record = read(path)

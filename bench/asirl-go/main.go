@@ -44,6 +44,20 @@
 // settings of ax-k2-1 (bench/harness/adapters/ort.py, TOKEN_LABEL_SETTINGS:
 // the stride, the geometry of the last window, whether the special
 // positions are kept, and the threshold of a head with one score).
+//
+// The backend and the weights (layer plan step 14). --backend names the
+// backend the load takes (own, mlx or llamacpp), passed to the package as
+// the load option Backend; empty leaves the load to the router. --weights
+// names the weights (f16), passed as the option Weights; empty takes the
+// routed ones. The adapter names both from the configuration it runs,
+// <backend>-<weights>, so the configuration and not the environment picks
+// the backend. The info reply's details.backend names what the library
+// reports it took (asirl.Model.Backend, Weights), not what was asked.
+//
+// "asirl-runner --chip-class" prints the device's chip class (m2 or m3,
+// asirl.DeviceChipClass) on one line and exits, loading no model: the
+// adapter reads the routing entry of that class before it names a
+// configuration.
 package main
 
 import (
@@ -83,6 +97,8 @@ type options struct {
 	special       string
 	threshold     float64
 	cacheDir      string
+	backend       string
+	weights       string
 }
 
 func parseOptions() (options, error) {
@@ -98,7 +114,12 @@ func parseOptions() (options, error) {
 	flag.StringVar(&o.special, "special-positions", "", "label_tokens: keep (ids and labels carry the two special positions) | drop (they do not)")
 	flag.StringVar(&o.cacheDir, "cache-dir", "", "the cache directory a load over a backend that runs from a cached file builds it into and finds it in; made where missing")
 	flag.Float64Var(&o.threshold, "threshold", 0, "label_tokens with one score per token: sigmoid(score) > threshold labels 1")
+	flag.StringVar(&o.backend, "backend", "", "own | mlx | llamacpp: the backend the load takes in place of the route; empty: routed")
+	flag.StringVar(&o.weights, "weights", "", "the weights the load runs in place of the routed ones (f16); empty: routed")
 	flag.Parse()
+	if _, ok := backends[o.backend]; !ok {
+		return o, fmt.Errorf("--backend %q is not own, mlx or llamacpp", o.backend)
+	}
 	if o.model == "" {
 		return o, errors.New("--model is required")
 	}
@@ -151,6 +172,14 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "--chip-class" {
+		class, err := asirl.DeviceChipClass()
+		if err != nil {
+			return err
+		}
+		fmt.Println(class.String())
+		return nil
+	}
 	o, err := parseOptions()
 	if err != nil {
 		return err
@@ -262,13 +291,22 @@ type group interface {
 	close()
 }
 
+// backends are the words of --backend and the backend each names; the
+// empty word leaves the load to the router.
+var backends = map[string]asirl.Backend{
+	"":         asirl.BackendRouted,
+	"own":      asirl.BackendOwn,
+	"mlx":      asirl.BackendMLX,
+	"llamacpp": asirl.BackendLlamaCpp,
+}
+
 func newGroup(o options) (group, error) {
-	var loadOptions *asirl.LoadOptions
+	loadOptions := &asirl.LoadOptions{Backend: backends[o.backend], Weights: o.weights}
 	if o.cacheDir != "" {
 		if err := os.MkdirAll(o.cacheDir, 0o755); err != nil {
 			return nil, fmt.Errorf("the cache directory %s: %w", o.cacheDir, err)
 		}
-		loadOptions = &asirl.LoadOptions{CacheDir: o.cacheDir}
+		loadOptions.CacheDir = o.cacheDir
 	}
 	model, err := asirl.Load(o.model, loadOptions)
 	if err != nil {
@@ -586,50 +624,42 @@ func cacheDetails(o options, model *asirl.Model) map[string]any {
 	return entry
 }
 
-// The backend variable of the runtime (runtime/src/model/mod.rs, "The
-// backend"): ASIRL_BACKEND=mlx selects the MLX path of a routed load,
-// ASIRL_MLX_MASK_FORM its attention mask form, ASIRL_MLX_CACHE_MULTIPLE
-// the cache rule in place of the one runtime/src/weights/budget.rs fixes
-// (layer plan step 8); ASIRL_BACKEND=llamacpp selects the llama.cpp path
-// (layer plan step 11), which runs from the GGUF file the load builds into
-// the --cache-dir directory. The MLX path reads its shader library from
-// mlx.metallib beside this program, where `make asirl-go` places it. The
-// library has no call that reports the backend or the mask form it took, so
-// this program reports what the environment told the library, which is
-// what the adapter bench/harness/adapters/asirl.py put there for the
-// configuration it runs; the memory and cache limits the library applied
-// it reads from the model (asirl.Model.BackendLimits).
+// The variables the runtime's MLX path reads (runtime/src/model/mod.rs,
+// "The backend"): ASIRL_MLX_MASK_FORM its attention mask form,
+// ASIRL_MLX_CACHE_MULTIPLE the cache rule in place of the one
+// runtime/src/weights/budget.rs fixes, set only for the measurement the rule
+// was chosen by (layer plan step 8). The MLX path reads its shader library
+// from mlx.metallib beside this program, where `make asirl-go` places it.
+// The library has no call that reports the mask form or the cache rule it
+// took, so this program reports what the environment told the library; the
+// backend, the route, the weights and the memory and cache limits it reads
+// from the model (asirl.Model.Backend, Weights, BackendLimits).
 const (
-	backendVariable   = "ASIRL_BACKEND"
 	backendMLX        = "mlx"
-	backendLlamaCpp   = "llamacpp"
-	backendOwn        = "own"
 	maskFormVariable  = "ASIRL_MLX_MASK_FORM"
 	cacheMultipleVar  = "ASIRL_MLX_CACHE_MULTIPLE"
 	defaultMaskForm   = "per-sequence"
 	backendMLXLoadAid = "runtime/src/mlx/encoder_bert_mlx.rs"
 )
 
-// backendDetails is the details entry "backend": the backend, and for the
-// MLX path its mask form (the variable's value, else the default of
-// MaskForm::DEFAULT in runtime/src/mlx/encoder_bert_mlx.rs, repeated here
-// because the library does not report it), the cache rule the environment
-// names (null: the library's own rule), and the memory and cache limits the
-// library reports for the loaded model (null where it set none).
+// backendDetails is the details entry "backend": the backend the load took,
+// the route by which it took it and the weights it runs, as the library
+// reports them, and for the MLX path its mask form (the variable's value,
+// else the default of MaskForm::DEFAULT in
+// runtime/src/mlx/encoder_bert_mlx.rs, repeated here because the library
+// does not report it), the cache rule the environment names (null: the
+// library's own rule), and the memory and cache limits the library reports
+// for the loaded model (null where it set none).
 func backendDetails(model *asirl.Model) map[string]any {
-	entry := map[string]any{"backend": backendOwn, "mask_form": nil, "cache_multiple": nil, "memory_limit_bytes": nil, "cache_limit_bytes": nil}
+	backend, route := model.Backend()
+	entry := map[string]any{"backend": backend.String(), "route": route.String(), "weights": model.Weights(), "mask_form": nil, "cache_multiple": nil, "memory_limit_bytes": nil, "cache_limit_bytes": nil}
 	if memory, cache, set := model.BackendLimits(); set {
 		entry["memory_limit_bytes"] = memory
 		entry["cache_limit_bytes"] = cache
 	}
-	if os.Getenv(backendVariable) == backendLlamaCpp {
-		entry["backend"] = backendLlamaCpp
+	if backend.String() != backendMLX {
 		return entry
 	}
-	if os.Getenv(backendVariable) != backendMLX {
-		return entry
-	}
-	entry["backend"] = backendMLX
 	entry["mask_form_source"] = "the environment; the default is MaskForm::DEFAULT of " + backendMLXLoadAid
 	if form := os.Getenv(maskFormVariable); form != "" {
 		entry["mask_form"] = form

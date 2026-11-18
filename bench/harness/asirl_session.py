@@ -1,7 +1,7 @@
 """The asirl-only session: two or more of asirl's configurations of one model
 timed against each other under the protocol, and the record it writes.
 
-    python3 -B -m bench.harness.asirl_session --model all-MiniLM-L6-v2 --configurations default,mlx-f16
+    python3 -B -m bench.harness.asirl_session --model all-MiniLM-L6-v2 --configurations own-f16,mlx-f16
     python3 -B -m bench.harness.asirl_session --check bench/results/asirl-sessions
 
 The design is step 30 of the plan
@@ -540,7 +540,7 @@ def main(
     )
     parser.add_argument("--check", nargs="+", metavar="PATH", help="session records or directories to check")
     parser.add_argument("--model", help="the model, by its name or its directory name")
-    parser.add_argument("--configurations", help="the configurations, separated by commas, for example default,mlx-f16")
+    parser.add_argument("--configurations", help="the configurations, separated by commas, for example own-f16,mlx-f16")
     parser.add_argument("--manifest", default="bench/models.toml", help="the model manifest")
     parser.add_argument("--requests", default="bench/requests", help="the directory of the request sets")
     parser.add_argument("--requests-frozen", default=REQUESTS_FROZEN, help="the frozen request sets, for --check")

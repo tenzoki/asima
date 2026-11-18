@@ -50,13 +50,16 @@
 //! through mlx-c: the embedders, and since layer plan step 9 the token-label
 //! and the sequence-label head on top (that module's `# The heads`), which
 //! end at the scores the label pipelines decide from as they do for the own
-//! path. Which [`Backend`] a load
-//! takes is the caller's override in [`LoadOptions::backend`] where set;
-//! unset, the load is routed, and until the router of layer plan step 14
-//! exists the route is the own path unless the environment variable
-//! `ASIRL_BACKEND`, read here and nowhere else, names another backend
-//! (`own`, `mlx` or `llamacpp`; any other value is refused naming the
-//! three). A backend without model code for the configuration is refused as
+//! path. Which [`Backend`] a load takes is the router's answer
+//! ([`route_load`], `crate::route`, `# The choice`): the caller's override
+//! in [`LoadOptions::backend`] where set, else the routing entry of the
+//! device's chip class for a model of the set, recognised by the SHA-256 of
+//! its `config.json`, else the family rule of that class. The load takes
+//! the chip class first ([`crate::device`]), then the class's entry, so the
+//! same model can run another backend on an M3 class device than on an M2
+//! class one. No environment variable chooses the backend; the override is
+//! the load option alone. A backend without model code for the
+//! configuration is refused as
 //! [`Code::Unsupported`](crate::error::Code::Unsupported) naming the backend
 //! and the architecture (spec C6): the predicate is [`Backend::serves`],
 //! the `model_type` among [`Backend::model_types`] and the kind among
@@ -65,13 +68,16 @@
 //! embedder), the MLX path `model_type` `bert`, `xlm-roberta` and
 //! `xlm-token` with any of the three head kinds, and
 //! the llama.cpp path `model_type` `qwen3` as an embedder (layer plan step
-//! 11, below). The router `crate::route` asks the same predicate, and holds
-//! it to the capability list of the generated routing table. The load
-//! option [`LoadOptions::weights`] names the weights in place of the routed
-//! ones where the backend offers them ([`Backend::weights_for`]; `f16` on
-//! every encoder backend). [`Model::backend`], [`Model::weights_name`] and
-//! [`Model::reason`] report what the load took and why; until the load
-//! asks the router (layer plan step 14) the reason is the override or none.
+//! 11, below). The router asks the same predicate, and holds it to the
+//! capability list of the generated routing table. The load option
+//! [`LoadOptions::weights`] names the weights in place of the routed ones
+//! where the backend offers them ([`Backend::weights_for`]; `f16` on every
+//! encoder backend). [`Model::chip_class`], [`Model::backend`],
+//! [`Model::weights_name`] and [`Model::reason`] report what the load took
+//! and why (spec C9). Nothing falls back: a load whose chosen backend then
+//! fails returns that failure with the backend, the chip class and the
+//! route's reason in front of it ([`routed_failure`]), and no other backend
+//! is tried (C9, "7:1").
 //! On the MLX path the shader library's location is set before any MLX operation, from
 //! [`LoadOptions::shader_library`] or beside the executable (`crate::mlx`,
 //! `# The shader library`); the weight files stay mapped and are wrapped as
@@ -132,7 +138,7 @@ use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
-use crate::route::Reason;
+use crate::route::{Reason, Route, Table};
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, CacheRule, MlxLimits, Need};
@@ -155,11 +161,8 @@ pub enum Backend {
 }
 
 impl Backend {
-    /// The environment variable `Model::load` reads where no option names a
-    /// backend.
-    pub const VARIABLE: &str = "ASIRL_BACKEND";
-
-    /// The backend's name in errors and in the variable.
+    /// The backend's name in errors, in the routing entries and in the
+    /// harness's configuration names.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -171,14 +174,10 @@ impl Backend {
 
     /// The backend `word` names: `own`, `mlx` or `llamacpp`.
     pub fn parse(word: &str) -> Result<Backend, Error> {
-        [Backend::Own, Backend::Mlx, Backend::LlamaCpp].into_iter().find(|backend| backend.name() == word).ok_or_else(
-            || {
-                Error::argument(format!(
-                    "{} is \"{word}\"; it takes own, mlx or llamacpp, and unset routes the load",
-                    Self::VARIABLE
-                ))
-            },
-        )
+        [Backend::Own, Backend::Mlx, Backend::LlamaCpp]
+            .into_iter()
+            .find(|backend| backend.name() == word)
+            .ok_or_else(|| Error::argument(format!("the backend \"{word}\" is none of own, mlx and llamacpp")))
     }
 
     /// The three backends, in the order of the C interface's numbers and of
@@ -660,65 +659,18 @@ impl Model {
         let usable = positions.saturating_sub(position_offset as usize).max(1);
         let token_limit = modules.as_ref().and_then(|modules| modules.max_seq_length).unwrap_or(usable).min(usable);
 
-        // The backend, refused where it has no model code for the
-        // configuration; on the MLX path the shader library is located and
-        // checked before any MLX operation (module header, `# The backend`).
-        let backend = backend_of(options)?;
-        backend.serves(&config).map_err(|error| error.in_file(dir))?;
-        // Until the router is called here (layer plan step 14) no routing
-        // entry names weights, and only the caller's override has a reason.
-        let weights_name = backend.weights_for(options.weights.as_deref(), None)?;
-        let reason = options.backend.map(|_| Reason::Override);
-        if backend == Backend::Mlx {
-            crate::mlx::set_shader_library(options.shader_library.as_deref())?;
-        }
-
-        // The budget check, before any GPU buffer exists, with the terms of
-        // the backend the load takes; on the MLX path the same estimate
-        // gives MLX's two limits (module header, `# The backend`).
-        let mut budget = Budget::of_machine()?;
-        if let Some(limit) = options.memory_limit {
-            budget = budget.cap(limit);
-        }
-        let mut llama = None;
-        let (need, mlx_limits) = match backend {
-            Backend::Own => (Need::estimate(&config, weights.file_bytes(), positions), None),
-            Backend::Mlx => {
-                let (need, limits) = Need::estimate_mlx(&config, positions, cache_rule()?, budget.available())?;
-                (need, Some(limits))
-            }
-            Backend::LlamaCpp => {
-                let prepared = LlamaLoad::prepare(dir, &config, positions, options)?;
-                let need = prepared.need;
-                llama = Some(prepared);
-                (need, None)
-            }
-        };
-        budget.admit(&need)?;
-
-        let mut weights = weights;
-        let libraries = Libraries::compile(&device)?;
-        let (mut cache_state, mut cache_build_seconds) = (CacheState::Unused, None);
-        let path = match backend {
-            Backend::Own => {
-                load_own_path(&config, position_offset, &mut weights, &device, options, &libraries, modules.as_ref())
-                    .map_err(|error| error.in_file(dir))?
-            }
-            // The files stay mapped and unwrapped: the MLX path copies every
-            // parameter (module header, `# The backend`).
-            Backend::Mlx => {
-                let limits = mlx_limits.ok_or_else(|| Error::internal("the MLX estimate gave no limits"))?;
-                load_mlx_path(&config, position_offset, &weights, options, limits)
-                    .map_err(|error| error.in_file(dir))?
-            }
-            Backend::LlamaCpp => {
-                let prepared = llama.take().ok_or_else(|| Error::internal("the llama.cpp load was not prepared"))?;
-                let (path, state, seconds) = prepared.load(&config, modules.as_ref(), &budget)?;
-                cache_state = state;
-                cache_build_seconds = seconds;
-                path
-            }
-        };
+        // The route: the caller's override, else the entry of the device's
+        // chip class, else the family rule (module header, `# The backend`).
+        // What follows runs over the chosen backend alone; its failure names
+        // the backend and the route, and nothing else is tried.
+        let route = route_load(crate::route::embedded()?, chip_class, dir, &config, options)
+            .map_err(|error| error.in_file(dir))?;
+        let parts = Parts { dir, config: &config, position_offset, positions, options, modules: modules.as_ref() };
+        let Loaded { path, weights, libraries, cache_state, cache_build_seconds } =
+            load_over(route.backend, &parts, weights, &device)
+                .map_err(|error| routed_failure(&error, &route, chip_class))?;
+        let Route { backend, weights: weights_name, reason, .. } = route;
+        let reason = Some(reason);
 
         Ok(Model {
             dir: dir.to_path_buf(),
@@ -762,9 +714,10 @@ impl Model {
     }
 
     /// Why the load took its backend ([`crate::route::Reason`]): the
-    /// override where the caller named one; `None` for a load the router
-    /// did not choose for, which until layer plan step 14 is every load
-    /// without an override.
+    /// override where the caller named one, the member's entry of the chip
+    /// class, or the family rule. Every load is routed, so a loaded model
+    /// always has one; the C interface answers `ASIRL_ROUTE_NONE` for NULL
+    /// alone.
     #[must_use]
     pub fn reason(&self) -> Option<Reason> {
         self.reason
@@ -956,17 +909,128 @@ fn not_yet(config: &ModelConfig, step: &str) -> Error {
     ))
 }
 
-/// The backend a load takes: the option where set, else the route, which
-/// until the router exists is what `ASIRL_BACKEND` names, the own path when
-/// it names nothing (module header, `# The backend`).
-fn backend_of(options: &LoadOptions) -> Result<Backend, Error> {
-    match options.backend {
-        Some(backend) => Ok(backend),
-        None => match std::env::var(Backend::VARIABLE) {
-            Ok(word) if !word.is_empty() => Backend::parse(&word),
-            _ => Ok(Backend::Own),
-        },
+/// The route of a load of the model directory `dir`, whose parsed
+/// `config.json` is `config`, under `options` on chip class `class`, read
+/// from `table` (module header, `# The backend`; `crate::route`, `# The
+/// choice`). [`Model::load`] asks it with the embedded table and the
+/// device's class; a test hands in a table and a class of its own.
+pub fn route_load(
+    table: &Table,
+    class: ChipClass,
+    dir: &Path,
+    config: &ModelConfig,
+    options: &LoadOptions,
+) -> Result<Route, Error> {
+    let key = crate::route::config_key(dir)?;
+    table.choose(class, config, &key, options)
+}
+
+/// The route a load of `dir` under `options` takes on this device: the
+/// device's chip class, the embedded table and the directory's
+/// `config.json`, the answer [`Model::load`] acts on, without loading.
+pub fn route_of(dir: &Path, options: &LoadOptions) -> Result<Route, Error> {
+    let class = crate::device::chip_class()?;
+    let config = ModelConfig::read(dir)?;
+    route_load(crate::route::embedded()?, class, dir, &config, options).map_err(|error| error.in_file(dir))
+}
+
+/// The words a failure of the routed load carries in front of its reason:
+/// the backend, why it was taken and on which chip class (module header,
+/// `# The backend`). The code and the file stay the failure's own.
+#[must_use]
+pub fn routed_failure(error: &Error, route: &Route, class: ChipClass) -> Error {
+    let why = match (route.reason, route.member.as_deref()) {
+        (Reason::Override, _) => "named by the load option backend".to_string(),
+        (Reason::Member, Some(member)) => format!("the routing entry of {member} for chip class {}", class.name()),
+        (Reason::Member, None) => format!("a routing entry for chip class {}", class.name()),
+        (Reason::Family, _) => format!("the family rule of chip class {}", class.name()),
+    };
+    let reason = format!(
+        "the load over the backend {} ({why}, route {}) failed, and no other backend is tried: {}",
+        route.backend.name(),
+        route.reason.name(),
+        error.reason()
+    );
+    let failure = Error::new(error.code(), reason);
+    match error.file() {
+        Some(file) => failure.in_file(file),
+        None => failure,
     }
+}
+
+/// What a load over one backend reads besides the weights and the device.
+struct Parts<'a> {
+    dir: &'a Path,
+    config: &'a ModelConfig,
+    position_offset: u32,
+    positions: usize,
+    options: &'a LoadOptions,
+    modules: Option<&'a SentenceModules>,
+}
+
+/// What a load over one backend gives the model.
+struct Loaded {
+    path: ModelPath,
+    weights: Weights,
+    libraries: Libraries,
+    cache_state: CacheState,
+    cache_build_seconds: Option<f64>,
+}
+
+/// The load over `backend`, the route's (module header, `# The backend`):
+/// on the MLX path the shader library located and checked before any MLX
+/// operation, the budget check with the backend's terms before any GPU
+/// buffer exists, then the path itself.
+fn load_over(backend: Backend, parts: &Parts<'_>, weights: Weights, device: &Device) -> Result<Loaded, Error> {
+    let Parts { dir, config, position_offset, positions, options, modules } = *parts;
+    if backend == Backend::Mlx {
+        crate::mlx::set_shader_library(options.shader_library.as_deref())?;
+    }
+
+    // The budget check, before any GPU buffer exists, with the terms of
+    // the backend the load takes; on the MLX path the same estimate gives
+    // MLX's two limits (module header, `# The backend`).
+    let mut budget = Budget::of_machine()?;
+    if let Some(limit) = options.memory_limit {
+        budget = budget.cap(limit);
+    }
+    let mut llama = None;
+    let (need, mlx_limits) = match backend {
+        Backend::Own => (Need::estimate(config, weights.file_bytes(), positions), None),
+        Backend::Mlx => {
+            let (need, limits) = Need::estimate_mlx(config, positions, cache_rule()?, budget.available())?;
+            (need, Some(limits))
+        }
+        Backend::LlamaCpp => {
+            let prepared = LlamaLoad::prepare(dir, config, positions, options)?;
+            let need = prepared.need;
+            llama = Some(prepared);
+            (need, None)
+        }
+    };
+    budget.admit(&need)?;
+
+    let mut weights = weights;
+    let libraries = Libraries::compile(device)?;
+    let (mut cache_state, mut cache_build_seconds) = (CacheState::Unused, None);
+    let path = match backend {
+        Backend::Own => load_own_path(config, position_offset, &mut weights, device, options, &libraries, modules)
+            .map_err(|error| error.in_file(dir))?,
+        // The files stay mapped and unwrapped: the MLX path copies every
+        // parameter (module header, `# The backend`).
+        Backend::Mlx => {
+            let limits = mlx_limits.ok_or_else(|| Error::internal("the MLX estimate gave no limits"))?;
+            load_mlx_path(config, position_offset, &weights, options, limits).map_err(|error| error.in_file(dir))?
+        }
+        Backend::LlamaCpp => {
+            let prepared = llama.take().ok_or_else(|| Error::internal("the llama.cpp load was not prepared"))?;
+            let (path, state, seconds) = prepared.load(config, modules, &budget)?;
+            cache_state = state;
+            cache_build_seconds = seconds;
+            path
+        }
+    };
+    Ok(Loaded { path, weights, libraries, cache_state, cache_build_seconds })
 }
 
 /// The configuration of the cached file of the llama.cpp path: f16, the
@@ -1219,18 +1283,99 @@ mod tests {
     }
 
     #[test]
-    fn the_backend_variable_takes_the_three_names_and_names_itself_otherwise() {
+    fn a_backend_is_named_by_one_of_three_words_and_no_variable_names_one() {
         assert_eq!(Backend::parse("mlx").unwrap(), Backend::Mlx);
         assert_eq!(Backend::parse("own").unwrap(), Backend::Own);
         assert_eq!(Backend::parse("llamacpp").unwrap(), Backend::LlamaCpp);
         let error = Backend::parse("metal").unwrap_err();
         assert_eq!(error.code(), crate::error::Code::Argument);
-        assert!(error.to_string().contains("ASIRL_BACKEND"), "{error}");
+        assert!(error.to_string().contains("\"metal\" is none of own, mlx and llamacpp"), "{error}");
         assert_eq!(LoadOptions::default().backend, None);
         assert_eq!(LoadOptions::default().shader_library, None);
-        for backend in [Backend::Own, Backend::Mlx, Backend::LlamaCpp] {
-            assert_eq!(backend_of(&LoadOptions { backend: Some(backend), ..LoadOptions::default() }).unwrap(), backend);
-        }
+    }
+
+    /// A BERT embedder's `config.json`, the text the fixture's member is
+    /// keyed by.
+    const MEMBER_CONFIG: &str = r#"{"architectures": ["BertModel"], "model_type": "bert", "hidden_size": 384,
+        "num_hidden_layers": 6, "num_attention_heads": 12, "intermediate_size": 1536, "vocab_size": 30522,
+        "max_position_embeddings": 512, "type_vocab_size": 2, "layer_norm_eps": 1e-12, "hidden_act": "gelu",
+        "pad_token_id": 0, "position_embedding_type": "absolute"}"#;
+
+    /// A routing table in the generator's shape whose one member names
+    /// another backend on each class: the own path on the M2 class, MLX on
+    /// the M3 class.
+    fn two_class_fixture() -> Table {
+        let key = crate::sha256::hex(MEMBER_CONFIG.as_bytes());
+        let member = |backend: &str| {
+            format!(
+                r#"{{"{key}": {{"name": "tiny-bert", "model_type": "bert", "backend": "{backend}", "weights": "f16", "apple9_kernels": []}}}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"schema": 1, "capabilities": {{}}, "classes": {{
+                "m2": {{"machine": "apple-m2-max-64gb", "members": {}, "families": {{"bert": ["own", "mlx"]}}}},
+                "m3": {{"machine": "apple-m3-max-128gb", "members": {}, "families": {{"bert": ["own", "mlx"]}}}}}}}}"#,
+            member("own"),
+            member("mlx")
+        );
+        Table::parse(&text).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_load_on_the_m3_class_takes_the_members_m3_entry() {
+        let dir = scratch("route-class");
+        write(&dir, "config.json", MEMBER_CONFIG);
+        let config = ModelConfig::read(&dir).unwrap_or_else(|error| panic!("{error}"));
+        let table = two_class_fixture();
+        let routed = LoadOptions::default();
+        // The class injected as m3: the member's m3 entry, not its m2 one.
+        let on_m3 = route_load(&table, ChipClass::M3, &dir, &config, &routed).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((on_m3.backend, on_m3.reason, on_m3.weights), (Backend::Mlx, Reason::Member, "f16"));
+        assert_eq!(on_m3.member.as_deref(), Some("tiny-bert"));
+        let on_m2 = route_load(&table, ChipClass::M2, &dir, &config, &routed).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((on_m2.backend, on_m2.reason), (Backend::Own, Reason::Member));
+        // The override wins on either class.
+        let own = LoadOptions { backend: Some(Backend::Own), ..LoadOptions::default() };
+        let overridden =
+            route_load(&table, ChipClass::M3, &dir, &config, &own).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((overridden.backend, overridden.reason), (Backend::Own, Reason::Override));
+        // One byte more in the file: no member, the family rule of the class.
+        write(&dir, "config.json", &format!("{MEMBER_CONFIG} "));
+        let family =
+            route_load(&table, ChipClass::M3, &dir, &config, &routed).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((family.backend, family.reason, family.member), (Backend::Own, Reason::Family, None));
+        std::fs::remove_dir_all(&dir).expect("the scratch directory is removed");
+    }
+
+    #[test]
+    fn a_routed_failure_names_the_backend_the_route_and_the_class_and_keeps_code_and_file() {
+        let route = Route {
+            backend: Backend::Mlx,
+            weights: "f16",
+            reason: Reason::Member,
+            member: Some("multilingual-e5-base".to_string()),
+            apple9_kernels: Vec::new(),
+        };
+        let cause = Error::missing("the shader library /nowhere/mlx.metallib is missing").in_file(Path::new("/m"));
+        let failure = routed_failure(&cause, &route, ChipClass::M2);
+        assert_eq!(failure.code(), crate::error::Code::Missing);
+        assert_eq!(failure.file(), Some(Path::new("/m")));
+        assert_eq!(
+            failure.reason(),
+            "the load over the backend mlx (the routing entry of multilingual-e5-base for chip class m2, route member) failed, and no other backend is tried: the shader library /nowhere/mlx.metallib is missing"
+        );
+        let overridden = Route { reason: Reason::Override, ..route.clone() };
+        assert!(
+            routed_failure(&Error::gpu("x"), &overridden, ChipClass::M3)
+                .reason()
+                .contains("named by the load option backend")
+        );
+        let family = Route { reason: Reason::Family, member: None, ..route };
+        assert!(
+            routed_failure(&Error::gpu("x"), &family, ChipClass::M3)
+                .reason()
+                .contains("the family rule of chip class m3")
+        );
     }
 
     #[test]

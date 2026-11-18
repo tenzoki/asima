@@ -199,8 +199,8 @@ var backendNames = map[Backend]string{
 	BackendLlamaCpp: "llamacpp",
 }
 
-// String names the backend as the routing entries and ASIRL_BACKEND name it
-// (own, mlx, llamacpp; routed for 0); an unknown number is printed as such.
+// String names the backend as the routing entries name it (own, mlx,
+// llamacpp; routed for 0); an unknown number is printed as such.
 func (b Backend) String() string {
 	if name, ok := backendNames[b]; ok {
 		return name
@@ -214,8 +214,8 @@ type Route int32
 
 // The routes of the C interface, by number.
 const (
-	// RouteNone: no route chose the backend: a closed model, or a load
-	// without LoadOptions.Backend while the load does not yet ask the router.
+	// RouteNone: no route chose the backend: a closed model. Every load is
+	// routed, so a loaded model answers one of the three below.
 	RouteNone Route = 0
 	// RouteMember: the model is one of the set, routed by its entry for the
 	// device's chip class.

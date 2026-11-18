@@ -40,8 +40,9 @@
 //! wall time of five timed passes over the frozen request set of
 //! Qwen3-Embedding-0.6B (40 requests, 1 456 texts, 180 683 tokens), one
 //! warm-up pass before, through `runtime/tests/closeness.rs`
-//! (`the_wall_time_over_the_frozen_request_set`, with `ASIRL_BACKEND=llamacpp`
-//! and `ASIRL_LLAMACPP_UBATCH` set), one value after the other in one
+//! (`the_wall_time_over_the_frozen_request_set`, with the switch of that time
+//! selecting llama.cpp, retired by layer plan step 14 for the route, and
+//! `ASIRL_LLAMACPP_UBATCH` set), one value after the other in one
 //! process each:
 //!
 //! | `n_ubatch` | Timed passes (s) | Median (s) | Compute buffers reported |

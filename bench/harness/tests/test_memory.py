@@ -370,6 +370,24 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
         self.assertIn("estimate BELOW the reading", self.output)
 
+    def test_named_configurations_replace_the_candidates_for_a_measurement(self):
+        # Issue 261117-2122: the cache-limit configurations are no candidate
+        # of the adapter, and a measurement reaches them by naming them.
+        module = self.module(
+            candidates=["mlx-f16", "mlx-f16-nocache"],
+            wraps=lambda configuration: False,
+            settings={"cache_limit_bytes": 11011252152},
+        )
+        module.candidates = lambda context: [Candidate("mlx-f16")]
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        self.assertEqual(sorted(path.name for path in (self.out / "tiny-embedder").glob("*.json")), [f"{SESSION}-asirl-mlx-f16.json"])
+        for path in (self.out / "tiny-embedder").glob("*.json"):
+            path.unlink()
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder", "--configurations", "mlx-f16-nocache"), 0, self.errors)
+        self.assertEqual(
+            sorted(path.name for path in (self.out / "tiny-embedder").glob("*.json")), [f"{SESSION}-asirl-mlx-f16-nocache.json"]
+        )
+
     def test_a_copying_configuration_has_the_zero_file_term_and_the_footprint_as_its_reading(self):
         # The MLX configurations of the experiment beside `default`, whose
         # settings name no backend and whose estimate is the own path's: one

@@ -31,6 +31,13 @@
 //! - (iv) A second load in the same process naming the same file runs, and
 //!   one naming a different file is `Code::Argument` naming both.
 //!
+//! - (v) A routed load (no backend named) of a model whose routing entry
+//!   names MLX, with a `shader_library` that does not exist, fails with
+//!   `Code::Missing` naming the backend `mlx`, the route and the chip class
+//!   in front of the shader library's reason; no other backend is tried, so
+//!   the load returns no model although the own path could load it (spec
+//!   C9, layer plan step 14).
+//!
 //! Beside them, the override of the backend (spec C6): a backend without
 //! model code for the configuration is refused as `Code::Unsupported`
 //! naming the backend and the architecture, before MLX is touched.
@@ -46,8 +53,9 @@ use std::process::Command;
 use asirl::gpu::Device;
 use asirl::json::Value;
 use asirl::mlx;
-use asirl::model::{Backend, LoadOptions, Model};
+use asirl::model::{Backend, LoadOptions, Model, route_of};
 use asirl::pipeline::EmbedOptions;
+use asirl::route::Reason;
 use asirl::weights::budget::{CacheRule, Need, machine_memory};
 use asirl::{Code, Error};
 
@@ -60,12 +68,16 @@ const MODEL: &str = "all-MiniLM-L6-v2";
 /// every head kind since layer plan step 9).
 const UNSERVED_MODEL: &str = "snowflake-arctic-embed-m-v2.0";
 /// The cases, by the names of their tests.
-const CASES: [&str; 4] = [
+const CASES: [&str; 5] = [
     "case_i_a_missing_file_is_refused_before_mlx_is_called",
     "case_ii_a_file_that_is_no_metallib_fails_the_load_naming_it",
     "case_iii_a_copy_of_the_shader_library_runs",
     "case_iv_a_second_load_takes_the_same_file_and_refuses_another",
+    "case_v_a_routed_load_whose_backend_fails_names_it_and_tries_no_other",
 ];
+/// A model the routing table sends to MLX on both chip classes (layer plan
+/// step 13), for the routed case (v).
+const ROUTED_MLX_MODEL: &str = "multilingual-e5-base";
 
 fn workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("the workspace").to_path_buf()
@@ -282,6 +294,36 @@ fn case_iv_a_second_load_takes_the_same_file_and_refuses_another() {
     assert!(message.contains(&other.display().to_string()), "the location named: {message}");
     drop((first, second));
     std::fs::remove_dir_all(&scratch).expect("the scratch directory is removed");
+}
+
+#[test]
+#[ignore = "a case of each_case_runs_in_its_own_process, run in a process of its own"]
+fn case_v_a_routed_load_whose_backend_fails_names_it_and_tries_no_other() {
+    if !is_child(CASES[4]) {
+        return;
+    }
+    compiled_in_file_is_present();
+    let Some(dir) = model_dir(ROUTED_MLX_MODEL) else { return };
+    let missing = scratch("routed").join(mlx::SHADER_LIBRARY_FILE);
+    let options = LoadOptions { shader_library: Some(missing.clone()), ..LoadOptions::default() };
+    let route = route_of(&dir, &options).expect("the route");
+    assert_eq!((route.backend, route.reason), (Backend::Mlx, Reason::Member), "{ROUTED_MLX_MODEL} routes to MLX");
+    let class = asirl::device::chip_class().expect("the chip class");
+    let error = Model::load(&dir, Device::open().expect("a Metal device"), &options)
+        .expect_err("the routed backend fails and nothing else is tried");
+    println!("case (v): {error}");
+    assert_eq!(error.code(), Code::Missing, "the shader library's own code: {error}");
+    let message = error.to_string();
+    let front = format!(
+        "the load over the backend mlx (the routing entry of {ROUTED_MLX_MODEL} for chip class {}, route member) failed, and no other backend is tried: ",
+        class.name()
+    );
+    assert!(message.contains(&front), "the backend, the route and the class: {message}");
+    assert!(message.contains(&missing.display().to_string()), "the path tried: {message}");
+    assert!(message.contains(mlx::SHADER_LIBRARY_OPTION), "the option that sets it: {message}");
+    assert_eq!(mlx::shader_library_in_force().expect("the location in force"), None, "MLX was handed no location");
+    std::fs::remove_dir_all(missing.parent().expect("the scratch directory"))
+        .expect("the scratch directory is removed");
 }
 
 #[test]

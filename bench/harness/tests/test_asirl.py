@@ -1,12 +1,14 @@
-"""The asirl adapter without the runtime: the one candidate, the `create` paths (a kind the
-runner does not serve, a configuration other than default, a missing or
-altered model file under either hash, an architecture the runtime has no
-path for, a missing runner), the runner's flags per kind, and the child
-protocol against a fake child, a script that answers scripted replies for
-the three encoder kinds and echoes what it was started with. The experiment
-switch `ASIRL_BACKEND` (the MLX configurations in place of `default`, the
-runner's environment, the record's settings) is tested with the variable
-set and cleared."""
+"""The asirl adapter without the runtime: the one candidate, the routing
+entry of the class the runner reports, the `create` paths (a kind the
+runner does not serve, an unknown configuration, a missing or altered model
+file under either hash, an architecture the runtime has no path for, a
+backend without model code for it, a missing runner), the runner's flags per
+kind, and the child protocol against a fake child, a script that answers
+scripted replies for the three encoder kinds and echoes what it was started
+with. The configuration names `<backend>-<weights>` pick the backend through
+the runner's `--backend` flag and never through the environment (issue
+`261117-1311-…`); the cache-limit measurement configurations are reachable
+by name and never candidates (issue `261117-2122-…`)."""
 
 from __future__ import annotations
 
@@ -73,6 +75,14 @@ def git_blob_id(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+# The routing entries of the fake embedder: another backend on each class, so
+# a test can tell which class's entry the adapter read.
+ROUTING = {
+    "m2": {"backend": "own", "weights": "f16", "machine": "apple-m2-max-64gb", "session": ""},
+    "m3": {"backend": "mlx", "weights": "f16", "machine": "apple-m3-max-128gb", "session": ""},
+}
+
+
 def model_entry(**overrides) -> dict:
     files = [
         {"path": "config.json", "size": len(MODEL_CONTENT["config.json"]), "git_oid": git_blob_id(MODEL_CONTENT["config.json"])},
@@ -97,6 +107,7 @@ def model_entry(**overrides) -> dict:
         "passage_prefix": "",
         "tokenizer": {"family": "wordpiece", "file": "tokenizer.json"},
         "files": files,
+        "routing": json.loads(json.dumps(ROUTING)),
     }
     entry.update(overrides)
     return entry
@@ -109,6 +120,8 @@ def token_model_entry(**overrides) -> dict:
     for key in ("pooling", "dimension", "query_prefix", "passage_prefix"):
         del entry[key]
     entry["files"][0] = {"path": "config.json", "size": len(TOKEN_CONFIG), "git_oid": git_blob_id(TOKEN_CONFIG)}
+    for chip_class in entry["routing"]:
+        entry["routing"][chip_class]["backend"] = "mlx"
     entry.update(overrides)
     return entry
 
@@ -120,8 +133,20 @@ def pair_model_entry(**overrides) -> dict:
     return entry
 
 
-TOKEN_CONFIG = b'{"model_type": "xlm-token", "hidden_size": 4}\n'
+TOKEN_CONFIG = b'{"model_type": "xlm-token", "hidden_size": 4, "intermediate_size": 8, "num_hidden_layers": 1, "vocab_size": 10, "max_position_embeddings": 16}\n'
 TOKEN_CONTENT = {**MODEL_CONTENT, "config.json": TOKEN_CONFIG}
+QWEN_CONFIG = b'{"model_type": "qwen3", "hidden_size": 4}\n'
+QWEN_CONTENT = {**MODEL_CONTENT, "config.json": QWEN_CONFIG}
+
+
+def qwen_model_entry() -> dict:
+    """An embedder in the shape of Qwen3-Embedding-0.6B's, routed to
+    llama.cpp on both classes."""
+    entry = model_entry(name="tiny-qwen", dir="tiny-qwen", pooling="last")
+    entry["files"][0] = {"path": "config.json", "size": len(QWEN_CONFIG), "git_oid": git_blob_id(QWEN_CONFIG)}
+    for chip_class in entry["routing"]:
+        entry["routing"][chip_class]["backend"] = "llamacpp"
+    return entry
 
 
 def write_model(root: Path, model: dict, content: dict[str, bytes] | None = None) -> Path:
@@ -135,7 +160,9 @@ def write_model(root: Path, model: dict, content: dict[str, bytes] | None = None
 def write_runner(root: Path, script: str) -> Path:
     runner = root / asirl.RUNNER
     runner.parent.mkdir(parents=True, exist_ok=True)
-    runner.write_text("#!/usr/bin/env python3\n" + script, encoding="utf-8")
+    # The runtime's cache rule, which the fake runner applies over MLX where
+    # FAKE_CACHE_RULE names none.
+    runner.write_text(f"#!/usr/bin/env python3\nRULE = {str(memory.MLX_CACHE_RULE)!r}\n" + script, encoding="utf-8")
     runner.chmod(runner.stat().st_mode | stat.S_IXUSR)
     return runner
 
@@ -152,7 +179,12 @@ def context(model: dict, root: Path, configuration: str | None = None, limit: in
 # or the pair label from the text, by the kind of the flags, and marks a
 # text or pair over the limit as shortened, as the runner does.
 FAKE_RUNNER = r'''
-import json, sys
+import json, os, sys
+if sys.argv[1:] == ["--chip-class"]:
+    # The device's class (bench/asirl-go, --chip-class); FAKE_CHIP_CLASS
+    # stands for another device.
+    print(os.environ.get("FAKE_CHIP_CLASS", "m2"))
+    sys.exit(0)
 flags = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 limit = int(flags["--limit"])
 kind = flags["--kind"]
@@ -168,9 +200,12 @@ for line in sys.stdin:
     elif not loaded:
         reply = {"ok": False, "error": f"{op} before load"}
     elif op == "info":
-        import os
-        backend = {"backend": "own", "mask_form": None, "cache_multiple": None, "memory_limit_bytes": None, "cache_limit_bytes": None}
-        if os.environ.get("ASIRL_BACKEND") == "mlx":
+        # The backend the library took is the one --backend named (the
+        # runner's load option); FAKE_REPORT_BACKEND stands for a runner
+        # that took another.
+        taken = os.environ.get("FAKE_REPORT_BACKEND") or flags.get("--backend")
+        backend = {"backend": taken, "route": "override", "weights": flags.get("--weights"), "mask_form": None, "cache_multiple": None, "memory_limit_bytes": None, "cache_limit_bytes": None}
+        if taken == "mlx":
             # The limits the runtime applies (runtime/src/weights/budget.rs,
             # Need::estimate_mlx), restated here as the runtime computes them:
             # the machine's 64 GiB, and the multiple of the environment, else
@@ -181,13 +216,12 @@ for line in sys.stdin:
             activations = rows * ((8 * config["hidden_size"] + config["intermediate_size"]) * 2 + 4)
             memory_limit = 64 * 2**30
             override = os.environ.get("ASIRL_MLX_CACHE_MULTIPLE") or None
-            multiple = override or os.environ["FAKE_CACHE_RULE"]
+            multiple = override or os.environ.get("FAKE_CACHE_RULE") or RULE
             cache = memory_limit if multiple == "none" else int(multiple) * activations
             cache += int(os.environ.get("FAKE_CACHE_SKEW", "0"))
-            backend = {"backend": "mlx", "mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_multiple": override, "memory_limit_bytes": memory_limit, "cache_limit_bytes": cache}
+            backend.update({"mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_multiple": override, "memory_limit_bytes": memory_limit, "cache_limit_bytes": cache})
         cache = {"dir": None, "state": "unused", "build_seconds": None}
-        if os.environ.get("ASIRL_BACKEND") == "llamacpp":
-            backend["backend"] = "llamacpp"
+        if taken == "llamacpp":
             # The runner builds into the directory --cache-dir names on the
             # first load and hits it afterwards (bench/asirl-go, cacheDetails).
             directory = flags["--cache-dir"]
@@ -196,7 +230,7 @@ for line in sys.stdin:
             built = not os.path.exists(marker)
             open(marker, "a").close()
             cache = {"dir": directory, "state": "built" if built else "hit", "build_seconds": 1.5 if built else None}
-        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": "m2", "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend, "cache": cache}}
+        reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": os.environ.get("FAKE_CHIP_CLASS", "m2"), "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend, "cache": cache}}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
     elif op == "single":
@@ -234,24 +268,9 @@ for line in sys.stdin:
 '''
 
 
-class CandidateTest(unittest.TestCase):
-    def test_the_single_candidate_is_default_and_stands_in_for_nobody(self):
-        found = asirl.candidates(context(model_entry(), Path("/nowhere")))
-        self.assertEqual([candidate.name for candidate in found], ["default"])
-        self.assertIsNone(found[0].stands_in_for)
-
-    def test_a_kind_the_runner_does_not_serve_has_no_candidate(self):
-        with self.assertRaises(CannotRun) as caught:
-            asirl.candidates(context(model_entry(kind="generate"), Path("/nowhere")))
-        self.assertIn("step 53", str(caught.exception))
-        for entry in (token_model_entry(), pair_model_entry()):
-            self.assertEqual([candidate.name for candidate in asirl.candidates(context(entry, Path("/nowhere")))], ["default"])
-
-
-class BackendSwitchTest(unittest.TestCase):
-    """The experiment switch (module header of the adapter): both candidate
-    lists, the names `create` accepts, the runner's environment and the
-    record's settings, with the variable set and cleared."""
+class FakeRootTest(unittest.TestCase):
+    """A repository root with the fake embedder, the fake runner and an
+    mlx-c build record."""
 
     def setUp(self):
         self._directory = tempfile.TemporaryDirectory()
@@ -261,33 +280,150 @@ class BackendSwitchTest(unittest.TestCase):
         records = self.root / asirl.MLXC_BUILD_RECORDS
         records.mkdir(parents=True)
         (records / "20261114T140400Z.json").write_text(json.dumps({"mlx_c": {"tag": "v0.8.0"}, "mlx": {"tag": "v0.32.4"}}), encoding="utf-8")
-        # The rule the fake runner applies where no override is set: the
-        # runtime's, as memory.py transcribes it.
-        patcher = mock.patch.dict(os.environ, {"FAKE_CACHE_RULE": str(memory.MLX_CACHE_RULE)})
+        # No override of the process reaches a test unasked.
+        patcher = mock.patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
+        for key in ("FAKE_CHIP_CLASS", "FAKE_CACHE_RULE", "FAKE_REPORT_BACKEND", "ASIRL_MLX_CACHE_MULTIPLE", "ASIRL_LLAMACPP_UBATCH"):
+            os.environ.pop(key, None)
 
     def tearDown(self):
         self._directory.cleanup()
 
-    def test_the_candidates_follow_the_variable(self):
-        rule = memory.MLX_CACHE_RULE
-        alternatives = [f"mlx-f16-cache{k}x" for k in asirl.MLX_CACHE_MULTIPLES if k != rule]
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
-            found = asirl.candidates(context(model_entry(), self.root))
-            self.assertEqual([candidate.name for candidate in found], ["mlx-f16", *alternatives, "mlx-f16-nocache"])
-        # The experiment's retired variable changes nothing.
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_LIMIT": "budget"}):
-            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))][0], "mlx-f16")
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "", "ASIRL_MLX_CACHE_MULTIPLE": "2"}):
-            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["default"])
-        with mock.patch.dict(os.environ):
-            os.environ.pop("ASIRL_BACKEND", None)
-            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["default"])
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "metal"}):
+    def names(self, entry: dict) -> list[str]:
+        return [candidate.name for candidate in asirl.candidates(context(entry, self.root))]
+
+    def info(self, configuration: str | None, entry: dict | None = None):
+        adapter = asirl.create(context(entry or model_entry(), self.root, configuration))
+        adapter.load()
+        try:
+            return adapter.info()
+        finally:
+            adapter.unload()
+
+
+class CandidateTest(FakeRootTest):
+    def test_the_one_candidate_is_the_routing_entry_of_the_class_the_runner_reports(self):
+        found = asirl.candidates(context(model_entry(), self.root))
+        self.assertEqual([candidate.name for candidate in found], ["own-f16"])
+        self.assertIsNone(found[0].stands_in_for)
+        # Another device: the same model's m3 entry, which names MLX.
+        os.environ["FAKE_CHIP_CLASS"] = "m3"
+        self.assertEqual(self.names(model_entry()), ["mlx-f16"])
+        del os.environ["FAKE_CHIP_CLASS"]
+        for entry in (token_model_entry(), pair_model_entry()):
+            self.assertEqual(self.names(entry), ["mlx-f16"])
+        self.assertEqual(self.names(qwen_model_entry()), ["llamacpp-f16"])
+
+    def test_selection_is_never_offered_a_measurement_configuration(self):
+        # Issue 261117-2122: whatever the environment holds, the candidates
+        # are the routed configuration alone, never a cache-limit candidate.
+        for environment in ({}, {"ASIRL_MLX_CACHE_MULTIPLE": "none"}, {"ASIRL_BACKEND": "mlx"}, {"FAKE_CHIP_CLASS": "m3"}):
+            with mock.patch.dict(os.environ, environment):
+                found = self.names(model_entry())
+                self.assertEqual(len(found), 1, environment)
+                self.assertIn(found[0], asirl.ROUTING_CONFIGURATIONS, environment)
+                self.assertFalse(set(found) & set(asirl.MEASUREMENT_CONFIGURATIONS), environment)
+        self.assertEqual(
+            sorted(asirl.MEASUREMENT_CONFIGURATIONS),
+            sorted(name for name in asirl.MLX_CONFIGURATIONS if name != "mlx-f16"),
+        )
+        self.assertIn("mlx-f16-nocache", asirl.MEASUREMENT_CONFIGURATIONS)
+        self.assertFalse(set(asirl.MEASUREMENT_CONFIGURATIONS) & set(asirl.ROUTING_CONFIGURATIONS))
+
+    def test_the_routing_configurations_are_backend_and_weights(self):
+        self.assertEqual(sorted(asirl.ROUTING_CONFIGURATIONS), ["llamacpp-f16", "mlx-f16", "own-f16"])
+        self.assertEqual(asirl.backend_and_weights("own-f16"), ("own", "f16"))
+        self.assertEqual(asirl.backend_and_weights("mlx-f16-cache0x"), ("mlx", "f16"))
+        for retired in ("default", "mlx-f16-cache"):
+            with self.assertRaises(AdapterContractError):
+                asirl.backend_and_weights(retired)
+
+    def test_a_kind_the_runner_does_not_serve_has_no_candidate(self):
+        with self.assertRaises(CannotRun) as caught:
+            asirl.candidates(context(model_entry(kind="generate"), Path("/nowhere")))
+        self.assertIn("step 53", str(caught.exception))
+
+    def test_a_model_without_the_classs_entry_has_no_candidate(self):
+        entry = model_entry()
+        del entry["routing"]["m2"]
+        with self.assertRaises(CannotRun) as caught:
+            asirl.candidates(context(entry, self.root))
+        self.assertIn("chip class m2", str(caught.exception))
+
+    def test_a_runner_that_names_no_class_or_is_missing_is_refused_naming_the_build_target(self):
+        write_runner(self.root, FAKE_RUNNER.replace('print(os.environ.get("FAKE_CHIP_CLASS", "m2"))', 'print("m1")'))
+        with self.assertRaises(AdapterError) as caught:
+            asirl.candidates(context(model_entry(), self.root))
+        self.assertIn("make asirl-go", str(caught.exception))
+        (self.root / asirl.RUNNER).unlink()
+        with self.assertRaises(AdapterError) as caught:
+            asirl.candidates(context(model_entry(), self.root))
+        self.assertIn("make asirl-go", str(caught.exception))
+
+
+class ConfigurationTest(FakeRootTest):
+    """The configuration names the backend (issue `261117-1311-…`): the
+    runner's flags, the names `create` takes, the runner's environment and
+    the record's settings."""
+
+    def test_create_takes_every_routing_and_measurement_name_and_refuses_the_retired_ones(self):
+        for name in ("own-f16", "mlx-f16", *asirl.MEASUREMENT_CONFIGURATIONS):
+            self.assertEqual(asirl.create(context(model_entry(), self.root, name)).configuration, name)
+        # Unnamed: the routed configuration of the runner's class.
+        self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "own-f16")
+        os.environ["FAKE_CHIP_CLASS"] = "m3"
+        self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "mlx-f16")
+        for retired in ("default", "mlx-f16-cache"):
+            with self.assertRaises(CannotRun) as caught:
+                asirl.create(context(model_entry(), self.root, retired))
+            self.assertIn("own-f16", str(caught.exception))
+
+    def test_a_backend_without_model_code_for_the_model_cannot_run(self):
+        with self.assertRaises(CannotRun) as caught:
+            asirl.create(context(model_entry(), self.root, "llamacpp-f16"))
+        self.assertIn("llamacpp", str(caught.exception))
+        self.assertIn("bert", str(caught.exception))
+
+    def test_the_configuration_and_not_the_environment_picks_the_backend(self):
+        # Issue 261117-1311: one process creates and runs adapters of two
+        # backends, with an environment that names neither or the other.
+        for environment in ({}, {"ASIRL_BACKEND": "mlx"}, {"ASIRL_BACKEND": "own"}):
+            with mock.patch.dict(os.environ, environment):
+                own = asirl.create(context(model_entry(), self.root, "own-f16"))
+                mlx = asirl.create(context(model_entry(), self.root, "mlx-f16"))
+                for adapter, backend in ((own, "own"), (mlx, "mlx")):
+                    flags = dict(zip(adapter._arguments[::2], adapter._arguments[1::2]))
+                    self.assertEqual((flags["--backend"], flags["--weights"]), (backend, "f16"), environment)
+                    adapter.load()
+                    try:
+                        info = adapter.info()
+                    finally:
+                        adapter.unload()
+                    self.assertEqual(info.settings["backend"], backend, environment)
+                    self.assertEqual(info.settings["weights"], "f16")
+                    self.assertEqual(info.details["backend"]["backend"], backend)
+                    self.assertEqual(info.settings["configuration"], f"{backend}-f16")
+
+    def test_a_runner_reporting_another_backend_than_the_configuration_is_refused(self):
+        os.environ["FAKE_REPORT_BACKEND"] = "own"
+        with self.assertRaises(AdapterError) as caught:
+            self.info("mlx-f16")
+        self.assertIn("asks for the backend mlx", str(caught.exception))
+
+    def test_a_routed_configuration_is_held_to_the_class_the_loaded_model_reports(self):
+        adapter = asirl.create(context(model_entry(), self.root))
+        adapter._environment["FAKE_CHIP_CLASS"] = "m3"
+        adapter.load()
+        try:
             with self.assertRaises(AdapterError) as caught:
-                asirl.candidates(context(model_entry(), self.root))
-            self.assertIn("ASIRL_BACKEND", str(caught.exception))
+                adapter.info()
+        finally:
+            adapter.unload()
+        self.assertIn("chip class m2", str(caught.exception))
+        # A named configuration is the caller's, on any class.
+        os.environ["FAKE_CHIP_CLASS"] = "m3"
+        self.assertEqual(self.info("own-f16").settings["chip_class"], "m3")
 
     def test_the_mlx_configurations_name_each_multiple_once_and_the_rule_as_mlx_f16(self):
         configurations = asirl.mlx_configurations()
@@ -297,36 +433,18 @@ class BackendSwitchTest(unittest.TestCase):
         self.assertEqual(sorted(multiples), sorted(asirl.MLX_CACHE_MULTIPLES), "every candidate multiple once, the rule's under mlx-f16")
         self.assertIn(memory.MLX_CACHE_RULE, asirl.MLX_CACHE_MULTIPLES)
 
-    def test_create_accepts_the_names_of_the_environment_and_refuses_the_others(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
-            for name in asirl.MLX_CONFIGURATIONS:
-                self.assertEqual(asirl.create(context(model_entry(), self.root, name)).configuration, name)
-            self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "mlx-f16")
-            with self.assertRaises(CannotRun) as caught:
-                asirl.create(context(model_entry(), self.root, "default"))
-            self.assertIn("mlx-f16", str(caught.exception))
-            # The experiment's cache configuration is retired.
-            with self.assertRaises(CannotRun):
-                asirl.create(context(model_entry(), self.root, "mlx-f16-cache"))
-        with mock.patch.dict(os.environ):
-            os.environ.pop("ASIRL_BACKEND", None)
-            self.assertEqual(asirl.create(context(model_entry(), self.root)).configuration, "default")
-            with self.assertRaises(CannotRun):
-                asirl.create(context(model_entry(), self.root, "mlx-f16"))
-
-    def test_the_runner_environment_carries_the_switch_and_the_rule_per_configuration(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "ASIRL_MLX_CACHE_MULTIPLE": "4"}):
+    def test_the_runner_environment_carries_the_rule_of_a_measurement_alone(self):
+        with mock.patch.dict(os.environ, {"ASIRL_MLX_CACHE_MULTIPLE": "4", "ASIRL_LLAMACPP_UBATCH": "rows"}):
             # The rule in force carries no override, whatever the process holds.
             plain = asirl.runner_environment("mlx-f16")
-            self.assertEqual(plain["ASIRL_BACKEND"], "mlx")
             self.assertNotIn("ASIRL_MLX_CACHE_MULTIPLE", plain)
-            tight = asirl.runner_environment("mlx-f16-cache0x")
-            self.assertEqual((tight["ASIRL_BACKEND"], tight["ASIRL_MLX_CACHE_MULTIPLE"]), ("mlx", "0"))
+            self.assertEqual(asirl.runner_environment("mlx-f16-cache0x")["ASIRL_MLX_CACHE_MULTIPLE"], "0")
             self.assertEqual(asirl.runner_environment("mlx-f16-nocache")["ASIRL_MLX_CACHE_MULTIPLE"], "none")
-            default = asirl.runner_environment("default")
-            self.assertNotIn("ASIRL_BACKEND", default)
-            self.assertNotIn("ASIRL_MLX_CACHE_MULTIPLE", default)
-            self.assertEqual(default.get("PATH"), os.environ.get("PATH"))
+            for name in asirl.ROUTING_CONFIGURATIONS:
+                environment = asirl.runner_environment(name)
+                self.assertNotIn("ASIRL_MLX_CACHE_MULTIPLE", environment, name)
+                self.assertNotIn("ASIRL_LLAMACPP_UBATCH", environment, name)
+                self.assertEqual(environment.get("PATH"), os.environ.get("PATH"))
 
     def test_the_cache_limit_is_the_multiple_of_the_mlx_activation_term(self):
         config = json.dumps(BERT_CONFIG).encode("ascii")
@@ -346,147 +464,102 @@ class BackendSwitchTest(unittest.TestCase):
         self.assertEqual(memory.mlx_activation_bytes(E5_CONFIG), 151_027_712)
 
     def test_a_runtime_applying_another_cache_limit_than_the_transcription_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx", "FAKE_CACHE_SKEW": "7"}):
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-cache2x" if memory.MLX_CACHE_RULE != 2 else "mlx-f16-cache4x"))
-            adapter.load()
-            try:
-                with self.assertRaises(AdapterError) as caught:
-                    adapter.info()
-            finally:
-                adapter.unload()
-            self.assertIn("budget.rs", str(caught.exception))
+        os.environ["FAKE_CACHE_SKEW"] = "7"
+        with self.assertRaises(AdapterError) as caught:
+            self.info("mlx-f16-cache2x" if memory.MLX_CACHE_RULE != 2 else "mlx-f16-cache4x")
+        self.assertIn("budget.rs", str(caught.exception))
 
     def test_a_runner_reporting_another_rule_than_the_one_set_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-nocache"))
-            adapter._environment["ASIRL_MLX_CACHE_MULTIPLE"] = "1"
-            adapter.load()
-            try:
-                with self.assertRaises(AdapterError) as caught:
-                    adapter.info()
-            finally:
-                adapter.unload()
-            self.assertIn("ASIRL_MLX_CACHE_MULTIPLE", str(caught.exception))
+        adapter = asirl.create(context(model_entry(), self.root, "mlx-f16-nocache"))
+        adapter._environment["ASIRL_MLX_CACHE_MULTIPLE"] = "1"
+        adapter.load()
+        try:
+            with self.assertRaises(AdapterError) as caught:
+                adapter.info()
+        finally:
+            adapter.unload()
+        self.assertIn("ASIRL_MLX_CACHE_MULTIPLE", str(caught.exception))
 
-    def test_default_wraps_the_weight_files_and_the_mlx_configurations_copy_them(self):
-        self.assertTrue(asirl.wraps_weight_files("default"))
+    def test_the_own_configuration_wraps_the_weight_files_and_the_mlx_configurations_copy_them(self):
+        self.assertTrue(asirl.wraps_weight_files("own-f16"))
         for name in asirl.MLX_CONFIGURATIONS:
             self.assertFalse(asirl.wraps_weight_files(name), name)
-        for name in ("mlx-f32", "mlx-f16-cache"):
+        for name in ("mlx-f32", "mlx-f16-cache", "default"):
             with self.assertRaises(AdapterContractError):
                 asirl.wraps_weight_files(name)
 
-    def info(self, configuration: str):
-        adapter = asirl.create(context(model_entry(), self.root, configuration))
-        adapter.load()
-        try:
-            return adapter.info()
-        finally:
-            adapter.unload()
-
     def test_the_record_settings_of_an_mlx_configuration_carry_the_backend_facts(self):
         activations = memory.mlx_activation_bytes(json.loads(MODEL_CONTENT["config.json"]))
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
-            info = self.info("mlx-f16-cache0x")
-            self.assertEqual(info.settings["configuration"], "mlx-f16-cache0x")
-            self.assertEqual(info.settings["backend"], "mlx")
-            self.assertEqual(info.settings["mask_form"], "per-sequence")
-            self.assertEqual(info.settings["pooling"], "mean")
-            self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), ("0x", 0))
-            self.assertEqual(info.settings["cache_limit_bytes"], 0)
-            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_MULTIPLE)
-            self.assertEqual(info.settings["memory_limit_bytes"], 64 * GIB)
-            self.assertEqual((info.settings["mlx_c_version"], info.settings["mlx_version"]), ("v0.8.0", "v0.32.4"))
-            self.assertIn("fp16", info.settings["load"])
-            self.assertIn("float32", info.settings["normalise"])
-            self.assertEqual(info.details["backend"]["backend"], "mlx")
-            # The rule in force, named mlx-f16, with no override.
-            info = self.info("mlx-f16")
-            rule = memory.MLX_CACHE_RULE
-            self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), (f"{rule}x", rule))
-            self.assertEqual(info.settings["cache_limit_bytes"], rule * activations)
-            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_RULE)
-            self.assertIsNone(info.details["backend"]["cache_multiple"])
-            # No cache limit of its own: the cache limit is the memory limit.
-            info = self.info("mlx-f16-nocache")
-            self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), ("none", None))
-            self.assertEqual(info.settings["cache_limit_bytes"], 64 * GIB)
-            self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_NONE)
-        with mock.patch.dict(os.environ):
-            os.environ.pop("ASIRL_BACKEND", None)
-            info = self.info("default")
-            self.assertNotIn("backend", info.settings)
-            self.assertEqual(info.details["backend"]["backend"], "own")
+        info = self.info("mlx-f16-cache0x")
+        self.assertEqual(info.settings["configuration"], "mlx-f16-cache0x")
+        self.assertEqual(info.settings["backend"], "mlx")
+        self.assertEqual(info.settings["mask_form"], "per-sequence")
+        self.assertEqual(info.settings["pooling"], "mean")
+        self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), ("0x", 0))
+        self.assertEqual(info.settings["cache_limit_bytes"], 0)
+        self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_MULTIPLE)
+        self.assertEqual(info.settings["memory_limit_bytes"], 64 * GIB)
+        self.assertEqual((info.settings["mlx_c_version"], info.settings["mlx_version"]), ("v0.8.0", "v0.32.4"))
+        self.assertIn("fp16", info.settings["load"])
+        self.assertIn("float32", info.settings["normalise"])
+        self.assertEqual(info.details["backend"]["backend"], "mlx")
+        # The rule in force, named mlx-f16, with no override.
+        info = self.info("mlx-f16")
+        rule = memory.MLX_CACHE_RULE
+        self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), (f"{rule}x", rule))
+        self.assertEqual(info.settings["cache_limit_bytes"], rule * activations)
+        self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_RULE)
+        self.assertIsNone(info.details["backend"]["cache_multiple"])
+        # No cache limit of its own: the cache limit is the memory limit.
+        info = self.info("mlx-f16-nocache")
+        self.assertEqual((info.settings["cache_rule"], info.settings["cache_multiple"]), ("none", None))
+        self.assertEqual(info.settings["cache_limit_bytes"], 64 * GIB)
+        self.assertEqual(info.settings["cache_limit_source"], asirl.CACHE_LIMIT_SOURCE_NONE)
+        info = self.info("own-f16")
+        self.assertEqual((info.settings["backend"], info.settings["weights"]), ("own", "f16"))
+        self.assertNotIn("cache_rule", info.settings)
+        self.assertEqual(info.details["backend"]["backend"], "own")
 
-    def test_the_llamacpp_switch_offers_one_configuration_with_the_cache_directory(self):
-        # Layer plan step 11: one configuration, the runner given
-        # build/asirl-cache/ and the variable, the screening override dropped.
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "llamacpp", "ASIRL_LLAMACPP_UBATCH": "rows"}):
-            self.assertEqual([candidate.name for candidate in asirl.candidates(context(model_entry(), self.root))], ["llamacpp-f16"])
-            adapter = asirl.create(context(model_entry(), self.root))
-            self.assertEqual(adapter.configuration, "llamacpp-f16")
-            environment = asirl.runner_environment("llamacpp-f16")
-            self.assertEqual(environment["ASIRL_BACKEND"], "llamacpp")
-            self.assertNotIn("ASIRL_LLAMACPP_UBATCH", environment)
-            self.assertNotIn("ASIRL_LLAMACPP_UBATCH", asirl.runner_environment("default"))
-            with self.assertRaises(CannotRun):
-                asirl.create(context(model_entry(), self.root, "default"))
-            first = self.info("llamacpp-f16")
-            self.assertEqual(first.settings["flags"]["--cache-dir"], str(self.root / "build" / "asirl-cache"))
-            self.assertEqual((first.details["cache"]["state"], first.details["cache"]["build_seconds"]), ("built", 1.5))
-            self.assertEqual(first.settings["backend"], "llamacpp")
-            self.assertEqual(first.settings["n_ubatch"], memory.LLAMA_UBATCH)
-            self.assertIn("GGUF", first.settings["load"])
-            self.assertNotIn("cache_state", first.settings)
-            second = self.info("llamacpp-f16")
-            self.assertEqual(second.details["cache"]["state"], "hit")
-            # The memory run's build reading hands the adapter its own directory.
-            adapter = asirl.create(context(model_entry(), self.root))
-            scratch = self.root / "scratch-cache"
-            adapter.use_cache_dir(scratch)
-            adapter.load()
-            try:
-                info = adapter.info()
-            finally:
-                adapter.unload()
-            self.assertEqual((info.details["cache"]["dir"], info.details["cache"]["state"]), (str(scratch), "built"))
+    def test_the_llamacpp_configuration_runs_with_the_cache_directory(self):
+        # Layer plan step 11: the runner given build/asirl-cache/, the
+        # screening override dropped.
+        entry = qwen_model_entry()
+        write_model(self.root, entry, QWEN_CONTENT)
+        self.assertEqual(self.names(entry), ["llamacpp-f16"])
+        adapter = asirl.create(context(entry, self.root))
+        self.assertEqual(adapter.configuration, "llamacpp-f16")
+        with mock.patch.dict(os.environ, {"ASIRL_LLAMACPP_UBATCH": "rows"}):
+            self.assertNotIn("ASIRL_LLAMACPP_UBATCH", asirl.runner_environment("llamacpp-f16"))
+            first = self.info("llamacpp-f16", entry)
+        self.assertEqual(first.settings["flags"]["--cache-dir"], str(self.root / "build" / "asirl-cache"))
+        self.assertEqual(first.settings["flags"]["--backend"], "llamacpp")
+        self.assertEqual((first.details["cache"]["state"], first.details["cache"]["build_seconds"]), ("built", 1.5))
+        self.assertEqual(first.settings["backend"], "llamacpp")
+        self.assertEqual(first.settings["n_ubatch"], memory.LLAMA_UBATCH)
+        self.assertIn("GGUF", first.settings["load"])
+        self.assertNotIn("cache_state", first.settings)
+        second = self.info("llamacpp-f16", entry)
+        self.assertEqual(second.details["cache"]["state"], "hit")
+        # The memory run's build reading hands the adapter its own directory.
+        adapter = asirl.create(context(entry, self.root))
+        scratch = self.root / "scratch-cache"
+        adapter.use_cache_dir(scratch)
+        adapter.load()
+        try:
+            info = adapter.info()
+        finally:
+            adapter.unload()
+        self.assertEqual((info.details["cache"]["dir"], info.details["cache"]["state"]), (str(scratch), "built"))
+        # The own path runs the same model without a cache directory.
+        self.assertNotIn("--cache-dir", self.info("own-f16", entry).settings["flags"])
         self.assertTrue(asirl.wraps_weight_files("llamacpp-f16"))
         self.assertTrue(asirl.builds_cached_file("llamacpp-f16"))
-        for name in ("default", *asirl.MLX_CONFIGURATIONS):
+        for name in ("own-f16", *asirl.MLX_CONFIGURATIONS):
             self.assertFalse(asirl.builds_cached_file(name), name)
         with self.assertRaises(AdapterContractError):
             asirl.builds_cached_file("llamacpp-q8")
-        with mock.patch.dict(os.environ):
-            os.environ.pop("ASIRL_BACKEND", None)
-            with self.assertRaises(AdapterContractError):
-                asirl.create(context(model_entry(), self.root)).use_cache_dir(self.root)
-
-    def test_a_llamacpp_runner_that_did_not_take_the_switch_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "llamacpp"}):
-            adapter = asirl.create(context(model_entry(), self.root))
-            adapter._environment.pop("ASIRL_BACKEND")
-            adapter.load()
-            try:
-                with self.assertRaises(AdapterError) as caught:
-                    adapter.info()
-            finally:
-                adapter.unload()
-            self.assertIn("llamacpp", str(caught.exception))
-
-    def test_a_runner_that_did_not_take_the_switch_is_refused(self):
-        with mock.patch.dict(os.environ, {"ASIRL_BACKEND": "mlx"}):
-            adapter = asirl.create(context(model_entry(), self.root, "mlx-f16"))
-            # The fake runner reads the variable from its environment; an
-            # environment without it stands for a library built without the
-            # feature, which ignores the variable.
-            adapter._environment.pop("ASIRL_BACKEND")
-            adapter.load()
-            try:
-                with self.assertRaises(AdapterError) as caught:
-                    adapter.info()
-            finally:
-                adapter.unload()
-            self.assertIn("ASIRL_BACKEND", str(caught.exception))
+        with self.assertRaises(AdapterContractError):
+            asirl.create(context(model_entry(), self.root, "own-f16")).use_cache_dir(self.root)
 
 
 class CreateTest(unittest.TestCase):
@@ -581,7 +654,7 @@ class CreateTest(unittest.TestCase):
             write_runner(root, FAKE_RUNNER)
             adapter = asirl.create(context(model_entry(), root))
             self.assertEqual(adapter.project, "asirl")
-            self.assertEqual(adapter.configuration, "default")
+            self.assertEqual(adapter.configuration, "own-f16")
             self.assertEqual([Path(file.path).name for file in adapter._model_files], ["config.json", "tokenizer.json", "model.safetensors"])
             self.assertEqual(adapter._model_files[1].sha256, hashlib.sha256(MODEL_CONTENT["tokenizer.json"]).hexdigest())
             self.assertEqual(adapter._model_dir, model_dir)
@@ -637,6 +710,10 @@ class FakeChildTest(unittest.TestCase):
         self._directory = tempfile.TemporaryDirectory()
         self.root = Path(self._directory.name)
         write_model(self.root, model_entry())
+        # The label models route to MLX, whose settings name the build.
+        records = self.root / asirl.MLXC_BUILD_RECORDS
+        records.mkdir(parents=True)
+        (records / "20261114T140400Z.json").write_text(json.dumps({"mlx_c": {"tag": "v0.8.0"}, "mlx": {"tag": "v0.32.4"}}), encoding="utf-8")
 
     def tearDown(self):
         self._directory.cleanup()
@@ -649,8 +726,9 @@ class FakeChildTest(unittest.TestCase):
 
         info = adapter.info()
         self.assertEqual(info.version, "0.1.0+abcdef012345.dirty")
-        self.assertEqual(info.settings["configuration"], "default")
+        self.assertEqual(info.settings["configuration"], "own-f16")
         self.assertEqual(info.settings["chip_class"], "m2")
+        self.assertEqual((info.settings["backend"], info.settings["weights"]), ("own", "f16"))
         self.assertEqual(info.settings["limit"], 256)
         flags = info.settings["flags"]
         self.assertEqual(flags["--model"], str(self.root / "models" / "tiny-embedder"))
@@ -769,7 +847,7 @@ class FakeChildTest(unittest.TestCase):
 
     def test_a_child_that_dies_before_answering_is_an_adapter_error_with_its_exit_code(self):
         write_runner(self.root, "import sys\nsys.exit(3)\n")
-        adapter = asirl.create(context(model_entry(), self.root))
+        adapter = asirl.create(context(model_entry(), self.root, "own-f16"))
         with self.assertRaises(AdapterError) as caught:
             adapter.load()
         self.assertIn("exit code 3", str(caught.exception))
@@ -777,8 +855,8 @@ class FakeChildTest(unittest.TestCase):
     def test_a_runner_without_the_chip_class_is_refused_naming_the_build_target(self):
         # A runner built before step 29 names no class; no runtime names m1.
         for replacement in ("", '"chip_class": "m1", '):
-            write_runner(self.root, FAKE_RUNNER.replace('"chip_class": "m2", ', replacement))
-            adapter = asirl.create(context(model_entry(), self.root))
+            write_runner(self.root, FAKE_RUNNER.replace('"chip_class": os.environ.get("FAKE_CHIP_CLASS", "m2"), ', replacement))
+            adapter = asirl.create(context(model_entry(), self.root, "own-f16"))
             adapter.load()
             try:
                 with self.assertRaises(AdapterError) as caught:

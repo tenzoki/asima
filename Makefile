@@ -252,11 +252,12 @@ closeness:
 # the record's kind and holds a label model to the token-label or pair-label
 # bar of C7 in the same way. PART=encoders takes every encoder model brought
 # up so far, the list below, which the steps that bring up a model extend.
-# With ASIRL_BACKEND=mlx in the environment both tests run the MLX path
-# (runtime/src/mlx/encoder_bert_mlx.rs), with the shader library linked
-# beside the test binaries: the layer test reports its per-level maxima
-# without gating and gates on the own path as before, the check set gates on
-# C7 through it.
+# Each model runs over its routed backend, the routing entry of the device's
+# chip class (layer plan step 14; no variable chooses a backend), with the
+# shader library linked beside the test binaries: where the route names MLX
+# (runtime/src/mlx/encoder_bert_mlx.rs) the layer test reports its
+# per-level maxima without gating and gates on the own path as before, and
+# the check set gates on C7 through the routed backend.
 CLOSENESS_ENCODERS = all-MiniLM-L6-v2 bge-small-en-v1.5 multilingual-e5-base bge-m3 sat-3l-sm xlm-roberta-base-mapa_coarse-ner bge-m3-zeroshot-v2.0-c snowflake-arctic-embed-m-v2.0 Qwen3-Embedding-0.6B
 CLOSENESS_MODELS = $(if $(MODEL),$(MODEL),$(if $(filter encoders,$(PART)),$(CLOSENESS_ENCODERS)))
 .PHONY: closeness
@@ -463,7 +464,9 @@ configurations: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED) $(ASIRL_RUNNER_NE
 # bench/results/selection/; the raw results go to build/closeness-raw/.
 # LOAD_MAX=<bar> sets the load bar of the machine check for this run.
 # PROJECT=asirl measures the runtime through bench/asirl-go, built first
-# against the current library, in its single configuration `default`.
+# against the current library, in its one candidate: the routing entry's
+# <backend>-<weights> for the chip class the runner reports (layer plan
+# step 14).
 .PHONY: configurations
 ## baseline: Time the comparison projects under the measurement protocol (PROJECT, PART, DRY, LOAD_MAX)
 baseline: $(ORT_RUNNER_NEEDED) $(LLAMACPP_RUNNER_NEEDED)
@@ -575,7 +578,7 @@ compare-check:
 ## asirl-session: Time two or more of asirl's configurations of one model against each other in one session, with the lead test in both directions (MODEL, CONFIGURATIONS; LOAD_MAX)
 asirl-session: asirl-go
 	@test -n "$(MODEL)" || { echo "MODEL is required: a model by its name or directory, for example all-MiniLM-L6-v2" >&2; exit 2; }
-	@test -n "$(CONFIGURATIONS)" || { echo "CONFIGURATIONS is required: two or more of asirl's configurations, separated by commas, for example default,mlx-f16" >&2; exit 2; }
+	@test -n "$(CONFIGURATIONS)" || { echo "CONFIGURATIONS is required: two or more of asirl's configurations, separated by commas, for example own-f16,mlx-f16" >&2; exit 2; }
 	$(LOAD_MAX_ENV) python3 -B -m bench.harness.asirl_session --model $(MODEL) --configurations $(CONFIGURATIONS)
 # Companion plan 261116-2028, step 30 (bench/harness/asirl_session.py). The
 # protocol over asirl's configurations alone: the machine check, the
@@ -587,14 +590,15 @@ asirl-session: asirl-go
 # directions for each pair; `python3 -B -m bench.harness.asirl_session
 # --check bench/results/asirl-sessions` checks it.
 .PHONY: asirl-session
-## mem: Measure asirl's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; LOAD_MAX)
+## mem: Measure asirl's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; CONFIGURATIONS; LOAD_MAX)
 mem: asirl-go
 	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders is required" >&2; exit 2; }
-	$(LOAD_MAX_ENV) python3 -B -m bench.harness.memory $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART))
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.memory $(if $(MODEL),--model $(MODEL)) $(if $(PART),--part $(PART)) $(if $(CONFIGURATIONS),--configurations $(CONFIGURATIONS))
 # Plan step 43. Per model one run through asirl's adapter on an idle machine
 # behind the machine check: load, the frozen request set once as a warm-up
 # and once more, unload; no protocol session. The record under
-# bench/results/memory/<model>/<session>-asirl-default.json carries both
+# bench/results/memory/<model>/<session>-asirl-<configuration>.json, one per
+# configuration, carries both
 # memory readings of the harness as peaks, the file term (the weight files
 # asirl maps, summed), the ruled reading (footprint plus file term, the
 # user's ruling 4.6 of 2026-11-12) against the 12 GiB and 5 GiB budgets of
@@ -602,4 +606,10 @@ mem: asirl-go
 # bench/harness/memory.py defines the layout and `python3 -B -m
 # bench.harness.memory --check bench/results/memory` checks the records.
 # The runner is built first against the current library, as `compare` does.
+# Without CONFIGURATIONS the run measures the adapter's one candidate, the
+# routed configuration of the device's chip class (own-f16, mlx-f16 or
+# llamacpp-f16); CONFIGURATIONS=a,b names the configurations instead, the
+# one way to reach the measurement configurations the MLX cache rule was
+# chosen from (mlx-f16-cache0x, -cache2x, -cache4x, mlx-f16-nocache), which
+# no candidate list and so no selection names (issue 261117-2122).
 .PHONY: mem

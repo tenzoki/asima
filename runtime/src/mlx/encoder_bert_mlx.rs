@@ -2,8 +2,9 @@
 //! the asirl experiment built (plan
 //! `261114-1033-plan-asirl-experiment-multilingual-e5-base-over-mlx-c.md`,
 //! step 3), part of the shipped build since layer plan step 7. It is
-//! selected at load by the backend of the load options or by
-//! `ASIRL_BACKEND=mlx` (`crate::model::Model::load`), which sets MLX's
+//! selected at load by the route, the routing entry of the device's chip
+//! class or the backend of the load options (`crate::model::Model::load`,
+//! layer plan step 14), which sets MLX's
 //! shader library before the stream below is made (`crate::mlx`, `# The
 //! shader library`). The measurements below were run in the experiment
 //! build, with the cargo feature `mlx-experiment` that step 7 retired.
@@ -118,7 +119,8 @@
 //! Both pass the layer test and the check set of C7 (minimum cosine over
 //! the 224 texts 0.999958732 block-diagonal, 0.999960257 per-sequence, on
 //! 2026-11-14); the faster over the frozen request set is the default,
-//! measured with `ASIRL_BACKEND=mlx ASIRL_MODELS=models
+//! measured with the experiment's switch (`ASIRL_BACKEND=mlx`, retired by
+//! layer plan step 14) and `ASIRL_MODELS=models
 //! ASIRL_MODEL=multilingual-e5-base cargo test --offline --release
 //! --features asirl/mlx-experiment --test closeness -- --ignored --nocapture
 //! wall_time`, five timed passes after a warm-up, once per form through
@@ -230,7 +232,8 @@ pub enum MaskForm {
 
 impl MaskForm {
     /// The environment variable that selects the form; the experiment's
-    /// switch beside `ASIRL_BACKEND`, read in `crate::model::Model::load`.
+    /// switch beside the retired backend switch, read in
+    /// `crate::model::Model::load`.
     pub const VARIABLE: &str = "ASIRL_MLX_MASK_FORM";
 
     /// The form the path takes when the variable is unset: the faster of
@@ -923,7 +926,7 @@ impl EncoderBertMlx {
 pub fn timers_not_implemented() -> Error {
     Error::new(
         Code::Argument,
-        "stage timers are not implemented for the MLX path of the asirl experiment (ASIRL_BACKEND=mlx): MLX's scheduler owns the command buffers, so no dispatch can be timed on its own; run the call without timers",
+        "stage timers are not implemented for the MLX path: MLX's scheduler owns the command buffers, so no dispatch can be timed on its own; run the call without timers",
     )
 }
 
