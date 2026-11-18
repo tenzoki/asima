@@ -43,6 +43,7 @@ use crate::device::ChipClass;
 use crate::error::{Code, Error};
 use crate::gpu::Device;
 use crate::model::{Backend, LoadOptions, Model};
+use crate::route::Reason;
 
 /// The status of a call that succeeded: `ASIRL_OK` of the header.
 pub const ASIRL_OK: i32 = 0;
@@ -77,6 +78,26 @@ pub const ASIRL_CHIP_CLASS_M2: i32 = ChipClass::M2 as i32;
 /// `ASIRL_CHIP_CLASS_M3` of the header: a GPU of the Apple9 family or later.
 pub const ASIRL_CHIP_CLASS_M3: i32 = ChipClass::M3 as i32;
 
+/// `ASIRL_ROUTE_NONE` of the header: no route chose the backend (a load
+/// without an override until the router is called at load, layer plan step
+/// 14), or a NULL model.
+pub const ASIRL_ROUTE_NONE: i32 = 0;
+/// `ASIRL_ROUTE_MEMBER` of the header: the routing entry of a model of the set.
+pub const ASIRL_ROUTE_MEMBER: i32 = Reason::Member as i32;
+/// `ASIRL_ROUTE_FAMILY` of the header: the family rule, for a model outside the set.
+pub const ASIRL_ROUTE_FAMILY: i32 = Reason::Family as i32;
+/// `ASIRL_ROUTE_OVERRIDE` of the header: the caller's load option `backend`.
+pub const ASIRL_ROUTE_OVERRIDE: i32 = Reason::Override as i32;
+
+/// The number of `ASIRL_BACKEND_*` a backend has.
+fn backend_number(backend: Backend) -> i32 {
+    match backend {
+        Backend::Own => ASIRL_BACKEND_OWN,
+        Backend::Mlx => ASIRL_BACKEND_MLX,
+        Backend::LlamaCpp => ASIRL_BACKEND_LLAMACPP,
+    }
+}
+
 /// The kind of a model, by its head.
 fn kind_of(model: &Model) -> i32 {
     match model.config().head {
@@ -102,9 +123,11 @@ const VERSION_C: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("ASIRL_BUIL
 const BUILD_C: &str = concat!(env!("ASIRL_BUILD_DESCRIPTION"), "\0");
 const EMPTY_C: &str = "\0";
 
-/// A loaded model behind `asirl_model *`.
+/// A loaded model behind `asirl_model *`, with the name of its weights as
+/// the C string `asirl_model_weights` hands out.
 pub struct asirl_model {
     model: Model,
+    weights: CString,
 }
 
 /// What went wrong behind `asirl_error *`: the code and the reason, the
@@ -150,6 +173,9 @@ pub struct asirl_load_options {
     /// The cache directory; NULL for none, which a load whose path needs a
     /// cached file refuses.
     pub cache_dir: *const c_char,
+    /// The weights the load runs in place of the routed ones; NULL for the
+    /// routed ones.
+    pub weights: *const c_char,
 }
 
 impl Default for asirl_load_options {
@@ -159,19 +185,20 @@ impl Default for asirl_load_options {
             backend: ASIRL_BACKEND_ROUTED,
             shader_library: ptr::null(),
             cache_dir: ptr::null(),
+            weights: ptr::null(),
         }
     }
 }
 
 impl asirl_load_options {
     /// The options as the loader takes them; an unknown backend number, or a
-    /// shader-library or cache location that is not UTF-8, is an argument
-    /// error.
+    /// shader-library or cache location or weights name that is not UTF-8,
+    /// is an argument error.
     ///
     /// # Safety
     ///
-    /// `shader_library` and `cache_dir` are each NULL or a NUL-terminated
-    /// string that outlives the call.
+    /// `shader_library`, `cache_dir` and `weights` are each NULL or a
+    /// NUL-terminated string that outlives the call.
     unsafe fn to_options(self) -> Result<LoadOptions, Error> {
         let backend = match self.backend {
             ASIRL_BACKEND_ROUTED => None,
@@ -196,11 +223,18 @@ impl asirl_load_options {
             // SAFETY: the caller's contract above.
             Some(PathBuf::from(unsafe { text_argument(self.cache_dir, "cache_dir") }?))
         };
+        let weights = if self.weights.is_null() {
+            None
+        } else {
+            // SAFETY: the caller's contract above.
+            Some(unsafe { text_argument(self.weights, "weights") }?.to_string())
+        };
         Ok(LoadOptions {
             memory_limit: (self.memory_limit > 0).then_some(self.memory_limit),
             backend,
             shader_library,
             cache_dir,
+            weights,
             ..LoadOptions::default()
         })
     }
@@ -310,8 +344,8 @@ pub extern "C" fn asirl_build() -> *const c_char {
 /// # Safety
 ///
 /// `dir` is a NUL-terminated string; `options` is NULL or points to a
-/// `asirl_load_options` whose `shader_library` and `cache_dir` are each NULL
-/// or a NUL-terminated string; `out` is a valid pointer to write; `error` is NULL
+/// `asirl_load_options` whose `shader_library`, `cache_dir` and `weights` are
+/// each NULL or a NUL-terminated string; `out` is a valid pointer to write; `error` is NULL
 /// or one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn asirl_model_load(
@@ -336,7 +370,8 @@ pub unsafe extern "C" fn asirl_model_load(
         crate::device::chip_class()?;
         let device = Device::open()?;
         let model = Model::load(Path::new(dir), device, &options)?;
-        Ok(asirl_model { model })
+        let weights = CString::new(model.weights_name()).map_err(|_| Error::internal("a weights name holds a NUL"))?;
+        Ok(asirl_model { model, weights })
     });
     match loaded {
         // SAFETY: `out` was checked above; `error` by the caller's contract.
@@ -464,6 +499,43 @@ pub unsafe extern "C" fn asirl_model_chip_class(model: *const asirl_model) -> i3
     guarded(|| unsafe { model_ref(model) }.map(|model| model.chip_class().number())).unwrap_or(0)
 }
 
+/// The backend the model's load took and why (header: `asirl_model_backend`):
+/// one of `ASIRL_BACKEND_OWN`, `ASIRL_BACKEND_MLX` or
+/// `ASIRL_BACKEND_LLAMACPP`, with the reason, one of `ASIRL_ROUTE_*`,
+/// written to `reason` where it is not NULL; 0 and `ASIRL_ROUTE_NONE` for
+/// NULL.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle; `reason` is NULL or a valid pointer to
+/// write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_backend(model: *const asirl_model, reason: *mut i32) -> i32 {
+    // SAFETY: the caller's contract above.
+    let chosen = guarded(|| unsafe { model_ref(model) }.map(|model| (model.backend(), model.reason()))).ok();
+    if !reason.is_null() {
+        let number = chosen.and_then(|(_, why)| why).map_or(ASIRL_ROUTE_NONE, Reason::number);
+        // SAFETY: the caller's contract above.
+        unsafe { *reason = number };
+    }
+    chosen.map_or(0, |(backend, _)| backend_number(backend))
+}
+
+/// The weights the model runs (header: `asirl_model_weights`): `f16` on
+/// every encoder backend; "" for NULL. The string belongs to the model.
+///
+/// # Safety
+///
+/// `model` is NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asirl_model_weights(model: *const asirl_model) -> *const c_char {
+    if model.is_null() {
+        return EMPTY_C.as_ptr().cast::<c_char>();
+    }
+    // SAFETY: the caller's contract above.
+    unsafe { (*model).weights.as_ptr() }
+}
+
 /// The limits the model's backend applied at load (header:
 /// `asirl_model_backend_limits`): 1 with MLX's memory and cache limits
 /// written on the MLX path, 0 with nothing written on a path that sets none
@@ -579,12 +651,14 @@ mod tests {
             backend: ASIRL_BACKEND_MLX,
             shader_library: location.as_ptr(),
             cache_dir: cache.as_ptr(),
+            weights: c"f16".as_ptr(),
         };
         let options = unsafe { named.to_options() }.expect("the options");
         assert_eq!(options.memory_limit, Some(7));
         assert_eq!(options.backend, Some(Backend::Mlx));
         assert_eq!(options.shader_library, Some(PathBuf::from("/somewhere/mlx.metallib")));
         assert_eq!(options.cache_dir, Some(PathBuf::from("/somewhere/asirl-cache")));
+        assert_eq!(options.weights.as_deref(), Some("f16"));
         for (number, backend) in [(ASIRL_BACKEND_OWN, Backend::Own), (ASIRL_BACKEND_LLAMACPP, Backend::LlamaCpp)] {
             let options = asirl_load_options { backend: number, ..asirl_load_options::default() };
             assert_eq!(unsafe { options.to_options() }.expect("a backend").backend, Some(backend));
@@ -668,6 +742,20 @@ mod tests {
         assert_eq!(unsafe { asirl_model_cache_state(ptr::null()) }, ASIRL_CACHE_UNUSED);
         // SAFETY: NULL is accepted.
         assert!(unsafe { asirl_model_cache_build_seconds(ptr::null()) }.to_bits() == 0, "0 seconds for NULL");
+        // NULL took no backend and no route, and runs no weights.
+        let mut reason = 7;
+        // SAFETY: NULL is accepted; `reason` is valid to write.
+        assert_eq!(unsafe { asirl_model_backend(ptr::null(), &raw mut reason) }, 0);
+        assert_eq!(reason, ASIRL_ROUTE_NONE);
+        // SAFETY: NULL is accepted for both.
+        assert_eq!(unsafe { asirl_model_backend(ptr::null(), ptr::null_mut()) }, 0);
+        // SAFETY: NULL is accepted; the result is a static C string.
+        assert_eq!(unsafe { CStr::from_ptr(asirl_model_weights(ptr::null())) }.to_bytes(), b"");
+        assert_eq!(
+            [ASIRL_ROUTE_MEMBER, ASIRL_ROUTE_FAMILY, ASIRL_ROUTE_OVERRIDE],
+            [Reason::Member.number(), Reason::Family.number(), Reason::Override.number()]
+        );
+        assert_eq!(Backend::ALL.map(backend_number), [ASIRL_BACKEND_OWN, ASIRL_BACKEND_MLX, ASIRL_BACKEND_LLAMACPP]);
         assert_eq!(
             [ASIRL_CACHE_UNUSED, ASIRL_CACHE_HIT, ASIRL_CACHE_BUILT],
             [CacheState::Unused.number(), CacheState::Hit.number(), CacheState::Built.number()]

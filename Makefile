@@ -75,8 +75,27 @@ build:
 # archives from the build directory runtime/foreign-libraries.json names,
 # failing with a pointer to `make mlxc` when they are missing.
 .PHONY: build
+## routing: Write runtime/routing.json, the routing table the runtime embeds, from the manifest's routing entries
+routing:
+	$(ROUTING_FIXTURE_WRITE)
+	python3 -B -m bench.harness.routing --manifest $(ROUTING_MANIFEST) --write runtime/routing.json
+.PHONY: routing
+## routing-check: Confirm that runtime/routing.json is the table the manifest's routing entries generate
+routing-check:
+	$(ROUTING_FIXTURE_WRITE)
+	python3 -B -m bench.harness.routing --manifest $(ROUTING_MANIFEST) --check runtime/routing.json
+.PHONY: routing-check
+# bench/harness/routing.py says what the table holds and what it refuses;
+# runtime/src/route.rs embeds the file. Until layer plan step 13 writes the
+# routing entries of the nine encoders into bench/models.toml, the table is
+# generated from the fixture manifest of bench/harness/tests/routing_fixture.py,
+# written under build/ first; step 13 sets ROUTING_MANIFEST to
+# bench/models.toml and empties ROUTING_FIXTURE_WRITE. `make test` runs the
+# check first, so a stale table fails before any runtime test.
+ROUTING_MANIFEST = build/routing/fixture-manifest.toml
+ROUTING_FIXTURE_WRITE = python3 -B -m bench.harness.tests.routing_fixture --write $(ROUTING_MANIFEST)
 ## test: Run the runtime tests that need no model, units and GPU routines, then the C-interface walk over the fetched models
-test:
+test: routing-check
 	$(call LINK_METALLIB,target/debug/deps)
 	$(call LINK_METALLIB,target/release/deps)
 	cargo test --workspace --offline

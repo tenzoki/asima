@@ -1,0 +1,175 @@
+{
+  "capabilities": {
+    "llamacpp": {
+      "kinds": [
+        "embed"
+      ],
+      "model_types": [
+        "qwen3"
+      ],
+      "weights": [
+        "f16"
+      ]
+    },
+    "mlx": {
+      "kinds": [
+        "embed",
+        "label_tokens",
+        "label_pairs"
+      ],
+      "model_types": [
+        "bert",
+        "xlm-roberta",
+        "xlm-token"
+      ],
+      "weights": [
+        "f16"
+      ]
+    },
+    "own": {
+      "kinds": [
+        "embed",
+        "label_tokens",
+        "label_pairs"
+      ],
+      "model_types": [
+        "bert",
+        "xlm-roberta",
+        "xlm-token",
+        "gte",
+        "qwen3"
+      ],
+      "weights": [
+        "f16"
+      ]
+    }
+  },
+  "classes": {
+    "m2": {
+      "families": {
+        "bert": [
+          "own",
+          "mlx"
+        ],
+        "gte": [
+          "own"
+        ],
+        "qwen3": [
+          "llamacpp",
+          "own"
+        ],
+        "xlm-roberta": [
+          "mlx",
+          "own"
+        ],
+        "xlm-token": [
+          "mlx",
+          "own"
+        ]
+      },
+      "machine": "apple-m2-max-64gb",
+      "members": {
+        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": {
+          "apple9_kernels": [],
+          "backend": "own",
+          "model_type": "bert",
+          "name": "tiny-bert",
+          "weights": "f16"
+        },
+        "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-roberta",
+          "name": "tiny-xlmr",
+          "weights": "f16"
+        },
+        "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-token",
+          "name": "tiny-sat",
+          "weights": "f16"
+        },
+        "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4": {
+          "apple9_kernels": [],
+          "backend": "own",
+          "model_type": "gte",
+          "name": "tiny-gte",
+          "weights": "f16"
+        },
+        "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5": {
+          "apple9_kernels": [],
+          "backend": "llamacpp",
+          "model_type": "qwen3",
+          "name": "tiny-qwen3",
+          "weights": "f16"
+        }
+      }
+    },
+    "m3": {
+      "families": {
+        "bert": [
+          "own",
+          "mlx"
+        ],
+        "gte": [
+          "own"
+        ],
+        "qwen3": [
+          "llamacpp",
+          "own"
+        ],
+        "xlm-roberta": [
+          "own",
+          "mlx"
+        ],
+        "xlm-token": [
+          "mlx",
+          "own"
+        ]
+      },
+      "machine": "apple-m3-max-128gb",
+      "members": {
+        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1": {
+          "apple9_kernels": [
+            "linear"
+          ],
+          "backend": "own",
+          "model_type": "bert",
+          "name": "tiny-bert",
+          "weights": "f16"
+        },
+        "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2": {
+          "apple9_kernels": [],
+          "backend": "own",
+          "model_type": "xlm-roberta",
+          "name": "tiny-xlmr",
+          "weights": "f16"
+        },
+        "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "xlm-token",
+          "name": "tiny-sat",
+          "weights": "f16"
+        },
+        "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4": {
+          "apple9_kernels": [],
+          "backend": "own",
+          "model_type": "gte",
+          "name": "tiny-gte",
+          "weights": "f16"
+        },
+        "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5": {
+          "apple9_kernels": [],
+          "backend": "llamacpp",
+          "model_type": "qwen3",
+          "name": "tiny-qwen3",
+          "weights": "f16"
+        }
+      }
+    }
+  },
+  "schema": 1,
+  "source": "build/routing/fixture-manifest.toml"
+}

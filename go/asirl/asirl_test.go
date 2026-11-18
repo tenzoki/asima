@@ -48,6 +48,18 @@ func TestTheDeviceChipClassIsAClassAndAClosedModelHasNone(t *testing.T) {
 	}
 }
 
+func TestTheBackendsAndRoutesCarryTheirNamesAndAClosedModelHasNone(t *testing.T) {
+	if BackendOwn.String() != "own" || BackendMLX.String() != "mlx" || BackendLlamaCpp.String() != "llamacpp" || BackendRouted.String() != "routed" || Backend(9).String() != "backend 9" {
+		t.Fatalf("Backend.String: %q %q %q %q %q", BackendOwn.String(), BackendMLX.String(), BackendLlamaCpp.String(), BackendRouted.String(), Backend(9).String())
+	}
+	if RouteNone.String() != "none" || RouteMember.String() != "member" || RouteFamily.String() != "family" || RouteOverride.String() != "override" || Route(9).String() != "route 9" {
+		t.Fatalf("Route.String: %q %q %q %q %q", RouteNone.String(), RouteMember.String(), RouteFamily.String(), RouteOverride.String(), Route(9).String())
+	}
+	if backend, route := (&Model{}).Backend(); backend != 0 || route != RouteNone || (&Model{}).Weights() != "" {
+		t.Fatalf("a closed model took %v by %v and runs %q", backend, route, (&Model{}).Weights())
+	}
+}
+
 func TestTheCacheStatesCarryTheirNamesAndAClosedModelUsedNone(t *testing.T) {
 	if CacheUnused.String() != "unused" || CacheHit.String() != "hit" || CacheBuilt.String() != "built" || CacheState(7).String() != "cache state 7" {
 		t.Fatalf("CacheState.String: %q %q %q %q", CacheUnused.String(), CacheHit.String(), CacheBuilt.String(), CacheState(7).String())
@@ -278,6 +290,10 @@ func TestEveryEncoderModelOfTheSetLoadsAndAnswersItsCall(t *testing.T) {
 			}
 			if device, err := DeviceChipClass(); err != nil || model.ChipClass() != device {
 				t.Fatalf("the load ran under chip class %v, the device answers %v (%v)", model.ChipClass(), device, err)
+			}
+			// No override and no router at load yet (layer plan step 14).
+			if backend, route := model.Backend(); backend == BackendRouted || route != RouteNone || model.Weights() != "f16" {
+				t.Fatalf("the load took %v by %v and runs %q", backend, route, model.Weights())
 			}
 			switch kind := model.Kind(); kind {
 			case KindEmbed:

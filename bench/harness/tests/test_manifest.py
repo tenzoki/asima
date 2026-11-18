@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from bench.harness import manifest
+from bench.harness.tests import routing_fixture
 from bench.harness.tests.fakes import VALID_MANIFEST
 
 EMBEDDER, LABELS, GENERATIVE = 0, 1, 2
@@ -250,6 +251,114 @@ class ProblemsTest(unittest.TestCase):
 
     def test_a_manifest_needs_models(self):
         self.assertEqual(self.one(lambda data: data.update(models=[])), "models must be a non-empty array of tables")
+
+    def test_a_model_without_routing_entries_is_admitted(self):
+        # Until layer step 13 no model of bench/models.toml carries one.
+        self.assertTrue(all("routing" not in model for model in self.data["models"]))
+        self.assertEqual(manifest.problems(self.data), [])
+
+
+PINS = {"mlx-c": ("0.8.0", "a" * 40), "llama.cpp": ("0.9.0", "b" * 40)}
+
+
+class RoutingEntryTest(unittest.TestCase):
+    """The routing entries of the module header, "Routing entries", over the
+    fixture of `routing_fixture.py`."""
+
+    def setUp(self):
+        self.data = tomllib.loads(routing_fixture.manifest_text(PINS))
+
+    def changed(self, change) -> list[str]:
+        data = copy.deepcopy(self.data)
+        change(data)
+        return manifest.problems(data, PINS)
+
+    def one(self, change) -> str:
+        found = self.changed(change)
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    @staticmethod
+    def entry(data, name, chip_class):
+        return next(model for model in data["models"] if model["name"] == name)["routing"][chip_class]
+
+    @staticmethod
+    def model(data, name):
+        return next(model for model in data["models"] if model["name"] == name)
+
+    def test_the_fixture_has_no_problem(self):
+        self.assertEqual(manifest.problems(self.data, PINS), [])
+
+    def test_a_mismatched_machine_is_refused(self):
+        message = self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(machine="apple-m3-max-128gb"))
+        self.assertEqual(
+            message,
+            'model "tiny-bert": routing.m2: machine must be apple-m2-max-64gb, the machine that measures chip class m2, '
+            "not 'apple-m3-max-128gb'",
+        )
+        self.assertIn("machine must be apple-m3-max-128gb", self.one(lambda data: self.entry(data, "tiny-gte", "m3").pop("machine")))
+
+    def test_a_model_with_one_class_entry_missing_is_refused(self):
+        message = self.one(lambda data: self.model(data, "tiny-gte")["routing"].pop("m3"))
+        self.assertIn('model "tiny-gte": routing lacks the entry of chip class m3', message)
+        self.assertIn("unknown key(s) m4", self.one(lambda data: self.model(data, "tiny-gte")["routing"].update(m4={})))
+
+    def test_an_unknown_backend_and_weights_it_does_not_offer_are_refused(self):
+        found = self.changed(lambda data: self.entry(data, "tiny-bert", "m2").update(backend="onnx"))
+        self.assertIn('model "tiny-bert": routing.m2: backend must be one of own, mlx, llamacpp', found)
+        message = self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(weights="q4_0"))
+        self.assertIn("weights must be one the backend own offers: f16", message)
+
+    def test_an_entry_on_a_kind_or_a_family_the_backend_cannot_answer_is_refused(self):
+        def labels_on_llamacpp(data):
+            self.entry(data, "tiny-sat", "m2").update(backend="llamacpp", versions={"project": "llama.cpp", "version": "0.9.0", "commit": "b" * 40})
+
+        found = self.changed(labels_on_llamacpp)
+        self.assertIn('model "tiny-sat": routing.m2: the backend llamacpp cannot answer a model of kind label_tokens; it answers embed', found)
+        self.assertIn(
+            'model "tiny-sat": routing.m2: the backend llamacpp has no model code for model_type xlm-token; it has for qwen3', found
+        )
+        message = self.one(lambda data: self.entry(data, "tiny-gte", "m2").update(backend="mlx", versions={"project": "mlx-c", "version": "0.8.0", "commit": "a" * 40}))
+        self.assertIn("the backend mlx has no model code for model_type gte", message)
+
+    def test_the_family_key_is_model_type_where_it_stands(self):
+        self.assertEqual(manifest.family_of(self.model(self.data, "tiny-sat")), "xlm-token")
+        self.assertEqual(manifest.family_of(self.model(self.data, "tiny-bert")), "bert")
+
+    def test_versions_are_the_pins_of_the_foreign_libraries(self):
+        message = self.one(lambda data: self.entry(data, "tiny-xlmr", "m2")["versions"].update(version="0.7.0"))
+        self.assertIn("versions name mlx-c 0.7.0 at " + "a" * 40 + ", runtime/foreign-libraries.json pins 0.8.0 at " + "a" * 40, message)
+        message = self.one(lambda data: self.entry(data, "tiny-xlmr", "m2")["versions"].update(project="llama.cpp"))
+        self.assertIn("versions.project must be mlx-c", message)
+        self.assertIn("versions must be a table", self.one(lambda data: self.entry(data, "tiny-qwen3", "m2").pop("versions")))
+        message = self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(versions={"project": "mlx-c"}))
+        self.assertIn("versions stands on an entry of a foreign backend only", message)
+
+    def test_the_apple9_keys_stand_on_an_m3_entry_of_the_own_backend_only(self):
+        apple9 = {"apple9_kernels": ["linear"], "variant_sessions": {"linear": ""}}
+        message = self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(apple9))
+        self.assertIn("apple9_kernels and variant_sessions stand on an m3 entry whose backend is own", message)
+        message = self.one(lambda data: self.entry(data, "tiny-sat", "m3").update(apple9))
+        self.assertIn("stand on an m3 entry whose backend is own", message)
+        message = self.one(lambda data: self.entry(data, "tiny-bert", "m3")["variant_sessions"].update(softmax=""))
+        self.assertIn("variant_sessions must name the step-11 session of each kernel of apple9_kernels", message)
+        self.assertIn("apple9_kernels must be a list", self.one(lambda data: self.entry(data, "tiny-bert", "m3").update(apple9_kernels=["Linear"])))
+
+    def test_a_session_is_an_id_or_empty(self):
+        self.assertIn("session must be a session id", self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(session="yesterday")))
+        self.assertEqual(self.changed(lambda data: self.entry(data, "tiny-bert", "m2").update(session="")), [])
+
+    def test_a_routed_model_names_the_sha256_of_its_config(self):
+        def git_oid_only(data):
+            for table in self.model(data, "tiny-bert")["files"]:
+                if table["path"] == "config.json":
+                    table.pop("sha256")
+
+        self.assertIn("a routed model names config.json among files with a sha256", self.one(git_oid_only))
+        self.assertEqual(manifest.config_sha256(self.model(self.data, "tiny-bert")), routing_fixture.CONFIG_SHA256["tiny-bert"])
+
+    def test_an_unknown_key_of_an_entry_is_refused(self):
+        self.assertIn("unknown key(s) speed", self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(speed=1)))
 
 
 if __name__ == "__main__":

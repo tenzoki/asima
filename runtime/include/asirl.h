@@ -28,6 +28,8 @@
  * load option `shader_library` names it. A model that runs over llama.cpp
  * needs a cache directory, the load option `cache_dir`, where the load
  * builds the GGUF file it runs on once and finds it every later time.
+ * `asirl_model_backend` and `asirl_model_weights` say which backend and
+ * weights a load took and why.
  *
  * Types. Every type is ABI stable: the opaque handles, the option structs
  * and the pair struct of fixed-width integers, `float` and pointers,
@@ -84,8 +86,9 @@
  * Whatever a call hands out as a plain pointer (`asirl_error_message`,
  * `asirl_result_vector`, `asirl_result_ids`, `asirl_result_labels`,
  * `asirl_result_scores`, `asirl_result_label_name`, `asirl_version`,
- * `asirl_build`) belongs to the object it was read from, or to the
- * library, and stays valid until that object is released; the caller never
+ * `asirl_build`, `asirl_model_weights`) belongs to the object it was read
+ * from, or to the library, and stays valid until that object is released;
+ * the caller never
  * frees it. Every release function accepts NULL and does nothing with it.
  * Input strings and input pairs belong to the caller and are read during
  * the call only. Strings are UTF-8 and NUL-terminated, in both directions.
@@ -151,6 +154,21 @@ extern "C" {
 /* A GPU of the Apple9 family or later: the M3 generation and after. */
 #define ASIRL_CHIP_CLASS_M3 2
 
+/* --- Routes, why the backend `asirl_model_backend` answers was taken -------- */
+
+/* No route chose it: NULL, or a load without the option `backend` while the
+ * load does not yet ask the router (it uses the own path, or the backend the
+ * environment variable ASIRL_BACKEND names). */
+#define ASIRL_ROUTE_NONE 0
+/* The model is one of the set: its routing entry for the device's chip
+ * class, recognised by the SHA-256 of its config.json. */
+#define ASIRL_ROUTE_MEMBER 1
+/* The model is outside the set: the first backend of its family's
+ * preference order that has model code for it. */
+#define ASIRL_ROUTE_FAMILY 2
+/* The caller named the backend in the load option `backend`. */
+#define ASIRL_ROUTE_OVERRIDE 3
+
 /* --- Cache states, what `asirl_model_cache_state` answers ------------------ */
 
 /* The load needed no cached file. */
@@ -202,6 +220,11 @@ typedef struct asirl_load_options {
      * a load whose backend needs a cached file refuses with
      * `ASIRL_ERROR_ARGUMENT`. */
     const char *cache_dir;
+    /* The weights the model runs, in place of the routed ones, where the
+     * backend offers them: `f16` on every encoder backend. A name the
+     * backend does not offer is `ASIRL_ERROR_ARGUMENT` naming what it
+     * offers. NULL: the routed weights. */
+    const char *weights;
 } asirl_load_options;
 
 /* What a caller may set for an embedding call. NULL or zero means "not set". */
@@ -310,6 +333,14 @@ double asirl_model_load_seconds(const asirl_model *model);
 /* The chip class the load ran under, one of `ASIRL_CHIP_CLASS_*`; 0 for
  * NULL. */
 int32_t asirl_model_chip_class(const asirl_model *model);
+/* The backend the load took, one of `ASIRL_BACKEND_OWN`,
+ * `ASIRL_BACKEND_MLX` and `ASIRL_BACKEND_LLAMACPP`, with why it was taken,
+ * one of `ASIRL_ROUTE_*`, written to `reason` where it is not NULL; 0 and
+ * `ASIRL_ROUTE_NONE` for NULL. */
+int32_t asirl_model_backend(const asirl_model *model, int32_t *reason);
+/* The weights the model runs: `f16` on every encoder backend; "" for NULL.
+ * The string belongs to the model. */
+const char *asirl_model_weights(const asirl_model *model);
 /* The limits the model's backend applied at load. On the MLX path: returns
  * 1 and writes MLX's memory limit (the budget's available amount) and its
  * cache limit in bytes to the pointers that are not NULL; MLX holds both

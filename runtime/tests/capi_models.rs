@@ -34,9 +34,10 @@ use asirl::capi::result::{
     asirl_result_tokens, asirl_result_vector,
 };
 use asirl::capi::{
-    ASIRL_KIND_EMBED, ASIRL_KIND_LABEL_PAIRS, ASIRL_KIND_LABEL_TOKENS, ASIRL_OK, asirl_error, asirl_error_code,
-    asirl_error_free, asirl_error_message, asirl_load_options, asirl_model, asirl_model_dimension, asirl_model_kind,
-    asirl_model_load, asirl_model_release, asirl_model_token_limit,
+    ASIRL_BACKEND_LLAMACPP, ASIRL_BACKEND_MLX, ASIRL_BACKEND_OWN, ASIRL_KIND_EMBED, ASIRL_KIND_LABEL_PAIRS,
+    ASIRL_KIND_LABEL_TOKENS, ASIRL_OK, ASIRL_ROUTE_NONE, ASIRL_ROUTE_OVERRIDE, asirl_error, asirl_error_code,
+    asirl_error_free, asirl_error_message, asirl_load_options, asirl_model, asirl_model_backend, asirl_model_dimension,
+    asirl_model_kind, asirl_model_load, asirl_model_release, asirl_model_token_limit, asirl_model_weights,
 };
 
 /// The models directory, when `ASIRL_MODELS` names one.
@@ -221,6 +222,18 @@ fn walk_one(name: &str, model: &Loaded) {
     let (kind, dimension, limit) =
         unsafe { (asirl_model_kind(model.0), asirl_model_dimension(model.0), asirl_model_token_limit(model.0)) };
     assert!(dimension > 0 && limit > 0, "{name}: dimension {dimension}, token limit {limit}");
+    // The backend and the weights the load took; no override and, until the
+    // load asks the router (layer plan step 14), no route.
+    let mut reason = -1;
+    // SAFETY: a live model and a valid pointer to write.
+    let backend = unsafe { asirl_model_backend(model.0, &raw mut reason) };
+    assert!(
+        [ASIRL_BACKEND_OWN, ASIRL_BACKEND_MLX, ASIRL_BACKEND_LLAMACPP].contains(&backend),
+        "{name}: backend {backend}"
+    );
+    assert_eq!(reason, ASIRL_ROUTE_NONE, "{name}");
+    // SAFETY: a live model; the string belongs to it.
+    assert_eq!(unsafe { CStr::from_ptr(asirl_model_weights(model.0)) }.to_str(), Ok("f16"), "{name}");
     match kind {
         ASIRL_KIND_EMBED => {
             let result = embed(model, &TEXTS, &asirl_embed_options::default())
@@ -340,6 +353,34 @@ fn first_fetched(root: &Path, kind: i32) -> Option<(String, Loaded)> {
         return Some((name, model));
     }
     None
+}
+
+#[test]
+fn the_weights_option_is_held_to_what_the_backend_offers_and_an_override_is_reported() {
+    let Some(root) = models_root() else {
+        println!("skipped: ASIRL_MODELS does not name the models directory");
+        return;
+    };
+    let Some(dir) = encoder_models().iter().find_map(|name| fetched(&root, name).ok()) else {
+        println!("skipped: no encoder model of the set is fetched");
+        return;
+    };
+    let other = c"q4_0";
+    let (code, message) =
+        load(&dir, Some(asirl_load_options { weights: other.as_ptr(), ..asirl_load_options::default() }))
+            .err()
+            .expect("weights no backend offers are refused");
+    assert_eq!(code, Code::Argument.number(), "{message}");
+    assert!(message.contains("\"q4_0\"") && message.contains("offers f16"), "{message}");
+    let f16 = c"f16";
+    let options =
+        asirl_load_options { backend: ASIRL_BACKEND_OWN, weights: f16.as_ptr(), ..asirl_load_options::default() };
+    let model = load(&dir, Some(options)).unwrap_or_else(|(code, message)| panic!("{code}: {message}"));
+    let mut reason = -1;
+    // SAFETY: a live model and a valid pointer to write.
+    assert_eq!(unsafe { asirl_model_backend(model.0, &raw mut reason) }, ASIRL_BACKEND_OWN);
+    assert_eq!(reason, ASIRL_ROUTE_OVERRIDE);
+    println!("weights: {message}");
 }
 
 #[test]

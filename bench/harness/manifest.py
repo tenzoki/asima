@@ -67,6 +67,47 @@ Format
     model_blob_digest = "sha256:..."     # optional, together with model_blob_size
     model_blob_size = 8236880608
 
+    model_type = "xlm-token"      # optional: the `model_type` of config.json
+                                  # where it differs from `architecture`
+
+    [models.routing.m2]           # optional until layer step 13, see below:
+    backend = "own"               # own | mlx | llamacpp
+    weights = "f16"               # the configuration's weights
+    machine = "apple-m2-max-64gb" # the machine that measured it, the class's
+    session = "20261113T211715Z"  # the compare session, "" while none has
+    [models.routing.m2.versions]  # on mlx and llamacpp only:
+    project = "mlx-c"             # the foreign project the backend links
+    version = "0.8.0"             # its pinned version
+    commit = "<40 hexadecimal digits>"   # and its pinned commit
+
+    [models.routing.m3]           # the same keys, measured on apple-m3-max-128gb,
+    backend = "own"               # and, on an entry whose backend is own:
+    apple9_kernels = ["linear"]   # the Apple9 variants that ship for the model
+    variant_sessions = { linear = "20261120T101500Z" }   # each one's step-11 session
+
+Routing entries (spec C9; layer plan `261115-1524-…`, step 12). A model of the
+set carries one entry per chip class: `m2`, the GPU family Apple8, measured on
+`apple-m2-max-64gb`, and `m3`, Apple9 and later, measured on
+`apple-m3-max-128gb` (`machine.MEASUREMENT_MACHINES`). The check refuses an
+entry whose `machine` is not its class's machine, an unknown backend, weights
+the backend does not offer, an entry on a model whose `kind` or `model_type`
+the backend has no code for (`BACKEND_CAPABILITIES`), a `versions` table
+that differs from the pin of `runtime/foreign-libraries.json` or stands on an
+`own` entry, `apple9_kernels` or `variant_sessions` anywhere but on an `m3`
+entry whose backend is `own`, and a model that carries one class's entry and
+not the other's. The runtime recognises a model of the set by the SHA-256 of
+its `config.json` (decision `261116-2028-…`, option 1), so a model with
+routing entries names its `config.json` among `files` with a `sha256`; the
+`git_oid` alone does not serve, because the runtime hashes with SHA-256. The
+family key is `model_type` where it stands and `architecture` otherwise
+(`family_of`).
+
+A model without any routing entry is admitted. Until layer step 13 writes
+the entries of the nine encoders no model of `bench/models.toml` has one, and
+the generative models have none until the generation part is routed; the
+release check of `bench/harness/routing.py` (`--release`) is the one that
+refuses a model of the set without both entries.
+
 Hashes of the files to fetch. Each entry of `files` carries `sha256`, `git_oid`
 or both. `git_oid` is the 40-digit git blob identifier, for a file whose
 publisher's file list states no SHA-256.
@@ -100,6 +141,7 @@ repository root by default.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -107,6 +149,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from bench.harness.machine import MEASUREMENT_MACHINES
 from bench.harness.requests import (
     KIND_EMBED,
     KIND_GENERATE,
@@ -140,13 +183,57 @@ _MODEL_KEYS = (
     "revision",
     "precision",
     "architecture",
+    "model_type",
     "token_limit",
     "token_cap",
     "tokenizer",
     "files",
     "ort",
     "ollama",
+    "routing",
 )
+
+# --- Routing (module header, "Routing entries") ------------------------------
+
+# The chip classes, in the order of runtime/src/device.rs, and the machine
+# that measures each one's entries.
+ROUTING_CLASSES = ("m2", "m3")
+CLASS_MACHINES = {chip_class: machine for machine, chip_class in MEASUREMENT_MACHINES.items()}
+
+# The backends in the runtime's order (runtime/src/model/mod.rs, `Backend`),
+# and the static capability list of each: the `model_type`s it has model code
+# for, the kinds it answers and the weights it offers. The generator writes
+# it into runtime/routing.json, and runtime/src/route.rs holds the runtime's
+# predicates to that copy, so the list and the predicates cannot drift apart.
+BACKENDS = ("own", "mlx", "llamacpp")
+BACKEND_CAPABILITIES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
+    "own": {
+        "model_types": ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3"),
+        "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
+        "weights": ("f16",),
+    },
+    "mlx": {
+        "model_types": ("bert", "xlm-roberta", "xlm-token"),
+        "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
+        "weights": ("f16",),
+    },
+    "llamacpp": {
+        "model_types": ("qwen3",),
+        "kinds": (KIND_EMBED,),
+        "weights": ("f16",),
+    },
+}
+# The project of runtime/foreign-libraries.json each foreign backend links.
+FOREIGN_PROJECTS = {"mlx": "mlx-c", "llamacpp": "llama.cpp"}
+FOREIGN_LIBRARIES = Path(__file__).resolve().parents[2] / "runtime" / "foreign-libraries.json"
+
+CONFIG_FILE = "config.json"
+
+_ENTRY_KEYS = ("backend", "weights", "versions", "machine", "session")
+_APPLE9_KEYS = ("apple9_kernels", "variant_sessions")
+_VERSION_KEYS = ("project", "version", "commit")
+_SESSION = re.compile(r"[0-9]{8}T[0-9]{6}Z")
+_KERNEL = re.compile(r"[a-z][a-z0-9_]*")
 _EMBED_KEYS = ("pooling", "dimension", "cut_dimensions", "query_prefix", "passage_prefix")
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -265,20 +352,47 @@ def part_of(model: Mapping[str, Any]) -> str:
     return PART_GENERATION if model["kind"] == KIND_GENERATE else PART_ENCODERS
 
 
-def load(path: str | Path) -> Manifest:
+def family_of(model: Mapping[str, Any]) -> str:
+    """The family key the router reads the model under: the `model_type` of
+    its config.json, which `architecture` is unless `model_type` stands."""
+    return model.get("model_type", model["architecture"])
+
+
+def config_sha256(model: Mapping[str, Any]) -> str | None:
+    """The SHA-256 the manifest records for the model's config.json, the key
+    the runtime recognises a model of the set by; None where it records none."""
+    for table in model["files"]:
+        if table.get("path") == CONFIG_FILE:
+            return table.get("sha256")
+    return None
+
+
+Pins = Mapping[str, tuple[str, str]]
+
+
+def read_pins(path: str | Path = FOREIGN_LIBRARIES) -> Pins:
+    """The pinned version and commit of every project of
+    runtime/foreign-libraries.json, by project name."""
+    listing = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {project["name"]: (project["version"], project["commit"]) for project in listing["projects"]}
+
+
+def load(path: str | Path, pins: Pins | None = None) -> Manifest:
     """Read and check a manifest. Raises `ManifestError` naming every problem."""
     try:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise ManifestError(str(path), [f"not a TOML file: {error}"]) from error
-    found = problems(data)
+    found = problems(data, pins)
     if found:
         raise ManifestError(str(path), found)
     return Manifest(path=str(path), data=data)
 
 
-def problems(data: Mapping[str, Any]) -> list[str]:
-    """Name everything in which the parsed manifest breaks the format."""
+def problems(data: Mapping[str, Any], pins: Pins | None = None) -> list[str]:
+    """Name everything in which the parsed manifest breaks the format. `pins`
+    stands in for runtime/foreign-libraries.json, which is read only where a
+    routing entry names a foreign backend and `pins` is None."""
     found: list[str] = []
     _unknown_keys(data, _TOP_KEYS, "the manifest", found)
     if data.get("schema") != SCHEMA or type(data.get("schema")) is not int:
@@ -303,6 +417,7 @@ def problems(data: Mapping[str, Any]) -> list[str]:
         for value in sorted({value for value in values if isinstance(value, str)}):
             if values.count(value) > 1:
                 found.append(f'the {key} "{value}" stands on more than one model')
+    pin_reader = _PinReader(pins)
     for index, model in enumerate(models):
         if not isinstance(model, dict):
             found.append(f"models[{index}] must be a table")
@@ -310,7 +425,26 @@ def problems(data: Mapping[str, Any]) -> list[str]:
         name = model.get("name")
         where = f'model "{name}"' if isinstance(name, str) and name else f"models[{index}]"
         _check_model(model, where, roots, found)
+        if "routing" in model:
+            _check_routing(model, where, pin_reader, found)
     return found
+
+
+class _PinReader:
+    """The pins of runtime/foreign-libraries.json, read once at the first
+    entry that needs them; a file that cannot be read is one problem."""
+
+    def __init__(self, pins: Pins | None) -> None:
+        self._pins = pins
+        self._failure: str | None = None
+
+    def get(self) -> Pins | str:
+        if self._pins is None and self._failure is None:
+            try:
+                self._pins = read_pins()
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self._failure = f"{FOREIGN_LIBRARIES} cannot be read for the pinned versions: {error}"
+        return self._pins if self._pins is not None else str(self._failure)
 
 
 def _check_sources(sources: Any, found: list[str]) -> None:
@@ -367,6 +501,8 @@ def _check_model(model: Mapping[str, Any], where: str, roots: Mapping, found: li
     _pattern(model, "revision", _GIT_HASH, "a commit of 40 hexadecimal digits", where, found)
     _choice(model, "precision", PRECISIONS, where, found)
     _text(model, "architecture", where, found)
+    if "model_type" in model:
+        _text(model, "model_type", where, found)
     _count(model, "token_limit", where, found)
     if "token_cap" in model:
         _count(model, "token_cap", where, found)
@@ -491,6 +627,114 @@ def _check_ollama(ollama: Any, where: str, found: list[str]) -> None:
         _count(ollama, "model_blob_size", here, found)
 
 
+def _check_routing(model: Mapping[str, Any], where: str, pins: _PinReader, found: list[str]) -> None:
+    """The routing entries of one model (module header, "Routing entries")."""
+    routing = model["routing"]
+    if not isinstance(routing, dict):
+        found.append(f"{where}: routing must be a table")
+        return
+    _unknown_keys(routing, ROUTING_CLASSES, f"{where}: routing", found)
+    missing = [chip_class for chip_class in ROUTING_CLASSES if chip_class not in routing]
+    if missing:
+        found.append(
+            f"{where}: routing lacks the entry of chip class {', '.join(missing)}; "
+            f"a routed model carries one entry per class ({', '.join(ROUTING_CLASSES)})"
+        )
+    if isinstance(model.get("files"), list):
+        key = config_sha256(model) if all(isinstance(table, dict) for table in model["files"]) else None
+        if not isinstance(key, str) or not _SHA256.fullmatch(key):
+            found.append(
+                f"{where}: a routed model names {CONFIG_FILE} among files with a sha256, "
+                "the key the runtime recognises it by"
+            )
+    family = model.get("model_type", model.get("architecture"))
+    for chip_class in ROUTING_CLASSES:
+        if chip_class in routing:
+            _check_entry(routing[chip_class], chip_class, model.get("kind"), family, f"{where}: routing.{chip_class}", pins, found)
+
+
+def _check_entry(
+    entry: Any, chip_class: str, kind: Any, family: Any, here: str, pins: _PinReader, found: list[str]
+) -> None:
+    if not isinstance(entry, dict):
+        found.append(f"{here} must be a table")
+        return
+    _unknown_keys(entry, _ENTRY_KEYS + _APPLE9_KEYS, here, found)
+    backend = entry.get("backend")
+    _choice(entry, "backend", BACKENDS, here, found)
+    capability = BACKEND_CAPABILITIES.get(backend) if isinstance(backend, str) else None
+    if capability is not None:
+        if entry.get("weights") not in capability["weights"]:
+            found.append(f"{here}: weights must be one the backend {backend} offers: {', '.join(capability['weights'])}")
+        if kind not in capability["kinds"]:
+            found.append(f"{here}: the backend {backend} cannot answer a model of kind {kind}; it answers {', '.join(capability['kinds'])}")
+        if family not in capability["model_types"]:
+            found.append(
+                f"{here}: the backend {backend} has no model code for model_type {family}; "
+                f"it has for {', '.join(capability['model_types'])}"
+            )
+    machine = CLASS_MACHINES[chip_class]
+    if entry.get("machine") != machine:
+        found.append(f"{here}: machine must be {machine}, the machine that measures chip class {chip_class}, not {entry.get('machine')!r}")
+    session = entry.get("session")
+    if not isinstance(session, str) or (session and not _SESSION.fullmatch(session)):
+        found.append(f'{here}: session must be a session id such as 20261113T211715Z, or "" while none has measured it')
+
+    project = FOREIGN_PROJECTS.get(backend) if isinstance(backend, str) else None
+    versions = entry.get("versions")
+    if backend == "own" and "versions" in entry:
+        found.append(f"{here}: versions stands on an entry of a foreign backend only; own links no foreign library")
+    elif project is not None:
+        _check_versions(versions, project, here, pins, found)
+
+    apple9 = [key for key in _APPLE9_KEYS if key in entry]
+    if apple9 and not (chip_class == "m3" and backend == "own"):
+        found.append(f"{here}: {' and '.join(apple9)} stand on an m3 entry whose backend is own, and nowhere else")
+    elif apple9:
+        _check_apple9(entry, here, found)
+
+
+def _check_versions(versions: Any, project: str, here: str, pins: _PinReader, found: list[str]) -> None:
+    if not isinstance(versions, dict):
+        found.append(f"{here}: versions must be a table naming project, version and commit")
+        return
+    _unknown_keys(versions, _VERSION_KEYS, f"{here}.versions", found)
+    if versions.get("project") != project:
+        found.append(f"{here}: versions.project must be {project}, the project the backend links")
+        return
+    pinned = pins.get()
+    if isinstance(pinned, str):
+        found.append(f"{here}: {pinned}")
+        return
+    if project not in pinned:
+        found.append(f"{here}: runtime/foreign-libraries.json lists no project {project}")
+        return
+    version, commit = pinned[project]
+    if (versions.get("version"), versions.get("commit")) != (version, commit):
+        found.append(
+            f"{here}: versions name {project} {versions.get('version')} at {versions.get('commit')}, "
+            f"runtime/foreign-libraries.json pins {version} at {commit}"
+        )
+
+
+def _check_apple9(entry: Mapping[str, Any], here: str, found: list[str]) -> None:
+    kernels = entry.get("apple9_kernels")
+    sessions = entry.get("variant_sessions")
+    if (
+        not isinstance(kernels, list)
+        or not all(isinstance(kernel, str) and _KERNEL.fullmatch(kernel) for kernel in kernels)
+        or len(set(kernels)) != len(kernels)
+    ):
+        found.append(f"{here}: apple9_kernels must be a list of distinct kernel names")
+        return
+    if not isinstance(sessions, dict) or sorted(sessions) != sorted(kernels):
+        found.append(f"{here}: variant_sessions must name the step-11 session of each kernel of apple9_kernels, and of no other")
+        return
+    for kernel, session in sessions.items():
+        if not isinstance(session, str) or (session and not _SESSION.fullmatch(session)):
+            found.append(f'{here}: variant_sessions.{kernel} must be a session id, or "" while none has measured it')
+
+
 # --- Checks on one key -------------------------------------------------------
 
 
@@ -556,7 +800,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             print(f"  {problem}", file=sys.stderr)
         return 1
     documents = len(manifest.sources["documents"])
-    print(f"{options.check}: ok, {len(manifest.models)} models, {documents} source documents")
+    routed = sum(1 for model in manifest.models if "routing" in model)
+    print(f"{options.check}: ok, {len(manifest.models)} models, {documents} source documents, {routed} with routing entries")
     return 0
 
 

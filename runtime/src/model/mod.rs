@@ -58,12 +58,21 @@
 //! (`own`, `mlx` or `llamacpp`; any other value is refused naming the
 //! three). A backend without model code for the configuration is refused as
 //! [`Code::Unsupported`](crate::error::Code::Unsupported) naming the backend
-//! and the architecture (spec C6): the own path serves every architecture
-//! built so far, the MLX path `model_type` `bert`, `xlm-roberta` and
+//! and the architecture (spec C6): the predicate is [`Backend::serves`],
+//! the `model_type` among [`Backend::model_types`] and the kind among
+//! [`Backend::kinds`]: the own path serves every encoder architecture built
+//! so far (`bert`, `xlm-roberta`, `xlm-token`, `gte`, and `qwen3` as an
+//! embedder), the MLX path `model_type` `bert`, `xlm-roberta` and
 //! `xlm-token` with any of the three head kinds, and
 //! the llama.cpp path `model_type` `qwen3` as an embedder (layer plan step
-//! 11, below). On the MLX path the shader library's
-//! location is set before any MLX operation, from
+//! 11, below). The router `crate::route` asks the same predicate, and holds
+//! it to the capability list of the generated routing table. The load
+//! option [`LoadOptions::weights`] names the weights in place of the routed
+//! ones where the backend offers them ([`Backend::weights_for`]; `f16` on
+//! every encoder backend). [`Model::backend`], [`Model::weights_name`] and
+//! [`Model::reason`] report what the load took and why; until the load
+//! asks the router (layer plan step 14) the reason is the override or none.
+//! On the MLX path the shader library's location is set before any MLX operation, from
 //! [`LoadOptions::shader_library`] or beside the executable (`crate::mlx`,
 //! `# The shader library`); the weight files stay mapped and are wrapped as
 //! no GPU buffer, since every parameter is copied into MLX arrays, and the
@@ -123,6 +132,7 @@ use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
+use crate::route::Reason;
 use crate::tokenizer::Tokenizer;
 use crate::weights::Weights;
 use crate::weights::budget::{Budget, CacheRule, MlxLimits, Need};
@@ -171,33 +181,103 @@ impl Backend {
         )
     }
 
+    /// The three backends, in the order of the C interface's numbers and of
+    /// the generator's capability list (`bench/harness/manifest.py`,
+    /// `BACKENDS`).
+    pub const ALL: [Backend; 3] = [Backend::Own, Backend::Mlx, Backend::LlamaCpp];
+
+    /// The `model_type`s the backend has model code for. With
+    /// [`Backend::kinds`] and [`Backend::weights`] this is the predicate the
+    /// load and the router ask ([`Backend::serves`]), and
+    /// `crate::route` holds the three to the capability list the routing
+    /// table carries from the generator. `xlm-token` is wtpsplit's name for
+    /// the XLM-RoBERTa encoder (`crate::config`). The own path's `qwen3` is
+    /// the decoder run as an embedder (`decoder_qwen3`); the two generative
+    /// families are refused before the backend is asked (`not_yet`).
+    #[must_use]
+    pub fn model_types(self) -> &'static [&'static str] {
+        match self {
+            Backend::Own => &["bert", "xlm-roberta", "xlm-token", "gte", "qwen3"],
+            Backend::Mlx => &["bert", "xlm-roberta", "xlm-token"],
+            Backend::LlamaCpp => &["qwen3"],
+        }
+    }
+
+    /// The kinds of model the backend answers, by the names of the request
+    /// sets: `embed`, `label_tokens`, `label_pairs` ([`kind_name`]).
+    #[must_use]
+    pub fn kinds(self) -> &'static [&'static str] {
+        match self {
+            Backend::Own | Backend::Mlx => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS],
+            Backend::LlamaCpp => &[KIND_EMBED],
+        }
+    }
+
+    /// The weights the backend offers for an encoder: `f16`, the one
+    /// configuration every encoder path runs (the own path's measured
+    /// options, the MLX path's fp16 copy, the llama.cpp path's f16 GGUF).
+    #[must_use]
+    pub fn weights(self) -> &'static [&'static str] {
+        match self {
+            Backend::Own | Backend::Mlx | Backend::LlamaCpp => &["f16"],
+        }
+    }
+
     /// Whether the backend has model code for `config` (module header, `#
-    /// The backend`): `Ok` where it has, else the error naming both.
+    /// The backend`): its `model_type` among [`Backend::model_types`] and its
+    /// kind among [`Backend::kinds`]; `Ok` where it has, else the error
+    /// naming both.
     pub fn serves(self, config: &ModelConfig) -> Result<(), Error> {
-        let served = match self {
-            Backend::Own => true,
-            // Every head kind (none, token labels, sequence labels) over the
-            // BERT family; `xlm-token` is read as `Architecture::XlmRoberta`
-            // (`crate::config`), so wtpsplit's sat-3l-sm is served too.
-            Backend::Mlx => matches!(config.architecture, Architecture::Bert(_) | Architecture::XlmRoberta(_)),
-            Backend::LlamaCpp => matches!(config.architecture, Architecture::Qwen3(_)) && config.head == Head::None,
-        };
-        if served {
+        let kind = kind_name(&config.head);
+        if self.model_types().contains(&config.model_type.as_str()) && self.kinds().contains(&kind) {
             return Ok(());
         }
-        let what = match self {
-            Backend::Mlx => {
-                "model_type bert, xlm-roberta and xlm-token, as embedders and with the token-label or the sequence-label head"
-            }
-            Backend::LlamaCpp => "model_type qwen3 as an embedder",
-            Backend::Own => "no architecture yet",
-        };
         Err(Error::unsupported(format!(
-            "the backend {} has no model code for model_type {} (class {}); it serves {what}",
+            "the backend {} has no model code for model_type {} (class {}) of kind {kind}; it serves model_type {} of kind {}",
             self.name(),
             config.model_type,
-            config.class
+            config.class,
+            self.model_types().join(", "),
+            self.kinds().join(", ")
         )))
+    }
+
+    /// The weights a load over this backend runs: `requested` where the
+    /// caller names one the backend offers, else `routed` (the routing
+    /// entry's) where given, else the first the backend offers. A name it
+    /// does not offer is [`Code::Argument`](crate::error::Code::Argument)
+    /// naming what it offers.
+    pub fn weights_for(self, requested: Option<&str>, routed: Option<&str>) -> Result<&'static str, Error> {
+        let offered = self.weights();
+        let (name, whose) = match (requested, routed) {
+            (Some(name), _) => (name, "the load option weights"),
+            (None, Some(name)) => (name, "the routing entry"),
+            (None, None) => return Ok(offered[0]),
+        };
+        offered.iter().copied().find(|weights| *weights == name).ok_or_else(|| {
+            Error::argument(format!(
+                "{whose} names the weights \"{name}\"; the backend {} offers {}",
+                self.name(),
+                offered.join(", ")
+            ))
+        })
+    }
+}
+
+/// The request sets' name of a model's kind (`bench/harness/requests.py`).
+pub const KIND_EMBED: &str = "embed";
+/// A token classifier.
+pub const KIND_LABEL_TOKENS: &str = "label_tokens";
+/// A sequence classifier, called with pairs.
+pub const KIND_LABEL_PAIRS: &str = "label_pairs";
+
+/// The kind a model of this head answers.
+#[must_use]
+pub fn kind_name(head: &Head) -> &'static str {
+    match head {
+        Head::None => KIND_EMBED,
+        Head::TokenLabels(_) => KIND_LABEL_TOKENS,
+        Head::SequenceLabels(_) => KIND_LABEL_PAIRS,
     }
 }
 
@@ -223,6 +303,10 @@ pub struct LoadOptions {
     /// path and the cache`); a load whose path needs a cached file is
     /// refused without one.
     pub cache_dir: Option<PathBuf>,
+    /// The weights the load runs, in place of the routing entry's, where
+    /// the backend offers them ([`Backend::weights_for`]); unset, the
+    /// entry's, or the backend's first.
+    pub weights: Option<String>,
 }
 
 /// What the sentence-transformers files of an embedder prescribe:
@@ -522,6 +606,11 @@ pub struct Model {
     load_seconds: f64,
     /// The chip class the load ran under ([`crate::device`]).
     chip_class: ChipClass,
+    /// The backend the load took, the weights it runs, and why the backend
+    /// was taken (module header, `# The backend`).
+    backend: Backend,
+    weights_name: &'static str,
+    reason: Option<Reason>,
     /// How the load used the cache (module header, `# The llama.cpp path
     /// and the cache`).
     cache_state: CacheState,
@@ -576,6 +665,10 @@ impl Model {
         // checked before any MLX operation (module header, `# The backend`).
         let backend = backend_of(options)?;
         backend.serves(&config).map_err(|error| error.in_file(dir))?;
+        // Until the router is called here (layer plan step 14) no routing
+        // entry names weights, and only the caller's override has a reason.
+        let weights_name = backend.weights_for(options.weights.as_deref(), None)?;
+        let reason = options.backend.map(|_| Reason::Override);
         if backend == Backend::Mlx {
             crate::mlx::set_shader_library(options.shader_library.as_deref())?;
         }
@@ -639,6 +732,9 @@ impl Model {
             token_limit,
             load_seconds: started.elapsed().as_secs_f64(),
             chip_class,
+            backend,
+            weights_name,
+            reason,
             cache_state,
             cache_build_seconds,
             workspace: Mutex::new(None),
@@ -650,6 +746,28 @@ impl Model {
     #[must_use]
     pub fn chip_class(&self) -> ChipClass {
         self.chip_class
+    }
+
+    /// The backend the load took.
+    #[must_use]
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    /// The weights the load runs: `f16` on every encoder path
+    /// ([`Backend::weights`]).
+    #[must_use]
+    pub fn weights_name(&self) -> &'static str {
+        self.weights_name
+    }
+
+    /// Why the load took its backend ([`crate::route::Reason`]): the
+    /// override where the caller named one; `None` for a load the router
+    /// did not choose for, which until layer plan step 14 is every load
+    /// without an override.
+    #[must_use]
+    pub fn reason(&self) -> Option<Reason> {
+        self.reason
     }
 
     /// The limits the model's backend applied at load: MLX's memory and

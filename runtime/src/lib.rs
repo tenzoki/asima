@@ -43,6 +43,12 @@
 //! Apple8 the M2 class, Apple9 and later the M3 class, run first in every
 //! load and cached for the process.
 //!
+//! `route` is the router: the routing table `bench/harness/routing.py`
+//! generates from the manifest's routing entries, embedded and parsed with
+//! the runtime's own JSON reader, one table per chip class, a model of the
+//! set recognised by the SHA-256 of its `config.json` and any other model
+//! routed by its family's preference order.
+//!
 //! `cache` is the one directory the caller names for every file asirl
 //! derives from published weights, each written once, keyed by the
 //! source's `sha256` (the workspace's one SHA-256, on the `ARMv8` SHA-2
@@ -76,6 +82,7 @@ pub mod llama;
 pub mod mlx;
 pub mod model;
 pub mod pipeline;
+pub mod route;
 pub mod sha256;
 pub mod tokenizer;
 pub mod unicode;

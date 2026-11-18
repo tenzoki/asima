@@ -307,6 +307,11 @@ fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     expected.insert("ASIRL_BACKEND_LLAMACPP".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_LLAMACPP));
     expected.insert("ASIRL_CHIP_CLASS_M2".to_string(), i64::from(asirl::capi::ASIRL_CHIP_CLASS_M2));
     expected.insert("ASIRL_CHIP_CLASS_M3".to_string(), i64::from(asirl::capi::ASIRL_CHIP_CLASS_M3));
+    // The routes `asirl_model_backend` answers (layer plan step 12).
+    expected.insert("ASIRL_ROUTE_NONE".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_NONE));
+    expected.insert("ASIRL_ROUTE_MEMBER".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_MEMBER));
+    expected.insert("ASIRL_ROUTE_FAMILY".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_FAMILY));
+    expected.insert("ASIRL_ROUTE_OVERRIDE".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_OVERRIDE));
     // The cache states `asirl_model_cache_state` answers (layer plan step 11).
     expected.insert("ASIRL_CACHE_UNUSED".to_string(), i64::from(asirl::capi::ASIRL_CACHE_UNUSED));
     expected.insert("ASIRL_CACHE_HIT".to_string(), i64::from(asirl::capi::ASIRL_CACHE_HIT));
@@ -342,6 +347,8 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         "asirl_model_dimension",
         "asirl_model_token_limit",
         "asirl_model_load_seconds",
+        "asirl_model_backend",
+        "asirl_model_weights",
         "asirl_embed",
         "asirl_label_tokens",
         "asirl_label_pairs",
@@ -386,7 +393,7 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
     }
     // The load options of layer plan step 7: the backend override and the
     // shader library's location beside the memory limit; and the cache
-    // directory of step 11.
+    // directory of step 11; the weights of step 12.
     let load_fields: Vec<(&str, &str)> =
         header.structs["asirl_load_options"].iter().map(|(name, kind)| (name.as_str(), kind.as_str())).collect();
     assert_eq!(
@@ -395,7 +402,8 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
             ("memory_limit", "uint64_t"),
             ("backend", "int32_t"),
             ("shader_library", "constchar*"),
-            ("cache_dir", "constchar*")
+            ("cache_dir", "constchar*"),
+            ("weights", "constchar*")
         ],
         "the fields of asirl_load_options"
     );

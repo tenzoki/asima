@@ -192,6 +192,57 @@ const (
 	BackendLlamaCpp Backend = 3
 )
 
+var backendNames = map[Backend]string{
+	BackendRouted:   "routed",
+	BackendOwn:      "own",
+	BackendMLX:      "mlx",
+	BackendLlamaCpp: "llamacpp",
+}
+
+// String names the backend as the routing entries and ASIRL_BACKEND name it
+// (own, mlx, llamacpp; routed for 0); an unknown number is printed as such.
+func (b Backend) String() string {
+	if name, ok := backendNames[b]; ok {
+		return name
+	}
+	return fmt.Sprintf("backend %d", int32(b))
+}
+
+// Route is why a load took its backend, the integer of the C interface's
+// ASIRL_ROUTE_* constants.
+type Route int32
+
+// The routes of the C interface, by number.
+const (
+	// RouteNone: no route chose the backend: a closed model, or a load
+	// without LoadOptions.Backend while the load does not yet ask the router.
+	RouteNone Route = 0
+	// RouteMember: the model is one of the set, routed by its entry for the
+	// device's chip class.
+	RouteMember Route = 1
+	// RouteFamily: the model is outside the set, routed by its family's
+	// preference order.
+	RouteFamily Route = 2
+	// RouteOverride: the caller named the backend in LoadOptions.Backend.
+	RouteOverride Route = 3
+)
+
+var routeNames = map[Route]string{
+	RouteNone:     "none",
+	RouteMember:   "member",
+	RouteFamily:   "family",
+	RouteOverride: "override",
+}
+
+// String names the route (none, member, family, override); an unknown
+// number is printed as such.
+func (r Route) String() string {
+	if name, ok := routeNames[r]; ok {
+		return name
+	}
+	return fmt.Sprintf("route %d", int32(r))
+}
+
 // ChipClass is the class of chip a load runs under, picked by the highest
 // Apple GPU family of the device, the integer of the C interface's
 // ASIRL_CHIP_CLASS_* constants.
@@ -259,6 +310,11 @@ type LoadOptions struct {
 	// reason. Empty: none, which a load whose backend needs a cached file
 	// refuses with CodeArgument.
 	CacheDir string
+	// Weights names the weights the model runs in place of the routed ones,
+	// where the backend offers them: f16 on every encoder backend. A name
+	// the backend does not offer is CodeArgument naming what it offers.
+	// Empty: the routed weights.
+	Weights string
 }
 
 // CacheState is how a load used the cache directory, the integer of the C
@@ -324,6 +380,14 @@ func Load(dir string, options *LoadOptions) (*Model, error) {
 			cCacheDir := C.CString(options.CacheDir)
 			defer C.free(unsafe.Pointer(cCacheDir))
 			cOptions.cache_dir = cCacheDir
+		}
+		if options.Weights != "" {
+			if strings.ContainsRune(options.Weights, 0) {
+				return nil, &Error{Code: CodeArgument, Message: "Weights holds a NUL character"}
+			}
+			cWeights := C.CString(options.Weights)
+			defer C.free(unsafe.Pointer(cWeights))
+			cOptions.weights = cWeights
 		}
 	}
 	var handle *C.asirl_model
@@ -401,6 +465,30 @@ func (m *Model) ChipClass() ChipClass {
 		return 0
 	}
 	return ChipClass(C.asirl_model_chip_class(m.handle))
+}
+
+// Backend returns the backend the load took and why; 0 and RouteNone after
+// Close.
+func (m *Model) Backend() (Backend, Route) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return 0, RouteNone
+	}
+	var reason C.int32_t
+	backend := C.asirl_model_backend(m.handle, &reason)
+	return Backend(backend), Route(reason)
+}
+
+// Weights returns the weights the model runs, f16 on every encoder
+// backend; "" after Close.
+func (m *Model) Weights() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.handle == nil {
+		return ""
+	}
+	return C.GoString(C.asirl_model_weights(m.handle))
 }
 
 // BackendLimits returns the limits the model's backend applied at load:

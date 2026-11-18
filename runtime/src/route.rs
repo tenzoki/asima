@@ -1,0 +1,549 @@
+//! The router: which backend a load takes, and with which weights (spec
+//! C9; layer plan `261115-1524-…`, step 12).
+//!
+//! The routing travels inside the library. `bench/harness/routing.py`
+//! generates `runtime/routing.json` from the routing entries of the
+//! manifest `bench/models.toml` (that module's header holds the file's
+//! shape), and this module embeds the file and parses it once with the
+//! runtime's own JSON reader ([`embedded`]). The file holds one table per
+//! chip class ([`ChipClass`], from `crate::device` and nowhere else):
+//!
+//! - **members**, the models of the set, keyed by the SHA-256 of their
+//!   `config.json` as the manifest records it, each with the class's
+//!   backend, weights and, on the M3 class, the Apple9 kernels that ship
+//!   for it (decision `261116-2028-how-does-the-runtime-recognise-…`,
+//!   option 1);
+//! - **families**, per `model_type` of the members, the preference order of
+//!   the family rule for a model outside the set: the members' backend
+//!   first, then every other backend with model code for the family
+//!   (decision `261115-1524-what-key-does-the-router-read-…`, option 1).
+//!
+//! # The choice
+//!
+//! [`Table::choose`] answers for a parsed configuration, the hash of its
+//! file ([`config_key`]) and the caller's options, in this order, each case
+//! excluding the later ones:
+//!
+//! | The load | The backend | [`Reason`] |
+//! |---|---|---|
+//! | names a backend | that one, refused where its predicate refuses | [`Reason::Override`] |
+//! | is a member of the device's class | the member's entry | [`Reason::Member`] |
+//! | is of a family of the class's table | the first in the family's order whose predicate admits it | [`Reason::Family`] |
+//! | is of no family of the table | refused, naming the architecture and the backends asirl has for it | — |
+//!
+//! The predicates are [`Backend::serves`]. A model whose `config.json`
+//! differs from a member's by a single byte is no member: it takes the
+//! family rule and the M2 variants, and nothing about its speed or
+//! closeness is claimed (C8, C9). The Apple9 kernels of a member apply
+//! where the load runs the member's own backend, whatever the reason. The
+//! `weights` option overrides the entry's weights where the backend offers
+//! them ([`Backend::weights_for`]). Nothing falls back: a load whose chosen
+//! backend then fails reports that backend and the reason (C9, "7:1").
+//!
+//! The table carries the generator's static capability list too, and the
+//! unit test here holds [`Backend::model_types`], [`Backend::kinds`] and
+//! [`Backend::weights`] to it, so the predicates and the family orders the
+//! generator wrote cannot drift apart.
+//!
+//! Until layer plan step 13 writes the routing entries of the nine encoders,
+//! `runtime/routing.json` is the table of the fixture manifest of
+//! `bench/harness/tests/routing_fixture.py`, whose hashes are those of no
+//! real file. `crate::model::Model::load` does not call the router yet
+//! (layer plan step 14).
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use crate::config::{FILE_NAME, ModelConfig};
+use crate::device::ChipClass;
+use crate::error::Error;
+use crate::json::Value;
+use crate::model::{Backend, LoadOptions};
+
+/// The generated table, embedded at build time.
+pub const ROUTING_JSON: &str = include_str!("../routing.json");
+
+/// The schema number of the generated file (`bench/harness/routing.py`).
+pub const SCHEMA: u64 = 1;
+
+/// Why a load took its backend (module header, `# The choice`). The numbers
+/// are the C interface's `ASIRL_ROUTE_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum Reason {
+    /// The load is a member of the device's chip class: its entry routed it.
+    Member = 1,
+    /// The load is outside the set: the family rule chose.
+    Family = 2,
+    /// The caller named the backend.
+    Override = 3,
+}
+
+impl Reason {
+    /// The integer the C interface returns for this reason.
+    #[must_use]
+    pub fn number(self) -> i32 {
+        self as i32
+    }
+
+    /// The reason in records: `member`, `family` or `override`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Reason::Member => "member",
+            Reason::Family => "family",
+            Reason::Override => "override",
+        }
+    }
+}
+
+/// The router's answer for one load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    /// The backend the load takes.
+    pub backend: Backend,
+    /// The weights it runs.
+    pub weights: &'static str,
+    /// Why it takes the backend.
+    pub reason: Reason,
+    /// The member's name, where the configuration is one.
+    pub member: Option<String>,
+    /// The Apple9 kernels that ship for the member on the M3 class, where
+    /// the load runs the member's backend; empty otherwise.
+    pub apple9_kernels: Vec<String>,
+}
+
+/// One backend's entry of the capability list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capability {
+    /// The `model_type`s it has model code for.
+    pub model_types: Vec<String>,
+    /// The kinds it answers.
+    pub kinds: Vec<String>,
+    /// The weights it offers.
+    pub weights: Vec<String>,
+}
+
+/// A model of the set, as the table of one chip class holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// The model's name in the manifest.
+    pub name: String,
+    /// Its family.
+    pub model_type: String,
+    /// The backend the class's entry names.
+    pub backend: Backend,
+    /// The weights it names.
+    pub weights: String,
+    /// The Apple9 kernels that ship for it; always empty on the M2 class.
+    pub apple9_kernels: Vec<String>,
+}
+
+/// The table of one chip class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassTable {
+    /// The machine that measured the class's entries.
+    pub machine: String,
+    /// The members by the SHA-256 of their `config.json`.
+    pub members: HashMap<String, Member>,
+    /// The preference order of each family.
+    pub families: HashMap<String, Vec<Backend>>,
+}
+
+/// The parsed routing table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Table {
+    /// The capability list, one entry per backend of the file.
+    pub capabilities: HashMap<String, Capability>,
+    m2: ClassTable,
+    m3: ClassTable,
+}
+
+/// The embedded table, parsed at the first call; a table that does not
+/// parse is the same error at every call.
+pub fn embedded() -> Result<&'static Table, Error> {
+    static TABLE: OnceLock<Result<Table, Error>> = OnceLock::new();
+    TABLE.get_or_init(|| Table::parse(ROUTING_JSON)).as_ref().map_err(Clone::clone)
+}
+
+/// The key a model directory is recognised by: the SHA-256 of its
+/// `config.json`, in 64 lowercase hex digits.
+pub fn config_key(dir: &Path) -> Result<String, Error> {
+    let path = dir.join(FILE_NAME);
+    let bytes = std::fs::read(&path).map_err(|error| Error::io(error.to_string()).in_file(&path))?;
+    Ok(crate::sha256::hex(&bytes))
+}
+
+impl Table {
+    /// Parses the text of a routing table (`bench/harness/routing.py`,
+    /// module header). Anything the generator would not write is a format
+    /// error naming the place.
+    pub fn parse(text: &str) -> Result<Table, Error> {
+        let root = Value::parse(text.as_bytes()).map_err(|error| fault(&error.to_string()))?;
+        if root.get("schema").and_then(Value::as_u64) != Some(SCHEMA) {
+            return Err(fault(&format!("schema is not {SCHEMA}")));
+        }
+        let mut capabilities = HashMap::new();
+        for (name, entry) in object(&root, "capabilities")? {
+            Backend::parse(name).map_err(|_| fault(&format!("capabilities names the unknown backend {name}")))?;
+            let list = |key: &str| strings(entry.get(key), &format!("capabilities.{name}.{key}"));
+            let capability =
+                Capability { model_types: list("model_types")?, kinds: list("kinds")?, weights: list("weights")? };
+            capabilities.insert(name.clone(), capability);
+        }
+        let classes = root.get("classes").ok_or_else(|| fault("classes is missing"))?;
+        let class = |name: &str| {
+            classes
+                .get(name)
+                .ok_or_else(|| fault(&format!("classes.{name} is missing")))
+                .and_then(|value| class_table(value, name))
+        };
+        Ok(Table { capabilities, m2: class(ChipClass::M2.name())?, m3: class(ChipClass::M3.name())? })
+    }
+
+    /// The table of chip class `class`.
+    #[must_use]
+    pub fn class(&self, class: ChipClass) -> &ClassTable {
+        match class {
+            ChipClass::M2 => &self.m2,
+            ChipClass::M3 => &self.m3,
+        }
+    }
+
+    /// The route of a load (module header, `# The choice`): `config` is the
+    /// parsed `config.json`, `key` its hash ([`config_key`]), `options` the
+    /// caller's, of which `backend` and `weights` are read.
+    pub fn choose(
+        &self,
+        class: ChipClass,
+        config: &ModelConfig,
+        key: &str,
+        options: &LoadOptions,
+    ) -> Result<Route, Error> {
+        let table = self.class(class);
+        let member = table.members.get(key);
+        let requested = options.weights.as_deref();
+        let route = |backend: Backend, reason: Reason, routed: Option<&Member>| -> Result<Route, Error> {
+            Ok(Route {
+                backend,
+                weights: backend.weights_for(requested, routed.map(|member| member.weights.as_str()))?,
+                reason,
+                member: member.map(|member| member.name.clone()),
+                apple9_kernels: routed.map(|member| member.apple9_kernels.clone()).unwrap_or_default(),
+            })
+        };
+
+        if let Some(backend) = options.backend {
+            backend.serves(config)?;
+            return route(backend, Reason::Override, member.filter(|member| member.backend == backend));
+        }
+        if let Some(member) = member {
+            member.backend.serves(config).map_err(|error| {
+                Error::new(
+                    error.code(),
+                    format!(
+                        "the routing entry of {} on chip class {} names {}: {}",
+                        member.name,
+                        class.name(),
+                        member.backend.name(),
+                        error.reason()
+                    ),
+                )
+            })?;
+            return route(member.backend, Reason::Member, Some(member));
+        }
+        let Some(order) = table.families.get(&config.model_type) else {
+            let capable: Vec<&str> =
+                Backend::ALL.into_iter().filter(|backend| backend.serves(config).is_ok()).map(Backend::name).collect();
+            let has = if capable.is_empty() {
+                "asirl has no backend for it".to_string()
+            } else {
+                format!("asirl has the backend {} for it; name one in the load option backend", capable.join(", "))
+            };
+            return Err(Error::unsupported(format!(
+                "model_type {} (class {}) is no model of the set and no family of the routing table of chip class {}; {has}",
+                config.model_type,
+                config.class,
+                class.name()
+            )));
+        };
+        let mut refusals = Vec::new();
+        for &backend in order {
+            match backend.serves(config) {
+                Ok(()) => return route(backend, Reason::Family, None),
+                Err(error) => refusals.push(error.reason().to_string()),
+            }
+        }
+        Err(Error::unsupported(format!(
+            "no backend of the family order of model_type {} on chip class {} admits the model: {}",
+            config.model_type,
+            class.name(),
+            refusals.join("; ")
+        )))
+    }
+}
+
+/// A format error of the routing table.
+fn fault(reason: &str) -> Error {
+    Error::format(format!("the routing table runtime/routing.json: {reason}"))
+}
+
+/// The members of the object `key` of `value`.
+fn object<'a>(value: &'a Value, key: &str) -> Result<&'a [(String, Value)], Error> {
+    value.get(key).and_then(Value::as_object).ok_or_else(|| fault(&format!("{key} is not an object")))
+}
+
+/// A list of strings, `what` naming it in the error.
+fn strings(value: Option<&Value>, what: &str) -> Result<Vec<String>, Error> {
+    let array = value.and_then(Value::as_array).ok_or_else(|| fault(&format!("{what} is not an array")))?;
+    array
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| fault(&format!("{what} holds a value that is not a string")))
+        })
+        .collect()
+}
+
+/// A text field of an object, `what` naming it in the error.
+fn text(value: &Value, key: &str, what: &str) -> Result<String, Error> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| fault(&format!("{what}.{key} is not a string")))
+}
+
+/// A backend named by the field `key`, `what` naming it in the error.
+fn backend(name: &str, what: &str) -> Result<Backend, Error> {
+    Backend::parse(name).map_err(|_| fault(&format!("{what} names the unknown backend {name}")))
+}
+
+/// The table of one class, `name` its key.
+fn class_table(value: &Value, name: &str) -> Result<ClassTable, Error> {
+    let here = format!("classes.{name}");
+    let mut members = HashMap::new();
+    for (key, entry) in object(value, "members").map_err(|_| fault(&format!("{here}.members is not an object")))? {
+        let what = format!("{here}.members.{key}");
+        if key.len() != 64 || !key.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(fault(&format!("{what}: the key is not a SHA-256 in lowercase hex")));
+        }
+        let member = Member {
+            name: text(entry, "name", &what)?,
+            model_type: text(entry, "model_type", &what)?,
+            backend: backend(&text(entry, "backend", &what)?, &what)?,
+            weights: text(entry, "weights", &what)?,
+            apple9_kernels: strings(entry.get("apple9_kernels"), &format!("{what}.apple9_kernels"))?,
+        };
+        if name == ChipClass::M2.name() && !member.apple9_kernels.is_empty() {
+            return Err(fault(&format!("{what} names Apple9 kernels on the M2 class")));
+        }
+        members.insert(key.clone(), member);
+    }
+    let mut families = HashMap::new();
+    for (family, order) in object(value, "families").map_err(|_| fault(&format!("{here}.families is not an object")))? {
+        let what = format!("{here}.families.{family}");
+        let order =
+            strings(Some(order), &what)?.iter().map(|word| backend(word, &what)).collect::<Result<Vec<_>, _>>()?;
+        if order.is_empty() {
+            return Err(fault(&format!("{what} is empty")));
+        }
+        families.insert(family.clone(), order);
+    }
+    Ok(ClassTable { machine: text(value, "machine", &here)?, members, families })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Code;
+
+    const BERT: &str = r#"{"architectures": ["BertModel"], "model_type": "bert", "hidden_size": 384,
+        "num_hidden_layers": 6, "num_attention_heads": 12, "intermediate_size": 1536, "vocab_size": 30522,
+        "max_position_embeddings": 512, "type_vocab_size": 2, "layer_norm_eps": 1e-12, "hidden_act": "gelu",
+        "pad_token_id": 0, "position_embedding_type": "absolute"}"#;
+
+    const XLMR_TOKENS: &str = r#"{"architectures": ["XLMRobertaForTokenClassification"], "model_type": "xlm-roberta",
+        "hidden_size": 768, "num_hidden_layers": 12, "num_attention_heads": 12, "intermediate_size": 3072,
+        "vocab_size": 250002, "max_position_embeddings": 514, "type_vocab_size": 1, "layer_norm_eps": 1e-05,
+        "hidden_act": "gelu", "pad_token_id": 1, "id2label": {"0": "O", "1": "B-X"}}"#;
+
+    fn config(text: &str) -> ModelConfig {
+        ModelConfig::from_value(&Value::parse(text.as_bytes()).expect("JSON")).expect("a configuration")
+    }
+
+    /// A table in the generator's shape over two members keyed by the hash
+    /// of the texts above: on the M2 class the BERT embedder on the own path
+    /// and the XLM-RoBERTa token classifier on MLX, on the M3 class both on
+    /// the own path, the embedder with one Apple9 kernel.
+    fn fixture() -> Table {
+        let bert = crate::sha256::hex(BERT.as_bytes());
+        let xlmr = crate::sha256::hex(XLMR_TOKENS.as_bytes());
+        let member = |name: &str, model_type: &str, backend: &str, kernels: &str| {
+            format!(
+                r#"{{"name": "{name}", "model_type": "{model_type}", "backend": "{backend}", "weights": "f16", "apple9_kernels": [{kernels}]}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"schema": 1, "source": "a fixture", "capabilities": {{}},
+              "classes": {{
+                "m2": {{"machine": "apple-m2-max-64gb",
+                        "members": {{"{bert}": {}, "{xlmr}": {}}},
+                        "families": {{"bert": ["own", "mlx"], "xlm-roberta": ["mlx", "own"]}}}},
+                "m3": {{"machine": "apple-m3-max-128gb",
+                        "members": {{"{bert}": {}, "{xlmr}": {}}},
+                        "families": {{"bert": ["llamacpp", "own"], "xlm-roberta": ["own", "mlx"]}}}}}}}}"#,
+            member("tiny-bert", "bert", "own", ""),
+            member("tiny-xlmr", "xlm-roberta", "mlx", ""),
+            member("tiny-bert", "bert", "own", r#""linear""#),
+            member("tiny-xlmr", "xlm-roberta", "own", ""),
+        );
+        Table::parse(&text).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn choose(class: ChipClass, text: &str, options: &LoadOptions) -> Result<Route, Error> {
+        fixture().choose(class, &config(text), &crate::sha256::hex(text.as_bytes()), options)
+    }
+
+    #[test]
+    fn the_embedded_table_parses_and_its_capability_list_is_the_predicates() {
+        let table = embedded().unwrap_or_else(|error| panic!("{error}"));
+        let mut named: Vec<&str> = table.capabilities.keys().map(String::as_str).collect();
+        named.sort_unstable();
+        let mut all: Vec<&str> = Backend::ALL.iter().map(|backend| backend.name()).collect();
+        all.sort_unstable();
+        assert_eq!(named, all, "the capability list names every backend and no other");
+        for backend in Backend::ALL {
+            let capability = &table.capabilities[backend.name()];
+            assert_eq!(capability.model_types, backend.model_types(), "{}: model_types", backend.name());
+            assert_eq!(capability.kinds, backend.kinds(), "{}: kinds", backend.name());
+            assert_eq!(capability.weights, backend.weights(), "{}: weights", backend.name());
+        }
+        assert_eq!(table.class(ChipClass::M2).machine, "apple-m2-max-64gb");
+        assert_eq!(table.class(ChipClass::M3).machine, "apple-m3-max-128gb");
+        // Every family order the generator wrote is admitted by the capability
+        // list, so no order names a backend without model code for it.
+        for class in [ChipClass::M2, ChipClass::M3] {
+            for (family, order) in &table.class(class).families {
+                for backend in order {
+                    assert!(
+                        backend.model_types().contains(&family.as_str()),
+                        "{}: {family} names {}",
+                        class.name(),
+                        backend.name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_class_routes_a_member_by_its_own_entry() {
+        let routed = LoadOptions::default();
+        let on_m2 = choose(ChipClass::M2, XLMR_TOKENS, &routed).expect("routed");
+        let on_m3 = choose(ChipClass::M3, XLMR_TOKENS, &routed).expect("routed");
+        assert_eq!((on_m2.backend, on_m2.reason, on_m2.weights), (Backend::Mlx, Reason::Member, "f16"));
+        assert_eq!((on_m3.backend, on_m3.reason), (Backend::Own, Reason::Member));
+        assert_eq!(on_m2.member.as_deref(), Some("tiny-xlmr"));
+    }
+
+    #[test]
+    fn a_member_is_recognised_by_its_hash_and_carries_its_apple9_kernels_on_the_m3_class_only() {
+        let routed = LoadOptions::default();
+        let on_m3 = choose(ChipClass::M3, BERT, &routed).expect("routed");
+        assert_eq!(on_m3.member.as_deref(), Some("tiny-bert"));
+        assert_eq!((on_m3.backend, on_m3.reason), (Backend::Own, Reason::Member));
+        assert_eq!(on_m3.apple9_kernels, ["linear"]);
+        let on_m2 = choose(ChipClass::M2, BERT, &routed).expect("routed");
+        assert!(on_m2.apple9_kernels.is_empty());
+    }
+
+    #[test]
+    fn a_modified_config_takes_the_family_rule_and_no_apple9_kernel() {
+        // One field more: the same architecture, another file, so no member.
+        let modified = BERT.replace("\"hidden_act\": \"gelu\"", "\"hidden_act\": \"gelu\", \"note\": \"fine-tuned\"");
+        let routed = LoadOptions::default();
+        let on_m2 = choose(ChipClass::M2, &modified, &routed).expect("routed");
+        assert_eq!((on_m2.backend, on_m2.reason, on_m2.member.as_deref()), (Backend::Own, Reason::Family, None));
+        // On the M3 class the order starts with a backend whose predicate
+        // refuses BERT; the router takes the first that admits it.
+        let on_m3 = choose(ChipClass::M3, &modified, &routed).expect("routed");
+        assert_eq!((on_m3.backend, on_m3.reason), (Backend::Own, Reason::Family));
+        assert!(on_m3.apple9_kernels.is_empty(), "a model outside the set runs the M2 variants");
+    }
+
+    #[test]
+    fn the_callers_backend_wins_and_is_refused_where_its_predicate_refuses() {
+        let mlx = LoadOptions { backend: Some(Backend::Mlx), ..LoadOptions::default() };
+        let route = choose(ChipClass::M3, BERT, &mlx).expect("MLX has BERT model code");
+        assert_eq!(
+            (route.backend, route.reason, route.member.as_deref()),
+            (Backend::Mlx, Reason::Override, Some("tiny-bert"))
+        );
+        assert!(route.apple9_kernels.is_empty(), "the member's kernels belong to its own backend");
+        let own = LoadOptions { backend: Some(Backend::Own), ..LoadOptions::default() };
+        assert_eq!(choose(ChipClass::M3, BERT, &own).expect("own").apple9_kernels, ["linear"]);
+        let llama = LoadOptions { backend: Some(Backend::LlamaCpp), ..LoadOptions::default() };
+        let error = choose(ChipClass::M2, BERT, &llama).expect_err("llama.cpp has no BERT model code");
+        assert_eq!(error.code(), Code::Unsupported);
+        assert!(error.reason().contains("llamacpp") && error.reason().contains("bert"), "{error}");
+    }
+
+    #[test]
+    fn a_family_absent_from_the_table_is_refused_naming_the_architecture_and_the_backends() {
+        let table = fixture();
+        let mut config = config(XLMR_TOKENS);
+        config.model_type = "xlm-token".to_string();
+        let error =
+            table.choose(ChipClass::M2, &config, &"0".repeat(64), &LoadOptions::default()).expect_err("no family");
+        assert_eq!(error.code(), Code::Unsupported);
+        let reason = error.reason();
+        assert!(reason.contains("model_type xlm-token") && reason.contains("chip class m2"), "{error}");
+        assert!(reason.contains("asirl has the backend own, mlx for it"), "{error}");
+    }
+
+    #[test]
+    fn the_weights_option_overrides_where_the_backend_offers_them() {
+        let f16 = LoadOptions { weights: Some("f16".to_string()), ..LoadOptions::default() };
+        assert_eq!(choose(ChipClass::M2, BERT, &f16).expect("offered").weights, "f16");
+        let other = LoadOptions { weights: Some("q4_0".to_string()), ..LoadOptions::default() };
+        let error = choose(ChipClass::M2, BERT, &other).expect_err("not offered");
+        assert_eq!(error.code(), Code::Argument);
+        assert!(error.reason().contains("\"q4_0\"") && error.reason().contains("offers f16"), "{error}");
+    }
+
+    #[test]
+    fn the_key_is_the_sha256_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("asirl-route-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        std::fs::write(dir.join(FILE_NAME), BERT).expect("config.json is written");
+        assert_eq!(config_key(&dir).expect("read"), crate::sha256::hex(BERT.as_bytes()));
+        std::fs::remove_dir_all(&dir).expect("removed");
+        assert_eq!(config_key(&dir).expect_err("gone").code(), Code::Io);
+    }
+
+    #[test]
+    fn a_table_the_generator_would_not_write_is_refused() {
+        for (text, needle) in [
+            (r#"{"schema": 2}"#, "schema is not 1"),
+            (r#"{"schema": 1, "capabilities": {"onnx": {}}, "classes": {}}"#, "unknown backend onnx"),
+            (r#"{"schema": 1, "capabilities": {}, "classes": {}}"#, "classes.m2 is missing"),
+        ] {
+            let error = Table::parse(text).expect_err(text);
+            assert_eq!(error.code(), Code::Format);
+            assert!(error.reason().contains(needle), "{error}");
+        }
+        let kernels_on_m2 = format!(
+            r#"{{"schema": 1, "capabilities": {{}}, "classes": {{"m2": {{"machine": "x", "families": {{}}, "members": {{"{}": {{"name": "a", "model_type": "bert", "backend": "own", "weights": "f16", "apple9_kernels": ["linear"]}}}}}}}}}}"#,
+            "0".repeat(64)
+        );
+        assert!(
+            Table::parse(&kernels_on_m2)
+                .expect_err("kernels on m2")
+                .reason()
+                .contains("Apple9 kernels on the M2 class")
+        );
+    }
+}
