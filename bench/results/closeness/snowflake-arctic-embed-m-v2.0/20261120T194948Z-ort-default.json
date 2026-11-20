@@ -1,0 +1,342 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "ort",
+  "configuration": "default",
+  "measured_through": {
+    "project": "ort",
+    "candidate": "default"
+  },
+  "kind": "embed",
+  "date": "2026-11-20T19:49:48Z",
+  "session": {
+    "id": "20261120T194948Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/snowflake-arctic-embed-m-v2.0.jsonl",
+    "sha256": "142241489b37796efc5a010f7d765de528fcf0a59374d5fa1563b346433dd93c"
+  },
+  "reason": null,
+  "project_version": "1.25.0",
+  "settings": {
+    "cap": 512,
+    "dimension": 768,
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "embed",
+    "normalise": "L2",
+    "output": "token_embeddings",
+    "over_cap": "refused, never shortened",
+    "passage_prefix": "",
+    "pooling": "cls",
+    "query_prefix": "query: ",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "tensors": "int64 input_ids, attention_mask and, where declared, token_type_ids of shape [1, seq]",
+    "threads": "the runtime's default",
+    "tokenizer_padding": "as the file has it",
+    "tokenizer_truncation": "removed from the file",
+    "library": {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/snowflake-arctic-embed-m-v2.0.onnx",
+      "sha256": "03d923bb1850ebdccb068e2f3abd8aa43fe81c50d07d037ef103fe3d0fb78e3b"
+    },
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/snowflake-arctic-embed-m-v2.0/closeness.json",
+    "sha256": "550acec471e8e9f67ba840cc417d9631d5eb9fecefbcda9efceee0f5f9d7031a"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/snowflake-arctic-embed-m-v2.0/20261120T194948Z-ort-default.json",
+    "sha256": "54fe3b5a1473b606995bfb7826cf2f11ba54cced635a2912ed47f1a0080bce75"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 30,
+    "cosine_minimum": 0.9425386865882569,
+    "cosine_first_percentile": 0.9492186841908279,
+    "cosine_mean": 0.973545727842251,
+    "texts_below_threshold": 224,
+    "every_text_reaches_threshold": false
+  },
+  "excluded": [
+    {
+      "request": "e-046",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+      "configuration_state": "refused",
+      "configuration_note": "8702 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    }
+  ],
+  "unanswered": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "555 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-017",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "721 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-018",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "757 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-019",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "761 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-020",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "804 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-021",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "810 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-022",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "836 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-023",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "861 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-024",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "871 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-025",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "890 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-026",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "939 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-027",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "943 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-028",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1196 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-029",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1280 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-030",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1510 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-031",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1607 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-032",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1790 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-033",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1810 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-034",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1856 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-035",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "1980 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-036",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "2393 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-037",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "2751 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-038",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "3088 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-039",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "3422 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-040",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "3772 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-041",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "3989 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-042",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "5153 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-043",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "6236 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-044",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "7171 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    },
+    {
+      "request": "e-045",
+      "index": 0,
+      "reference_state": "ok",
+      "reference_note": null,
+      "configuration_state": "refused",
+      "configuration_note": "8154 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    }
+  ],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "fail",
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

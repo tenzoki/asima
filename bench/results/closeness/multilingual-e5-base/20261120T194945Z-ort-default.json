@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "multilingual-e5-base",
+  "project": "ort",
+  "configuration": "default",
+  "measured_through": {
+    "project": "ort",
+    "candidate": "default"
+  },
+  "kind": "embed",
+  "date": "2026-11-20T19:49:45Z",
+  "session": {
+    "id": "20261120T194945Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/multilingual-e5-base.jsonl",
+    "sha256": "5b4a2a15bb42d7c71fff68832b8750a736f080dfb035c13923c864fc802cbd37"
+  },
+  "reason": null,
+  "project_version": "1.25.0",
+  "settings": {
+    "cap": 512,
+    "dimension": 768,
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "embed",
+    "normalise": "L2",
+    "output": "last_hidden_state",
+    "over_cap": "refused, never shortened",
+    "passage_prefix": "passage: ",
+    "pooling": "mean",
+    "query_prefix": "query: ",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "tensors": "int64 input_ids, attention_mask and, where declared, token_type_ids of shape [1, seq]",
+    "threads": "the runtime's default",
+    "tokenizer_padding": "as the file has it",
+    "tokenizer_truncation": "removed from the file",
+    "library": {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/ort/tokenizer.json",
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/ort/onnx/model_int8.onnx",
+      "sha256": "9ddfd8b45086dabc59a7e1bb00463225dace8954962418b240840f2153bc87da"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/ort/tokenizer.json",
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/multilingual-e5-base/closeness.json",
+    "sha256": "25f83110982701c10a84210e4ba281395963bdbcd83707a0753c5f0f5cd7319d"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/multilingual-e5-base/20261120T194945Z-ort-default.json",
+    "sha256": "1c7929a7107a5f2ad6b3ece918bb4ab14adf08227ae251ff3dd550186bc51aaf"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9383306238226324,
+    "cosine_first_percentile": 0.9441746578122318,
+    "cosine_mean": 0.9718819569906193,
+    "texts_below_threshold": 224,
+    "every_text_reaches_threshold": false
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "642 tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+      "configuration_state": "refused",
+      "configuration_note": "642 tokens, over the cap of 512; ax-k2-1 refuses the text and embeds nothing"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "fail",
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "ort",
+  "configuration": "default",
+  "measured_through": {
+    "project": "ort",
+    "candidate": "default"
+  },
+  "kind": "label_pairs",
+  "date": "2026-11-20T19:50:01Z",
+  "session": {
+    "id": "20261120T195001Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-m3-zeroshot-v2.0-c.jsonl",
+    "sha256": "871794fa4e3a3cd6a18f8ce836a676dabe2335eda3985d53f51e7f2e307e9f74"
+  },
+  "reason": null,
+  "project_version": "1.25.0",
+  "settings": {
+    "execution_provider": "CPU, the default",
+    "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "label_pairs",
+    "label_rule": "argmax over the logits; probabilities are the softmax",
+    "labels": 2,
+    "mask": "all ones, int64",
+    "max_seq": 512,
+    "output": "logits",
+    "over_limit": "refused, never shortened",
+    "pair": "<s> premise </s></s> hypothesis </s>",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "threads": "the runtime's default",
+    "tokenizer": "the file as it is; premise and hypothesis encoded without special tokens",
+    "library": {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-bge-m3-zeroshot-v2.0-c.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/exclusion-nli-bge-m3-zeroshot-v2.0-c-int8.onnx",
+      "sha256": "c486a0e9129c772fa3282928e8154f3b931a09eda051e4446c06b380fc19e9b6"
+    },
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-bge-m3-zeroshot-v2.0-c.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-m3-zeroshot-v2.0-c/closeness.json",
+    "sha256": "d790867e992db42f28626fa486e9e66c423eae3c2c1c65cb79305fc058837f12"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-m3-zeroshot-v2.0-c/20261120T195001Z-ort-default.json",
+    "sha256": "ac789cda3d4e0f691e0200891d4b981e3101f791f005375395cb2f6746f65d52"
+  },
+  "figures": {
+    "pairs_compared": 1000,
+    "pairs_unanswered": 0,
+    "pairs_identical": 933,
+    "identical_share": 0.933,
+    "mean_absolute_probability_difference": 0.03611687909335
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.995,
+    "mean_absolute_probability_difference_maximum": 0.01
+  },
+  "verdict": "fail",
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}
