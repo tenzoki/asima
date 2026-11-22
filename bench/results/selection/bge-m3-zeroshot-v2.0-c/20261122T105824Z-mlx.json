@@ -1,0 +1,453 @@
+{
+  "schema": 1,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "mlx",
+  "kind": "label_pairs",
+  "project_version": "0.32.4",
+  "date": "2026-11-22T10:58:24Z",
+  "session": {
+    "id": "20261122T105824Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.439453125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1754985000006855,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.439453125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.439453125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.439453125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_pairs",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+            "size": 1135561748,
+            "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+          },
+          "reasons": [
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 389,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.dense.bias",
+            "classifier.dense.weight",
+            "classifier.out_proj.bias",
+            "classifier.out_proj.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:58:26Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own sequence-classification head (classifier.dense on the first token, tanh, classifier.out_proj), applied in this runner to the package's last hidden state; mlx_embeddings has no classification head",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "max_seq": 512,
+        "over_limit": "refused, never shortened",
+        "labels": 2,
+        "label_rule": "argmax over the logits; probabilities are the softmax, in float32",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "da10a4a9a26bfa9dcc95335d2cd04f6ab6477c96bfe61ffc45d28567b438dfbc"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/head.safetensors",
+          "sha256": "f73bbaff1803f1c462b58d5816ff461e941e136cf2b78e3d4f67fecd26de7df5"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261122T105824Z-mlx-f16-whole.json",
+        "sha256": "641ae4ab19ebc23fcb134e67e6ca66504f2a938da0b5dd16e6389a0dccb521bc",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.4439882499864325,
+        "run_seconds": [
+          4.4243569590034895,
+          4.4102189999539405,
+          4.43022945796838
+        ],
+        "median_seconds": 4.4243569590034895,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_pairs",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+            "size": 1135561748,
+            "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+          },
+          "reasons": [
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 389,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.dense.bias",
+            "classifier.dense.weight",
+            "classifier.out_proj.bias",
+            "classifier.out_proj.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:58:26Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own sequence-classification head (classifier.dense on the first token, tanh, classifier.out_proj), applied in this runner to the package's last hidden state; mlx_embeddings has no classification head",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "max_seq": 512,
+        "over_limit": "refused, never shortened",
+        "labels": 2,
+        "label_rule": "argmax over the logits; probabilities are the softmax, in float32",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "da10a4a9a26bfa9dcc95335d2cd04f6ab6477c96bfe61ffc45d28567b438dfbc"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/head.safetensors",
+          "sha256": "f73bbaff1803f1c462b58d5816ff461e941e136cf2b78e3d4f67fecd26de7df5"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261122T105824Z-mlx-f16-sorted-s1.json",
+        "sha256": "26c873d9b9de5cceb53bc98785cf6701c91e5c5128283d40de3d908840d7b5c9",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 10.326085124979727,
+        "run_seconds": [
+          10.139714916993398,
+          10.169828707992565,
+          10.151645833044313
+        ],
+        "median_seconds": 10.151645833044313,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_pairs",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+            "size": 1135561748,
+            "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+          },
+          "reasons": [
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 389,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.dense.bias",
+            "classifier.dense.weight",
+            "classifier.out_proj.bias",
+            "classifier.out_proj.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:58:26Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own sequence-classification head (classifier.dense on the first token, tanh, classifier.out_proj), applied in this runner to the package's last hidden state; mlx_embeddings has no classification head",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "max_seq": 512,
+        "over_limit": "refused, never shortened",
+        "labels": 2,
+        "label_rule": "argmax over the logits; probabilities are the softmax, in float32",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "da10a4a9a26bfa9dcc95335d2cd04f6ab6477c96bfe61ffc45d28567b438dfbc"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/head.safetensors",
+          "sha256": "f73bbaff1803f1c462b58d5816ff461e941e136cf2b78e3d4f67fecd26de7df5"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261122T105824Z-mlx-f16-sorted-s4.json",
+        "sha256": "70232d889b4b133eda3c40ab068ca0e39bfd927d2f4f3600da1e457282032e2e",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 5.231327084009536,
+        "run_seconds": [
+          5.197282833978534,
+          5.190739375015255,
+          5.18535983300535
+        ],
+        "median_seconds": 5.190739375015255,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_pairs",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+            "size": 1135561748,
+            "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+          },
+          "reasons": [
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 389,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.dense.bias",
+            "classifier.dense.weight",
+            "classifier.out_proj.bias",
+            "classifier.out_proj.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:58:26Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own sequence-classification head (classifier.dense on the first token, tanh, classifier.out_proj), applied in this runner to the package's last hidden state; mlx_embeddings has no classification head",
+        "pair": "<s> premise </s></s> hypothesis </s>",
+        "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+        "max_seq": 512,
+        "over_limit": "refused, never shortened",
+        "labels": 2,
+        "label_rule": "argmax over the logits; probabilities are the softmax, in float32",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "da10a4a9a26bfa9dcc95335d2cd04f6ab6477c96bfe61ffc45d28567b438dfbc"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/head.safetensors",
+          "sha256": "f73bbaff1803f1c462b58d5816ff461e941e136cf2b78e3d4f67fecd26de7df5"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261122T105824Z-mlx-f16-sorted-s16.json",
+        "sha256": "a025142a4053dc21716418da68354132c4736748d1f49fbbe66e39c137f8e40a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 3.8731668749824166,
+        "run_seconds": [
+          3.8404903329792432,
+          3.8310302500030957,
+          3.83275370800402
+        ],
+        "median_seconds": 3.83275370800402,
+        "token_rule_met": null
+      },
+      "selected": true
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

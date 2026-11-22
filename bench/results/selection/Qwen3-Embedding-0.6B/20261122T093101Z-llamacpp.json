@@ -1,0 +1,501 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "llamacpp",
+  "kind": "embed",
+  "project_version": "0.9.0",
+  "date": "2026-11-22T09:31:01Z",
+  "session": {
+    "id": "20261122T093101Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.650390625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.178992750006728,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.70751953125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.70751953125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.650390625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "whole",
+        "limit": 32768,
+        "model_file_type": "F16",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 256,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "as many as the budget allows",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-whole"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+          "sha256": "3fe617c7ddecb506c57f913a363f85ae97234854427ad543ad8eb3cbca7002e0"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f16-whole.json",
+        "sha256": "f2ba27133c1cea0c2fdd7d77e14dee5963096118128dfb955d84c963f14b8362",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 19.675239084,
+        "run_seconds": [
+          19.443382083,
+          19.436191417,
+          19.576243125
+        ],
+        "median_seconds": 19.443382083,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 32768,
+        "model_file_type": "F16",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 1,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "1",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s1"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+          "sha256": "3fe617c7ddecb506c57f913a363f85ae97234854427ad543ad8eb3cbca7002e0"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f16-sorted-s1.json",
+        "sha256": "c8275fa977e5721f55267d1917da16ec45189bc9e6e5c1cf828f786a251d3d9a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 27.786066541,
+        "run_seconds": [
+          27.848297667,
+          27.890369,
+          27.824307458
+        ],
+        "median_seconds": 27.848297667,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 32768,
+        "model_file_type": "F16",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 4,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "4",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s4"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+          "sha256": "3fe617c7ddecb506c57f913a363f85ae97234854427ad543ad8eb3cbca7002e0"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f16-sorted-s4.json",
+        "sha256": "8c0bad7af39775ab0af20d9864340139cb1fc0908af803e1f8b37789b501e6e7",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 19.14780825,
+        "run_seconds": [
+          19.169952125,
+          19.4394065,
+          19.273578625
+        ],
+        "median_seconds": 19.273578625,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 32768,
+        "model_file_type": "F16",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 16,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "16",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f16-sorted-s16"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+          "sha256": "3fe617c7ddecb506c57f913a363f85ae97234854427ad543ad8eb3cbca7002e0"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f16-sorted-s16.json",
+        "sha256": "bdab5bad3fc2d4e176925ab44f07a38dc41d5be79b24b8bf6856f7c286210a26",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 18.993906542,
+        "run_seconds": [
+          18.25802075,
+          18.394963667,
+          18.54917775
+        ],
+        "median_seconds": 18.394963667,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "whole",
+        "limit": 32768,
+        "model_file_type": "all F32",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 256,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "as many as the budget allows",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-whole"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f32.gguf",
+          "sha256": "83c905cd00f4ae44f93606092ee938b670dfa7d05e1bdeb855651262b7ddd217"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f32-whole.json",
+        "sha256": "5dc4ffc2785f756a5c4c8520887f87eb45aecb50ca0d444c55bd33199497d032",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 21.930426625,
+        "run_seconds": [
+          21.762855666,
+          21.686504792,
+          21.628982834
+        ],
+        "median_seconds": 21.686504792,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 32768,
+        "model_file_type": "all F32",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 1,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "1",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s1"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f32.gguf",
+          "sha256": "83c905cd00f4ae44f93606092ee938b670dfa7d05e1bdeb855651262b7ddd217"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f32-sorted-s1.json",
+        "sha256": "679c9e9d08297dbec8c44d11d08384c5ec24bae007e032dc537ac52f162d0db0",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 31.468621792,
+        "run_seconds": [
+          31.252150542,
+          31.065115875,
+          30.998036208
+        ],
+        "median_seconds": 31.065115875,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 32768,
+        "model_file_type": "all F32",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 4,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "4",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s4"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f32.gguf",
+          "sha256": "83c905cd00f4ae44f93606092ee938b670dfa7d05e1bdeb855651262b7ddd217"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f32-sorted-s4.json",
+        "sha256": "a557a977976f855b53fdb32d2da94e0f94af12d83c6d85c81c5998ffcf9ca90c",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 21.417767875,
+        "run_seconds": [
+          21.2191765,
+          21.240553208,
+          21.366683166
+        ],
+        "median_seconds": 21.240553208,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": false,
+        "add_eos_token": true,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "dimension": 1024,
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "embed",
+        "kv_unified": true,
+        "layout": "sorted",
+        "limit": 32768,
+        "model_file_type": "all F32",
+        "n_batch": 32768,
+        "n_ctx": 32768,
+        "n_seq_max": 16,
+        "n_ubatch": 32768,
+        "normalise": "L2, in this runner",
+        "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+        "passage_prefix": "",
+        "pooling": "last",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "sequences_per_batch": "16",
+        "threads": 4,
+        "threads_batch": 4,
+        "token_budget_per_batch": 32768,
+        "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+        "configuration": "f32-sorted-s16"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f32.gguf",
+          "sha256": "83c905cd00f4ae44f93606092ee938b670dfa7d05e1bdeb855651262b7ddd217"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f32-sorted-s16.json",
+        "sha256": "a269a4c9de46c4c58af2adb39c94b7e77605f4580cd5929f61f8671eb0ccbcc8",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 20.052949291,
+        "run_seconds": [
+          20.082418084,
+          20.159718166,
+          20.277876625
+        ],
+        "median_seconds": 20.159718166,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

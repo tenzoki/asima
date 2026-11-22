@@ -1,0 +1,757 @@
+{
+  "schema": 1,
+  "model": "bge-m3",
+  "project": "mlx",
+  "kind": "embed",
+  "project_version": "0.32.4",
+  "date": "2026-11-22T10:09:51Z",
+  "session": {
+    "id": "20261122T100951Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.98583984375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 2.1269992919988,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.98486328125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.98486328125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.98583984375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f16-whole.json",
+        "sha256": "ad6642070a3fea31f9cf89e0853a77a7aca6e5de6cdd5c54d852d23875544fdd",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 14.027493125002366,
+        "run_seconds": [
+          13.993210582993925,
+          14.176527208008338,
+          14.378285958024208
+        ],
+        "median_seconds": 14.176527208008338,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f16-sorted-s1.json",
+        "sha256": "2520cd39cb2395091dec290d15ce2f85687f5a322b37cbe6f322ae414ce1f9f5",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 19.807211000006646,
+        "run_seconds": [
+          19.692699541978072,
+          19.770632292027585,
+          20.08074933302123
+        ],
+        "median_seconds": 19.770632292027585,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f16-sorted-s4.json",
+        "sha256": "9134400d1a8a7ce933970af2a35e8ab81a54ed9ea618eebbf38dc819b7d41ea8",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 13.825138624990359,
+        "run_seconds": [
+          13.622454459022265,
+          13.767922500032,
+          13.529571417020634
+        ],
+        "median_seconds": 13.622454459022265,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f16-sorted-s16.json",
+        "sha256": "e274d848dd3305c3fe94b1bf2d7e76b87e19db3bab4748071339f23590f4e592",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 13.046471124980599,
+        "run_seconds": [
+          12.875209499965422,
+          12.80682712502312,
+          12.775086458015721
+        ],
+        "median_seconds": 12.80682712502312,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f32-whole.json",
+        "sha256": "b13c04398ecb5afa96a4dea579652f0fb8adde122362cc6ed181f26a5a0b438f",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 18.914615707995836,
+        "run_seconds": [
+          18.58957750000991,
+          18.357363583985716,
+          18.213065167015884
+        ],
+        "median_seconds": 18.357363583985716,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f32-sorted-s1.json",
+        "sha256": "3d110e8f9754eebfb058ff6add457d6f9f10f9c9527a14d36b980ae959292058",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 23.849909499986097,
+        "run_seconds": [
+          23.47508729202673,
+          23.293012458016165,
+          23.34002020896878
+        ],
+        "median_seconds": 23.34002020896878,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f32-sorted-s4.json",
+        "sha256": "2a15cfd63f676f900e81741eef8e33d409e0f91448ccc0cb7795a27648025ac3",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 15.09664512501331,
+        "run_seconds": [
+          14.888934708025772,
+          14.73077462502988,
+          14.577026915969327
+        ],
+        "median_seconds": 14.73077462502988,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 8192,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+            "size": 2271145830,
+            "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 391,
+          "renamed_prefix": null,
+          "head_file": null,
+          "head_tensors": [],
+          "config_changes": {},
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:09:55Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "cls",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/bge-m3/model.safetensors",
+          "sha256": "bf0653812b740fc2d5880cd77beb1be1d2ca080cb95de2e1d1452cfe2a17a5ca"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261122T100951Z-mlx-f32-sorted-s16.json",
+        "sha256": "d3680d40c11403c7a38ccee2d30d727eda6de468cd119def9559c2e50a087fb7",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 14.140157040965278,
+        "run_seconds": [
+          13.935012500034645,
+          13.805362166953273,
+          13.713889040984213
+        ],
+        "median_seconds": 13.805362166953273,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

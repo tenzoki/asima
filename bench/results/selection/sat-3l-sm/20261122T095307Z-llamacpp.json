@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "project": "llamacpp",
+  "kind": "label_tokens",
+  "project_version": null,
+  "date": "2026-11-22T09:53:07Z",
+  "session": {
+    "id": "20261122T095307Z"
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "candidates": [],
+  "selected": [],
+  "reason": "the project cannot run the model: the project's converter at commit cd959bae does not support the architecture SubwordXLMForTokenClassification (convert_hf_to_gguf.py: 'Model SubwordXLMForTokenClassification is not supported'), and the library has no token-classification head: its classifier pooling (LLAMA_POOLING_TYPE_RANK) labels a sequence, not its tokens"
+}

@@ -1,0 +1,541 @@
+{
+  "schema": 1,
+  "model": "all-MiniLM-L6-v2",
+  "project": "mlx",
+  "kind": "embed",
+  "project_version": "0.32.4",
+  "date": "2026-11-22T09:58:51Z",
+  "session": {
+    "id": "20261122T095851Z"
+  },
+  "request_set": {
+    "path": "bench/requests/all-MiniLM-L6-v2/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.9609375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1673980409977958,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.87060546875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.9609375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.9609375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f16-whole.json",
+        "sha256": "7714068ab615fcd462b66eac4f462dad5425c92dcb7f90150fbc2753666a562e",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.0604299170081504,
+        "run_seconds": [
+          0.9107111669727601,
+          0.9080399589729495,
+          0.9066362919984385
+        ],
+        "median_seconds": 0.9080399589729495,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f16-sorted-s1.json",
+        "sha256": "803d1d2ee245ec6d253271df9eb743128e5aeeb53a22442e6c62d7f180f4a331",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 2.081232334021479,
+        "run_seconds": [
+          2.0031436670105904,
+          2.0010096250334755,
+          1.9970504160155542
+        ],
+        "median_seconds": 2.0010096250334755,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f16-sorted-s4.json",
+        "sha256": "51aa334bfb54394ad3c8b197845e68c90c2022ca64ea3d8d144927b321c610bd",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.0633360840147361,
+        "run_seconds": [
+          1.0501176670077257,
+          1.0465670420089737,
+          1.0433532919851132
+        ],
+        "median_seconds": 1.0465670420089737,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f16-sorted-s16.json",
+        "sha256": "964509348a54e53d282e49b080015046de52cac76b40db82d5933d521752ccf8",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 0.8781124170054682,
+        "run_seconds": [
+          0.8519080000114627,
+          0.8443990409723483,
+          0.8442578749964014
+        ],
+        "median_seconds": 0.8443990409723483,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f32-whole.json",
+        "sha256": "74b0b76386b64cd0b138a59fd55ce3d345573add70ac9d4f3857afd174f824c1",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.3950418339809403,
+        "run_seconds": [
+          1.2081229999894276,
+          1.178967791958712,
+          1.1782719580223784
+        ],
+        "median_seconds": 1.178967791958712,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f32-sorted-s1.json",
+        "sha256": "65efdd7081d5e2e697cd3a5e16be6bf016fa468f991b03618063d9b32299e657",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 2.2558853329974227,
+        "run_seconds": [
+          2.24358479201328,
+          2.23110508301761,
+          2.2261299999663606
+        ],
+        "median_seconds": 2.23110508301761,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f32-sorted-s4.json",
+        "sha256": "a2ddf0d2aebe75f13a97628d2abf3ac9471871077b9651b40116497370bc6cb9",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.2076523329596967,
+        "run_seconds": [
+          1.1799128749989904,
+          1.1767869999748655,
+          1.1768090420519002
+        ],
+        "median_seconds": 1.1768090420519002,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 256,
+        "device": "Device(gpu, 0)",
+        "model_type": "bert",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+        "conversion": null,
+        "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "pooling": "mean",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 384,
+        "query_prefix": "",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f32-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+          "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+          "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261122T095851Z-mlx-f32-sorted-s16.json",
+        "sha256": "af608ee2f2e9b3d495e507e8451a23c9136859be8c98b0ebdc1a0214d850bbb5",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.117613334034104,
+        "run_seconds": [
+          1.0404349170275964,
+          1.0323917499626987,
+          1.033628624980338
+        ],
+        "median_seconds": 1.033628624980338,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s16"
+  ],
+  "reason": null
+}

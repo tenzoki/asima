@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "multilingual-e5-base",
+  "project": "mlx",
+  "configuration": "f32-sorted-s1",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "f32-sorted-s1"
+  },
+  "kind": "embed",
+  "date": "2026-11-22T10:04:37Z",
+  "session": {
+    "id": "20261122T100437Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/multilingual-e5-base.jsonl",
+    "sha256": "5b4a2a15bb42d7c71fff68832b8750a736f080dfb035c13923c864fc802cbd37"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "embed",
+    "precision": "f32",
+    "dtype": "mlx.core.float32",
+    "layout": "sorted",
+    "sequences_per_batch": "1",
+    "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+    "limit": 512,
+    "device": "Device(gpu, 0)",
+    "model_type": "xlm_roberta",
+    "model_directory": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base",
+    "conversion": null,
+    "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+    "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+    "mask_dtype": "mlx.core.float32",
+    "pooling": "mean",
+    "pooling_source": "the last hidden state the package returns, pooled in this runner",
+    "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+    "dimension": 768,
+    "query_prefix": "query: ",
+    "passage_prefix": "passage: ",
+    "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+    "configuration": "f32-sorted-s1",
+    "tokenizer_file": {
+      "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/tokenizer.json",
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/model.safetensors",
+      "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/tokenizer.json",
+      "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/multilingual-e5-base/closeness.json",
+    "sha256": "25f83110982701c10a84210e4ba281395963bdbcd83707a0753c5f0f5cd7319d"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/multilingual-e5-base/20261122T100437Z-mlx-f32-sorted-s1.json",
+    "sha256": "a2904be06f63b36e68029a28f5d9451eab88a2a9af07339c2f3aeb9181c8e2ae"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999999999701612,
+    "cosine_first_percentile": 0.9999999999760252,
+    "cosine_mean": 0.999999999991674,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "642 tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "642 tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

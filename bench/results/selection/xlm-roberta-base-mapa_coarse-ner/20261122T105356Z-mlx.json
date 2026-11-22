@@ -1,0 +1,861 @@
+{
+  "schema": 1,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "mlx",
+  "kind": "label_tokens",
+  "project_version": "0.32.4",
+  "date": "2026-11-22T10:53:56Z",
+  "session": {
+    "id": "20261122T105356Z"
+  },
+  "request_set": {
+    "path": "bench/requests/xlm-roberta-base-mapa_coarse-ner/requests.jsonl",
+    "sha256": "d9f9ac1aa1be924aaeead51683cd032d3c33fa390b228c6ce5a11c6408859f81"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.25390625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1621526250382885,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.25390625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.25390625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.25390625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-f16-whole.json",
+        "sha256": "5c1e683a90aca8dbb9580bc9eb0f584bcf3b2b4e0bb6cdbd70e33a011fc33518",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.088744374981616,
+        "run_seconds": [
+          4.030251582968049,
+          4.0365635409834795,
+          4.0351395410252735
+        ],
+        "median_seconds": 4.0351395410252735,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-f16-sorted-s1.json",
+        "sha256": "dfbeba4360e2d8a0a7e031a595cc4884ff1a4313de06202a8af5d469d53740e8",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.671364583016839,
+        "run_seconds": [
+          4.56751904200064,
+          4.598744083021302,
+          4.599002542032395
+        ],
+        "median_seconds": 4.598744083021302,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-f16-sorted-s4.json",
+        "sha256": "0a541a37e6553306d23b1cf2fc6cd81ed50736309174794cf2a390bbd602d05c",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 4.084299249981996,
+        "run_seconds": [
+          3.9660260840319097,
+          3.9696495000389405,
+          4.005157292005606
+        ],
+        "median_seconds": 3.9696495000389405,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-f16-sorted-s16.json",
+        "sha256": "9740b2690b1612deed9c1059a7cecab4baa53c8f68c800091ae89f7ebceee203",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.040935917000752,
+        "run_seconds": [
+          3.975211832963396,
+          3.971831167000346,
+          3.9732547500170767
+        ],
+        "median_seconds": 3.9732547500170767,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.bfloat16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "bf16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-bf16-whole.json",
+        "sha256": "f54d935b94b3970fff3b62fa6a7f379f4969bcc6faf3d00909a8bfc0a19eb039",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.12935062503675,
+        "run_seconds": [
+          4.05579079099698,
+          4.073891457985155,
+          4.0611960829701275
+        ],
+        "median_seconds": 4.0611960829701275,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.bfloat16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "bf16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-bf16-sorted-s1.json",
+        "sha256": "d8c877ba162e5a77fdaca70d9e34f0fd36b480cf41d8ad85caaa0acadcebdd45",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.737764082965441,
+        "run_seconds": [
+          4.618086542002857,
+          4.638382665987592,
+          4.6092756249709055
+        ],
+        "median_seconds": 4.618086542002857,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.bfloat16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "bf16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-bf16-sorted-s4.json",
+        "sha256": "0e165eb83a098cf93e16e1666d04f383f3c9d50f22541bf5b881fe1b325f5724",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.19891962496331,
+        "run_seconds": [
+          3.9918139170040376,
+          4.012077374965884,
+          3.979105750040617
+        ],
+        "median_seconds": 3.9918139170040376,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+            "size": 554998829,
+            "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+          },
+          "reasons": [
+            "the weights are a PyTorch checkpoint archive (pytorch_model.bin), and the package loads safetensors only"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 198,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:53:57Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.bfloat16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 128,
+        "last_window": "remainder",
+        "special_positions": "keep",
+        "labels": 13,
+        "label_rule": "argmax over the averaged scores",
+        "threshold": null,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "bf16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/model.safetensors",
+          "sha256": "006f7b745986de6e29311f0e86921f0a1a484045fcd8da6cf9fd93eca6bdea2f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/xlm-roberta-base-mapa_coarse-ner/head.safetensors",
+          "sha256": "49e28b0c95092d0136640a78d6594080cbc12ced4b247d4d317b7bdb7e01723a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261122T105356Z-mlx-bf16-sorted-s16.json",
+        "sha256": "a65e3ca25d9dd4fbe3bf6595a260313dbfe0cc6af13b843ecae06e63a4d83a4e",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 4.0816438749898225,
+        "run_seconds": [
+          4.007516624988057,
+          4.006404959014617,
+          4.004164041019976
+        ],
+        "median_seconds": 4.006404959014617,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s4"
+  ],
+  "reason": null
+}

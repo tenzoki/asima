@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "llamacpp",
+  "configuration": "f16-sorted-s4",
+  "measured_through": {
+    "project": "llamacpp",
+    "candidate": "f16-sorted-s4"
+  },
+  "kind": "embed",
+  "date": "2026-11-22T09:31:01Z",
+  "session": {
+    "id": "20261122T093101Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/Qwen3-Embedding-0.6B.jsonl",
+    "sha256": "c8645838d21003a1e2c19ace28a7f4d09afdf6eb0dfabc06289ca7cca86ecf06"
+  },
+  "reason": null,
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": false,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "dimension": 1024,
+    "flash_attention": "auto, as the library decides per model",
+    "kind": "embed",
+    "kv_unified": true,
+    "layout": "sorted",
+    "limit": 32768,
+    "model_file_type": "F16",
+    "n_batch": 32768,
+    "n_ctx": 32768,
+    "n_seq_max": 4,
+    "n_ubatch": 32768,
+    "normalise": "L2, in this runner",
+    "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+    "passage_prefix": "",
+    "pooling": "last",
+    "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "sequences_per_batch": "4",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 32768,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f16-sorted-s4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/Qwen3-Embedding-0.6B-f16.gguf",
+      "sha256": "3fe617c7ddecb506c57f913a363f85ae97234854427ad543ad8eb3cbca7002e0"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/Qwen3-Embedding-0.6B/closeness.json",
+    "sha256": "67ce60a1ac7343edcb157e09982f4212bc1950dc89a05ef0f431694fa28cd1e6"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/Qwen3-Embedding-0.6B/20261122T093101Z-llamacpp-f16-sorted-s4.json",
+    "sha256": "a0351eb245f9469d4a5cd9ae57054a3540dcee31faa61d5f98b7eef9fa543919"
+  },
+  "figures": {
+    "texts_compared": 257,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999985043830583,
+    "cosine_first_percentile": 0.9999992681023389,
+    "cosine_mean": 0.999999596696196,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-049",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "32932 tokens, over the limit of 32768; the tokenizer cut the input to the first 32768 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "32932 tokens, over the limit of 32768; the runner kept the first 32767 tokens and the closing special token"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

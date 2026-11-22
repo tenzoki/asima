@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "all-MiniLM-L6-v2",
+  "project": "llamacpp",
+  "configuration": "f16-sorted-s4",
+  "measured_through": {
+    "project": "llamacpp",
+    "candidate": "f16-sorted-s4"
+  },
+  "kind": "embed",
+  "date": "2026-11-21T08:43:45Z",
+  "session": {
+    "id": "20261121T084345Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/all-MiniLM-L6-v2.jsonl",
+    "sha256": "d88ffcb97eea4b40bcad9fb00040f05b2fef0c77b457378a90d0b08f200a91ca"
+  },
+  "reason": null,
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "dimension": 384,
+    "flash_attention": "auto, as the library decides per model",
+    "kind": "embed",
+    "kv_unified": true,
+    "layout": "sorted",
+    "limit": 256,
+    "model_file_type": "F16",
+    "n_batch": 8192,
+    "n_ctx": 8192,
+    "n_seq_max": 4,
+    "n_ubatch": 8192,
+    "normalise": "L2, in this runner",
+    "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+    "passage_prefix": "",
+    "pooling": "mean",
+    "query_prefix": "",
+    "sequences_per_batch": "4",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 8192,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f16-sorted-s4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/gguf/all-MiniLM-L6-v2-f16.gguf",
+      "sha256": "45013d2d36e25fb4f81be9fd7216f41e4c5afb936397c07a0e593b8b5fcac181"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/all-MiniLM-L6-v2/closeness.json",
+    "sha256": "bcba5e6d14070c1ecb73da38d4d942ba9c5107ffb3208f871b96b69352e675bf"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/all-MiniLM-L6-v2/20261121T084345Z-llamacpp-f16-sorted-s4.json",
+    "sha256": "71d436b6694bb138368954cf5c690384f37ac6fd6efe17efe2ba1c9e8cd36ab0"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999957384218733,
+    "cosine_first_percentile": 0.999996593734492,
+    "cosine_mean": 0.9999986068288432,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "583 tokens, over the limit of 256; the tokenizer cut the input to the first 256 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "583 tokens, over the limit of 256; the runner kept the first 255 tokens and the closing special token"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

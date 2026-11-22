@@ -1,0 +1,893 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "project": "mlx",
+  "kind": "label_tokens",
+  "project_version": "0.32.4",
+  "date": "2026-11-22T10:50:57Z",
+  "session": {
+    "id": "20261122T105057Z"
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.5244140625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1691846670000814,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.5703125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.5703125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.5244140625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f16-whole.json",
+        "sha256": "ccfafb198490a6f7f6466d809609bd2dd9f4dfe616198fab9dbe070f2193ed9d",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.5120279169641435,
+        "run_seconds": [
+          1.4485596250160597,
+          1.4322834170307033,
+          1.4330404590000398
+        ],
+        "median_seconds": 1.4330404590000398,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f16-sorted-s1.json",
+        "sha256": "d5683e132e0ccc17ac9722d90ae08b3faadd566d027ef5942252c7ff49edb5ce",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.76291275001131,
+        "run_seconds": [
+          1.7083408340113238,
+          1.7102896249853075,
+          1.7128943750285544
+        ],
+        "median_seconds": 1.7102896249853075,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f16-sorted-s4.json",
+        "sha256": "af0443287cff07a4bffa1e4ce3dc66350c2d61a83425121b2bd71d0dcf962e90",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 1.4737008329830132,
+        "run_seconds": [
+          1.3947428750107065,
+          1.395136500010267,
+          1.3972767500090413
+        ],
+        "median_seconds": 1.395136500010267,
+        "token_rule_met": null
+      },
+      "selected": true
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float16",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f16-sorted-s16.json",
+        "sha256": "6ef0ffd683c5e6927fb388b0f208ee13dfe455c1ae0da43cb98eb4a83749522a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.5188047499977984,
+        "run_seconds": [
+          1.401895874994807,
+          1.4403137910412624,
+          1.4094848330132663
+        ],
+        "median_seconds": 1.4094848330132663,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f32-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f32-whole.json",
+        "sha256": "90a417d4c7adb625936a47fccd947bde5f63bc8c2fc706c2418ac3f37cf3b6e2",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.6749152090051211,
+        "run_seconds": [
+          1.5902786660008132,
+          1.5790889170020819,
+          1.5835924580460414
+        ],
+        "median_seconds": 1.5835924580460414,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f32-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f32-sorted-s1.json",
+        "sha256": "f0917e8eca7a08308419d0b464dcf488f6a237dcfceab12f844813b86f1d0ddd",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.9154231660068035,
+        "run_seconds": [
+          1.8556489170296118,
+          1.8510924999718554,
+          1.8555951250018552
+        ],
+        "median_seconds": 1.8555951250018552,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f32-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f32-sorted-s4.json",
+        "sha256": "e8dca929e88b59f7f6d83571c2083eaa55aea0de7424114eb5ef48a25f2295e2",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.5779270409839228,
+        "run_seconds": [
+          1.4961822080076672,
+          1.4798134999582544,
+          1.492811875010375
+        ],
+        "median_seconds": 1.492811875010375,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f32-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "label_tokens",
+        "precision": "f32",
+        "dtype": "mlx.core.float32",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 512,
+        "device": "Device(gpu, 0)",
+        "model_type": "xlm_roberta",
+        "model_directory": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm",
+        "conversion": {
+          "schema": 1,
+          "source": {
+            "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+            "size": 854658420,
+            "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          },
+          "reasons": [
+            "the model type xlm-token is unknown to the package; the body is XLM-RoBERTa",
+            "the body tensors carry the prefix roberta., which the package's model does not",
+            "the checkpoint carries a classification head, which the package's model has no place for"
+          ],
+          "body_file": "model.safetensors",
+          "body_tensors": 53,
+          "renamed_prefix": "roberta.",
+          "head_file": "head.safetensors",
+          "head_tensors": [
+            "classifier.bias",
+            "classifier.weight"
+          ],
+          "config_changes": {
+            "model_type": {
+              "from": "xlm-token",
+              "to": "xlm-roberta"
+            },
+            "add_pooling_layer": false
+          },
+          "copied": [
+            "tokenizer.json"
+          ],
+          "values": "every tensor as published; no cast, no change of values",
+          "written": "2026-11-22T10:50:59Z"
+        },
+        "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.float32",
+        "head": "the checkpoint's own token-classification head (classifier.weight, classifier.bias: a linear layer on every position), applied in this runner to the package's last hidden state; mlx_embeddings has no token-classification head",
+        "tokenizer_special_tokens": "texts encoded without special tokens; each window fed as CLS + ids + SEP",
+        "window": 512,
+        "stride": 256,
+        "last_window": "full",
+        "special_positions": "drop",
+        "labels": 1,
+        "label_rule": "sigmoid(averaged score) > 0.25 labels 1",
+        "threshold": 0.25,
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "settings_source": "bench/harness/adapters/ort.py TOKEN_LABEL_SETTINGS (ax-k2-1's windows), mirrored so that the figures are comparable",
+        "configuration": "f32-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/model.safetensors",
+          "sha256": "4521772e3ad8aab4edc1402c48652aeea36c609fe753fd7857abd0ef7a78f1a6"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/sat-3l-sm/head.safetensors",
+          "sha256": "b2691788c4f9ff28fc5fc0fd1a5a506cf7e33aff847a7740d9b47c9dea045052"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T105057Z-mlx-f32-sorted-s16.json",
+        "sha256": "4379b8d56c7e2fdddeea045c0d1701ff9bbceecd708eb51a9627708b6e619c5b",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 1.6937765839975327,
+        "run_seconds": [
+          1.5556159589905292,
+          1.5607658330118284,
+          1.5498965419828892
+        ],
+        "median_seconds": 1.5556159589905292,
+        "token_rule_met": null
+      },
+      "selected": false
+    }
+  ],
+  "selected": [
+    "f16-sorted-s4"
+  ],
+  "reason": null
+}

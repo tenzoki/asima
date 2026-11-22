@@ -1,0 +1,541 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "mlx",
+  "kind": "embed",
+  "project_version": "0.32.4",
+  "date": "2026-11-22T10:25:13Z",
+  "session": {
+    "id": "20261122T102513Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.42041015625,
+    "gpu_utilisation_percent": 1.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1709031669888645,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.3701171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.3701171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.42041015625,
+          "gpu_utilisation_percent": 1.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "f16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-f16-whole.json",
+        "sha256": "442cb0f5eca79eb5531b39612d870bb7ef9ca7952e9b6d95eb6af42ef0b1b792",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 20.848792416974902,
+        "run_seconds": [
+          20.391695750004146,
+          20.476841625000816,
+          20.712289457966108
+        ],
+        "median_seconds": 20.476841625000816,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-f16-sorted-s1.json",
+        "sha256": "996c98ab665b25c289d4666642169b80f8769426a2f71990d53b7894e56f812a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 30.637161749997176,
+        "run_seconds": [
+          30.527122124971356,
+          30.49074170802487,
+          30.451816707965918
+        ],
+        "median_seconds": 30.49074170802487,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-f16-sorted-s4.json",
+        "sha256": "6e59c73d14cb4c86be29ed2b0897065f012f2b61f63a6e15dfda7a1dec8e01c1",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 18.130693208018783,
+        "run_seconds": [
+          18.08717058302136,
+          18.089220708992798,
+          18.138538250001147
+        ],
+        "median_seconds": 18.089220708992798,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "f16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "f16",
+        "dtype": "mlx.core.float16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "f16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-f16-sorted-s16.json",
+        "sha256": "1f41de54195ac8dfb1851a84bbc2a0381735fcc82bfddcb191613bf3d3308a0a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 17.278891500027385,
+        "run_seconds": [
+          17.657019749982283,
+          17.408563792007044,
+          17.571213332994375
+        ],
+        "median_seconds": 17.571213332994375,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-whole",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "whole",
+        "sequences_per_batch": "every sequence of the request",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "bf16-whole",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-bf16-whole.json",
+        "sha256": "df0b2b4443c6a86326cb8f1f2a77e76667bf28aedf5a4c936b079a32acabab4d",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 20.54455712501658,
+        "run_seconds": [
+          21.891210708010476,
+          20.748924208979588,
+          20.78019966703141
+        ],
+        "median_seconds": 20.78019966703141,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-sorted-s1",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "sorted",
+        "sequences_per_batch": "1",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "bf16-sorted-s1",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-bf16-sorted-s1.json",
+        "sha256": "8008fe78356590e6ff444a6cf890692b96e2cb1265a165de4a30c488cd79a435",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 30.701337040984072,
+        "run_seconds": [
+          30.5283725829795,
+          30.580403958039824,
+          30.552080957975704
+        ],
+        "median_seconds": 30.552080957975704,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-sorted-s4",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "sorted",
+        "sequences_per_batch": "4",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "bf16-sorted-s4",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-bf16-sorted-s4.json",
+        "sha256": "7ba4156a0d4354bd18884eb3418d62a7d1c1303c57adff10149ee7c2d92ef33a",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 18.14112975000171,
+        "run_seconds": [
+          18.09304725000402,
+          18.109900875017047,
+          18.097800332994666
+        ],
+        "median_seconds": 18.097800332994666,
+        "token_rule_met": null
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16-sorted-s16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "embed",
+        "precision": "bf16",
+        "dtype": "mlx.core.bfloat16",
+        "layout": "sorted",
+        "sequences_per_batch": "16",
+        "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+        "limit": 32768,
+        "device": "Device(gpu, 0)",
+        "model_type": "qwen3",
+        "model_directory": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+        "conversion": null,
+        "tokenizer": "Qwen2Tokenizer from the model directory's tokenizer.json",
+        "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+        "mask_dtype": "mlx.core.int32",
+        "pooling": "last_token",
+        "pooling_source": "the last hidden state the package returns, pooled in this runner",
+        "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+        "dimension": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "passage_prefix": "",
+        "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+        "configuration": "bf16-sorted-s16",
+        "tokenizer_file": {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T102513Z-mlx-bf16-sorted-s16.json",
+        "sha256": "3e8661e1861f863522bf48ba6f0f26a6da97854d31dcd37a89329bc0d60e205e",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 17.027565583004616,
+        "run_seconds": [
+          16.996927667001728,
+          16.958921499957796,
+          16.960556582955178
+        ],
+        "median_seconds": 16.960556582955178,
+        "token_rule_met": null
+      },
+      "selected": true
+    }
+  ],
+  "selected": [
+    "bf16-sorted-s16"
+  ],
+  "reason": null
+}

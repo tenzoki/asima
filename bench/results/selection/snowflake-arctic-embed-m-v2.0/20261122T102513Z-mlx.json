@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "mlx",
+  "kind": "embed",
+  "project_version": null,
+  "date": "2026-11-22T10:25:13Z",
+  "session": {
+    "id": "20261122T102513Z"
+  },
+  "request_set": {
+    "path": "bench/requests/snowflake-arctic-embed-m-v2.0/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "candidates": [],
+  "selected": [],
+  "reason": "the project cannot run the model: mlx-embeddings 0.1.0 has no model code for the architecture GteModel (model_type gte): mlx_embeddings.load raises 'Model type gte not supported', and the package's models directory holds bert, xlm_roberta, modernbert, qwen3 and others, no GTE"
+}

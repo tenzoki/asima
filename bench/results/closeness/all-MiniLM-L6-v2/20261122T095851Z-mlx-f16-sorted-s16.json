@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "all-MiniLM-L6-v2",
+  "project": "mlx",
+  "configuration": "f16-sorted-s16",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "f16-sorted-s16"
+  },
+  "kind": "embed",
+  "date": "2026-11-22T09:58:51Z",
+  "session": {
+    "id": "20261122T095851Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/all-MiniLM-L6-v2.jsonl",
+    "sha256": "d88ffcb97eea4b40bcad9fb00040f05b2fef0c77b457378a90d0b08f200a91ca"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "embed",
+    "precision": "f16",
+    "dtype": "mlx.core.float16",
+    "layout": "sorted",
+    "sequences_per_batch": "16",
+    "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+    "limit": 256,
+    "device": "Device(gpu, 0)",
+    "model_type": "bert",
+    "model_directory": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2",
+    "conversion": null,
+    "tokenizer": "BertTokenizer from the model directory's tokenizer.json",
+    "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+    "mask_dtype": "mlx.core.float16",
+    "pooling": "mean",
+    "pooling_source": "the last hidden state the package returns, pooled in this runner",
+    "normalise": "L2, in this runner; the last hidden state is cast to float32 before pooling and normalisation",
+    "dimension": 384,
+    "query_prefix": "",
+    "passage_prefix": "",
+    "over_limit": "shortened by the tokenizer to the first limit tokens, special tokens kept",
+    "configuration": "f16-sorted-s16",
+    "tokenizer_file": {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+      "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+      "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+      "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/all-MiniLM-L6-v2/closeness.json",
+    "sha256": "bcba5e6d14070c1ecb73da38d4d942ba9c5107ffb3208f871b96b69352e675bf"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/all-MiniLM-L6-v2/20261122T095851Z-mlx-f16-sorted-s16.json",
+    "sha256": "dc7e6e7aca9a6208dcd16e9a6fe276457566cbbbee87c25f600d0fd5578b9cee"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999971351169809,
+    "cosine_first_percentile": 0.9999974273381882,
+    "cosine_mean": 0.9999986560587849,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "583 tokens, over the limit of 256; the tokenizer cut the input to the first 256 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "583 tokens, over the limit of 256; the tokenizer cut the input to the first 256 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}
