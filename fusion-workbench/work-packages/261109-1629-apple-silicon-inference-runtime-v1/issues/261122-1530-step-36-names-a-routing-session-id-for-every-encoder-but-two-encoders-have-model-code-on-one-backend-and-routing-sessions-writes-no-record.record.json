@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "4effd22c-e3ba-49ac-a51f-aa90c0f523d6",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261122-1530-step-36-names-a-routing-session-id-for-every-encoder-but-two-encoders-have-model-code-on-one-backend-and-routing-sessions-writes-no-record.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

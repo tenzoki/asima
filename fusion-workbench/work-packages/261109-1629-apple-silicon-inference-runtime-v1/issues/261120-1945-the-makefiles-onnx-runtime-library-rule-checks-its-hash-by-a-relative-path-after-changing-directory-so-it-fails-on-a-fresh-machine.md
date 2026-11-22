@@ -9,3 +9,5 @@ A second inconsistency, found in the same session: companion plan 2's step 33 li
 Evidence: the user's terminal output on the M3 Max, 2026-11-20; `Makefile` lines 347–348; `bench/README.md` lines 146–147.
 
 Acceptance: the hash check names `$(CURDIR)/$@` (or runs from the project root), a run of the rule on a tree without the file passes the check, and the Makefile either sets `.DELETE_ON_ERROR` or the rule removes the file when its check fails. `make bench-selftest` and `make ort-go` exit 0. To be taken up before step 35, the next session at the M3 Max.
+
+Resolved: 2026-11-22, in companion step 34 — the rule's hash check names `$(CURDIR)/$@` and the rule removes the file on a failed check (`|| { rm -f $(CURDIR)/$@; exit 1; }`), chosen over a global `.DELETE_ON_ERROR`; shown on a tree without the file by step 34's Verification (`rm -f bench/vendor/ort/onnxruntime_arm64.dylib && make ort-go && test -f …`, exit 0, the file's SHA-256 the pin afterwards) and by a run with a wrong hash, which left no file. The plan's step 33 order was corrected in commit 829aafd.

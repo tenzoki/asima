@@ -716,8 +716,8 @@ fn sweep_kernel(
         ("kernel", Json::from(kernel.name())),
         ("tunables", Json::from(tunables)),
         ("m2_defaults", Json::from(kernel.m2_defaults().text())),
-        ("apple9_set", Json::from(kernel.apple9().macros.text())),
-        ("apple9_measured", Json::from(kernel.apple9().measured)),
+        ("apple9_set", Json::from(kernel.apple9().map(|set| set.macros.text()))),
+        ("apple9_measured", Json::from(kernel.apple9().is_some())),
         (
             "models",
             Json::from(

@@ -46,6 +46,29 @@ reason as its finding. The verdict is `pass` when every check passes.
                          class bench/harness/machine.py assigns this machine id
     disk                 at least 30 GiB free on the repository's volume, the
                          bar of the generative ladder and of the 9B's cache
+    load                 the one-minute load average of the machine block is
+                         under the machine check's bar `load_max` (3.0 by
+                         default, `LOAD_MAX=<bar>`), the bar every timed run
+                         starts behind (from plan step 34 on)
+
+The machine block is the checked machine reading every timed run starts
+behind (`bench/harness/machine.py`, `check`): it waits, for at most ten
+minutes, for three consecutive readings under the bars, and carries the bars
+with `checked: true` and the failures it found. The `load` check holds its
+load reading to its bar, so a setup record no longer passes on a machine too
+loaded to measure (on 2026-11-20, seven other agent sessions held the M3
+Max's load at about 12). The power source and the GPU reading stay in the
+block as they were read and do not decide the verdict.
+
+The toolchains that are not pinned
+----------------------------------
+
+`go version` and `uv --version` are recorded in `toolchains` beside the
+toolchains the checks hold (rustc against rust-toolchain.toml, the SDK
+against the build records). They are recorded and not held, as the plan's
+risk table states for versions no file pins: a difference between the two
+machines is reported by reading the two records, and does not fail the
+verdict. A tool that cannot be run is recorded with the reason.
 
 The state of the tree
 ---------------------
@@ -81,7 +104,8 @@ The record
 
     {
       "schema": 1, "kind": "setup_check", "date", "session": {"id"},
-      "machine": the machine state, unchecked (bench/harness/machine.py),
+      "machine": the checked machine reading with its bars (bench/harness/machine.py),
+      "toolchains": {"go": {"version", "reason"}, "uv": {"version", "reason"}},
       "chip_class": the class the runtime reports, null when it could not be read,
       "commit": HEAD, "required_commit": the --commit given, or null,
       "bundle": {"name", "sha256", "record"} of the newest bundle record, or null,
@@ -89,10 +113,13 @@ The record
       "verdict": "pass" | "fail"
     }
 
-`--check <dir>` holds every record there to this layout: the ten checks
-named once each in this order, the verdict following from them, and a
-reported chip class equal to the machine's wherever the chip-class check
-passed.
+`--check <dir>` holds every record there to this layout: the eleven checks
+named once each in this order, the verdict following from them, a reported
+chip class equal to the machine's wherever the chip-class check passed, a
+checked machine block, the `load` check's status following from its load
+and its bar, and both toolchains recorded. A record written before plan step
+34 has the first ten checks, no `load` check and no `toolchains`; it is
+admitted as it was written, and the check names it as older.
 """
 
 from __future__ import annotations
@@ -158,7 +185,15 @@ CHECK_NAMES = (
     "foreign_archives",
     "chip_class",
     "disk",
+    "load",
 )
+# The checks of a record written before plan step 34, which has no `load`
+# check and no `toolchains` (module header, `--check`).
+OLDER_CHECK_NAMES = CHECK_NAMES[:-1]
+OLDER = "written before plan step 34: no Go or uv version and no load check"
+
+# The toolchains recorded and not held (module header).
+TOOLCHAINS = {"go": ("go", "version"), "uv": ("uv", "--version")}
 
 _LOCK_LINE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\;]+)")
 _OLLAMA_VERSION = re.compile(r"version is (\S+)")
@@ -234,7 +269,7 @@ class Environment:
         return cls(
             root=root,
             run=lambda arguments: run_command(arguments, root),
-            machine_record=lambda: machines.read_unchecked().as_record(),
+            machine_record=lambda: machines.check().as_record(),
             runtime_chip_class=lambda: read_runtime_chip_class(root),
             free_bytes=lambda path: shutil.disk_usage(path).free,
             os_version=lambda: platform.mac_ver()[0],
@@ -537,6 +572,42 @@ def check_disk(environment: Environment) -> Check:
     return Check("disk", gib >= MINIMUM_FREE_GIB, f"{gib:.0f} GiB free, at least {MINIMUM_FREE_GIB} required", {"free_bytes": free, "minimum_gib": MINIMUM_FREE_GIB})
 
 
+def check_load(machine_record: Mapping[str, Any]) -> Check:
+    load = machine_record.get("load_average_1m")
+    bar = machine_record.get("load_max")
+    details = {
+        "load_average_1m": load,
+        "load_max": bar,
+        "checked": machine_record.get("checked"),
+        "machine_failures": list(machine_record.get("failures") or []),
+    }
+    if not isinstance(load, (int, float)) or not isinstance(bar, (int, float)):
+        return Check("load", False, "the machine block carries no load reading and bar", details)
+    # The machine check's own rule: a reading passes when it is under the bar.
+    passed = load < bar
+    finding = f"one-minute load average {load:.2f}, the machine check's bar {bar}"
+    if not passed:
+        finding += ": not under the bar; stop every other workload on the machine, agent sessions included, and run the check again"
+    return Check("load", passed, finding, details)
+
+
+def toolchain_versions(environment: Environment) -> dict[str, dict]:
+    """The versions of the toolchains recorded and not held (module header)."""
+    versions = {}
+    for name, arguments in TOOLCHAINS.items():
+        try:
+            completed = environment.run(arguments)
+        except SetupCheckError as error:
+            versions[name] = {"version": None, "reason": str(error)}
+            continue
+        line = (completed.stdout.strip() or completed.stderr.strip()).splitlines()
+        if completed.returncode != 0 or not line:
+            versions[name] = {"version": None, "reason": f"{' '.join(arguments)} exited {completed.returncode}: {completed.stderr.strip()[:200]}"}
+        else:
+            versions[name] = {"version": line[0], "reason": None}
+    return versions
+
+
 def guarded(name: str, function: Callable[[], Any]) -> Any:
     """Run one check; a check that cannot read what it checks fails with the reason."""
     try:
@@ -569,6 +640,7 @@ def run_checks(environment: Environment, required_commit: str | None, started: d
         chip, chip_class = chip
     checks.append(chip)
     checks.append(guarded("disk", lambda: check_disk(environment)))
+    checks.append(guarded("load", lambda: check_load(machine_record)))
     git = next(check for check in checks if check.name == "git")
     return {
         "schema": SCHEMA,
@@ -576,6 +648,7 @@ def run_checks(environment: Environment, required_commit: str | None, started: d
         "date": protocol.iso_date(started),
         "session": {"id": protocol.session_id(started)},
         "machine": machine_record,
+        "toolchains": toolchain_versions(environment),
         "chip_class": chip_class,
         "commit": git.details.get("head"),
         "required_commit": git.details.get("required_commit", required_commit),
@@ -609,7 +682,9 @@ def record_problems(record: Any) -> list[str]:
         problems.append("the machine block names no id")
         machine = {}
     checks = record.get("checks")
-    if not isinstance(checks, list) or [check.get("name") if isinstance(check, dict) else None for check in checks] != list(CHECK_NAMES):
+    names = [check.get("name") if isinstance(check, dict) else None for check in checks] if isinstance(checks, list) else None
+    older = is_older(record)
+    if names != list(CHECK_NAMES) and not older:
         problems.append(f"the checks are not {', '.join(CHECK_NAMES)}, once each in this order")
         return problems
     statuses = {check["name"]: check.get("status") for check in checks}
@@ -622,10 +697,46 @@ def record_problems(record: Any) -> list[str]:
         problems.append(f"the chip class {record.get('chip_class')!r} is not the class of {machine.get('id')}")
     if statuses.get("foreign_archives") == PASS and not isinstance(record.get("bundle"), dict):
         problems.append("the foreign archives passed and the record names no bundle")
+    if not older:
+        problems.extend(current_layout_problems(record, machine, statuses))
     return problems
 
 
-def check_records(directory: Path) -> tuple[int, list[str]]:
+def is_older(record: Mapping[str, Any]) -> bool:
+    """Whether a record has the layout of one written before plan step 34:
+    the first ten checks, and no toolchains."""
+    checks = record.get("checks")
+    if not isinstance(checks, list) or "toolchains" in record:
+        return False
+    return [check.get("name") if isinstance(check, dict) else None for check in checks] == list(OLDER_CHECK_NAMES)
+
+
+def current_layout_problems(record: Mapping[str, Any], machine: Mapping[str, Any], statuses: Mapping[str, Any]) -> list[str]:
+    """What a record written from plan step 34 on carries beyond the older
+    layout: the checked machine reading, the load check and the toolchains."""
+    problems = []
+    if machine.get("checked") is not True:
+        problems.append("the machine block is not the checked machine reading")
+    load, bar = machine.get("load_average_1m"), machine.get("load_max")
+    if isinstance(load, (int, float)) and isinstance(bar, (int, float)):
+        expected = PASS if load < bar else FAIL
+        if statuses.get("load") != expected:
+            problems.append(f"the load check is {statuses.get('load')!r}; a load of {load} against the bar {bar} gives {expected}")
+    elif statuses.get("load") == PASS:
+        problems.append("the load check passed without a load reading and a bar in the machine block")
+    toolchains = record.get("toolchains")
+    if not isinstance(toolchains, dict) or sorted(toolchains) != sorted(TOOLCHAINS):
+        problems.append(f"toolchains does not record {', '.join(TOOLCHAINS)}")
+    else:
+        for name, entry in toolchains.items():
+            if not isinstance(entry, dict) or not (isinstance(entry.get("version"), str) or isinstance(entry.get("reason"), str)):
+                problems.append(f"toolchains.{name} names neither a version nor the reason it has none")
+    return problems
+
+
+def check_records(directory: Path, older: list[Path] | None = None) -> tuple[int, list[str]]:
+    """Check every record in `directory`; the paths of the records of the
+    older layout are appended to `older` where it is given."""
     paths = sorted(directory.glob("*.json"))
     if not paths:
         return 0, [f"{directory}: no setup-check record"]
@@ -636,7 +747,10 @@ def check_records(directory: Path) -> tuple[int, list[str]]:
         except (OSError, ValueError) as error:
             problems.append(f"{path}: cannot be read: {error}")
             continue
-        problems.extend(f"{path}: {problem}" for problem in record_problems(record))
+        found = record_problems(record)
+        problems.extend(f"{path}: {problem}" for problem in found)
+        if not found and older is not None and is_older(record):
+            older.append(path)
     return len(paths), problems
 
 
@@ -651,12 +765,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
     group.add_argument("--check", metavar="DIRECTORY", type=Path, help="check the setup-check records in a directory")
     options = parser.parse_args(arguments)
     if options.check is not None:
-        count, problems = check_records(options.check)
+        older: list[Path] = []
+        count, problems = check_records(options.check, older)
         for problem in problems:
             print(f"FAILED  {problem}", file=sys.stderr)
         if problems:
             return 1
-        print(f"{options.check}: ok, {count} setup-check record(s)")
+        for path in older:
+            print(f"older   {path}: {OLDER}")
+        print(f"{options.check}: ok, {count} setup-check record(s), {len(older)} of them older")
         return 0
 
     root = Path.cwd()
@@ -664,6 +781,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     path = write_record(root, record)
     for check in record["checks"]:
         print(f"{check['status']:4}  {check['name']}: {check['finding']}")
+    for name, entry in record["toolchains"].items():
+        print(f"      {name}: {entry['version'] or entry['reason']} (recorded, not held)")
     print(f"{record['verdict']}: {record['machine']['id']}, chip class {record['chip_class']}, record {path.relative_to(root)}")
     return 0 if record["verdict"] == PASS else 1
 

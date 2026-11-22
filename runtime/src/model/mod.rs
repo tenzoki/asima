@@ -412,9 +412,9 @@ impl Libraries {
     /// set `variants` gives it; the host's cache returns a library an
     /// earlier load compiled for the same kernel and variant.
     pub fn compile(device: &Device, variants: VariantSet) -> Result<Libraries, Error> {
-        let compile = |kernel: Kernel| {
+        let compile = |kernel: Kernel| -> Result<Library, Error> {
             let variant = variants.variant(kernel);
-            device.compile_variant(kernel, variant.name(), &kernel.macros(variant))
+            Ok(device.compile_variant(kernel, variant.name(), &kernel.macros(variant)?)?)
         };
         Ok(Libraries {
             variants,

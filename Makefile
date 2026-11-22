@@ -345,7 +345,13 @@ ORT_LIBRARY_SHA256 = 2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c1
 bench/vendor/ort/libtokenizers.a:
 	mkdir -p bench/vendor/ort && curl -sSL -o bench/vendor/ort/libtokenizers.darwin-arm64.tar.gz $(ORT_TOKENIZERS_TGZ_URL) && echo "$(ORT_TOKENIZERS_TGZ_SHA256)  bench/vendor/ort/libtokenizers.darwin-arm64.tar.gz" | shasum -a 256 -c - && tar xzf bench/vendor/ort/libtokenizers.darwin-arm64.tar.gz -C bench/vendor/ort && echo "$(ORT_TOKENIZERS_A_SHA256)  $@" | shasum -a 256 -c -
 bench/vendor/ort/onnxruntime_arm64.dylib:
-	mkdir -p bench/vendor/ort && cd bench/ort-go && $(ORT_GO_ENV) go mod download && cp $(CURDIR)/bench/vendor/go-mod/github.com/yalue/onnxruntime_go@v1.28.0/test_data/onnxruntime_arm64.dylib $(CURDIR)/$@ && chmod u+w $(CURDIR)/$@ && echo "$(ORT_LIBRARY_SHA256)  $@" | shasum -a 256 -c -
+	mkdir -p bench/vendor/ort && cd bench/ort-go && $(ORT_GO_ENV) go mod download && cp $(CURDIR)/bench/vendor/go-mod/github.com/yalue/onnxruntime_go@v1.28.0/test_data/onnxruntime_arm64.dylib $(CURDIR)/$@ && chmod u+w $(CURDIR)/$@ && echo "$(ORT_LIBRARY_SHA256)  $(CURDIR)/$@" | shasum -a 256 -c - || { rm -f $(CURDIR)/$@; exit 1; }
+# The library's rule runs in bench/ort-go, so every path it names is
+# absolute: the hash check named the relative $@ there until companion plan
+# 261116-2028 step 34 and failed on a fresh machine (issue 261120-1945). A
+# failing step removes the file, so a second `make ort-go` never takes an
+# unchecked library as built; the rule removes it itself rather than the
+# whole file setting .DELETE_ON_ERROR, which would reach every file target.
 .PHONY: ort-go
 ## llamacpp: Clone llama.cpp at the pin of runtime/foreign-libraries.json into bench/vendor/llama.cpp, build the comparison build with Metal, the runner bench/llamacpp and the GGUF files under bench/vendor/gguf/ (plan steps 14, 15), and the library build for the list's deployment target and the ceiling of its cpu_targets (apple-m2, never the build machine) into install-lib/ with its build record under bench/results/llamacpp-build/ (layer plan step 6; plan step 28 of the second companion)
 llamacpp:
@@ -421,15 +427,18 @@ llamacpp-comparison:
 # from a build of its own. Needs the harness environment of `make venv` and
 # the models of `make fetch-models` for the converter.
 .PHONY: llamacpp-comparison
-## setup-check: Check that this machine is set up as a measurement machine and write the setup-check record under bench/results/setup-check/ (COMMIT)
+## setup-check: Check that this machine is set up as a measurement machine and write the setup-check record under bench/results/setup-check/ (COMMIT; LOAD_MAX)
 setup-check: asirl-go
-	python3 -B -m bench.harness.setup_check $(if $(COMMIT),--commit $(COMMIT))
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.setup_check $(if $(COMMIT),--commit $(COMMIT))
 # Companion plan 261116-2028, step 31 (bench/harness/setup_check.py, whose
 # header names every check): git HEAD and the tree, the Rust toolchain,
 # Xcode's SDK and the macOS version, the venv against the lock, the models
 # (as `make verify-models`), the frozen sets, the comparison projects'
 # versions, the foreign files against the newest bundle record, the chip
-# class the runtime reports through the runner's `info`, and the free disk.
+# class the runtime reports through the runner's `info`, the free disk, and
+# from step 34 on the one-minute load under the machine check's bar
+# (LOAD_MAX), read through the checked machine reading; the Go and uv
+# versions are recorded and not held.
 # The runner is built first against the current library. COMMIT=<sha> is
 # the form for a session of record: HEAD must be that commit and nothing
 # may be uncommitted. `python3 -B -m bench.harness.setup_check --check
@@ -601,6 +610,37 @@ asirl-session: asirl-go
 # directions for each pair; `python3 -B -m bench.harness.asirl_session
 # --check bench/results/asirl-sessions` checks it.
 .PHONY: asirl-session
+## variant-selection: On the M3 Max, select the Apple9 kernel variants that ship for one model, one asirl-only session per candidate by its share of the GPU time (MODEL; LOAD_MAX)
+variant-selection: asirl-go
+	@test -n "$(MODEL)" || { echo "MODEL is required: an own-capable encoder by its name or directory, for example all-MiniLM-L6-v2" >&2; exit 2; }
+	$(call LINK_METALLIB,target/release/deps)
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.variant_selection --model $(MODEL)
+# Companion plan 261116-2028, step 34 (bench/harness/variant_selection.py,
+# whose header states the procedure). It refuses to run unless the runner
+# reports the chip class m3. The stage shares come from one timed pass with
+# the M2 defaults (the ignored test stage_shares_of_one_timed_pass of
+# runtime/tests/variants.rs, in release); then the closeness of own-f16 and
+# of each extended set through asirl's adapter, written under
+# bench/results/closeness/ without a selection record, and one session of
+# the current set against the extended set per candidate under
+# bench/results/asirl-sessions/. The record goes to
+# bench/results/variant-selection/<model>/<session id>.json with the order,
+# the shares, each session's verdict and the set that ships;
+# `python3 -B -m bench.harness.variant_selection --check
+# bench/results/variant-selection` checks it.
+.PHONY: variant-selection
+## routing-sessions: On the M3 Max, time asirl's configurations with model code per encoder in one asirl-only session and report the M3 class's candidate entry (PART=encoders; MODEL; LOAD_MAX)
+routing-sessions: asirl-go
+	@test "$(PART)" = encoders || { echo "PART=encoders is required" >&2; exit 2; }
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.routing_sessions --part $(PART) $(if $(MODEL),--model $(MODEL))
+# Companion plan 261116-2028, step 34 (bench/harness/routing_sessions.py).
+# Per encoder: the configurations of the capability list with model code,
+# the own path with the set the newest variant-selection record of this
+# machine ships, a closeness record of each, and one session over those
+# that pass under bench/results/asirl-sessions/; the lowest median is
+# printed as the candidate entry, which step 36 writes. A model with one
+# configuration is reported without a session. MODEL=<m> runs one encoder.
+.PHONY: routing-sessions
 ## mem: Measure asirl's peak memory per model against the budgets of C8 and write the memory records (MODEL or PART; CONFIGURATIONS; LOAD_MAX)
 mem: asirl-go
 	@test -n "$(MODEL)$(PART)" || { echo "MODEL=<name> or PART=encoders is required" >&2; exit 2; }

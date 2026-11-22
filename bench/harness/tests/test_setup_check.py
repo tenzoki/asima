@@ -1,7 +1,8 @@
 """The setup check over a scratch repository and stand-in commands: a
 machine set up as the M2 Max passes; each check fails on its own fault and
 the others still run; the tree's groups; the strict form for a session of
-record; and the record check."""
+record; the Go and uv versions recorded and not held; the load bar held;
+and the record check, which admits a record of the older layout."""
 
 from __future__ import annotations
 
@@ -26,7 +27,14 @@ HEAD = "a" * 40
 OTHER = "b" * 40
 LLAMACPP_COMMIT = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
 ORT_LIBRARY_BYTES = b"onnxruntime"
-M2_MAX = {"id": "apple-m2-max-64gb", "chip": "Apple M2 Max", "memory_bytes": 64 * machines.GIB, "chip_class": "m2"}
+# The checked machine reading (machine.check().as_record()), idle.
+M2_MAX = {
+    "id": "apple-m2-max-64gb", "chip": "Apple M2 Max", "memory_bytes": 64 * machines.GIB, "chip_class": "m2",
+    "os_version": "27.2", "power_source": "AC Power", "load_average_1m": 1.42, "gpu_utilisation_percent": 1.0,
+    "load_max": 3.0, "gpu_max_percent": 5.0, "checked": True, "failures": [], "wait": None,
+}
+GO_VERSION = "go version go1.26.0 darwin/arm64"
+UV_VERSION = "uv 0.10.10 (8c730aaad 2026-03-13)"
 LOCK = """# a lock file
 mlx==0.32.4 \\
     --hash=sha256:00
@@ -97,6 +105,8 @@ class Commands:
         self.models = Completed(0, "fetching nothing\n10 in-place, 102 verified\n", "")
         self.ollama = Completed(0, "", "Warning: could not connect to a running Ollama instance\nWarning: client version is 0.40.0\n")
         self.resolved = {HEAD: HEAD, OTHER: OTHER, "a" * 12: HEAD}
+        self.go: Completed | None = Completed(0, GO_VERSION + "\n", "")
+        self.uv: Completed | None = Completed(0, UV_VERSION + "\n", "")
         self.calls: list[tuple[str, ...]] = []
 
     def __call__(self, arguments: Sequence[str]) -> Completed:
@@ -121,6 +131,11 @@ class Commands:
             return self.models
         if arguments == ("ollama", "--version"):
             return self.ollama
+        if arguments in (("go", "version"), ("uv", "--version")):
+            answer = self.go if arguments[0] == "go" else self.uv
+            if answer is None:
+                raise setup_check.SetupCheckError(f"{arguments[0]} is not installed")
+            return answer
         raise AssertionError(f"an unexpected command: {arguments}")
 
 
@@ -334,7 +349,81 @@ class SetupCheckTest(unittest.TestCase):
         self.free = 29 * machines.GIB
         self.assertEqual(self.failing(self.run_checks()), ["disk"])
 
+    # --- the toolchains recorded and not held, and the load bar ---
+
+    def test_go_and_uv_are_recorded_and_not_held(self):
+        record = self.run_checks()
+        self.assertEqual(
+            record["toolchains"],
+            {"go": {"version": GO_VERSION, "reason": None}, "uv": {"version": UV_VERSION, "reason": None}},
+        )
+        self.assertEqual(record["verdict"], "pass")
+        # Another version, or no tool at all, is recorded and does not fail.
+        self.commands.go = Completed(0, "go version go1.27.1 darwin/arm64\n", "")
+        self.commands.uv = None
+        record = self.run_checks()
+        self.assertEqual(record["toolchains"]["go"]["version"], "go version go1.27.1 darwin/arm64")
+        self.assertEqual(record["toolchains"]["uv"], {"version": None, "reason": "uv is not installed"})
+        self.assertEqual(record["verdict"], "pass")
+        self.assertEqual(setup_check.record_problems(record), [])
+
+    def test_a_load_above_the_bar_fails_the_verdict(self):
+        self.machine = {**M2_MAX, "load_average_1m": 11.81, "failures": ["one-minute load average 11.81 is not under 3.0"]}
+        record = self.run_checks()
+        self.assertEqual(self.failing(record), ["load"])
+        self.assertEqual(record["verdict"], "fail")
+        load = self.check(record, "load")
+        self.assertIn("11.81", load["finding"])
+        self.assertIn("not under the bar", load["finding"])
+        self.assertEqual(load["details"]["load_max"], 3.0)
+        self.assertEqual(setup_check.record_problems(record), [])
+        # At the bar is not under it, as the machine check holds it.
+        self.machine = {**M2_MAX, "load_average_1m": 3.0}
+        self.assertEqual(self.failing(self.run_checks()), ["load"])
+        # The bar the record carries is the one held: LOAD_MAX=12 admits 11.81.
+        self.machine = {**M2_MAX, "load_average_1m": 11.81, "load_max": 12.0}
+        self.assertEqual(self.failing(self.run_checks()), [])
+
+    def test_the_machine_block_is_the_checked_reading(self):
+        environment = setup_check.Environment.of_this_machine(self.root)
+        report = machines.MachineReport(
+            state=machines.MachineState("Apple M3 Max", 128 * machines.GIB, "27.2", "AC Power", 1.4, 1.0), checked=True, failures=()
+        )
+        with mock.patch.object(machines, "check", return_value=report) as checked:
+            block = environment.machine_record()
+        checked.assert_called_once_with()
+        self.assertEqual((block["id"], block["checked"], block["load_max"]), ("apple-m3-max-128gb", True, 3.0))
+
     # --- the record check ---
+
+    def test_a_record_of_the_older_layout_is_admitted_and_named(self):
+        directory = self.root / "bench/results/setup-check"
+        record = self.run_checks()
+        older = {**record, "checks": record["checks"][:-1], "machine": {**record["machine"], "checked": False}}
+        del older["toolchains"]
+        self.assertTrue(setup_check.is_older(older))
+        self.assertEqual(setup_check.record_problems(older), [])
+        write_json(directory / "20261120T192517Z.json", older)
+        setup_check.write_record(self.root, record)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(setup_check.main(["--check", str(directory)]), 0)
+        self.assertIn(f"older   {directory / '20261120T192517Z.json'}: written before plan step 34", output.getvalue())
+        self.assertIn("2 setup-check record(s), 1 of them older", output.getvalue())
+
+    def test_a_current_record_needs_the_checked_reading_the_load_check_and_the_toolchains(self):
+        record = self.run_checks()
+        for name, change in {
+            "unchecked": lambda r: r["machine"].update(checked=False),
+            "load status": lambda r: next(c for c in r["checks"] if c["name"] == "load").update(status="fail"),
+            "toolchains": lambda r: r.pop("toolchains"),
+            "a toolchain": lambda r: r["toolchains"].update(go={"version": None, "reason": None}),
+            "older checks with toolchains": lambda r: r["checks"].pop(),
+        }.items():
+            changed = json.loads(json.dumps(record))
+            change(changed)
+            with self.subTest(name):
+                self.assertNotEqual(setup_check.record_problems(changed), [])
+
 
     def test_the_record_check_finds_a_verdict_the_checks_do_not_give(self):
         record = self.run_checks()
