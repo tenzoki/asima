@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "1d0dc0bf-fe42-4f25-aef0-74790ea8ad26",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261122-1607-qwen3s-asirl-compare-record-names-no-llama-cpp-version-and-its-budget-estimate-is-sized-for-n-ctx-32768.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}
