@@ -21,6 +21,10 @@
 //! tokenizers themselves, a `tokenizer.json` read into typed stages and the
 //! text put through them as the reference library does it.
 //!
+//! `template` is the chat-template interpreter of the generative models: a
+//! model's `chat_template.jinja` read into a syntax tree, every construct
+//! outside the set the published templates use refused by name and place.
+//!
 //! A model is loaded by `model` (`Model::load`: the files read, the memory
 //! budget checked before any GPU buffer exists, the weights wrapped and
 //! bound to the typed path of the architecture, `model::encoder_bert` for
@@ -83,6 +87,7 @@ pub mod model;
 pub mod pipeline;
 pub mod route;
 pub mod sha256;
+pub mod template;
 pub mod tokenizer;
 pub mod unicode;
 pub mod weights;
