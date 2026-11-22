@@ -73,6 +73,13 @@ pub const MLP_SOURCE: &str = concat!(
 pub const ROUTINE_SOURCES: [&str; 7] =
     [LINEAR_SOURCE, ATTENTION_SOURCE, NORM_SOURCE, EMBED_SOURCE, POOL_SOURCE, GATE_SOURCE, MLP_SOURCE];
 
+/// The kernels of the `nvfp4` quantiser ([`routines::nvfp4`]). It stands
+/// outside [`ROUTINE_SOURCES`] and the variant table: its library is compiled
+/// by [`Device::compile_safe`], with safe math, and the source switches
+/// floating-point contraction off, so that its float32 arithmetic is the CPU
+/// reference's operation for operation.
+pub const NVFP4_SOURCE: &str = include_str!("../../gpu/kernels/nvfp4.metal");
+
 /// The largest number of bytes [`Pass::set_bytes`] binds; Metal's limit.
 pub const MAX_INLINE_BYTES: usize = 4096;
 
@@ -231,6 +238,17 @@ impl Device {
         let source = CString::new(source).map_err(|_| Error("the shader source holds a NUL byte".to_string()))?;
         let mut raw: *mut host::MhLibrary = ptr::null_mut();
         host_call!(|error| host::mh_library_compile(self.raw.as_ptr(), source.as_ptr(), &raw mut raw, error))?;
+        Ok(Library { raw: handle(raw)?, macros: None })
+    }
+
+    /// Compiles Metal Shading Language source into a library with safe math
+    /// (`MTLMathModeSafe`, IEEE 754 division, no fast-math rewrites) and the
+    /// precise math functions, uncached: the options of a kernel whose
+    /// float32 results are specified bit for bit ([`NVFP4_SOURCE`]).
+    pub fn compile_safe(&self, source: &str) -> Result<Library, Error> {
+        let source = CString::new(source).map_err(|_| Error("the shader source holds a NUL byte".to_string()))?;
+        let mut raw: *mut host::MhLibrary = ptr::null_mut();
+        host_call!(|error| host::mh_library_compile_safe(self.raw.as_ptr(), source.as_ptr(), &raw mut raw, error))?;
         Ok(Library { raw: handle(raw)?, macros: None })
     }
 

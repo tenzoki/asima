@@ -16,6 +16,7 @@ pub mod gate;
 pub mod linear;
 pub mod mlp;
 pub mod norm;
+pub mod nvfp4;
 pub mod pool;
 
 use super::Error;

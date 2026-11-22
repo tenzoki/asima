@@ -70,6 +70,12 @@ unsafe extern "C" {
         out: *mut *mut MhLibrary,
         error: *mut *mut c_char,
     ) -> MhStatus;
+    pub(crate) fn mh_library_compile_safe(
+        device: *mut MhDevice,
+        source: *const c_char,
+        out: *mut *mut MhLibrary,
+        error: *mut *mut c_char,
+    ) -> MhStatus;
     pub(crate) fn mh_library_release(library: *mut MhLibrary);
     pub(crate) fn mh_library_compile_cached(
         device: *mut MhDevice,

@@ -92,6 +92,13 @@ void mh_buffer_release(mh_buffer *buffer);
 
 /* Compiles a library from Metal Shading Language source. */
 mh_status mh_library_compile(mh_device *device, const char *source, mh_library **out, char **error);
+/* Compiles a library with safe math (MTLMathModeSafe: no fast-math
+ * rewrites, IEEE 754 division) and the precise math functions, for a kernel
+ * whose float32 results are specified bit for bit against a CPU reference
+ * (runtime/gpu/kernels/nvfp4.metal). Floating-point contraction is the
+ * source's to switch off, with its own pragma; this call does not cache.
+ * runtime/tests/kernel_nvfp4.rs exercises it, not the GPU self-test. */
+mh_status mh_library_compile_safe(mh_device *device, const char *source, mh_library **out, char **error);
 void mh_library_release(mh_library *library);
 /* Compiles a library with the given preprocessor macros
  * (MTLCompileOptions.preprocessorMacros, each an unsigned integer), or

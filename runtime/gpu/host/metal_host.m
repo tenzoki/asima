@@ -226,13 +226,13 @@ void mh_buffer_release(mh_buffer *buffer) {
 
 /* --- Libraries and pipelines ------------------------------------------------- */
 
-mh_status mh_library_compile(mh_device *device, const char *source, mh_library **out, char **error) {
-    MH_TRY
+/* Compiles `source` with `options` into a library handle. */
+static mh_status compile_library(mh_device *device, const char *source, MTLCompileOptions *options, mh_library **out,
+                                 char **error) {
     NSString *text = [NSString stringWithUTF8String:source];
     if (text == nil) {
         return fail(error, @"the shader source is not UTF-8");
     }
-    MTLCompileOptions *options = [MTLCompileOptions new];
     NSError *reason = nil;
     id<MTLLibrary> library = [HANDLE(MHDevice, device).device newLibraryWithSource:text options:options error:&reason];
     if (library == nil) {
@@ -244,6 +244,20 @@ mh_status mh_library_compile(mh_device *device, const char *source, mh_library *
     handle.pipelines = [NSMutableDictionary new];
     *out = (mh_library *)CFBridgingRetain(handle);
     return MH_OK;
+}
+
+mh_status mh_library_compile(mh_device *device, const char *source, mh_library **out, char **error) {
+    MH_TRY
+    return compile_library(device, source, [MTLCompileOptions new], out, error);
+    MH_CATCH(error)
+}
+
+mh_status mh_library_compile_safe(mh_device *device, const char *source, mh_library **out, char **error) {
+    MH_TRY
+    MTLCompileOptions *options = [MTLCompileOptions new];
+    options.mathMode = MTLMathModeSafe;
+    options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+    return compile_library(device, source, options, out, error);
     MH_CATCH(error)
 }
 

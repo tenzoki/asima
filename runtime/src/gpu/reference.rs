@@ -4,6 +4,10 @@
 //! paths never call the routine references; the conversions are exact and
 //! may be used anywhere.
 //!
+//! The nvfp4 reference is the exception to the f64 rule: the quantiser's
+//! output is specified bit for bit, so its reference is the kernel's float32
+//! arithmetic written in Rust, operation for operation (`nvfp4_quantize`).
+//!
 //! The attention reference takes an optional list of rows, because a full
 //! reference at 8 192 tokens would cost minutes in scalar f64 while
 //! every row of the kernel runs the same code: the test checks every row of
@@ -16,6 +20,7 @@ use super::routines::attention::AttentionShape;
 use super::routines::embed::EmbedShape;
 use super::routines::linear::{Activation, LinearShape};
 use super::routines::norm::{NormKind, NormShape};
+use super::routines::nvfp4::{self, Nvfp4Amaxes, Nvfp4Shape, Nvfp4Tensor};
 use super::routines::pool::{PoolShape, Pooling};
 
 unsafe extern "C" {
@@ -406,6 +411,153 @@ pub fn pool_normalise(
     }
 }
 
+// --- nvfp4 ----------------------------------------------------------------------
+//
+// The CPU form of `runtime/gpu/kernels/nvfp4.metal`, which is `gen.py`'s
+// `nvfp4_modelopt` at `de439e7`. Every float32 operation is the kernel's and
+// `gen.py`'s, in their order: the block scale `e4m3(c) · gs`, the quotient
+// `w / bs`, the error `Σ (q · bs − w)²` summed from 0 element by element (the
+// per-thread loop of MLX's row reduction, `thread_reduce` in
+// `reduction/reduce_row.h` of MLX 0.32.4), the recast
+// `((G_sweep · (e4m3(c) / 448)) / 6 · 448) / (G_export / 6)`. Rust rounds
+// every f32 operation once and never contracts a product and a sum.
+
+/// The largest positive finite e4m3 code (448).
+pub const E4M3_LARGEST_CODE: u8 = 0x7e;
+
+/// The smallest positive e4m3 value, 2^-9, the lower clamp of the recast.
+pub const E4M3_SMALLEST: f32 = 0.001_953_125;
+
+/// The largest finite e4m3 value.
+pub const E4M3_LARGEST: f32 = 448.0;
+
+/// The fp4 (e2m1) magnitudes by code.
+pub const FP4_MAGNITUDES: [f32; 8] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0];
+
+/// The rounding bounds of MLX's `fp4_e2m1` (`fp4.h`) as (bound, inclusive):
+/// a magnitude above a bound, or at an inclusive one, takes the next code.
+pub const FP4_BOUNDS: [(f32, bool); 7] =
+    [(0.25, false), (0.75, true), (1.25, false), (1.75, true), (2.5, false), (3.5, true), (5.0, false)];
+
+/// The value of a non-negative e4m3 code, 0 to 126; exact.
+///
+/// # Panics
+/// For a code above 126, which is no finite non-negative value.
+#[must_use]
+pub fn e4m3_value(code: u8) -> f32 {
+    assert!(code <= E4M3_LARGEST_CODE, "e4m3 code {code:#04x} is no finite non-negative value");
+    let exponent = u32::from(code >> 3);
+    let mantissa = u32::from(code & 7);
+    if exponent == 0 {
+        return mantissa as f32 * E4M3_SMALLEST;
+    }
+    f32::from_bits(((exponent + 120) << 23) | (mantissa << 20))
+}
+
+/// The fp4 code of `scaled` with the bounds of MLX's `fp4_e2m1` (the sign in
+/// bit 3, set for every value below zero) and the code's value.
+#[must_use]
+pub fn fp4_code(scaled: f32) -> (u8, f32) {
+    let magnitude = scaled.abs();
+    let code = FP4_BOUNDS
+        .iter()
+        .filter(|&&(bound, inclusive)| if inclusive { magnitude >= bound } else { magnitude > bound })
+        .count();
+    let value = FP4_MAGNITUDES[code];
+    if scaled < 0.0 { (code as u8 + 8, -value) } else { (code as u8, value) }
+}
+
+/// The squared error of a block at the block scale `block_scale`:
+/// `Σ (q · bs − w)²` with q the fp4 value of `w / bs`, summed from 0 in
+/// element order.
+#[must_use]
+pub fn nvfp4_block_error(block: &[f32; 16], block_scale: f32) -> f32 {
+    let mut error = 0.0f32;
+    for &w in block {
+        let (_, value) = fp4_code(w / block_scale);
+        let difference = value * block_scale - w;
+        error += difference * difference;
+    }
+    error
+}
+
+/// The searched block scale: of the e4m3 codes 1 to 126, the one whose block
+/// scale `e4m3(c) · sweep_scale` gives the smallest error, the lowest on an
+/// exact tie.
+#[must_use]
+pub fn nvfp4_search(block: &[f32; 16], sweep_scale: f32) -> u8 {
+    let mut best_error = f32::INFINITY;
+    let mut best = 0u8;
+    for candidate in 1..=E4M3_LARGEST_CODE {
+        let error = nvfp4_block_error(block, e4m3_value(candidate) * sweep_scale);
+        if error < best_error {
+            best_error = error;
+            best = candidate;
+        }
+    }
+    best
+}
+
+/// The export recast of a searched code before its rounding:
+/// `clamp(((G_sweep · (e4m3(c) / 448)) / 6 · 448) / (G_export / 6), 2^-9, 448)`.
+#[must_use]
+pub fn nvfp4_recast(searched: u8, amaxes: Nvfp4Amaxes) -> f32 {
+    let block_amax = amaxes.sweep * (e4m3_value(searched) / E4M3_LARGEST);
+    let recast = ((block_amax / 6.0) * E4M3_LARGEST) / (amaxes.export / 6.0);
+    let recast = if recast < E4M3_SMALLEST { E4M3_SMALLEST } else { recast };
+    if recast > E4M3_LARGEST { E4M3_LARGEST } else { recast }
+}
+
+/// The e4m3 code of the value nearest `x`, the upper on an exact midpoint,
+/// for 2^-9 ≤ x ≤ 448: the number of midpoints of neighbouring codes at or
+/// below `x`, each exact in float32.
+#[must_use]
+#[allow(clippy::manual_midpoint, reason = "the kernel's and gen.py's operations: a sum, then a halving")]
+pub fn e4m3_round_half_up(x: f32) -> u8 {
+    (0..E4M3_LARGEST_CODE).filter(|&k| x >= (e4m3_value(k) + e4m3_value(k + 1)) / 2.0).count() as u8
+}
+
+/// max |w| over bf16 values as float32, by the bits of |w| (the kernel's
+/// reduction): exact for finite values, and a NaN's bits for a NaN.
+#[must_use]
+pub fn nvfp4_amax(weight: &[u16]) -> f32 {
+    f32::from_bits(weight.iter().map(|&bits| (u32::from(bits) << 16) & 0x7fff_ffff).max().unwrap_or(0))
+}
+
+/// The nvfp4 quantisation of a bf16 matrix under `ModelOpt`'s rule, the
+/// kernel's function (`runtime/gpu/kernels/nvfp4.metal`): the search at
+/// `amaxes.sweep`'s global scale, the recast against `amaxes.export`, the
+/// codes at the exported scale, packed in `mx.quantize`'s layout.
+///
+/// # Panics
+/// When the shape holds no whole blocks or `weight` is shorter than it.
+#[must_use]
+pub fn nvfp4_quantize(shape: &Nvfp4Shape, weight: &[u16], amaxes: Nvfp4Amaxes) -> Nvfp4Tensor {
+    let group = nvfp4::GROUP as usize;
+    assert!((shape.columns as usize).is_multiple_of(group), "the columns hold whole blocks");
+    assert!(weight.len() >= shape.elements(), "the weight is shorter than its shape");
+    let sweep_scale = nvfp4::global_scale(amaxes.sweep);
+    let export_scale = nvfp4::global_scale(amaxes.export);
+    let mut codes = Vec::with_capacity(shape.code_words());
+    let mut scales = Vec::with_capacity(shape.blocks());
+    for chunk in weight[..shape.elements()].chunks_exact(group) {
+        let mut block = [0.0f32; 16];
+        for (value, &bits) in block.iter_mut().zip(chunk) {
+            *value = bf16_to_f32(bits);
+        }
+        let scale = e4m3_round_half_up(nvfp4_recast(nvfp4_search(&block, sweep_scale), amaxes));
+        let block_scale = e4m3_value(scale) * export_scale;
+        let mut packed = [0u32; 2];
+        for (i, &w) in block.iter().enumerate() {
+            let (code, _) = fp4_code(w / block_scale);
+            packed[i / 8] |= u32::from(code) << (4 * (i % 8));
+        }
+        codes.extend_from_slice(&packed);
+        scales.push(scale);
+    }
+    Nvfp4Tensor { codes, scales, global_scale: export_scale }
+}
+
 // --- 16-bit formats ------------------------------------------------------------
 
 /// `value >> shift`, rounded to nearest with ties to even.
@@ -481,6 +633,7 @@ pub fn f32_to_bf16(value: f32) -> u16 {
 }
 
 #[cfg(test)]
+#[allow(clippy::float_cmp, reason = "the nvfp4 values are exact and compared exactly")]
 mod tests {
     use super::*;
 
@@ -531,6 +684,68 @@ mod tests {
             }
             assert_eq!(f32_to_bf16(value), bits, "bits {bits:#06x} round trip");
         }
+    }
+
+    #[test]
+    fn the_e4m3_values_run_from_two_to_the_minus_nine_to_448() {
+        assert_eq!(e4m3_value(0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(e4m3_value(1), 2f32.powi(-9));
+        assert_eq!(e4m3_value(7), 7.0 * 2f32.powi(-9), "the largest subnormal");
+        assert_eq!(e4m3_value(8), 2f32.powi(-6), "the smallest normal");
+        assert_eq!(e4m3_value(0x38), 1.0);
+        assert_eq!(e4m3_value(0x3c), 1.5);
+        assert_eq!(e4m3_value(E4M3_LARGEST_CODE), 448.0);
+        for code in 1..=E4M3_LARGEST_CODE {
+            assert!(e4m3_value(code) > e4m3_value(code - 1), "code {code} raises the value");
+            assert_eq!(e4m3_round_half_up(e4m3_value(code)), code, "a value rounds to its own code");
+        }
+        // 42 lies halfway between 40 and 44 and takes the upper.
+        assert_eq!(e4m3_value(e4m3_round_half_up(42.0)), 44.0);
+        assert_eq!(e4m3_value(e4m3_round_half_up(41.999_996)), 40.0);
+        assert_eq!(e4m3_round_half_up(E4M3_SMALLEST), 1);
+    }
+
+    #[test]
+    fn fp4_rounds_at_mlx_bounds_with_the_sign_in_bit_three() {
+        for (scaled, code, value) in [
+            (0.0f32, 0u8, 0.0f32),
+            (0.25, 0, 0.0),
+            (0.250_000_03, 1, 0.5),
+            (0.75, 2, 1.0),
+            (0.749_999_94, 1, 0.5),
+            (1.25, 2, 1.0),
+            (1.75, 4, 2.0),
+            (2.5, 4, 2.0),
+            (3.5, 6, 4.0),
+            (5.0, 6, 4.0),
+            (5.000_000_5, 7, 6.0),
+            (100.0, 7, 6.0),
+            (-0.1, 8, -0.0),
+            (-5.0, 14, -4.0),
+        ] {
+            let (got_code, got_value) = fp4_code(scaled);
+            assert_eq!((got_code, got_value.to_bits()), (code, value.to_bits()), "{scaled}");
+        }
+        assert_eq!(fp4_code(-0.0).0, 0, "negative zero is not below zero");
+    }
+
+    #[test]
+    fn equal_amaxes_return_the_searched_scale_and_a_zero_block_takes_the_lowest() {
+        let amaxes = Nvfp4Amaxes::own(0.328_125);
+        for code in 1..=E4M3_LARGEST_CODE {
+            assert_eq!(e4m3_round_half_up(nvfp4_recast(code, amaxes)), code, "code {code}");
+        }
+        assert_eq!(nvfp4_search(&[0.0; 16], nvfp4::global_scale(1.0)), 1, "every candidate ties at zero error");
+        // One row of two blocks: zeros, then sixteen copies of the amax, which
+        // the largest scale represents exactly as the fp4 value 6.
+        let one = f32_to_bf16(0.328_125);
+        let mut weight = vec![0u16; 32];
+        weight[16..].fill(one);
+        let tensor = nvfp4_quantize(&Nvfp4Shape { rows: 1, columns: 32 }, &weight, amaxes);
+        assert_eq!(tensor.scales, [1, E4M3_LARGEST_CODE]);
+        assert_eq!(tensor.codes, [0, 0, 0x7777_7777, 0x7777_7777]);
+        assert_eq!(tensor.global_scale, 0.328_125 * nvfp4::GLOBAL_SCALE_FACTOR);
+        assert_eq!(nvfp4_amax(&[f32_to_bf16(-2.5), one]), 2.5);
     }
 
     #[test]
