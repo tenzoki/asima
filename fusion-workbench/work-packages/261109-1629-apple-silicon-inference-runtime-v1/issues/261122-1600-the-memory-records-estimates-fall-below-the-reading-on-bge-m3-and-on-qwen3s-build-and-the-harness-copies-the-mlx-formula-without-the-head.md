@@ -1,0 +1,13 @@
+The memory records' estimates fall below the reading on bge-m3 and on Qwen3's build, and the harness copies the MLX formula without the head term
+---
+Layer step 16 (`261115-1524-plan-asirl-three-backend-layer-v1.md`) wrote the M2 Max's memory records of the nine encoders (`bench/results/memory/<model>/20261122T1341–1344xxZ-asirl-*.json`). Every reading is within 12 and 5 GiB, but three estimate findings stand:
+
+1. **bge-m3 (mlx-f16): the estimate is 498.7 MB below the reading** — estimate 3 436 396 560 bytes against a reading (the footprint alone, as ruled for MLX) of 3 935 064 936. Layer step 8 ruled an estimate below its reading a defect; `bench/harness/memory.py` says the same. The budget refuses a model on the estimate before any GPU memory exists, so an estimate below the reading can admit a model the device cannot hold.
+2. **Qwen3-Embedding-0.6B (llamacpp-f16): the build estimate is far below the build reading** — `Need::estimate_build` 352 823 296 bytes against the ruled build reading (the footprint of the load that built) 3 954 954 896. Either the estimate leaves out terms the build holds, or the ruled reading includes the whole load and the two do not measure the same thing; which it is is not yet known.
+3. **The harness re-implements the MLX estimate in Python** (`bench/harness/memory.py` `mlx_estimate`, lines 518–540) instead of reading the runtime's, and that copy has no head term. Commit 4712642 (issue 261118-0719) added the head to `runtime/src/weights/budget.rs` only, so the records of bge-m3-zeroshot-v2.0-c and xlm-roberta-base-mapa_coarse-ner carry the old copies figures (1 133 410 304 and 554 906 112 instead of 1 135 513 604 and 554 926 106). A second copy of the formula is what let the two drift.
+---
+**Filed by:** orchestrator, Kai Stalmann <ks@qantr.com>
+
+Evidence: layer step 16's report, 2026-11-22; the memory records above; `bench/harness/memory.py` lines 518–540; `runtime/src/weights/budget.rs`.
+
+Acceptance: the harness records the runtime's own estimate (one formula, not two), or a test holds the Python copy equal to the runtime's on every model; bge-m3's MLX estimate is at or above its reading with the missing term named; for Qwen3's build, the estimate and the reading measure the same thing, with the estimate at or above it or the ruled build reading's definition stated against the spec (C5.9); new memory records for the affected models, committed as written, beside the 2026-11-22 ones. `make build && make test && make lint && make bench-selftest && python3 -B -m bench.harness.memory --check bench/results/memory` exit 0. To be taken up before the M3 Max's memory records (companion step 37) and before the layer plan's closing review.

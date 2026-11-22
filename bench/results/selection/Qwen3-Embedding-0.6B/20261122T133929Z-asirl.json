@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "asirl",
+  "kind": "embed",
+  "project_version": "0.1.0+471264240f87",
+  "date": "2026-11-22T13:39:29Z",
+  "session": {
+    "id": "20261122T133929Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c"
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  },
+  "candidates": [
+    {
+      "name": "llamacpp-f16",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 471264240f87909dddcb92acd90e1157a26f8ebf; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 1024,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 32768,
+        "memory_limit": "the machine's own figure",
+        "normalise": "L2, in the runtime's llama.cpp path over the pooled float32 vector, accumulated in float64",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "last_token",
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "llamacpp-f16",
+        "chip_class": "m2",
+        "backend": "llamacpp",
+        "weights": "f16",
+        "kernel_variants": "",
+        "load": "the published weights cast to f16 by the runtime's own converter into a GGUF file in the cache directory, mapped by llama.cpp with every layer on the GPU",
+        "n_ubatch": 2048
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config.json",
+          "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer_config.json",
+          "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/modules.json",
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/1_Pooling/config.json",
+          "sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config_sentence_transformers.json",
+          "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/Qwen3-Embedding-0.6B/20261122T133929Z-asirl-llamacpp-f16.json",
+        "sha256": "cb4bf3e87db573afccdef15e24871ecce9ae2cf694522d02999f96ee31be1b50",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "llamacpp-f16"
+  ],
+  "reason": null
+}

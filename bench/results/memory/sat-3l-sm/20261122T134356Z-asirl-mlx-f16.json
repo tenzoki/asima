@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "project_version": "0.1.0+471264240f87",
+  "date": "2026-11-22T13:43:56Z",
+  "session": {
+    "id": "20261122T134356Z"
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67",
+    "kind": "label_tokens",
+    "requests": 24
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.513671875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1733697499148548,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.513671875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.513671875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.513671875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 471264240f87909dddcb92acd90e1157a26f8ebf; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "full",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "drop",
+    "stride": 256,
+    "threshold": 0.25,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "mlx-f16",
+    "chip_class": "m2",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "pooling": null,
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 151027712,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 68719476736,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/model.safetensors",
+      "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/config.json",
+      "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "run": {
+    "loading_seconds": 0.643150625,
+    "warmup_seconds": 1.3998965,
+    "timed_seconds": 1.381621625
+  },
+  "readings": {
+    "peak_footprint_bytes": 1998719664,
+    "peak_resident_bytes": 2159427584,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "zero: this configuration copies every weight into MLX's buffers, which the footprint counts, and wraps no mapped file as a GPU buffer (ruling 4.6: the bytes move into the footprint and the file term drops)",
+    "files": [],
+    "bytes": 0
+  },
+  "reading": {
+    "rule": "the peak footprint of the asirl process alone, the file term being zero for a configuration that copies its weights (ruling 4.6 of 2026-11-12)",
+    "bytes": 1998719664
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate_mlx at the model's configured length (Model::load), with the cache rule the configuration names",
+    "backend": "mlx",
+    "cache_rule": "1x",
+    "max_length": 514,
+    "sequences": 16,
+    "batch_tokens": 8192,
+    "weight_bytes": 0,
+    "copy_bytes": 427324416,
+    "table_bytes": 289556480,
+    "activation_bytes": 151027712,
+    "runtime_bytes": 1610612736,
+    "cache_bytes": 151027712,
+    "bytes": 2629549056,
+    "difference_bytes": 630829392,
+    "above_reading": true
+  }
+}

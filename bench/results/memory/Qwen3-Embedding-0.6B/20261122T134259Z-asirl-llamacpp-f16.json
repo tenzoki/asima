@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "asirl",
+  "configuration": "llamacpp-f16",
+  "project_version": "0.1.0+471264240f87",
+  "date": "2026-11-22T13:42:59Z",
+  "session": {
+    "id": "20261122T134259Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.22412109375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1809759580064565,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.22412109375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.22412109375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.22412109375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 471264240f87909dddcb92acd90e1157a26f8ebf; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 32768,
+    "memory_limit": "the machine's own figure",
+    "normalise": "L2, in the runtime's llama.cpp path over the pooled float32 vector, accumulated in float64",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "last_token",
+    "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "llamacpp-f16",
+    "chip_class": "m2",
+    "backend": "llamacpp",
+    "weights": "f16",
+    "kernel_variants": "",
+    "load": "the published weights cast to f16 by the runtime's own converter into a GGUF file in the cache directory, mapped by llama.cpp with every layer on the GPU",
+    "n_ubatch": 2048
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+      "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config.json",
+      "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+      "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer_config.json",
+      "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/1_Pooling/config.json",
+      "sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config_sentence_transformers.json",
+      "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+    }
+  ],
+  "run": {
+    "loading_seconds": 1.390909084,
+    "warmup_seconds": 23.57702725,
+    "timed_seconds": 24.592512709
+  },
+  "readings": {
+    "peak_footprint_bytes": 3997438848,
+    "peak_resident_bytes": 5248008192,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "the cached GGUF file llama.cpp maps whole, which the Metal backend wraps as buffers without a copy: the one file of the configuration in the cache directory the run gave the runtime",
+    "files": [
+      {
+        "path": "/var/folders/6v/31t6lk3x7yb8wj8pt1gyz93h0000gn/T/asirl-memory-cache-pb9cjwyh/Qwen3-Embedding-0.6B-f16-0437e45c9456.gguf",
+        "bytes": 1197629472
+      }
+    ],
+    "bytes": 1197629472
+  },
+  "reading": {
+    "rule": "the peak footprint of the asirl process plus the bytes of the weight files it mapped and wrapped as GPU buffers (ruling 4.6 of 2026-11-12)",
+    "bytes": 5195068320
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate_llama at the model's configured length (Model::load), with the physical batch llama::embedder::UBATCH",
+    "backend": "llamacpp",
+    "max_length": 32768,
+    "sequences": 16,
+    "batch_tokens": 32768,
+    "weight_bytes": 1197629472,
+    "copy_bytes": 0,
+    "table_bytes": 188863488,
+    "activation_bytes": 6752829440,
+    "runtime_bytes": 536870912,
+    "bytes": 8676193312,
+    "difference_bytes": 3481124992,
+    "above_reading": true
+  },
+  "build": {
+    "cache_state": "built",
+    "build_seconds": 1.506058458,
+    "loading_seconds": 2.885222292,
+    "readings": {
+      "peak_footprint_bytes": 3954954896
+    },
+    "file_term": {
+      "rule": "the largest range the build wrapped at once as a GPU buffer: zero, the f16 cast reads every tensor on the CPU through the source's mapping and wraps none of it (runtime/src/weights/budget.rs, # The build)",
+      "files": [],
+      "bytes": 0
+    },
+    "reading": {
+      "rule": "the peak footprint of a load that built the cached file into an empty cache directory, which bounds the build's own peak from above, plus the build's file term (ruling 4.6 of 2026-11-12)",
+      "bytes": 3954954896
+    },
+    "budgets": [
+      {
+        "tier": "16 GB",
+        "budget_bytes": 12884901888,
+        "verdict": "within"
+      },
+      {
+        "tier": "8 GB",
+        "budget_bytes": 5368709120,
+        "verdict": "within"
+      }
+    ],
+    "hit_load_footprint_bytes": 3896136336,
+    "estimate": {
+      "source": "runtime/src/weights/budget.rs, Need::estimate_build (# The build)",
+      "table_bytes": 344172544,
+      "activation_bytes": 8650752,
+      "bytes": 352823296
+    }
+  }
+}

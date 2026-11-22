@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "model": "sat-3l-sm",
+  "project": "asirl",
+  "kind": "label_tokens",
+  "project_version": "0.1.0+471264240f87",
+  "date": "2026-11-22T13:41:11Z",
+  "session": {
+    "id": "20261122T134111Z"
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67"
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  },
+  "candidates": [
+    {
+      "name": "mlx-f16",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 471264240f87909dddcb92acd90e1157a26f8ebf; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+        "kind": "label_tokens",
+        "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+        "last_window": "full",
+        "memory_limit": "the machine's own figure",
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "special_positions": "drop",
+        "stride": 256,
+        "threshold": 0.25,
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "window": 512,
+        "configuration": "mlx-f16",
+        "chip_class": "m2",
+        "backend": "mlx",
+        "weights": "f16",
+        "kernel_variants": "",
+        "mask_form": "per-sequence",
+        "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+        "pooling": null,
+        "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+        "cache_rule": "1x",
+        "cache_multiple": 1,
+        "cache_limit_bytes": 151027712,
+        "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+        "memory_limit_bytes": 68719476736,
+        "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+        "mlx_c_version": "v0.8.0",
+        "mlx_version": "v0.32.4"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/model.safetensors",
+          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/config.json",
+          "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/sat-3l-sm/tokenizer.json",
+          "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261122T134111Z-asirl-mlx-f16.json",
+        "sha256": "366000722803fefb460e37b165e5c95af58f863f5c4150ed520b8ffa02466aaf",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "mlx-f16"
+  ],
+  "reason": null
+}
