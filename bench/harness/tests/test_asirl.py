@@ -418,31 +418,47 @@ class ConfigurationTest(FakeRootTest):
     def test_an_a9_configuration_names_its_apple9_kernels_sorted(self):
         # Plan step 32 (261116-2028): own-f16, or own-f16-a9.<k>.<k>.
         self.assertEqual(asirl.apple9_configuration([]), "own-f16")
-        self.assertEqual(asirl.apple9_configuration(["norm", "linear"]), "own-f16-a9.linear.norm")
+        self.assertEqual(asirl.apple9_configuration(["norm", "attention"]), "own-f16-a9.attention.norm")
         with self.assertRaises(AdapterContractError):
             asirl.apple9_configuration(["mlp"])
-        self.assertEqual(asirl.apple9_kernels("own-f16-a9.linear.norm"), ("linear", "norm"))
-        for name in ("own-f16-a9.norm.linear", "own-f16-a9.linear.linear", "own-f16-a9.mlp", "own-f16-a9.", "own-f16"):
+        self.assertEqual(asirl.apple9_kernels("own-f16-a9.attention.norm"), ("attention", "norm"))
+        for name in ("own-f16-a9.norm.attention", "own-f16-a9.norm.norm", "own-f16-a9.mlp", "own-f16-a9.", "own-f16"):
             self.assertIsNone(asirl.apple9_kernels(name), name)
-        self.assertEqual(asirl.backend_and_weights("own-f16-a9.linear"), ("own", "f16"))
+        self.assertEqual(asirl.backend_and_weights("own-f16-a9.norm"), ("own", "f16"))
         self.assertEqual(asirl.kernel_variants_flag("own-f16"), "m2")
-        self.assertEqual(asirl.kernel_variants_flag("own-f16-a9.linear.norm"), "apple9:linear,norm")
+        self.assertEqual(asirl.kernel_variants_flag("own-f16-a9.attention.norm"), "apple9:attention,norm")
         self.assertIsNone(asirl.kernel_variants_flag("mlx-f16"))
         with self.assertRaises(CannotRun):
-            asirl.create(context(model_entry(), self.root, "own-f16-a9.norm.linear"))
+            asirl.create(context(model_entry(), self.root, "own-f16-a9.norm.attention"))
+
+    def test_a_kernel_without_an_apple9_set_names_no_configuration(self):
+        # Issue 261122-1530: gate and linear have no Apple9 set in
+        # runtime/src/gpu/variants.rs, so the runtime refuses them at load
+        # and the adapter refuses them before it: no a9 name, no create.
+        self.assertEqual(asirl.KERNELS, ("attention", "embed", "norm", "pool"))
+        for kernel in ("gate", "linear"):
+            with self.assertRaises(AdapterContractError):
+                asirl.apple9_configuration([kernel])
+            with self.assertRaises(AdapterContractError):
+                asirl.apple9_configuration(["norm", kernel])
+            for name in (f"own-f16-a9.{kernel}", f"own-f16-a9.{kernel}.norm"):
+                self.assertIsNone(asirl.apple9_kernels(name), name)
+                self.assertIsNone(asirl.kernel_variants_flag(name), name)
+                with self.assertRaises(CannotRun):
+                    asirl.create(context(model_entry(), self.root, name))
 
     def test_the_routed_configuration_of_an_own_entry_carries_its_apple9_kernels(self):
         entry = model_entry()
-        entry["routing"]["m3"] = {"backend": "own", "weights": "f16", "machine": "apple-m3-max-128gb", "session": "", "apple9_kernels": ["linear"], "variant_sessions": {"linear": ""}}
+        entry["routing"]["m3"] = {"backend": "own", "weights": "f16", "machine": "apple-m3-max-128gb", "session": "", "apple9_kernels": ["norm"], "variant_sessions": {"norm": ""}}
         os.environ["FAKE_CHIP_CLASS"] = "m3"
-        self.assertEqual(self.names(entry), ["own-f16-a9.linear"])
+        self.assertEqual(self.names(entry), ["own-f16-a9.norm"])
         del os.environ["FAKE_CHIP_CLASS"]
         self.assertEqual(self.names(entry), ["own-f16"])
 
     def test_every_record_carries_the_kernel_variants_the_runner_reports(self):
         cases = {
             "own-f16": ("m2", "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"),
-            "own-f16-a9.linear": ("apple9:linear", "attention=m2,embed=m2,linear=apple9,norm=m2,pool=m2"),
+            "own-f16-a9.pool": ("apple9:pool", "attention=m2,embed=m2,linear=m2,norm=m2,pool=apple9"),
             "own-f16-a9.attention.norm": ("apple9:attention,norm", "attention=apple9,embed=m2,linear=m2,norm=apple9,pool=m2"),
             "mlx-f16": (None, ""),
         }
@@ -458,8 +474,8 @@ class ConfigurationTest(FakeRootTest):
     def test_a_runner_reporting_another_kernel_variant_set_is_refused(self):
         os.environ["FAKE_REPORT_VARIANTS"] = "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
         with self.assertRaises(AdapterError) as caught:
-            self.info("own-f16-a9.linear")
-        self.assertIn("own-f16-a9.linear", str(caught.exception))
+            self.info("own-f16-a9.pool")
+        self.assertIn("own-f16-a9.pool", str(caught.exception))
         os.environ["FAKE_REPORT_VARIANTS"] = "linear=m2"
         with self.assertRaises(AdapterError):
             self.info("mlx-f16")

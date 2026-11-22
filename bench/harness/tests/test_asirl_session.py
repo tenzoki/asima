@@ -28,6 +28,7 @@ from bench.harness.tests.fakes import (
     ready_machine_of,
     request_bytes,
 )
+from bench.harness.tests.test_variant_selection import Workspace
 
 STARTED = datetime(2026, 11, 17, 12, 0, 0, tzinfo=timezone.utc)
 SESSION = "20261117T120000Z"
@@ -259,6 +260,70 @@ class AsirlSessionTest(unittest.TestCase):
             records.lead_test(mine, elsewhere)
         self.assertIn("apple-m3-max-128gb", str(caught.exception))
         self.assertIn("apple-m2-max-64gb", str(caught.exception))
+
+
+class MeasureClosenessTest(Workspace):
+    """`--measure-closeness` (issue 261117-1311): the closeness of each
+    configuration, the routed one or not, measured through the adapter and
+    written without a selection record, then the session over them."""
+
+    def run_session(self, *arguments):
+        output, errors = io.StringIO(), io.StringIO()
+        places = [
+            "--manifest", str(self.root / "models.toml"),
+            "--requests", str(self.root / "requests"),
+            "--checksets", str(self.root / "checksets"),
+            "--reference", str(self.root / "reference"),
+            "--raw", str(self.root / "raw"),
+            "--closeness", str(self.root / "closeness"),
+            "--out", str(self.root / "sessions"),
+        ]
+        # Run from the workspace, so that a selection record written to the
+        # default place would land in it and not in the repository.
+        with contextlib.chdir(self.root), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = asirl_session.main(
+                [*places, "--model", EMBEDDER, *arguments],
+                find_module=lambda project, part: self.module(),
+                readers=self.readers,
+                machine_check=ready_machine,
+                now=self.now,
+            )
+        self.output, self.errors = output.getvalue(), errors.getvalue()
+        return code
+
+    def closeness_records(self) -> list[Path]:
+        directory = self.root / "closeness" / EMBEDDER
+        return sorted(directory.glob("*.json")) if directory.is_dir() else []
+
+    def test_without_it_a_configuration_without_a_record_stops_the_session(self):
+        self.assertEqual(self.run_session("--configurations", "own-f16,mlx-f16"), 1)
+        self.assertIn("asirl own-f16 has no closeness record on apple-m2-max-64gb", self.errors)
+        self.assertIn("--measure-closeness", self.errors)
+        self.assertEqual(self.closeness_records(), [])
+
+    def test_it_writes_a_closeness_record_per_configuration_and_no_selection_record(self):
+        self.assertEqual(self.run_session("--configurations", "own-f16,mlx-f16", "--measure-closeness"), 0, self.errors)
+        written = self.closeness_records()
+        self.assertEqual([closeness.read(path)["configuration"] for path in written], ["own-f16", "mlx-f16"])
+        for path in written:
+            record = closeness.read(path)
+            self.assertEqual((record["verdict"], record["machine"]["id"]), ("pass", "apple-m2-max-64gb"))
+            self.assertIn(f"closeness {path}", self.output)
+        self.assertFalse((self.root / protocol.SELECTION_ROOT).exists())
+        [session_path] = sorted((self.root / "sessions" / EMBEDDER).glob("*.json"))
+        session = asirl_session.read(session_path)
+        self.assertEqual([entry["name"] for entry in session["configurations"]], ["own-f16", "mlx-f16"])
+        self.assertEqual([entry["closeness"]["path"] for entry in session["configurations"]], [str(path) for path in written])
+        tests = {(test["candidate"], test["competitor"]): test["leads"] for test in session["lead_tests"]}
+        self.assertEqual(tests, {("own-f16", "mlx-f16"): False, ("mlx-f16", "own-f16"): True})
+
+    def test_a_configuration_whose_new_record_fails_stops_the_session(self):
+        self.failing = {"mlx-f16"}
+        self.assertEqual(self.run_session("--configurations", "own-f16,mlx-f16", "--measure-closeness"), 1)
+        self.assertEqual(len(self.closeness_records()), 2)
+        self.assertIn("asirl mlx-f16", self.errors)
+        self.assertIn("not pass", self.errors)
+        self.assertFalse((self.root / "sessions").exists())
 
 
 if __name__ == "__main__":

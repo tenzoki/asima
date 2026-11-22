@@ -595,16 +595,19 @@ compare-check:
 # One block per machine with records there, as baseline-check prints them;
 # MACHINE=<id> checks one machine alone, for example apple-m3-max-128gb.
 .PHONY: compare-check
-## asirl-session: Time two or more of asirl's configurations of one model against each other in one session, with the lead test in both directions (MODEL, CONFIGURATIONS; LOAD_MAX)
+## asirl-session: Time two or more of asirl's configurations of one model against each other in one session, with the lead test in both directions (MODEL, CONFIGURATIONS; MEASURE_CLOSENESS, LOAD_MAX)
 asirl-session: asirl-go
 	@test -n "$(MODEL)" || { echo "MODEL is required: a model by its name or directory, for example all-MiniLM-L6-v2" >&2; exit 2; }
 	@test -n "$(CONFIGURATIONS)" || { echo "CONFIGURATIONS is required: two or more of asirl's configurations, separated by commas, for example own-f16,mlx-f16" >&2; exit 2; }
-	$(LOAD_MAX_ENV) python3 -B -m bench.harness.asirl_session --model $(MODEL) --configurations $(CONFIGURATIONS)
+	$(LOAD_MAX_ENV) python3 -B -m bench.harness.asirl_session --model $(MODEL) --configurations $(CONFIGURATIONS) $(if $(MEASURE_CLOSENESS),--measure-closeness)
 # Companion plan 261116-2028, step 30 (bench/harness/asirl_session.py). The
 # protocol over asirl's configurations alone: the machine check, the
 # warm-up, ten rounds with the configurations alternating, one session mode.
 # Each configuration needs a passing closeness record of this machine and of
-# the build that is timed (make configurations PROJECT=asirl MODEL=<m>). The
+# the build that is timed (make configurations PROJECT=asirl MODEL=<m>, which
+# measures the routed configuration alone); MEASURE_CLOSENESS=1 measures the
+# closeness of every configuration named first and writes those records
+# without a selection record, so the selection in force stays. The
 # record goes to bench/results/asirl-sessions/<model>/<session id>.json with
 # each configuration's median and spread and the lead test in both
 # directions for each pair; `python3 -B -m bench.harness.asirl_session

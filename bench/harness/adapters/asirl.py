@@ -124,7 +124,9 @@ The kernel variants (plan `261116-2028-…`, step 32). The own path's
 kernels take their M2 defaults or their Apple9 macro set
 (`runtime/src/gpu/variants.rs`). `own-f16` runs the M2 defaults
 everywhere; `own-f16-a9.<k>.<k>`, the kernels sorted and named once from
-`KERNELS`, runs the Apple9 set for the kernels named. The routed
+`KERNELS` (the kernels with an Apple9 set; a name with any other kernel,
+`linear` or `gate` among them, is no configuration), runs the Apple9 set
+for the kernels named. The routed
 configuration of an `own` entry is `own-f16`, or the `a9` name of the
 entry's `apple9_kernels` where it lists any. The runner's flags carry
 `--kernel-variants m2` or `--kernel-variants apple9:<k>,<k>` on every own
@@ -228,9 +230,13 @@ ROUTING_CONFIGURATIONS = {
 OWN_CONFIGURATION = configuration_name(BACKEND_OWN, "f16")
 
 # The kernel variants (module header): the kernels with an Apple9 set, as
-# `Kernel::ALL` of runtime/src/gpu/variants.rs names them, and the prefix of
-# a configuration that runs some of them on their Apple9 set.
-KERNELS = ("attention", "embed", "gate", "linear", "norm", "pool")
+# `Kernel::with_apple9()` of runtime/src/gpu/variants.rs gives them (gate and
+# linear have none: the M3 Max's sweep found no set that leads their M2
+# defaults); every kernel the runtime has, as `Kernel::ALL` names them, which
+# the runner may report with its variant; and the prefix of a configuration
+# that runs some of `KERNELS` on their Apple9 set.
+KERNELS = ("attention", "embed", "norm", "pool")
+RUNTIME_KERNELS = ("attention", "embed", "gate", "linear", "norm", "pool")
 APPLE9_PREFIX = f"{OWN_CONFIGURATION}-a9."
 
 
@@ -779,7 +785,7 @@ class AsirlAdapter(Adapter):
         wrong = [
             "=".join(entry)
             for entry in entries
-            if len(entry) != 2 or entry[0] not in KERNELS or entry[1] != ("apple9" if entry[0] in named else "m2")
+            if len(entry) != 2 or entry[0] not in RUNTIME_KERNELS or entry[1] != ("apple9" if entry[0] in named else "m2")
         ]
         if not entries or wrong or kernels != sorted(set(kernels)):
             raise AdapterError(

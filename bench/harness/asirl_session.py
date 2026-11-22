@@ -2,6 +2,7 @@
 timed against each other under the protocol, and the record it writes.
 
     python3 -B -m bench.harness.asirl_session --model all-MiniLM-L6-v2 --configurations own-f16,mlx-f16
+    python3 -B -m bench.harness.asirl_session --model all-MiniLM-L6-v2 --configurations own-f16,mlx-f16 --measure-closeness
     python3 -B -m bench.harness.asirl_session --check bench/results/asirl-sessions
 
 The design is step 30 of the plan
@@ -38,7 +39,19 @@ version the runtime reports (`asirl.Version()`, the crate and the commit)
 and the model files have to equal the closeness record's, or the session
 stops before its first timed run. A configuration without such a record
 stops the session before anything is loaded, naming `make configurations
-PROJECT=asirl MODEL=<model>`.
+PROJECT=asirl MODEL=<model>` and `--measure-closeness`.
+
+`--measure-closeness` (`make asirl-session MEASURE_CLOSENESS=1`) measures
+that record first: the closeness of every configuration named, through
+asirl's adapter on the model's check set, written under `--closeness` as
+every closeness record is and without a selection record, so the selection
+in force does not move. It is the route the variant selection and the
+routing sessions take (`variant_selection.measure_closeness`), and the one
+way to a closeness record of a configuration that is not the routed one,
+which `make configurations` measures alone. Every configuration named is
+measured, not only one without a record: a record of an earlier build does
+not stand for the build timed. A configuration whose new record does not
+pass stops the session as above.
 
 The record
 ----------
@@ -138,7 +151,8 @@ def closeness_in_force(root: Path, model: Mapping[str, Any], configuration: str,
     if not found:
         raise AsirlSessionError(
             f"{model['name']}: {PROJECT} {configuration} has no closeness record on {machine_id} under {directory}; "
-            f"run make configurations PROJECT={PROJECT} MODEL={model['dir']} in that configuration first"
+            f"run make configurations PROJECT={PROJECT} MODEL={model['dir']} in that configuration first, "
+            f"or measure it with the session's --measure-closeness"
         )
     path, record = max(found, key=lambda entry: entry[1]["session"]["id"])
     problems = []
@@ -203,6 +217,50 @@ class _Configured(Adapter):
 
     def unload(self) -> int | None:
         return self._inner.unload()
+
+
+def measure_closeness(
+    *,
+    model: Mapping[str, Any],
+    models: manifest.Manifest,
+    names: Sequence[str],
+    module: Any,
+    requests_root: Path,
+    checksets_root: Path,
+    reference_root: Path,
+    raw_root: Path,
+    closeness_root: Path,
+    out: Path,
+    now: Callable[[], datetime],
+    readers: protocol.Readers | None,
+    machine_check: Callable[[], machine.MachineReport],
+    identify: Callable[[], machine.Identity],
+) -> list[Path]:
+    """`--measure-closeness` (module header): the closeness record of each
+    named configuration, without a selection record. The paths written."""
+    # Imported here: variant_selection runs sessions through this module.
+    from bench.harness import variant_selection
+
+    places = variant_selection.Places(
+        requests=requests_root,
+        checksets=checksets_root,
+        reference=reference_root,
+        raw=raw_root,
+        closeness=closeness_root,
+        sessions=out,
+        records=Path(protocol.SELECTION_ROOT),
+    )
+    written = []
+    for name in names:
+        try:
+            path, _ = variant_selection.measure_closeness(
+                model=model, models=models, module=module, configuration=name, places=places,
+                started=now(), identify=identify, readers=readers, machine_check=machine_check,
+            )
+        except variant_selection.VariantSelectionError as error:
+            raise AsirlSessionError(str(error)) from error
+        written.append(path)
+    return written
 
 
 # --- The session and its record --------------------------------------------------
@@ -546,11 +604,19 @@ def main(
     parser.add_argument("--requests-frozen", default=REQUESTS_FROZEN, help="the frozen request sets, for --check")
     parser.add_argument("--closeness", default=configurations.CLOSENESS_ROOT, help="the directory of the closeness records")
     parser.add_argument("--out", default=SESSIONS_ROOT, help="the directory the records go to, one subdirectory per model")
+    parser.add_argument(
+        "--measure-closeness",
+        action="store_true",
+        help="measure the closeness of every configuration first and write its record, without a selection record",
+    )
+    parser.add_argument("--checksets", default=configurations.CHECKSETS_ROOT, help="the directory of the check sets, for --measure-closeness")
+    parser.add_argument("--reference", default=configurations.REFERENCE_ROOT, help="the directory of the reference records, for --measure-closeness")
+    parser.add_argument("--raw", default=configurations.RAW_ROOT, help="the directory of the raw results, for --measure-closeness")
     options = parser.parse_args(arguments)
 
     if options.check:
-        if options.model or options.configurations:
-            parser.error("--check takes no --model and no --configurations")
+        if options.model or options.configurations or options.measure_closeness:
+            parser.error("--check takes no --model, no --configurations and no --measure-closeness")
         return _check_files(options.check, options.requests_frozen)
     if not options.model or not options.configurations:
         parser.error("--model and --configurations are required unless --check is given")
@@ -560,11 +626,31 @@ def main(
     try:
         models = manifest.load(options.manifest)
         model = models.model(options.model)
+        module = find_module(PROJECT, manifest.part_of(model))
+        if options.measure_closeness:
+            measured = measure_closeness(
+                model=model,
+                models=models,
+                names=names,
+                module=module,
+                requests_root=Path(options.requests),
+                checksets_root=Path(options.checksets),
+                reference_root=Path(options.reference),
+                raw_root=Path(options.raw),
+                closeness_root=Path(options.closeness),
+                out=Path(options.out),
+                now=now,
+                readers=readers,
+                machine_check=machine_check,
+                identify=identify,
+            )
+            for written in measured:
+                print(f"closeness {written}", flush=True)
         path = run_session(
             model=model,
             models=models,
             names=names,
-            module=find_module(PROJECT, manifest.part_of(model)),
+            module=module,
             requests_root=Path(options.requests),
             closeness_root=Path(options.closeness),
             out=Path(options.out),
@@ -587,6 +673,7 @@ def main(
         manifest.ManifestError,
         records.RecordError,
         closeness.ClosenessError,
+        configurations.ConfigurationsError,
         machine.MachineError,
         ReaderError,
     ) as error:
