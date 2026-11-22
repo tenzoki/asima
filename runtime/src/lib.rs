@@ -23,7 +23,9 @@
 //!
 //! `template` is the chat-template interpreter of the generative models: a
 //! model's `chat_template.jinja` read into a syntax tree, every construct
-//! outside the set the published templates use refused by name and place.
+//! outside the set the published templates use refused by name and place,
+//! and rendered with a conversation and the caller's template variables
+//! into the prompt text the reference renders.
 //!
 //! A model is loaded by `model` (`Model::load`: the files read, the memory
 //! budget checked before any GPU buffer exists, the weights wrapped and

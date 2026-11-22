@@ -22,18 +22,31 @@
 //! subscripts and slices, the string methods, filters and tests of
 //! [`ast::Method`], [`ast::Filter`] and [`ast::Test`], whitespace control
 //! and `raise_exception`. Each template is parsed completely, its tool and
-//! image branches included; those raise the "not in version 1" error when
-//! the renderer reaches them. Anything else is a load error of code
+//! image branches included. Anything else is a load error of code
 //! [`crate::error::Code::Unsupported`] naming the construct, its line and
 //! its column; the parser's module text lists what that refuses.
+//!
+//! **What is rendered** ([`Template::render`], [`eval`]) is a conversation
+//! of [`Message`]s with the caller's template variables, the values of
+//! [`value`] behaving as the Python objects jinja2 holds and the filters,
+//! tests and functions of `builtins` as the reference implements them.
+//! The tool and image branches are reached only by inputs that carry tools
+//! or images; the renderer refuses those inputs with the "not in version 1"
+//! error before it renders (`eval` says which), because which branch serves
+//! tools cannot be told from the tree, but which input reaches it can.
 
 pub mod ast;
+mod builtins;
+pub mod eval;
 pub mod lexer;
 pub mod parser;
+pub mod value;
 
 use std::path::Path;
 
 pub use ast::Template;
+pub use eval::Message;
+pub use value::Value;
 
 use crate::error::Error;
 

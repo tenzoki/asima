@@ -107,7 +107,7 @@ fn line_starts(source: &str) -> Vec<usize> {
 }
 
 /// Whitespace as Python's `str.isspace` and the `\s` of its `re` define it.
-fn is_space(c: char) -> bool {
+pub(super) fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 

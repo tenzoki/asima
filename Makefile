@@ -235,6 +235,17 @@ gguf-check:
 # scratch directories) need no model and run under `make test`.
 .PHONY: gguf-check
 ## template-check: Compare rendered chat prompts with the reference's, character for character (MODEL)
+template-check:
+	@test -n "$(MODEL)" || { echo "MODEL is required: a generative model directory under models/, for example qwen3.5-9b" >&2; exit 2; }
+	ASIRL_MODELS=models ASIRL_TEMPLATE_MODEL=$(MODEL) cargo test --offline --test template_exact -- --ignored --nocapture
+# Reads models/<MODEL>/chat_template.jinja with the runtime's template
+# interpreter (plan steps 47 and 48) and renders every conversation of
+# bench/reference/<MODEL>/chat.json (plan step 11) from the record's own
+# messages, template_vars, add_generation_prompt and the special tokens the
+# reference passed; each prompt must equal the record's character for
+# character. The test prints the count of conversations compared and
+# identical, and names the first differing one with the offset.
+.PHONY: template-check
 ## next-token-check: Compare the most likely next token with the uncompressed original's (MODEL)
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:
