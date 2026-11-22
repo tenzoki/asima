@@ -92,7 +92,10 @@
 //!   `(V + P + types) H + 2 H + N (4 H² + 2 H I + 9 H + I)`, the tables,
 //!   the norms and the biases with the products: 554 906 112 bytes on
 //!   multilingual-e5-base, where the product weights alone are 169 869 312
-//!   (experiment report `261114-1749-…`, finding 5);
+//!   (experiment report `261114-1749-…`, finding 5); with the label head
+//!   `config.json` announces on top (layer plan step 9), its weights and
+//!   biases too: `L (H + 1)` for the token head over `L` labels,
+//!   `H² + H + L (H + 1)` for the pair head with its dense map;
 //! - **tables** as the own path;
 //! - **activations** of the largest batch, `R (8 H + I)` values at
 //!   [`MLX_ACTIVATION_BYTES`] and one id of [`ID_BYTES`] per row: the
@@ -226,7 +229,7 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
-use crate::config::{Architecture, DecoderConfig, EncoderConfig, ModelConfig};
+use crate::config::{Architecture, DecoderConfig, EncoderConfig, Head, ModelConfig};
 use crate::error::Error;
 use crate::model::Backend;
 use crate::pipeline::{BATCH_SEQUENCES, BATCH_TOKENS};
@@ -395,7 +398,8 @@ pub struct Need {
     /// MLX path, which wraps none.
     pub weights: u64,
     /// The bytes of the fp16 copies of the product weights, counted as if
-    /// every product weight were copied.
+    /// every product weight were copied; on the MLX path every
+    /// floating-point parameter it copies, the label head's among them.
     pub copies: u64,
     /// The bytes of the runtime's tables and objects beside the buffers.
     pub tables: u64,
@@ -484,7 +488,7 @@ impl Need {
         let mut need = Need {
             backend: Backend::Mlx,
             weights: 0,
-            copies: mlx_encoder_parameters(encoder) * COPY_BYTES,
+            copies: (mlx_encoder_parameters(encoder) + mlx_head_parameters(&config.head, encoder)) * COPY_BYTES,
             tables: encoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
             activations,
             runtime: MLX_RUNTIME_BYTES,
@@ -619,6 +623,20 @@ fn mlx_encoder_parameters(encoder: &EncoderConfig) -> u64 {
         * hidden
         + 2 * hidden;
     tables + layers * (4 * hidden * hidden + 2 * hidden * intermediate + 9 * hidden + intermediate)
+}
+
+/// The floating-point parameters of the label head the MLX path copies
+/// beside the encoder's (`crate::mlx::encoder_bert_mlx`, `# The heads`): the
+/// token head's `classifier`, `L (H + 1)`, or the pair head's
+/// `classifier.dense` and `classifier.out_proj`, `H² + H + L (H + 1)`, with
+/// `L` the labels of `id2label`; none for an embedder.
+fn mlx_head_parameters(head: &Head, encoder: &EncoderConfig) -> u64 {
+    let hidden = encoder.hidden_size as u64;
+    match head {
+        Head::None => 0,
+        Head::TokenLabels(names) => names.len() as u64 * (hidden + 1),
+        Head::SequenceLabels(names) => hidden * hidden + hidden + names.len() as u64 * (hidden + 1),
+    }
 }
 
 /// The MLX path's activation term for a batch of `rows` rows: `R (8 H +
@@ -863,6 +881,30 @@ mod tests {
         let own = Need::estimate(&e5, 1_112_201_288, 514).expect("an encoder");
         assert_eq!((own.backend, own.runtime, own.cache), (Backend::Own, 0, 0));
         assert_eq!(own.total(), 1_873_649_736, "the memory record of 2026-11-13");
+    }
+
+    /// E5's encoder under the head class `class` with `labels` entries of
+    /// `id2label`, spliced in front of the encoder fields.
+    fn headed(class: &str, labels: usize) -> ModelConfig {
+        let id2label: Vec<String> = (0..labels).map(|id| format!("\"{id}\": \"L{id}\"")).collect();
+        let fields = E5.strip_prefix(r#"{"architectures": ["XLMRobertaModel"]"#).expect("E5 opens with its class");
+        config(&format!(r#"{{"architectures": ["{class}"], "id2label": {{{}}}{fields}"#, id2label.join(", ")))
+    }
+
+    #[test]
+    fn the_mlx_copies_count_the_label_head_on_top_of_the_encoder() {
+        let encoder = Need::estimate_mlx(&config(E5), 514, CacheRule::RULE, 64 * GIB).expect("an encoder").0.copies;
+        // The token head: `classifier` over thirteen labels, `L (H + 1)`.
+        let tokens = headed("XLMRobertaForTokenClassification", 13);
+        assert!(matches!(&tokens.head, Head::TokenLabels(names) if names.len() == 13));
+        let need = Need::estimate_mlx(&tokens, 514, CacheRule::RULE, 64 * GIB).expect("a token head").0;
+        assert_eq!(need.copies, encoder + 13 * (768 + 1) * 2);
+        // The pair head: `classifier.dense` and `classifier.out_proj` over
+        // two labels, `H² + H + L (H + 1)`.
+        let pairs = headed("XLMRobertaForSequenceClassification", 2);
+        assert!(matches!(&pairs.head, Head::SequenceLabels(names) if names.len() == 2));
+        let need = Need::estimate_mlx(&pairs, 514, CacheRule::RULE, 64 * GIB).expect("a pair head").0;
+        assert_eq!(need.copies, encoder + (768 * 768 + 768 + 2 * (768 + 1)) * 2);
     }
 
     #[test]

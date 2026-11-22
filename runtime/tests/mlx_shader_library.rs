@@ -35,7 +35,9 @@
 //! - (iii) A load naming a copy of `mlx.metallib` in a temporary directory
 //!   runs and returns embeddings, with the memory and cache limits the
 //!   budget gives the model (layer plan step 8) and the copy term equal to
-//!   the bytes the path copied.
+//!   the bytes the path copied; the same holds, with the same file, on each
+//!   fetched label model of [`HEAD_MODELS`], whose head the path copies on
+//!   top of the encoder (layer plan step 9).
 //! - (iv) A second load in the same process naming the same file runs, and
 //!   one naming a different file is `Code::Argument` naming both.
 //!
@@ -75,6 +77,10 @@ const MODEL: &str = "all-MiniLM-L6-v2";
 /// ruling keeps on the own path (the MLX path serves the BERT family with
 /// every head kind since layer plan step 9).
 const UNSERVED_MODEL: &str = "snowflake-arctic-embed-m-v2.0";
+/// The label models the MLX path serves, a pair head and a token head, whose
+/// copies case (iii) holds to the estimate; each is skipped by name when it
+/// is not fetched.
+const HEAD_MODELS: [&str; 2] = ["bge-m3-zeroshot-v2.0-c", "xlm-roberta-base-mapa_coarse-ner"];
 /// The cases, by the names of their tests.
 const CASES: [&str; 5] = [
     "case_i_a_missing_file_is_refused_before_mlx_is_called",
@@ -279,9 +285,25 @@ fn case_iii_a_copy_of_the_shader_library_runs() {
     let model = load(&dir, Backend::Mlx, Some(&copy)).expect("the MLX path with the copied shader library");
     embeds(&model);
     println!("case (iii): {MODEL} over MLX with {} returned embeddings", copy.display());
-    // The limits the load set are the budget's for this model (layer plan
-    // step 8): the machine's memory and the cache rule's multiple of the
-    // model's activation term, and the path copied what the copy term counts.
+    holds_the_budget(MODEL, &model);
+    assert_eq!(mlx::shader_library_in_force().expect("the location in force"), Some(copy.clone()));
+    drop(model);
+    // The copy term counts the label head the path copies on top of the
+    // encoder (layer plan step 9): each head model, loaded in turn with the
+    // same file, copies what its estimate counts.
+    for name in HEAD_MODELS {
+        let Some(dir) = model_dir(name) else { continue };
+        let model = load(&dir, Backend::Mlx, Some(&copy)).unwrap_or_else(|error| panic!("{name} over MLX: {error}"));
+        holds_the_budget(name, &model);
+        drop(model);
+    }
+    std::fs::remove_dir_all(copy.parent().expect("the scratch directory")).expect("the scratch directory is removed");
+}
+
+/// The limits the load of `model` set are the budget's for it (layer plan
+/// step 8): the machine's memory and the cache rule's multiple of the
+/// model's activation term, and the path copied what the copy term counts.
+fn holds_the_budget(name: &str, model: &Model) {
     let (need, limits) = Need::estimate_mlx(
         model.config(),
         model.path().shape().positions as usize,
@@ -289,13 +311,12 @@ fn case_iii_a_copy_of_the_shader_library_runs() {
         machine_memory().expect("hw.memsize"),
     )
     .expect("the MLX estimate");
-    assert_eq!(model.backend_limits(), Some(limits));
+    assert_eq!(model.backend_limits(), Some(limits), "{name}");
     let CacheRule::Multiple(multiple) = CacheRule::RULE else { panic!("the rule is a multiple") };
-    assert_eq!(limits.cache, multiple * need.activations);
-    assert_eq!(model.path().own_weight_bytes() as u64, need.copies, "the copy term is every parameter the path copies");
-    assert_eq!(mlx::shader_library_in_force().expect("the location in force"), Some(copy.clone()));
-    drop(model);
-    std::fs::remove_dir_all(copy.parent().expect("the scratch directory")).expect("the scratch directory is removed");
+    assert_eq!(limits.cache, multiple * need.activations, "{name}");
+    let copied = model.path().own_weight_bytes() as u64;
+    println!("case (iii): {name} copied {copied} bytes, the copy term counts {}", need.copies);
+    assert_eq!(copied, need.copies, "{name}: the copy term is every parameter the path copies");
 }
 
 #[test]

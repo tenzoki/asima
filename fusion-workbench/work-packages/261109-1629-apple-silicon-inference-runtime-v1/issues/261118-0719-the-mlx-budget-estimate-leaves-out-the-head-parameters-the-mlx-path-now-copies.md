@@ -7,3 +7,5 @@ Layer step 9 (`261115-1524-plan-asirl-three-backend-layer-v1.md`) gave the MLX p
 Evidence: step 9's report, 2026-11-18; `runtime/src/weights/budget.rs` `estimate_mlx`; `runtime/src/mlx/encoder_bert_mlx.rs` `MlxHead`.
 
 Acceptance: the MLX copies term counts the head's parameters, and `runtime/tests/mlx_shader_library.rs` case (iii) (`own_weight_bytes()` equal to the copies term) holds on a model with a head. To be taken up no later than layer step 16, whose memory records of the label models read the estimate.
+
+Resolved: 2026-11-22 — `Need::estimate_mlx` counts the label head's parameters in the copies term (`mlx_head_parameters` in `runtime/src/weights/budget.rs`: L(H+1) for the token head, H²+H+L(H+1) for the pair head). Case (iii) of `runtime/tests/mlx_shader_library.rs` holds `own_weight_bytes()` equal to the copies term on bge-m3-zeroshot-v2.0-c (1 135 513 604 bytes, previously 2 103 300 under) and xlm-roberta-base-mapa_coarse-ner (554 926 106, previously 21 994 under); a unit test pins both formulas. `make build && make lint && make test && make audit-own-code && make closeness PART=encoders` and the shader-library test exit 0.
