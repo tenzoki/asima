@@ -27,12 +27,17 @@
 //! of the reference, and `invert`, are refused at load: no file of the model
 //! set uses them.
 //!
-//! **A second pattern** (plan step 46: Qwen3.5 and the 14B model) is a
-//! second variant of [`Scanner`] with its own `match_at`, selected by its
-//! own string in [`Scanner::for_pattern`]; nothing else changes.
+//! **The three patterns.** [`QWEN2_PATTERN`] is the Qwen3 embedder's
+//! (step 40); [`QWEN35_PATTERN`] (Qwen3.5) and [`TEKKEN_PATTERN`] (the 14B
+//! model) are the generative models' (step 46). Each is a variant of
+//! [`Scanner`] with its own module and `match_at`, selected by its own
+//! string in [`Scanner::for_pattern`]. `\p{M}` and the letter subclasses
+//! `\p{Lu}`, `\p{Ll}`, `\p{Lt}`, `\p{Lm}`, `\p{Lo}` the two later
+//! patterns use are read from the same 16.0.0 category table
+//! ([`regex_general_category`]).
 
 use super::Piece;
-use crate::unicode::{is_whitespace, regex_is_letter, regex_is_number};
+use crate::unicode::{GeneralCategory, is_whitespace, regex_general_category, regex_is_letter, regex_is_number};
 
 /// The pattern of the Qwen2 family, as `models/Qwen3-Embedding-0.6B/tokenizer.json`
 /// carries it: the GPT-2 pattern with the digits taken one at a time and
@@ -40,19 +45,37 @@ use crate::unicode::{is_whitespace, regex_is_letter, regex_is_number};
 pub const QWEN2_PATTERN: &str =
     r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// The pattern of `models/qwen3.5-9b/tokenizer.json`: [`QWEN2_PATTERN`]
+/// with the marks `\p{M}` taken into the letter runs and left out of the
+/// runs of other characters.
+pub const QWEN35_PATTERN: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
+/// The pattern of `models/ministral-3-14b/tokenizer.json`, Mistral's
+/// `tekken`: no contractions; a word is split where lower case turns to
+/// upper case, by two letter alternatives over the cased classes; and a run
+/// of other characters takes the slashes after it with the line breaks.
+pub const TEKKEN_PATTERN: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 /// One hand-written scanner, selected by its pattern string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scanner {
     /// [`QWEN2_PATTERN`].
     Qwen2,
+    /// [`QWEN35_PATTERN`].
+    Qwen35,
+    /// [`TEKKEN_PATTERN`].
+    Tekken,
 }
 
 impl Scanner {
+    /// Every scanner.
+    const ALL: [Scanner; 3] = [Scanner::Qwen2, Scanner::Qwen35, Scanner::Tekken];
+
     /// The scanner of `pattern`, by exact comparison; `None` for a pattern
     /// no scanner reproduces.
     #[must_use]
     pub fn for_pattern(pattern: &str) -> Option<Scanner> {
-        (pattern == QWEN2_PATTERN).then_some(Scanner::Qwen2)
+        Scanner::ALL.into_iter().find(|scanner| scanner.pattern() == pattern)
     }
 
     /// The pattern string the scanner reproduces.
@@ -60,6 +83,8 @@ impl Scanner {
     pub fn pattern(self) -> &'static str {
         match self {
             Scanner::Qwen2 => QWEN2_PATTERN,
+            Scanner::Qwen35 => QWEN35_PATTERN,
+            Scanner::Tekken => TEKKEN_PATTERN,
         }
     }
 
@@ -69,6 +94,8 @@ impl Scanner {
     pub fn find_matches(self, text: &str, out: &mut Vec<(usize, usize)>) {
         let match_at = match self {
             Scanner::Qwen2 => qwen2::match_at,
+            Scanner::Qwen35 => qwen35::match_at,
+            Scanner::Tekken => tekken::match_at,
         };
         let mut at = 0;
         while at < text.len() {
@@ -89,11 +116,92 @@ fn run_end(text: &str, from: usize, class: impl Fn(char) -> bool) -> usize {
     from + text[from..].chars().take_while(|&c| class(c)).map(char::len_utf8).sum::<usize>()
 }
 
+/// `(?i:'s|'t|'re|'ve|'m|'ll|'d)`, the first alternative of both Qwen
+/// patterns: an apostrophe and one of the seven endings, the letters in
+/// either case. The reference's case folding stays within ASCII here:
+/// probed on 2026-11-13, `'S` matches and `'ſ` (U+017F) does not.
+fn contraction(text: &str, at: usize, c: char) -> Option<usize> {
+    if c != '\'' {
+        return None;
+    }
+    let rest = text.as_bytes().get(at + 1..)?;
+    ["s", "t", "re", "ve", "m", "ll", "d"]
+        .into_iter()
+        .find(|ending| rest.get(..ending.len()).is_some_and(|head| head.eq_ignore_ascii_case(ending.as_bytes())))
+        .map(|ending| at + 1 + ending.len())
+}
+
+/// `\p{N}`: one number character.
+fn number(at: usize, c: char) -> Option<usize> {
+    regex_is_number(c).then_some(at + c.len_utf8())
+}
+
+/// ` ?[^\s…]+` followed by `[…]*`, the run of other characters all three
+/// patterns carry: an optional space, a run of characters satisfying
+/// `other`, and the characters satisfying `tail` after it. The space is
+/// greedy; without it the run would have to start at the space, which is
+/// white space and never `other`, so the alternative fails there.
+fn other_run(
+    text: &str,
+    at: usize,
+    c: char,
+    other: impl Fn(char) -> bool,
+    tail: impl Fn(char) -> bool,
+) -> Option<usize> {
+    let start = if c == ' ' { at + 1 } else { at };
+    let end = run_end(text, start, other);
+    (end > start).then(|| run_end(text, end, tail))
+}
+
+/// A line break, `[\r\n]`.
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\r' | '\n')
+}
+
+/// The three white-space alternatives all three patterns end with, in
+/// order, over the run of white space that begins at `at`:
+/// `\s*[\r\n]+` takes the run up to and including its last line break;
+/// `\s+(?!\S)` takes the whole run at the end of the text, and otherwise
+/// the run less its last character, which has to leave at least one; `\s+`
+/// takes the whole run.
+fn white_space(text: &str, at: usize, c: char) -> Option<usize> {
+    if !is_whitespace(c) {
+        return None;
+    }
+    let end = run_end(text, at, is_whitespace);
+    let run = &text[at..end];
+    if let Some(last_break) = run.bytes().rposition(|byte| matches!(byte, b'\r' | b'\n')) {
+        return Some(at + last_break + 1);
+    }
+    if end == text.len() {
+        return Some(end);
+    }
+    let (last_offset, _) = run.char_indices().last()?;
+    Some(if last_offset > 0 { at + last_offset } else { end })
+}
+
+/// `\p{M}`: any mark category of Unicode 16.0.0.
+fn is_mark(c: char) -> bool {
+    matches!(
+        regex_general_category(c),
+        GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark
+    )
+}
+
+/// `[^\r\n\p{L}\p{N}]`, the optional character before a letter run in all
+/// three patterns.
+fn is_letter_prefix(c: char) -> bool {
+    !is_line_break(c) && !regex_is_letter(c) && !regex_is_number(c)
+}
+
 /// The scanner of [`QWEN2_PATTERN`]. Each function is one alternative and
 /// returns the end of its match at `at`, or `None`; [`match_at`] tries them
 /// in the pattern's order.
 mod qwen2 {
-    use super::{is_whitespace, regex_is_letter, regex_is_number, run_end};
+    use super::{
+        contraction, is_letter_prefix, is_line_break, is_whitespace, number, other_run, regex_is_letter,
+        regex_is_number, run_end, white_space,
+    };
 
     /// The seven alternatives, in order.
     pub(super) fn match_at(text: &str, at: usize) -> Option<usize> {
@@ -101,23 +209,16 @@ mod qwen2 {
         contraction(text, at, c)
             .or_else(|| letters(text, at, c))
             .or_else(|| number(at, c))
-            .or_else(|| other_run(text, at, c))
+            .or_else(|| {
+                other_run(
+                    text,
+                    at,
+                    c,
+                    |c| !is_whitespace(c) && !regex_is_letter(c) && !regex_is_number(c),
+                    is_line_break,
+                )
+            })
             .or_else(|| white_space(text, at, c))
-    }
-
-    /// `(?i:'s|'t|'re|'ve|'m|'ll|'d)`: an apostrophe and one of the seven
-    /// endings, the letters in either case. The reference's case folding
-    /// stays within ASCII here: probed on 2026-11-13, `'S` matches and
-    /// `'ſ` (U+017F) does not.
-    fn contraction(text: &str, at: usize, c: char) -> Option<usize> {
-        if c != '\'' {
-            return None;
-        }
-        let rest = text.as_bytes().get(at + 1..)?;
-        ["s", "t", "re", "ve", "m", "ll", "d"]
-            .into_iter()
-            .find(|ending| rest.get(..ending.len()).is_some_and(|head| head.eq_ignore_ascii_case(ending.as_bytes())))
-            .map(|ending| at + 1 + ending.len())
     }
 
     /// `[^\r\n\p{L}\p{N}]?\p{L}+`: one or more letters, with one character
@@ -129,50 +230,153 @@ mod qwen2 {
         if regex_is_letter(c) {
             return Some(run_end(text, at, regex_is_letter));
         }
-        if matches!(c, '\r' | '\n') || regex_is_number(c) {
+        if !is_letter_prefix(c) {
             return None;
         }
         let after = at + c.len_utf8();
         let end = run_end(text, after, regex_is_letter);
         (end > after).then_some(end)
     }
+}
 
-    /// `\p{N}`: one number character.
-    fn number(at: usize, c: char) -> Option<usize> {
-        regex_is_number(c).then_some(at + c.len_utf8())
+/// The scanner of [`QWEN35_PATTERN`]: [`qwen2`]'s alternatives with the
+/// marks moved from the runs of other characters into the letter runs.
+mod qwen35 {
+    use super::{
+        contraction, is_letter_prefix, is_line_break, is_mark, is_whitespace, number, other_run, regex_is_letter,
+        regex_is_number, run_end, white_space,
+    };
+
+    /// `[\p{L}\p{M}]`.
+    fn is_letter_or_mark(c: char) -> bool {
+        regex_is_letter(c) || is_mark(c)
     }
 
-    /// ` ?[^\s\p{L}\p{N}]+[\r\n]*`: an optional space, a run of characters
-    /// that are neither white space nor letters nor numbers, and any line
-    /// breaks after it. The space is greedy; without it the run would have
-    /// to start at the space, which is white space, so the alternative
-    /// fails there.
-    fn other_run(text: &str, at: usize, c: char) -> Option<usize> {
-        let start = if c == ' ' { at + 1 } else { at };
-        let end = run_end(text, start, |c| !is_whitespace(c) && !regex_is_letter(c) && !regex_is_number(c));
-        (end > start).then(|| run_end(text, end, |c| matches!(c, '\r' | '\n')))
+    /// The seven alternatives, in order.
+    pub(super) fn match_at(text: &str, at: usize) -> Option<usize> {
+        let c = text[at..].chars().next()?;
+        contraction(text, at, c)
+            .or_else(|| letters(text, at, c))
+            .or_else(|| number(at, c))
+            .or_else(|| {
+                other_run(
+                    text,
+                    at,
+                    c,
+                    |c| !is_whitespace(c) && !is_letter_or_mark(c) && !regex_is_number(c),
+                    is_line_break,
+                )
+            })
+            .or_else(|| white_space(text, at, c))
     }
 
-    /// The three white-space alternatives, in order, over the run of white
-    /// space that begins at `at`:
-    /// `\s*[\r\n]+` takes the run up to and including its last line break;
-    /// `\s+(?!\S)` takes the whole run at the end of the text, and
-    /// otherwise the run less its last character, which has to leave at
-    /// least one; `\s+` takes the whole run.
-    fn white_space(text: &str, at: usize, c: char) -> Option<usize> {
-        if !is_whitespace(c) {
+    /// `[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+`. A mark is both a possible prefix
+    /// and a member of the run, so whether the engine takes it as the
+    /// prefix or as the run's first character the match ends where the run
+    /// that begins at `at` ends; another prefix character needs a run after
+    /// it.
+    fn letters(text: &str, at: usize, c: char) -> Option<usize> {
+        if is_letter_or_mark(c) {
+            return Some(run_end(text, at, is_letter_or_mark));
+        }
+        if !is_letter_prefix(c) {
             return None;
         }
-        let end = run_end(text, at, is_whitespace);
-        let run = &text[at..end];
-        if let Some(last_break) = run.bytes().rposition(|byte| matches!(byte, b'\r' | b'\n')) {
-            return Some(at + last_break + 1);
-        }
-        if end == text.len() {
+        let after = at + c.len_utf8();
+        let end = run_end(text, after, is_letter_or_mark);
+        (end > after).then_some(end)
+    }
+}
+
+/// The scanner of [`TEKKEN_PATTERN`]. Its two letter alternatives are over
+/// two overlapping classes: the upper class `U` =
+/// `[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]` and the lower class `W` =
+/// `[\p{Ll}\p{Lm}\p{Lo}\p{M}]`, which share the modifier and other letters
+/// and the marks, so that a caseless script is a word of either.
+mod tekken {
+    use super::{
+        GeneralCategory, is_letter_prefix, is_line_break, is_mark, is_whitespace, number, other_run,
+        regex_general_category, regex_is_letter, regex_is_number, run_end, white_space,
+    };
+
+    /// `U`, the class of the first part of a letter alternative.
+    fn is_upper(c: char) -> bool {
+        matches!(
+            regex_general_category(c),
+            GeneralCategory::UppercaseLetter
+                | GeneralCategory::TitlecaseLetter
+                | GeneralCategory::ModifierLetter
+                | GeneralCategory::OtherLetter
+        ) || is_mark(c)
+    }
+
+    /// `W`, the class of the second part.
+    fn is_lower(c: char) -> bool {
+        matches!(
+            regex_general_category(c),
+            GeneralCategory::LowercaseLetter | GeneralCategory::ModifierLetter | GeneralCategory::OtherLetter
+        ) || is_mark(c)
+    }
+
+    /// The six alternatives, in order.
+    pub(super) fn match_at(text: &str, at: usize) -> Option<usize> {
+        let c = text[at..].chars().next()?;
+        with_prefix(text, at, c, upper_then_lower)
+            .or_else(|| with_prefix(text, at, c, upper_then_optional_lower))
+            .or_else(|| number(at, c))
+            .or_else(|| {
+                other_run(
+                    text,
+                    at,
+                    c,
+                    |c| !is_whitespace(c) && !regex_is_letter(c) && !regex_is_number(c),
+                    |c| is_line_break(c) || c == '/',
+                )
+            })
+            .or_else(|| white_space(text, at, c))
+    }
+
+    /// A letter alternative `[^\r\n\p{L}\p{N}]?body` at `at`: the engine
+    /// first takes the optional character when `c` is one and matches
+    /// `body` after it, and if that fails, matches `body` at `at` itself.
+    /// The second try can succeed only where `c` is a mark, the one kind of
+    /// character that is both a prefix and a member of `U` and `W`.
+    fn with_prefix(text: &str, at: usize, c: char, body: fn(&str, usize) -> Option<usize>) -> Option<usize> {
+        if is_letter_prefix(c)
+            && let Some(end) = body(text, at + c.len_utf8())
+        {
             return Some(end);
         }
-        let (last_offset, _) = run.char_indices().last()?;
-        Some(if last_offset > 0 { at + last_offset } else { end })
+        body(text, at)
+    }
+
+    /// `U*W+` at `from`, with the engine's backtracking written out: `U*`
+    /// takes the whole run of `U` first and gives characters back from its
+    /// end until `W+` can start. `W+` starts right after the run when the
+    /// character there is in `W` (a lower-case letter, the one member of
+    /// `W` outside `U`), and then takes the run of `W`; otherwise it starts
+    /// at the last character of the run that is in `W` and takes that one
+    /// character alone, since what follows it in the run is upper case or
+    /// title case and what follows the run is not in `W`. Without a member
+    /// of `W` there the alternative fails.
+    fn upper_then_lower(text: &str, from: usize) -> Option<usize> {
+        let upper_end = run_end(text, from, is_upper);
+        let lower_end = run_end(text, upper_end, is_lower);
+        if lower_end > upper_end {
+            return Some(lower_end);
+        }
+        text[from..upper_end]
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| is_lower(c))
+            .map(|(offset, c)| from + offset + c.len_utf8())
+    }
+
+    /// `U+W*` at `from`: both runs greedy, and no backtracking can lengthen
+    /// a match that `W*` may end anywhere.
+    fn upper_then_optional_lower(text: &str, from: usize) -> Option<usize> {
+        let upper_end = run_end(text, from, is_upper);
+        (upper_end > from).then(|| run_end(text, upper_end, is_lower))
     }
 }
 
@@ -222,8 +426,12 @@ mod tests {
     use super::*;
 
     fn matches(text: &str) -> Vec<&str> {
+        matches_of(Scanner::Qwen2, text)
+    }
+
+    fn matches_of(scanner: Scanner, text: &str) -> Vec<&str> {
         let mut out = Vec::new();
-        Scanner::Qwen2.find_matches(text, &mut out);
+        scanner.find_matches(text, &mut out);
         let mut covered = 0;
         for &(start, end) in &out {
             assert_eq!(start, covered, "a gap before {start} in {text:?}");
@@ -241,6 +449,75 @@ mod tests {
         assert_eq!(Scanner::for_pattern(&QWEN2_PATTERN[1..]), None);
         assert_eq!(Scanner::for_pattern(&format!("{QWEN2_PATTERN}|x")), None);
         assert_eq!(Scanner::for_pattern(""), None);
+        for scanner in Scanner::ALL {
+            assert_eq!(Scanner::for_pattern(scanner.pattern()), Some(scanner));
+        }
+        assert_eq!(Scanner::for_pattern(QWEN35_PATTERN), Some(Scanner::Qwen35));
+        assert_eq!(Scanner::for_pattern(TEKKEN_PATTERN), Some(Scanner::Tekken));
+        assert_eq!(Scanner::for_pattern(&TEKKEN_PATTERN[..TEKKEN_PATTERN.len() - 1]), None);
+    }
+
+    /// The pieces below follow from the pattern by the engine's procedure
+    /// (the module header); `make tok-check MODEL=qwen3.5-9b` holds the
+    /// scanner to the reference over the check set.
+    #[test]
+    fn the_qwen35_scanner_takes_the_marks_into_the_letter_runs() {
+        let qwen35 = |text| matches_of(Scanner::Qwen35, text);
+        // Where the Qwen3 scanner splits a mark off a word, this one keeps it.
+        assert_eq!(matches("a\u{301}b"), ["a", "\u{301}b"]);
+        assert_eq!(qwen35("a\u{301}b"), ["a\u{301}b"]);
+        assert_eq!(qwen35("\u{915}\u{93F}"), ["\u{915}\u{93F}"]);
+        assert_eq!(matches("\u{915}\u{93F}"), ["\u{915}", "\u{93F}"]);
+        assert_eq!(qwen35("\u{301}a"), ["\u{301}a"]);
+        assert_eq!(qwen35("x \u{301}y"), ["x", " \u{301}y"]);
+        assert_eq!(qwen35("!\u{301}y"), ["!\u{301}y"]);
+        assert_eq!(qwen35("1\u{301}"), ["1", "\u{301}"]);
+        // A mark ends a run of other characters instead of joining it.
+        assert_eq!(qwen35(" ...\u{301}"), [" ...", "\u{301}"]);
+        assert_eq!(matches(" ...\u{301}"), [" ...\u{301}"]);
+        // The rest is the Qwen3 scanner's.
+        assert_eq!(
+            qwen35("Hello my friend, how is your day going?"),
+            ["Hello", " my", " friend", ",", " how", " is", " your", " day", " going", "?"]
+        );
+        assert_eq!(qwen35("it'S"), ["it", "'S"]);
+        assert_eq!(qwen35("ab12 34"), ["ab", "1", "2", " ", "3", "4"]);
+        assert_eq!(qwen35("a \n\n  b"), ["a", " \n\n", " ", " b"]);
+        assert_eq!(qwen35(" ...\n\n x"), [" ...\n\n", " x"]);
+        assert!(qwen35("").is_empty());
+    }
+
+    /// As for the Qwen3.5 scanner, the pieces follow from the pattern;
+    /// `make tok-check MODEL=ministral-3-14b` holds the scanner to the
+    /// reference over the check set.
+    #[test]
+    fn the_tekken_scanner_splits_words_at_the_case_change() {
+        let tekken = |text| matches_of(Scanner::Tekken, text);
+        assert_eq!(tekken("HelloWorld"), ["Hello", "World"]);
+        assert_eq!(tekken("camelCase"), ["camel", "Case"]);
+        assert_eq!(tekken("ABCdef"), ["ABCdef"]);
+        assert_eq!(tekken("ABC def"), ["ABC", " def"]);
+        assert_eq!(tekken(" Hello my friend"), [" Hello", " my", " friend"]);
+        // A caseless script is in both classes; a title-case letter opens a word.
+        assert_eq!(tekken("\u{4E2D}\u{6587}abc"), ["\u{4E2D}\u{6587}abc"]);
+        assert_eq!(tekken("\u{1C5}a"), ["\u{1C5}a"]);
+        // No contractions: the apostrophe is the optional character before letters.
+        assert_eq!(tekken("it's"), ["it", "'s"]);
+        assert_eq!(tekken("it'S"), ["it", "'S"]);
+        assert_eq!(tekken("don't"), ["don", "'t"]);
+        // `U*` gives back up to its last member of `W`: a mark after an upper-case letter.
+        assert_eq!(tekken("A\u{301}BC"), ["A\u{301}", "BC"]);
+        // A mark first: as the optional character nothing in `W` follows, so the mark is the match.
+        assert_eq!(tekken("\u{301}ABC"), ["\u{301}", "ABC"]);
+        // Slashes and line breaks after a run of other characters join it.
+        assert_eq!(tekken("a/b"), ["a", "/b"]);
+        assert_eq!(tekken("a!/\n/b"), ["a", "!/\n/", "b"]);
+        assert_eq!(tekken("x ...\n\n y"), ["x", " ...\n\n", " y"]);
+        assert_eq!(tekken("12ab"), ["1", "2", "ab"]);
+        assert_eq!(tekken("\nHello"), ["\n", "Hello"]);
+        assert_eq!(tekken("x  y"), ["x", " ", " y"]);
+        assert_eq!(tekken("a\r\nb"), ["a", "\r\n", "b"]);
+        assert!(tekken("").is_empty());
     }
 
     /// The reference's pieces for these texts, read on 2026-11-13 through

@@ -91,13 +91,24 @@ pub fn map_bytes(text: &str, out: &mut String) {
 pub fn decode(tokens: &[&str]) -> String {
     let mut bytes = Vec::with_capacity(tokens.iter().map(|token| token.len()).sum());
     for token in tokens {
-        let mapped: Option<Vec<u8>> = token.chars().map(char_to_byte).collect();
-        match mapped {
-            Some(mapped) => bytes.extend(mapped),
-            None => bytes.extend_from_slice(token.as_bytes()),
-        }
+        append_bytes(token, &mut bytes);
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The bytes one token stands for, appended to `out`: its characters
+/// mapped back through the table, or its own UTF-8 bytes when one of its
+/// characters is outside the table.
+pub fn append_bytes(token: &str, out: &mut Vec<u8>) {
+    let start = out.len();
+    for c in token.chars() {
+        let Some(byte) = char_to_byte(c) else {
+            out.truncate(start);
+            out.extend_from_slice(token.as_bytes());
+            return;
+        };
+        out.push(byte);
+    }
 }
 
 /// The stage, with the file's three options.

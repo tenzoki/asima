@@ -32,7 +32,8 @@
 //!    they are with type id 0, or 0 and 1 for a pair.
 //!
 //! [`Tokenizer::decode`] ([`decode`]) is the way back: ids to their
-//! strings and through the decoder stage to text.
+//! strings and through the decoder stage to text, all at once or piece by
+//! piece through a [`DecodeStream`] for generation.
 //!
 //! **The stages** are the enums below, one variant per stage type the model
 //! set uses; [`file`] reads them and refuses what it does not know. The
@@ -43,8 +44,9 @@
 //! and 34, the `NFC` normaliser of the Qwen family since step 39, and the
 //! byte-level BPE family of the Qwen files (the `Split` pre-tokeniser with
 //! a hand-written scanner for its pattern, `ByteLevel` in its three roles,
-//! the `BPE` model, the `Sequence` post-processor) since step 40; step 46
-//! adds the patterns of the generative models.
+//! the `BPE` model, the `Sequence` post-processor) since step 40, and the
+//! split patterns of the two generative models, Qwen3.5's and the 14B
+//! model's, since step 46.
 
 pub mod added_tokens;
 pub mod bert_normalizer;
@@ -64,6 +66,7 @@ pub mod wordpiece;
 
 use std::path::Path;
 
+pub use decode::DecodeStream;
 pub use file::TokenizerFile;
 
 use crate::error::Error;

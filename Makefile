@@ -211,10 +211,12 @@ tok-check:
 	ASIRL_MODELS=models ASIRL_TOK_MODEL=$(MODEL) cargo test --offline --test tok_exact -- --ignored --nocapture
 # Reads models/<MODEL>/tokenizer.json with the runtime's tokenizer and
 # compares, for every text of bench/reference/<MODEL>/tokenizer.json (plan
-# step 10), the ids and the normalised form with the record's. The test
-# prints the count of texts compared and differing, and names the first
-# differing text with both id sequences. The rule knows no model: steps 34,
-# 40 and 46 run it for theirs as it stands.
+# step 10), the ids and the normalised form with the record's; for a
+# byte-level decoder also the decoded text, all at once and piece by piece,
+# with bench/reference/<MODEL>/decoded.json where the model has one. The
+# test prints the count of texts compared and differing, and names the
+# first differing text. The rule knows no model: steps 34, 40 and 46 run
+# it for theirs as it stands.
 .PHONY: tok-check
 ## gguf-check: Convert Qwen3-Embedding-0.6B to GGUF through the cache and compare it with the Python converter's file, key for key and tensor for tensor
 gguf-check:

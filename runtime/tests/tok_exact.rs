@@ -16,17 +16,24 @@
 //! many differ, and fails naming the first differing text with both id
 //! sequences and both normalised forms.
 //!
-//! For a tokenizer with a byte-level decoder the test also decodes the
-//! record's ids with the special tokens skipped and compares the text with
-//! the record's `normalized`: the reference gives that equality for every
-//! text of both Qwen check sets (measured 2026-11-13 in `bench/.venv`), and
-//! it is what generation relies on.
+//! For a tokenizer with a byte-level decoder the test also decodes, twice:
+//! all ids at once, and one id at a time through a `DecodeStream`, the
+//! pieces joined, which is how generation returns its text (plan step 46).
+//! Where the model has a decoding record, `bench/reference/<model>/decoded.json`
+//! (the two generative models), the ids are the record's, the special
+//! tokens are kept as the record's rule states, and both texts must equal
+//! the record's `decoded`, never the input text: for qwen3.5-9b NFC changes
+//! two texts and the reference decodes to the normalised form. Without
+//! that record (Qwen3-Embedding-0.6B) the ids are the tokenizer record's,
+//! the special tokens are skipped, and both texts must equal the record's
+//! `normalized`: the reference gives that equality for every text of both
+//! Qwen check sets (measured 2026-11-13 in `bench/.venv`).
 
 use std::path::{Path, PathBuf};
 
 use asirl::error::Code;
 use asirl::json::Value;
-use asirl::tokenizer::{Decoder, Tokenizer};
+use asirl::tokenizer::{DecodeStream, Decoder, Tokenizer};
 
 /// The workspace root, where `make` runs and the relative paths start.
 fn workspace_root() -> PathBuf {
@@ -71,15 +78,8 @@ fn read_record(path: &Path) -> Vec<Entry> {
     texts
         .iter()
         .map(|text| {
-            let string = |key: &str| {
-                text.get(key)
-                    .and_then(Value::as_str)
-                    .map_or_else(|| panic!("{}: a text lacks `{key}`", path.display()), str::to_owned)
-            };
-            let ids = text.get("ids").and_then(Value::as_array).map_or_else(
-                || panic!("{}: a text lacks `ids`", path.display()),
-                |ids| ids.iter().map(|id| id.as_u64().and_then(|id| u32::try_from(id).ok()).expect("an id")).collect(),
-            );
+            let string = |key: &str| string_of(text, key, path);
+            let ids = ids_of(text, path);
             let tokens = text
                 .get("tokens")
                 .and_then(Value::as_array)
@@ -88,6 +88,52 @@ fn read_record(path: &Path) -> Vec<Entry> {
             Entry { id: string("id"), text: string("text"), normalized: string("normalized"), ids, tokens }
         })
         .collect()
+}
+
+/// One text of a decoding record: the ids and the text the reference
+/// decodes them to.
+struct DecodeCase {
+    id: String,
+    ids: Vec<u32>,
+    decoded: String,
+}
+
+fn ids_of(text: &Value, path: &Path) -> Vec<u32> {
+    text.get("ids").and_then(Value::as_array).map_or_else(
+        || panic!("{}: a text lacks `ids`", path.display()),
+        |ids| ids.iter().map(|id| id.as_u64().and_then(|id| u32::try_from(id).ok()).expect("an id")).collect(),
+    )
+}
+
+fn string_of(text: &Value, key: &str, path: &Path) -> String {
+    text.get(key)
+        .and_then(Value::as_str)
+        .map_or_else(|| panic!("{}: a text lacks `{key}`", path.display()), str::to_owned)
+}
+
+fn read_decoded(path: &Path) -> Vec<DecodeCase> {
+    let record = Value::read_file(path).unwrap_or_else(|error| panic!("{error}"));
+    let texts =
+        record.get("texts").and_then(Value::as_array).unwrap_or_else(|| panic!("{}: no `texts`", path.display()));
+    texts
+        .iter()
+        .map(|text| DecodeCase {
+            id: string_of(text, "id", path),
+            ids: ids_of(text, path),
+            decoded: string_of(text, "decoded", path),
+        })
+        .collect()
+}
+
+/// The text of `ids` one id at a time, the pieces joined with what the
+/// stream holds at the end.
+fn decode_streamed(tokenizer: &Tokenizer, ids: &[u32], skip_special_tokens: bool) -> String {
+    let mut stream = DecodeStream::new(skip_special_tokens);
+    let mut text = String::new();
+    for &id in ids {
+        text.push_str(&tokenizer.decode_piece(&mut stream, &[id]).unwrap_or_else(|error| panic!("{error}")));
+    }
+    text + &stream.finish()
 }
 
 /// The first differing text of a model, described.
@@ -143,14 +189,32 @@ fn the_ids_and_normalised_forms_equal_the_reference_record() {
             if (ids_differ || normalized_differs) && first.is_none() {
                 first = Some(describe(text, &encoding.ids, &normalized));
             }
-            if byte_level {
-                let decoded = tokenizer.decode(&text.ids, true).unwrap_or_else(|error| panic!("{error}"));
-                if decoded != text.normalized {
+        }
+        if byte_level {
+            let decoded_path = reference.join(dir).join("decoded.json");
+            let (cases, skip_special_tokens): (Vec<DecodeCase>, bool) = if decoded_path.is_file() {
+                (read_decoded(&decoded_path), false)
+            } else {
+                let cases = texts
+                    .iter()
+                    .map(|text| DecodeCase {
+                        id: text.id.clone(),
+                        ids: text.ids.clone(),
+                        decoded: text.normalized.clone(),
+                    })
+                    .collect();
+                (cases, true)
+            };
+            assert_eq!(cases.len(), texts.len(), "{dir}: the decoding record holds another number of texts");
+            for case in &cases {
+                let whole = tokenizer.decode(&case.ids, skip_special_tokens).unwrap_or_else(|error| panic!("{error}"));
+                let streamed = decode_streamed(&tokenizer, &case.ids, skip_special_tokens);
+                if whole != case.decoded || streamed != case.decoded {
                     decoded_differing += 1;
                     if first.is_none() {
                         first = Some(format!(
-                            "text {} decodes differently:\n  asirl     {decoded:?}\n  reference {:?}",
-                            text.id, text.normalized
+                            "text {} decodes differently:\n  asirl     {whole:?}\n  streamed  {streamed:?}\n  reference {:?}",
+                            case.id, case.decoded
                         ));
                     }
                 }
