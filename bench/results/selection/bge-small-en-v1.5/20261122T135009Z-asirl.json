@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "model": "bge-small-en-v1.5",
+  "project": "asirl",
+  "kind": "embed",
+  "project_version": "0.1.0+4fbec24c3ca2",
+  "date": "2026-11-22T13:50:09Z",
+  "session": {
+    "id": "20261122T135009Z"
+  },
+  "request_set": {
+    "path": "bench/requests/bge-small-en-v1.5/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a"
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  },
+  "candidates": [
+    {
+      "name": "own-f16",
+      "stands_in_for": null,
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 4fbec24c3ca22b1c4c97b90d48f094d78c8a6c9d; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 384,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16",
+        "chip_class": "m2",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/model.safetensors",
+          "sha256": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/config.json",
+          "sha256": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/tokenizer.json",
+          "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/tokenizer_config.json",
+          "sha256": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/special_tokens_map.json",
+          "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/modules.json",
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/1_Pooling/config.json",
+          "sha256": "d1caf60c96f5fba2157c0c26b76d80818fad6cf0b8eb5e73ec372ff9818eba5c"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/sentence_bert_config.json",
+          "sha256": "84e39fda68ccbff05bfa723ae9c0e70e23e2ec373b76e0f8c6e71af72a693cbf"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-small-en-v1.5/config_sentence_transformers.json",
+          "sha256": "940d5f50db195fa6e5e6a4f122c095f77880de259d74b14a65779ed48bdd7c56"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-small-en-v1.5/20261122T135009Z-asirl-own-f16.json",
+        "sha256": "e554476e1c29d17d1c4bb8d52e37815e5486bc088a2d39f1a640cf34c03343a0",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "own-f16"
+  ],
+  "reason": null
+}

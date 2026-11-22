@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "all-MiniLM-L6-v2",
+  "project": "ollama",
+  "date": "2026-11-22T13:47:54Z",
+  "session": {
+    "id": "20261122T134754Z"
+  },
+  "request_set": {
+    "path": "bench/requests/all-MiniLM-L6-v2/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 runs all-MiniLM-L6-v2 not through Ollama",
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  }
+}

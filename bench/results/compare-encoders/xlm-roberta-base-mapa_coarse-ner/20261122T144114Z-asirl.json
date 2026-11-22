@@ -1,0 +1,290 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "date": "2026-11-22T14:41:14Z",
+  "session": {
+    "id": "20261122T144114Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asirl",
+      "ort",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 2741816344,
+    "warmup_memory_sum_bytes": 12988585888
+  },
+  "request_set": {
+    "path": "bench/requests/xlm-roberta-base-mapa_coarse-ner/requests.jsonl",
+    "sha256": "d9f9ac1aa1be924aaeead51683cd032d3c33fa390b228c6ce5a11c6408859f81",
+    "kind": "label_tokens",
+    "requests": 16
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.83154296875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 64.09581708395854,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.83154296875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.83154296875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.83154296875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.1.0+4fbec24c3ca2",
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 4fbec24c3ca22b1c4c97b90d48f094d78c8a6c9d; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "remainder",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "keep",
+    "stride": 128,
+    "threshold": 0,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "mlx-f16",
+    "chip_class": "m2",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "pooling": null,
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 151027712,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 68719476736,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+      "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/config.json",
+      "sha256": "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+      "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer_config.json",
+      "sha256": "b0768eacd4da1ea8d4e4c029214ce9922fce88ee355f5a66bf6aacdc671193ce"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/special_tokens_map.json",
+      "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+    }
+  ],
+  "project_details": {
+    "backend": {
+      "backend": "mlx",
+      "cache_limit_bytes": 151027712,
+      "cache_multiple": null,
+      "kernel_variants": "",
+      "mask_form": "per-sequence",
+      "mask_form_source": "the environment; the default is MaskForm::DEFAULT of runtime/src/mlx/encoder_bert_mlx.rs",
+      "memory_limit_bytes": 68719476736,
+      "route": "override",
+      "weights": "f16"
+    },
+    "build": "commit 4fbec24c3ca22b1c4c97b90d48f094d78c8a6c9d; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "cache": {
+      "build_seconds": null,
+      "dir": null,
+      "state": "unused"
+    },
+    "go_version": "go1.26.0",
+    "model_dir": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner",
+    "program": "bench/asirl-go",
+    "version": "0.1.0+4fbec24c3ca2"
+  },
+  "loading_seconds": 0.787631084,
+  "warmup": {
+    "seconds": 3.659578666,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "repeat": false,
+      "seconds": 4.128170041,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 3,
+      "repeat": false,
+      "seconds": 4.255742708,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 2,
+      "repeat": false,
+      "seconds": 4.24338575,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 1,
+      "repeat": false,
+      "seconds": 3.927551417,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 3,
+      "repeat": false,
+      "seconds": 4.252825667,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 2,
+      "repeat": false,
+      "seconds": 4.2675420410000005,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 1,
+      "repeat": false,
+      "seconds": 3.909354917,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 3,
+      "repeat": false,
+      "seconds": 4.351821458,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 2,
+      "repeat": false,
+      "seconds": 4.270557917,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 1,
+      "repeat": false,
+      "seconds": 3.947009167,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    4.128170041,
+    4.255742708,
+    4.24338575,
+    3.927551417,
+    4.252825667,
+    4.2675420410000005,
+    3.909354917,
+    4.351821458,
+    4.270557917,
+    3.947009167
+  ],
+  "median_seconds": 4.2481057085,
+  "spread_seconds": 0.44246654099999994,
+  "single_text_seconds": {
+    "median": 0.017295917,
+    "per_request": [
+      0.034851916,
+      0.018332625,
+      0.016323625,
+      0.018685,
+      0.018142292,
+      0.015791375,
+      0.018134042,
+      0.017261584,
+      0.01816,
+      0.01733025,
+      0.0155235,
+      0.015609167,
+      0.015947333,
+      0.01735325,
+      0.015971417,
+      0.016699625
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 37379843958,
+    "wall_seconds": 41.553961083000004,
+    "ratio": 0.8995494769641188,
+    "system_utilisation_mean_percent": 95.33333333333333,
+    "system_utilisation_max_percent": 96.0,
+    "system_samples": 3
+  },
+  "memory": {
+    "peak_footprint_bytes": 2743176216,
+    "peak_resident_bytes": 2084470784,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

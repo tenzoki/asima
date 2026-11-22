@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "ollama",
+  "date": "2026-11-22T14:24:47Z",
+  "session": {
+    "id": "20261122T142447Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 runs Qwen3-Embedding-0.6B not through Ollama",
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  }
+}

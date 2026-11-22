@@ -1,0 +1,281 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "bge-small-en-v1.5",
+  "project": "llamacpp",
+  "configuration": "f16-sorted-s16",
+  "date": "2026-11-22T13:50:09Z",
+  "session": {
+    "id": "20261122T135009Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asirl",
+      "ort",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 299712512,
+    "warmup_memory_sum_bytes": 16193719008
+  },
+  "request_set": {
+    "path": "bench/requests/bge-small-en-v1.5/requests.jsonl",
+    "sha256": "547ac69545c683a480568039e867e8f3abc193616f2de4bead090c52c673d20a",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.93701171875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 54.69900041609071,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.93701171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.93701171875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.93701171875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.9.0",
+  "settings": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+    "dimension": 384,
+    "flash_attention": "auto, as the library decides per model",
+    "kind": "embed",
+    "kv_unified": true,
+    "layout": "sorted",
+    "limit": 512,
+    "model_file_type": "F16",
+    "n_batch": 8192,
+    "n_ctx": 8192,
+    "n_seq_max": 16,
+    "n_ubatch": 8192,
+    "normalise": "L2, in this runner",
+    "over_limit": "shortened to the first limit-1 tokens and the closing special token",
+    "passage_prefix": "",
+    "pooling": "cls",
+    "query_prefix": "",
+    "sequences_per_batch": "16",
+    "threads": 4,
+    "threads_batch": 4,
+    "token_budget_per_batch": 8192,
+    "tokenizer": "the model's own, from the GGUF file; special tokens as its add_bos_token and add_eos_token say",
+    "configuration": "f16-sorted-s16"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f16.gguf",
+      "sha256": "5c3d5aea65bf6ab92a8224b6dd1f60c5865311e563d38d3a1c5c632a1afd052f"
+    }
+  ],
+  "project_details": {
+    "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+    "model_bytes": 66940416,
+    "model_description": "bert 33M F16",
+    "model_file": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/bge-small-en-v1.5-f16.gguf",
+    "model_parameters": 33212160,
+    "n_ctx_train": 512,
+    "program": "bench/llamacpp",
+    "system_info": "MTL : EMBED_LIBRARY = 1 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | MATMUL_INT8 = 1 | DOTPROD = 1 | ACCELERATE = 1 | REPACK = 1 | ",
+    "tag": "v0.9.0"
+  },
+  "loading_seconds": 0.02492825,
+  "warmup": {
+    "seconds": 2.867374583,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 3,
+      "repeat": false,
+      "seconds": 2.834658875,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 2,
+      "repeat": false,
+      "seconds": 2.833567042,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 1,
+      "repeat": false,
+      "seconds": 2.841489708,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 4,
+      "repeat": false,
+      "seconds": 2.842483333,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 3,
+      "repeat": false,
+      "seconds": 2.830725041,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 2,
+      "repeat": false,
+      "seconds": 2.843735333,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 1,
+      "repeat": false,
+      "seconds": 2.839483625,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 4,
+      "repeat": false,
+      "seconds": 2.807658958,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 3,
+      "repeat": false,
+      "seconds": 2.810559917,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 2,
+      "repeat": false,
+      "seconds": 2.80816375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    2.834658875,
+    2.833567042,
+    2.841489708,
+    2.842483333,
+    2.830725041,
+    2.843735333,
+    2.839483625,
+    2.807658958,
+    2.810559917,
+    2.80816375
+  ],
+  "median_seconds": 2.8341129585,
+  "spread_seconds": 0.03607637499999994,
+  "single_text_seconds": {
+    "median": 0.0037178545,
+    "per_request": [
+      0.017559042,
+      0.006975459,
+      0.007095416,
+      0.005001916,
+      0.004095125,
+      0.004424083,
+      0.004394125,
+      0.004822208,
+      0.004600167,
+      0.004950583,
+      0.004637041,
+      0.004571333,
+      0.004889375,
+      0.004601042,
+      0.004856209,
+      0.004614792,
+      0.026969209,
+      0.003985416,
+      0.00348,
+      0.003955709,
+      0.00403425,
+      0.003354208,
+      0.003013625,
+      0.003459125,
+      0.002473209,
+      0.002333,
+      0.002212833,
+      0.002251667,
+      0.0021595,
+      0.002216542,
+      0.0022345,
+      0.002206375,
+      0.002237,
+      0.002261083,
+      0.002276625,
+      0.00237175,
+      0.002239542,
+      0.0022155,
+      0.002265917,
+      0.002178458
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 21406700125,
+    "wall_seconds": 28.292525582,
+    "ratio": 0.7566203329199839,
+    "system_utilisation_mean_percent": 85.0,
+    "system_utilisation_max_percent": 86.0,
+    "system_samples": 2
+  },
+  "memory": {
+    "peak_footprint_bytes": 194085896,
+    "peak_resident_bytes": 299941888,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

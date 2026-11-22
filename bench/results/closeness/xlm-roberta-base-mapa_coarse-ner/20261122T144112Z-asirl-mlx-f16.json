@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "mlx-f16"
+  },
+  "kind": "label_tokens",
+  "date": "2026-11-22T14:41:12Z",
+  "session": {
+    "id": "20261122T144112Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/xlm-roberta-base-mapa_coarse-ner.jsonl",
+    "sha256": "21fd21d8519016199de95a24261b005a4bfe0b1894cee093df6b766b4b9b484c"
+  },
+  "reason": null,
+  "project_version": "0.1.0+4fbec24c3ca2",
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 4fbec24c3ca22b1c4c97b90d48f094d78c8a6c9d; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "remainder",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "keep",
+    "stride": 128,
+    "threshold": 0,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "mlx-f16",
+    "chip_class": "m2",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "pooling": null,
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 151027712,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 68719476736,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+      "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/config.json",
+      "sha256": "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+      "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer_config.json",
+      "sha256": "b0768eacd4da1ea8d4e4c029214ce9922fce88ee355f5a66bf6aacdc671193ce"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/xlm-roberta-base-mapa_coarse-ner/special_tokens_map.json",
+      "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/xlm-roberta-base-mapa_coarse-ner/closeness.json",
+    "sha256": "9510ef8daf45b83dbde950380435fa6ba4a46843a26e50d65290b58d63038d72"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/xlm-roberta-base-mapa_coarse-ner/20261122T144112Z-asirl-mlx-f16.json",
+    "sha256": "8d4e65ba5a7e50ad2623f918537f192ef1ff333cd6b80bd9c95e8987f859fc04"
+  },
+  "figures": {
+    "texts_compared": 144,
+    "texts_unanswered": 0,
+    "tokens_total": 27953,
+    "tokens_identical": 27953,
+    "identical_share": 1.0,
+    "ids_differ": []
+  },
+  "excluded": [
+    {
+      "request": "t-010",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "805 tokens with the special tokens, over the limit of 512; the tokenizer cut the input to the first 512 tokens, special tokens kept",
+      "configuration_state": "ok",
+      "configuration_note": null,
+      "reference_tokens": 512
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  }
+}

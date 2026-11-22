@@ -1,0 +1,306 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "mlx",
+  "configuration": "f16-sorted-s16",
+  "date": "2026-11-22T14:49:11Z",
+  "session": {
+    "id": "20261122T144911Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asirl",
+      "ort",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 14731480544,
+    "warmup_memory_sum_bytes": 21667796992
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2",
+    "kind": "label_pairs",
+    "requests": 16
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.9814453125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 32.57855450012721,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.9814453125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.9814453125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.9814453125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "label_pairs",
+    "precision": "f16",
+    "dtype": "mlx.core.float16",
+    "layout": "sorted",
+    "sequences_per_batch": "16",
+    "padding": "right, to the longest sequence of the batch, with the tokenizer's pad id",
+    "limit": 512,
+    "device": "Device(gpu, 0)",
+    "model_type": "xlm_roberta",
+    "model_directory": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c",
+    "conversion": {
+      "schema": 1,
+      "source": {
+        "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+        "size": 1135561748,
+        "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+      },
+      "reasons": [
+        "the body tensors carry the prefix roberta., which the package's model does not",
+        "the checkpoint carries a classification head, which the package's model has no place for"
+      ],
+      "body_file": "model.safetensors",
+      "body_tensors": 389,
+      "renamed_prefix": "roberta.",
+      "head_file": "head.safetensors",
+      "head_tensors": [
+        "classifier.dense.bias",
+        "classifier.dense.weight",
+        "classifier.out_proj.bias",
+        "classifier.out_proj.weight"
+      ],
+      "config_changes": {
+        "add_pooling_layer": false
+      },
+      "copied": [
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "values": "every tensor as published; no cast, no change of values",
+      "written": "2026-11-10T19:45:51Z"
+    },
+    "tokenizer": "XLMRobertaTokenizer from the model directory's tokenizer.json",
+    "load": "mlx_embeddings.load; every floating-point parameter cast with set_dtype",
+    "mask_dtype": "mlx.core.float16",
+    "head": "the checkpoint's own sequence-classification head (classifier.dense on the first token, tanh, classifier.out_proj), applied in this runner to the package's last hidden state; mlx_embeddings has no classification head",
+    "pair": "<s> premise </s></s> hypothesis </s>",
+    "hypotheses": "the token ids of each distinct hypothesis encoded once and cached",
+    "max_seq": 512,
+    "over_limit": "refused, never shortened",
+    "labels": 2,
+    "label_rule": "argmax over the logits; probabilities are the softmax, in float32",
+    "configuration": "f16-sorted-s16",
+    "tokenizer_file": {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+      "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/model.safetensors",
+      "sha256": "da10a4a9a26bfa9dcc95335d2cd04f6ab6477c96bfe61ffc45d28567b438dfbc"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/mlx/bge-m3-zeroshot-v2.0-c/head.safetensors",
+      "sha256": "f73bbaff1803f1c462b58d5816ff461e941e136cf2b78e3d4f67fecd26de7df5"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    }
+  ],
+  "project_details": {
+    "program": "bench/mlx/enc.py",
+    "mlx_embeddings": "0.1.0",
+    "transformers": "5.22.2",
+    "tokenizers": "0.23.3",
+    "python": "3.11.8",
+    "device_info": {
+      "device_name": "Apple M2 Max",
+      "max_recommended_working_set_size": 55662788608,
+      "memory_size": 68719476736,
+      "architecture": "applegpu_g14s",
+      "max_buffer_length": 41747087360,
+      "resource_limit": 499000
+    },
+    "parameters": 566705152
+  },
+  "loading_seconds": 1.122736250050366,
+  "warmup": {
+    "seconds": 4.58911620802246,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 4,
+      "repeat": false,
+      "seconds": 5.110180957941338,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 3,
+      "repeat": false,
+      "seconds": 5.107951249927282,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 2,
+      "repeat": false,
+      "seconds": 5.128557332791388,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 1,
+      "repeat": false,
+      "seconds": 4.790573166916147,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 4,
+      "repeat": false,
+      "seconds": 5.111399749992415,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 3,
+      "repeat": false,
+      "seconds": 5.115516957826912,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 2,
+      "repeat": false,
+      "seconds": 5.106425875099376,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 1,
+      "repeat": false,
+      "seconds": 4.790557750035077,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 4,
+      "repeat": false,
+      "seconds": 5.098505917005241,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 3,
+      "repeat": false,
+      "seconds": 5.07860766700469,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    5.110180957941338,
+    5.107951249927282,
+    5.128557332791388,
+    4.790573166916147,
+    5.111399749992415,
+    5.115516957826912,
+    5.106425875099376,
+    4.790557750035077,
+    5.098505917005241,
+    5.07860766700469
+  ],
+  "median_seconds": 5.107188562513329,
+  "spread_seconds": 0.3379995827563107,
+  "single_text_seconds": {
+    "median": 0.011972917011007667,
+    "per_request": [
+      0.025783958146348596,
+      0.01161375013180077,
+      0.014611999969929457,
+      0.009781999979168177,
+      0.009742415975779295,
+      0.011916707968339324,
+      0.011963624972850084,
+      0.011982209049165249,
+      0.009550042217597365,
+      0.009998166002333164,
+      0.0120039579924196,
+      0.01454529189504683,
+      0.011429083999246359,
+      0.015056957956403494,
+      0.014629249926656485,
+      0.014847125159576535
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 46972524792,
+    "wall_seconds": 50.43827662453987,
+    "ratio": 0.9312872670424733,
+    "system_utilisation_mean_percent": 97.0,
+    "system_utilisation_max_percent": 98.0,
+    "system_samples": 4
+  },
+  "memory": {
+    "peak_footprint_bytes": 14746734144,
+    "peak_resident_bytes": 2179661824,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

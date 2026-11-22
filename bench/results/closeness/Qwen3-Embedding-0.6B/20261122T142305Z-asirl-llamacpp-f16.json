@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "asirl",
+  "configuration": "llamacpp-f16",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "llamacpp-f16"
+  },
+  "kind": "embed",
+  "date": "2026-11-22T14:23:05Z",
+  "session": {
+    "id": "20261122T142305Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/Qwen3-Embedding-0.6B.jsonl",
+    "sha256": "c8645838d21003a1e2c19ace28a7f4d09afdf6eb0dfabc06289ca7cca86ecf06"
+  },
+  "reason": null,
+  "project_version": "0.1.0+4fbec24c3ca2",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 4fbec24c3ca22b1c4c97b90d48f094d78c8a6c9d; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 32768,
+    "memory_limit": "the machine's own figure",
+    "normalise": "L2, in the runtime's llama.cpp path over the pooled float32 vector, accumulated in float64",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "last_token",
+    "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "llamacpp-f16",
+    "chip_class": "m2",
+    "backend": "llamacpp",
+    "weights": "f16",
+    "kernel_variants": "",
+    "load": "the published weights cast to f16 by the runtime's own converter into a GGUF file in the cache directory, mapped by llama.cpp with every layer on the GPU",
+    "n_ubatch": 2048
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+      "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config.json",
+      "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+      "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/tokenizer_config.json",
+      "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/1_Pooling/config.json",
+      "sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/Qwen3-Embedding-0.6B/config_sentence_transformers.json",
+      "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/Qwen3-Embedding-0.6B/closeness.json",
+    "sha256": "67ce60a1ac7343edcb157e09982f4212bc1950dc89a05ef0f431694fa28cd1e6"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/Qwen3-Embedding-0.6B/20261122T142305Z-asirl-llamacpp-f16.json",
+    "sha256": "89edaa301894132819d84ab2bbcc66394fcb8d61f23d4da88070d26a9a73459a"
+  },
+  "figures": {
+    "texts_compared": 257,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999986612385906,
+    "cosine_first_percentile": 0.9999991828632244,
+    "cosine_mean": 0.9999995949198053,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-049",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "32932 tokens, over the limit of 32768; the tokenizer cut the input to the first 32768 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "over the limit of 32768; asirl shortened the text to its first 32768 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  }
+}
