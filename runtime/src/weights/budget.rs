@@ -76,7 +76,9 @@
 //! other family as `Backend::serves` refuses it.
 //! The harness transcribes the encoder lines for its memory record
 //! (`bench/harness/memory.py`, "The estimate"), because the library
-//! publishes no accessor for the figure; a change here is a change there.
+//! publishes no accessor for the figure; a change here is a change there,
+//! and `runtime/tests/budget_harness.rs` holds the transcription equal to
+//! every estimate of this module, term by term, on every fetched model.
 //!
 //! # The MLX path
 //!
@@ -96,6 +98,14 @@
 //!   `config.json` announces on top (layer plan step 9), its weights and
 //!   biases too: `L (H + 1)` for the token head over `L` labels,
 //!   `H² + H + L (H + 1)` for the pair head with its dense map;
+//! - **staging**: the host side of the copies, as many bytes as the copies
+//!   term. The load converts every parameter on the CPU into one buffer of
+//!   exactly its halves, which MLX copies into its own buffer and the load
+//!   then frees (`crate::mlx::encoder_bert_mlx`, `# The configuration: fp16
+//!   throughout`); the system allocator keeps freed blocks of that size
+//!   dirty in the process, and the footprint counts them for the rest of
+//!   its life. Each parameter passes the host once, so what the allocator
+//!   can keep of the staging is at most the copies term;
 //! - **tables** as the own path;
 //! - **activations** of the largest batch, `R (8 H + I)` values at
 //!   [`MLX_ACTIVATION_BYTES`] and one id of [`ID_BYTES`] per row: the
@@ -104,6 +114,24 @@
 //!   reference machine (below);
 //! - **the cache**: the limit of MLX's buffer cache by [`CacheRule`], or
 //!   with no cache limit whatever the memory limit leaves.
+//!
+//! **The staging term**, found on 2026-11-22 on the M2 Max (issue
+//! `261122-1600-…`: bge-m3's estimate lay 498 668 376 bytes under its
+//! reading). The footprint of the loaded model, read with `footprint` and
+//! `vmmap --summary` on the harness's runner before the first request,
+//! held a "Malloc Large" category beside the copies' `IOAccelerator` one:
+//! 1 351 MiB on bge-m3, 876 on multilingual-e5-base, 787 on sat-3l-sm; on
+//! sat-3l-sm, where `vmmap` was read, all but 6 MB of it were "Malloc Large
+//! (empty)", blocks freed and kept dirty by the allocator, and on each model
+//! it stayed at that size through every request. bge-m3's exceeded
+//! multilingual-e5-base's by 498 MB, the amount its estimate fell short by,
+//! since the runtime constant below was measured on multilingual-e5-base
+//! with that model's staging inside it. The conversion then also wrote one
+//! buffer per thread for a large tensor and grew the buffer it collected
+//! them into, so it kept more than the copies; since the same day it writes
+//! each parameter once into one buffer per tensor, which bounds what the
+//! allocator can keep by the copies term, and the same reading after load
+//! fell to 518 MiB on bge-m3 and 400 on multilingual-e5-base.
 //!
 //! The load sets MLX's two limits from these figures before the first array
 //! exists ([`MlxLimits`]): `mlx_set_memory_limit` with the budget's
@@ -127,7 +155,14 @@
 //! transiently while it copies (the fp16 staging of the largest table, 384
 //! MB on this model), and that part grows with the model's word table; the
 //! memory records of the other MLX models (layer plan step 16) are where it
-//! shows whether the constant carries.
+//! shows whether the constant carries. They showed that part to be the
+//! staging of every copied parameter, kept by the allocator (above), and
+//! not the largest table alone; the staging term now counts it per model.
+//! The constant is kept as measured, before that term existed, so on
+//! multilingual-e5-base the two overlap by that model's staging: an
+//! overestimate, never an underestimate. Measuring the constant anew under
+//! the staging term is a new measurement of `mlx-f16-cache0x` by the rule
+//! above, which this change does not take.
 //!
 //! **The cache rule**, chosen by measurement on the same machine and day: the
 //! cache limit is once the model's MLX activation term
@@ -401,6 +436,10 @@ pub struct Need {
     /// every product weight were copied; on the MLX path every
     /// floating-point parameter it copies, the label head's among them.
     pub copies: u64,
+    /// The bytes of the host staging the copies pass through, which the
+    /// allocator keeps (module header, `# The MLX path`): the copies term on
+    /// the MLX path, 0 on the other paths.
+    pub staging: u64,
     /// The bytes of the runtime's tables and objects beside the buffers.
     pub tables: u64,
     /// The bytes the path allocates for the largest batch: up to
@@ -456,6 +495,7 @@ impl Need {
             backend: Backend::Own,
             weights,
             copies,
+            staging: 0,
             tables,
             activations,
             runtime: 0,
@@ -485,10 +525,12 @@ impl Need {
         };
         let rows = BATCH_TOKENS.max(max_length) as u64;
         let activations = mlx_encoder_activations(encoder, rows);
+        let copies = (mlx_encoder_parameters(encoder) + mlx_head_parameters(&config.head, encoder)) * COPY_BYTES;
         let mut need = Need {
             backend: Backend::Mlx,
             weights: 0,
-            copies: (mlx_encoder_parameters(encoder) + mlx_head_parameters(&config.head, encoder)) * COPY_BYTES,
+            copies,
+            staging: copies,
             tables: encoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
             activations,
             runtime: MLX_RUNTIME_BYTES,
@@ -536,6 +578,7 @@ impl Need {
             backend: Backend::LlamaCpp,
             weights: gguf_bytes,
             copies: 0,
+            staging: 0,
             tables: decoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
             activations: llama_kv_bytes(decoder, rows) + llama_compute_bytes(decoder, rows, ubatch.min(rows)),
             runtime: LLAMA_RUNTIME_BYTES,
@@ -570,6 +613,7 @@ impl Need {
             backend: Backend::LlamaCpp,
             weights: 0,
             copies: 0,
+            staging: 0,
             tables: 2 * vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
             activations: BUILD_BUFFER_BYTES,
             runtime: 0,
@@ -583,7 +627,7 @@ impl Need {
     /// Every term together.
     #[must_use]
     pub fn total(&self) -> u64 {
-        self.weights + self.copies + self.tables + self.activations + self.runtime + self.cache
+        self.weights + self.copies + self.staging + self.tables + self.activations + self.runtime + self.cache
     }
 }
 
@@ -738,7 +782,12 @@ impl Budget {
         // The MLX path's two further terms are named where it has them.
         let backend_terms = match need.backend {
             Backend::Mlx => {
-                format!(", {} of MLX's runtime state and {} of its buffer cache", gib(need.runtime), gib(need.cache))
+                format!(
+                    ", {} of the copies' host staging, {} of MLX's runtime state and {} of its buffer cache",
+                    gib(need.staging),
+                    gib(need.runtime),
+                    gib(need.cache)
+                )
             }
             Backend::LlamaCpp => format!(", {} of llama.cpp's runtime state", gib(need.runtime)),
             Backend::Own => String::new(),
@@ -852,6 +901,9 @@ mod tests {
         // Every floating-point parameter the path copies (experiment report,
         // finding 5: `135a9a7` counted 554 906 112 bytes at load).
         assert_eq!(need.copies, 554_906_112);
+        // Their host staging, as many bytes again (module header, the
+        // staging term).
+        assert_eq!(need.staging, need.copies);
         assert_eq!(need.tables, 250_002 * 1024 + (32 << 20));
         // 8 192 rows of 8 H + I fp16 values and one id each.
         assert_eq!(need.activations, 8192 * ((8 * 768 + 3072) * 2 + 4));
@@ -860,8 +912,8 @@ mod tests {
         assert_eq!(need.cache, 2 * need.activations);
         assert_eq!(
             need.total(),
-            need.copies + need.tables + need.activations + need.runtime + need.cache,
-            "the six terms"
+            need.copies + need.staging + need.tables + need.activations + need.runtime + need.cache,
+            "the seven terms"
         );
         assert_eq!(limits, MlxLimits { memory: 64 * GIB, cache: need.cache, rule: CacheRule::Multiple(2) });
 
@@ -879,7 +931,7 @@ mod tests {
 
         // The own path's estimate carries its four terms and no other.
         let own = Need::estimate(&e5, 1_112_201_288, 514).expect("an encoder");
-        assert_eq!((own.backend, own.runtime, own.cache), (Backend::Own, 0, 0));
+        assert_eq!((own.backend, own.staging, own.runtime, own.cache), (Backend::Own, 0, 0, 0));
         assert_eq!(own.total(), 1_873_649_736, "the memory record of 2026-11-13");
     }
 
@@ -899,6 +951,7 @@ mod tests {
         assert!(matches!(&tokens.head, Head::TokenLabels(names) if names.len() == 13));
         let need = Need::estimate_mlx(&tokens, 514, CacheRule::RULE, 64 * GIB).expect("a token head").0;
         assert_eq!(need.copies, encoder + 13 * (768 + 1) * 2);
+        assert_eq!(need.staging, need.copies, "the head's staging with the encoder's");
         // The pair head: `classifier.dense` and `classifier.out_proj` over
         // two labels, `H² + H + L (H + 1)`.
         let pairs = headed("XLMRobertaForSequenceClassification", 2);
@@ -934,6 +987,7 @@ mod tests {
         assert_eq!(error.code(), Code::Memory);
         assert!(error.reason().contains("on the mlx path"), "{error}");
         assert!(error.reason().contains("0.00 GiB of weight files"), "{error}");
+        assert!(error.reason().contains("0.52 GiB of the copies' host staging"), "{error}");
         assert!(error.reason().contains("of MLX's runtime state and 0.56 GiB of its buffer cache"), "{error}");
     }
 
@@ -945,7 +999,7 @@ mod tests {
         let qwen = config(QWEN3);
         let need = Need::estimate_llama(&qwen, 1000, 32_768, 2048).expect("the qwen3 embedder");
         assert_eq!(need.backend, Backend::LlamaCpp);
-        assert_eq!((need.weights, need.copies, need.cache), (1000, 0, 0));
+        assert_eq!((need.weights, need.copies, need.staging, need.cache), (1000, 0, 0, 0));
         assert_eq!(need.tables, 151_669 * 1024 + (32 << 20));
         // The key-value cache of 32 768 cells, 3 758 096 384 bytes, and the
         // compute bound at a physical batch of 2 048 rows.
@@ -965,7 +1019,7 @@ mod tests {
         assert!(error.reason().contains("0.50 GiB of llama.cpp's runtime state"), "{error}");
 
         let build = Need::estimate_build(&qwen).expect("the qwen3 embedder");
-        assert_eq!((build.weights, build.copies, build.runtime), (0, 0, 0));
+        assert_eq!((build.weights, build.copies, build.staging, build.runtime), (0, 0, 0, 0));
         assert_eq!(build.tables, 2 * 151_669 * 1024 + (32 << 20));
         assert_eq!(build.activations, (8 << 20) + (1 << 16) * 4);
         assert_eq!(

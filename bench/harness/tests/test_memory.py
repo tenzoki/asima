@@ -171,12 +171,22 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual((need["backend"], need["cache_rule"]), ("mlx", "2x"))
         self.assertEqual(need["weight_bytes"], 0)
         self.assertEqual(need["copy_bytes"], 554_906_112)
+        # The host staging of the copies, as many bytes again (issue
+        # 261122-1600).
+        self.assertEqual(need["staging_bytes"], 554_906_112)
         self.assertEqual(need["table_bytes"], 250_002 * 1024 + (32 << 20))
         self.assertEqual(need["activation_bytes"], 151_027_712)
         self.assertEqual(need["runtime_bytes"], memory.MLX_RUNTIME_BYTES)
         self.assertEqual(need["cache_bytes"], 2 * 151_027_712)
-        self.assertEqual(need["bytes"], sum(need[key] for key in memory.ESTIMATE_TERMS_MLX))
+        self.assertEqual(need["bytes"], sum(need[key] for key in memory.ESTIMATE_TERMS_MLX_STAGED))
         self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (514, 16, 8192))
+        # The label heads on top, the figures of `budget.rs`'s test
+        # `the_mlx_copies_count_the_label_head_on_top_of_the_encoder`.
+        tokens = {**e5, "architectures": ["XLMRobertaForTokenClassification"], "id2label": {str(i): f"L{i}" for i in range(13)}}
+        self.assertEqual(memory.mlx_estimate(tokens, 2, 64 * GIB)["copy_bytes"], 554_906_112 + 13 * (768 + 1) * 2)
+        pairs = {**e5, "architectures": ["XLMRobertaForSequenceClassification"], "id2label": {"0": "a", "1": "b"}}
+        self.assertEqual(memory.mlx_estimate(pairs, 2, 64 * GIB)["copy_bytes"], 554_906_112 + (768 * 768 + 768 + 2 * 769) * 2)
+        self.assertEqual(memory.mlx_estimate(pairs, 2, 64 * GIB)["staging_bytes"], 554_906_112 + (768 * 768 + 768 + 2 * 769) * 2)
         self.assertEqual(memory.mlx_estimate(e5, 0, 64 * GIB)["cache_bytes"], 0)
         # No cache limit of its own: the cache takes what the memory limit leaves.
         unlimited = memory.mlx_estimate(e5, None, 12 * GIB)
@@ -447,7 +457,7 @@ class CommandTest(unittest.TestCase):
         wrapping["reading"]["rule"] = memory.READING_RULE_COPIED
         self.assertIn("reading.rule does not follow from file_term.rule", "; ".join(memory.problems(wrapping)))
 
-    def test_an_mlx_configuration_carries_the_mlx_estimate_with_its_six_terms(self):
+    def test_an_mlx_configuration_carries_the_mlx_estimate_with_its_seven_terms(self):
         # The candidates of layer plan step 8: the runtime's limits in the
         # settings, the estimate the MLX path's, the weight term zero.
         settings = {
@@ -458,8 +468,10 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
         record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-mlx-f16-cache2x.json")
         estimate = record["estimate"]
-        self.assertEqual({key: estimate[key] for key in memory.ESTIMATE_TERMS_MLX + ("bytes",)},
-                         {key: value for key, value in memory.mlx_estimate(BERT, 2, 64 * GIB).items() if key in memory.ESTIMATE_TERMS_MLX + ("bytes",)})
+        terms = memory.ESTIMATE_TERMS_MLX_STAGED + ("bytes",)
+        self.assertEqual({key: estimate[key] for key in terms},
+                         {key: value for key, value in memory.mlx_estimate(BERT, 2, 64 * GIB).items() if key in terms})
+        self.assertEqual(estimate["staging_bytes"], estimate["copy_bytes"])
         self.assertEqual((estimate["backend"], estimate["cache_rule"], estimate["weight_bytes"]), ("mlx", "2x", 0))
         self.assertEqual(estimate["difference_bytes"], estimate["bytes"] - GIB)
         self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
@@ -472,7 +484,17 @@ class CommandTest(unittest.TestCase):
             return copy
 
         self.assertIn("estimate.weight_bytes is not 0", memory.problems(broken(estimate__weight_bytes=7, estimate__bytes=estimate["bytes"] + 7, estimate__difference_bytes=estimate["difference_bytes"] + 7)))
-        self.assertIn("estimate.bytes is not the sum of its six terms", memory.problems(broken(estimate__bytes=7)))
+        self.assertIn("estimate.bytes is not the sum of its seven terms", memory.problems(broken(estimate__bytes=7)))
+        # A record written before the staging term carries six, and is read
+        # as written.
+        earlier = json.loads(json.dumps(record))
+        staging = earlier["estimate"].pop("staging_bytes")
+        earlier["estimate"]["bytes"] -= staging
+        earlier["estimate"]["difference_bytes"] -= staging
+        earlier["estimate"]["above_reading"] = earlier["estimate"]["difference_bytes"] >= 0
+        self.assertEqual(memory.problems(earlier), [])
+        earlier["estimate"]["bytes"] = 7
+        self.assertIn("estimate.bytes is not the sum of its six terms", memory.problems(earlier))
         self.assertIn("estimate.backend is 'own'; only 'mlx' and 'llamacpp' are written", memory.problems(broken(estimate__backend="own")))
         self.assertIn("estimate.cache_rule is not a non-empty string", memory.problems(broken(estimate__cache_rule="")))
         wrapping = broken(file_term__rule=memory.FILE_TERM_RULE)
@@ -504,7 +526,17 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(build["file_term"], {"rule": memory.BUILD_FILE_TERM_RULE, "files": [], "bytes": 0})
         self.assertEqual(build["reading"], {"rule": memory.BUILD_READING_RULE, "bytes": GIB})
         self.assertEqual(build["hit_load_footprint_bytes"], GIB)
-        self.assertEqual(build["estimate"], memory.build_estimate(QWEN3))
+        # The estimate of what the build reading measures, the load that
+        # built: the load's estimate beside the build term (issue
+        # 261122-1600).
+        load = memory.llama_estimate(QWEN3, gguf)["bytes"]
+        term = memory.build_estimate(QWEN3)
+        self.assertEqual(build["estimate"]["load_bytes"], load)
+        self.assertEqual(build["estimate"]["load_bytes"], record["estimate"]["bytes"])
+        self.assertEqual((build["estimate"]["table_bytes"], build["estimate"]["activation_bytes"]), (term["table_bytes"], term["activation_bytes"]))
+        self.assertEqual(build["estimate"]["bytes"], load + term["bytes"])
+        self.assertEqual(build["estimate"]["difference_bytes"], load + term["bytes"] - GIB)
+        self.assertTrue(build["estimate"]["above_reading"])
         self.assertEqual([entry["verdict"] for entry in build["budgets"]], ["within", "within"])
         self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
 
@@ -517,7 +549,16 @@ class CommandTest(unittest.TestCase):
 
         self.assertIn("build.reading.bytes is not the build's peak footprint plus its file term", memory.problems(broken(reading__bytes=GIB + 1)))
         self.assertIn("build.file_term.bytes is not 0", memory.problems(broken(file_term__bytes=7)))
-        self.assertIn("build.estimate.bytes is not the sum of its two terms", memory.problems(broken(estimate__bytes=7)))
+        self.assertIn("build.estimate.bytes is not the sum of its three terms", memory.problems(broken(estimate__bytes=7)))
+        self.assertIn("build.estimate.difference_bytes is not the estimate minus the build reading", memory.problems(broken(estimate__difference_bytes=7)))
+        self.assertIn("build.estimate.above_reading does not follow from difference_bytes", memory.problems(broken(estimate__above_reading=False)))
+        # A record written before carries the build term alone, and is read
+        # as written.
+        earlier = json.loads(json.dumps(record))
+        earlier["build"]["estimate"] = memory.build_estimate(QWEN3)
+        self.assertEqual(memory.problems(earlier), [])
+        earlier["build"]["estimate"]["bytes"] = 7
+        self.assertIn("build.estimate.bytes is not the sum of its two terms", memory.problems(earlier))
         state = json.loads(json.dumps(record))
         state["build"]["cache_state"] = "hit"
         self.assertIn("build.cache_state is not 'built'", "; ".join(memory.problems(state)))

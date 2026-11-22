@@ -94,16 +94,22 @@ so `estimate` transcribes the formula of `budget.rs` `# The formula` for the
 encoder families the part holds (BERT, XLM-RoBERTa, GTE, the Qwen3 embedder)
 from the same fields of `config.json`, and refuses any other `model_type`
 (step 55 extends it for the generative models). `test_memory.py` pins the
-transcription to the figures of `budget.rs`'s own tests; a change to the
-formula is a change to both files. An MLX configuration (its settings
+transcription to the figures of `budget.rs`'s own tests, and
+`runtime/tests/budget_harness.rs` (`make test`) holds it equal to the
+runtime's own estimates, term by term, on every fetched model; a change to
+the formula is a change to both files. An MLX configuration (its settings
 naming the backend `mlx`) carries the MLX path's estimate instead,
 `Need::estimate_mlx` of `budget.rs` `# The MLX path` (layer plan
 `261115-1524-…`, step 8): the weight term zero, every floating-point
-parameter at 2 bytes, the tables, the fp16 activations, MLX's runtime
-constant `MLX_RUNTIME_BYTES` and the cache term of the configuration's cache
-rule (`settings.cache_multiple` times the activation term, or, with no cache
-limit of its own, what `settings.memory_limit_bytes` leaves), six terms
-under `estimate.backend` `mlx` and `estimate.cache_rule`. The experiment's
+parameter at 2 bytes (the label head's among them), their host staging
+as many bytes again (`staging_bytes`, issue `261122-1600-…`), the tables,
+the fp16 activations, MLX's runtime constant `MLX_RUNTIME_BYTES` and the
+cache term of the configuration's cache rule (`settings.cache_multiple`
+times the activation term, or, with no cache limit of its own, what
+`settings.memory_limit_bytes` leaves), seven terms under
+`estimate.backend` `mlx` and `estimate.cache_rule`; a record written before
+that issue carries six, no staging term and no head, and `--check` reads it
+as written. The experiment's
 MLX records of 2026-11-14 name no backend in their settings and carry the
 own path's four terms, and `--check` reads them as written. Since plan step 44 the activations are
 those of the largest batch the pipeline packs under its token bound
@@ -134,7 +140,7 @@ overwritten (the plan's `## Data Structures`, "Memory record"):
       "estimate": {"source", "max_length", "sequences", "batch_tokens", "weight_bytes", "copy_bytes",
                    "table_bytes", "activation_bytes", "bytes", "difference_bytes", "above_reading"}
                   (an MLX configuration adds "backend": "mlx", "cache_rule", "runtime_bytes",
-                   "cache_bytes", its weight term zero)
+                   "cache_bytes", "staging_bytes", its weight term zero)
     }
 
 `--check` holds a record to the layout and its arithmetic (the reading is
@@ -171,8 +177,28 @@ CPU through its mapping (`BUILD_FILE_TERM_RULE`; `budget.rs` `# The build`).
 The record's `build` block carries that reading with its rule and its budget
 verdicts, the build's duration as the runtime reported it
 (`asirl_model_cache_build_seconds`), the footprint of the ordinary run's load
-after it, which hits the file the first load built, and the build term of
-`Need::estimate_build` (`build_estimate`) beside them. The ordinary run is
+after it, which hits the file the first load built, and the estimate of what
+the reading measures beside them (`building_load_estimate`).
+
+**What the build reading measures, against C5.9.** C5.9 asks that building
+stays within the 12 GiB budget under the ruled reading and that the record
+state the build's peak reading. The reading above is the peak of the whole
+load that built: the build, and then llama.cpp's model and context, which
+the footprint's peak cannot tell apart. It bounds the build's own peak from
+above, so a reading within a budget shows the build within it, and C5.9's
+reading is this bound and not the build alone. Sampled every 10 ms on
+2026-11-22 on the M2 Max for Qwen3-Embedding-0.6B (issue `261122-1600-…`),
+the footprint stayed under 140 MB through the build and rose to 3.96 GB only
+once llama.cpp made the context. `Need::estimate_build`, the term the
+runtime checks before the build starts, bounds the build alone; held beside
+the reading of the whole load it fell 3.6 GB short in the records of
+2026-11-22, because the two measured different things. The record therefore
+holds the reading to the estimate of the same thing, the two figures that
+load is admitted under together: the load's estimate over the cached file
+(`load_bytes`, `Need::estimate_llama`, the record's own estimate) plus the
+build term (`table_bytes`, `activation_bytes`), with `difference_bytes` and
+`above_reading`. A record written before carries the build term alone with
+no difference, and `--check` reads it as written. The ordinary run is
 then the run of every configuration, its load a hit; the run refuses a first
 load that did not build or a second that did not hit. The temporary
 directory and the file in it are removed afterwards; `models/` and
@@ -257,6 +283,11 @@ ESTIMATE_SOURCE_LLAMA = (
     "with the physical batch llama::embedder::UBATCH"
 )
 BUILD_ESTIMATE_SOURCE = "runtime/src/weights/budget.rs, Need::estimate_build (# The build)"
+BUILDING_LOAD_ESTIMATE_SOURCE = (
+    "runtime/src/weights/budget.rs: Need::estimate_llama of the load over the cached file (load_bytes) plus "
+    "Need::estimate_build (# The build), the two figures a load that builds is admitted under; the build reading "
+    "is the peak of that whole load"
+)
 # The file term of a configuration that runs from a cached file, and the two
 # rules of the build reading (module header, "The llama.cpp configuration and
 # the build reading").
@@ -515,12 +546,31 @@ def _mlx_family(config: Mapping[str, Any]) -> None:
         )
 
 
+def mlx_head_parameters(config: Mapping[str, Any]) -> int:
+    """`mlx_head_parameters` of `budget.rs`: the label head the class name,
+    the first entry of `architectures`, announces, over the labels of
+    `id2label` (`crate::config`, `ModelConfig::head`): `L (H + 1)` for a
+    token head, `H² + H + L (H + 1)` for a pair head with its dense map,
+    none for an embedder."""
+    classes = config.get("architectures")
+    name = classes[0] if isinstance(classes, list) and classes and isinstance(classes[0], str) else ""
+    hidden = _field(config, "hidden_size")
+    labels = config.get("id2label")
+    count = len(labels) if isinstance(labels, dict) else 0
+    if name.endswith("ForSequenceClassification"):
+        return hidden * hidden + hidden + count * (hidden + 1)
+    if name.endswith("ForTokenClassification"):
+        return count * (hidden + 1)
+    return 0
+
+
 def mlx_estimate(config: Mapping[str, Any], cache_multiple: int | None, memory_limit: int) -> dict:
     """`Need::estimate_mlx` of `budget.rs` for the model of `config` with the
     cache limit at `cache_multiple` times its activation term, or with no
     cache limit of its own (`None`), where the cache takes what
     `memory_limit`, MLX's memory limit, leaves (module header, "The
-    estimate")."""
+    estimate"): every parameter the path copies, the label head's among
+    them, and the host staging of those copies, as many bytes again."""
     _mlx_family(config)
     hidden = _field(config, "hidden_size")
     intermediate = _field(config, "intermediate_size")
@@ -531,9 +581,11 @@ def mlx_estimate(config: Mapping[str, Any], cache_multiple: int | None, memory_l
     rows = max(BATCH_TOKENS, max_length)
     parameters = (vocab + max_length + types) * hidden + 2 * hidden
     parameters += layers * (4 * hidden * hidden + 2 * hidden * intermediate + 9 * hidden + intermediate)
+    parameters += mlx_head_parameters(config)
     terms = {
         "weight_bytes": 0,
         "copy_bytes": parameters * COPY_BYTES,
+        "staging_bytes": parameters * COPY_BYTES,
         "table_bytes": vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
         "activation_bytes": mlx_activation_bytes(config),
         "runtime_bytes": MLX_RUNTIME_BYTES,
@@ -613,6 +665,29 @@ def build_estimate(config: Mapping[str, Any]) -> dict:
     vocab = _field(config, "vocab_size")
     terms = {"table_bytes": 2 * vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES, "activation_bytes": BUILD_BUFFER_BYTES}
     return {"source": BUILD_ESTIMATE_SOURCE, **terms, "bytes": sum(terms.values())}
+
+
+def building_load_estimate(config: Mapping[str, Any], gguf_bytes: int, reading_bytes: int) -> dict:
+    """The estimate of what the build reading measures, the load that built
+    (module header, "The build reading"): the load's estimate over the
+    cached file of `gguf_bytes` (`llama_estimate`) as `load_bytes`, plus the
+    build term of `build_estimate`, with its difference to the build reading
+    `reading_bytes`."""
+    build = build_estimate(config)
+    terms = {
+        "load_bytes": llama_estimate(config, gguf_bytes)["bytes"],
+        "table_bytes": build["table_bytes"],
+        "activation_bytes": build["activation_bytes"],
+    }
+    total = sum(terms.values())
+    difference = total - reading_bytes
+    return {
+        "source": BUILDING_LOAD_ESTIMATE_SOURCE,
+        **terms,
+        "bytes": total,
+        "difference_bytes": difference,
+        "above_reading": difference >= 0,
+    }
 
 
 def configuration_estimate(config: Mapping[str, Any], weight_bytes: int, settings: Mapping[str, Any]) -> dict:
@@ -794,9 +869,9 @@ def run_configuration(
         if state != "hit":
             raise MemoryRunError(f"{PROJECT}: the load after the build reports the cache state {state!r}, not 'hit'")
         build["hit_load_footprint_bytes"] = measured.load_footprint
-        build["estimate"] = build_estimate(read_config(model_dir))
         term = {"rule": FILE_TERM_RULE_CACHED, "files": cached_files(cache_dir), "bytes": 0}
         term["bytes"] = sum(entry["bytes"] for entry in term["files"])
+        build["estimate"] = building_load_estimate(read_config(model_dir), term["bytes"], build["reading"]["bytes"])
         return _write_record(
             model, adapter, measured, request_set, started, report, term, term["bytes"], model_dir, out, build=build
         )
@@ -1068,7 +1143,12 @@ def problems(record: Any) -> list[str]:
             found.append(
                 f"estimate.backend is {estimate_.get('backend')!r}; only {BACKEND_MLX!r} and {BACKEND_LLAMACPP!r} are written"
             )
-        terms = ESTIMATE_TERMS_MLX if mlx else ESTIMATE_TERMS_LLAMA if llama else ESTIMATE_TERMS
+        # An MLX estimate written since issue 261122-1600 carries the host
+        # staging of the copies as a seventh term; the earlier ones, six.
+        if mlx and "staging_bytes" in estimate_:
+            terms = ESTIMATE_TERMS_MLX_STAGED
+        else:
+            terms = ESTIMATE_TERMS_MLX if mlx else ESTIMATE_TERMS_LLAMA if llama else ESTIMATE_TERMS
         for key in terms:
             zero_allowed = (key in ("weight_bytes", "runtime_bytes", "cache_bytes") and mlx) or (key == "copy_bytes" and llama)
             inner.count(key, minimum=0 if zero_allowed else 1)
@@ -1086,7 +1166,7 @@ def problems(record: Any) -> list[str]:
         inner.typed("above_reading", bool)
         if all(type(estimate_.get(key)) is int for key in terms + ("bytes",)):
             if estimate_["bytes"] != sum(estimate_[key] for key in terms):
-                found.append(f"estimate.bytes is not the sum of its {'six' if mlx else 'five' if llama else 'four'} terms")
+                found.append(f"estimate.bytes is not the sum of its {TERM_COUNT_WORDS[len(terms)]} terms")
             # A copying configuration's weight term is the files' bytes, which
             # its zero file term no longer states; the term is then held to
             # being a count alone (above).
@@ -1142,19 +1222,36 @@ def build_problems(build: Any) -> list[str]:
     if estimate_ is not None:
         inner = records._Check(estimate_, found, "build.estimate.")
         inner.text("source")
-        for key in BUILD_ESTIMATE_TERMS:
+        # Since issue 261122-1600 the estimate is that of the load that
+        # built, the load's estimate beside the build term, held to the
+        # reading; a record written before carries the build term alone and
+        # no difference, and is read as written.
+        whole = "load_bytes" in estimate_
+        terms = BUILDING_LOAD_ESTIMATE_TERMS if whole else BUILD_ESTIMATE_TERMS
+        for key in terms:
             inner.count(key, minimum=1)
         inner.count("bytes", minimum=1)
-        if all(type(estimate_.get(key)) is int for key in BUILD_ESTIMATE_TERMS + ("bytes",)):
-            if estimate_["bytes"] != sum(estimate_[key] for key in BUILD_ESTIMATE_TERMS):
-                found.append("build.estimate.bytes is not the sum of its two terms")
+        if whole:
+            inner.integer("difference_bytes")
+            inner.typed("above_reading", bool)
+        if all(type(estimate_.get(key)) is int for key in terms + ("bytes",)):
+            if estimate_["bytes"] != sum(estimate_[key] for key in terms):
+                found.append(f"build.estimate.bytes is not the sum of its {TERM_COUNT_WORDS[len(terms)]} terms")
+            if whole and type(reading_bytes) is int and type(estimate_.get("difference_bytes")) is int:
+                if estimate_["difference_bytes"] != estimate_["bytes"] - reading_bytes:
+                    found.append("build.estimate.difference_bytes is not the estimate minus the build reading")
+                if estimate_.get("above_reading") != (estimate_["difference_bytes"] >= 0):
+                    found.append("build.estimate.above_reading does not follow from difference_bytes")
     return found
 
 
 ESTIMATE_TERMS = ("weight_bytes", "copy_bytes", "table_bytes", "activation_bytes")
 ESTIMATE_TERMS_MLX = ESTIMATE_TERMS + ("runtime_bytes", "cache_bytes")
+ESTIMATE_TERMS_MLX_STAGED = ESTIMATE_TERMS_MLX + ("staging_bytes",)
 ESTIMATE_TERMS_LLAMA = ESTIMATE_TERMS + ("runtime_bytes",)
 BUILD_ESTIMATE_TERMS = ("table_bytes", "activation_bytes")
+BUILDING_LOAD_ESTIMATE_TERMS = ("load_bytes",) + BUILD_ESTIMATE_TERMS
+TERM_COUNT_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven"}
 
 
 def check(record: Any) -> None:
@@ -1325,7 +1422,11 @@ def _check_files(names: Sequence[str], frozen_file: str) -> int:
         else:
             verdicts = ", ".join(f"{entry['tier']} {entry['verdict']}" for entry in record["budgets"])
             above = "above" if record["estimate"]["above_reading"] else "BELOW"
-            print(f"ok      {path}  reading {record['reading']['bytes']} bytes; {verdicts}; estimate {above} the reading")
+            build = record.get("build", {}).get("estimate", {})
+            built = ""
+            if "above_reading" in build:
+                built = "; build estimate " + ("above" if build["above_reading"] else "BELOW") + " the build reading"
+            print(f"ok      {path}  reading {record['reading']['bytes']} bytes; {verdicts}; estimate {above} the reading{built}")
     return 1 if failed else 0
 
 

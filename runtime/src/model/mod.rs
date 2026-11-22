@@ -615,24 +615,7 @@ impl Model {
         let tokenizer = Tokenizer::load(&dir.join("tokenizer.json"))?;
         let weights = Weights::open(dir)?;
 
-        // The rows of the position table, or the longest position a model
-        // whose positions are rotations was trained for, and the family's
-        // position offset.
-        let (positions, position_offset) = match &config.architecture {
-            Architecture::Bert(encoder) => (encoder.max_position_embeddings, 0),
-            // XLM-RoBERTa numbers the positions of the non-padding tokens
-            // from padding_idx + 1 on (transformers,
-            // create_position_ids_from_input_ids); a packed batch has no
-            // padding, so the offset is all that remains of that rule.
-            Architecture::XlmRoberta(encoder) => (encoder.max_position_embeddings, encoder.pad_token_id + 1),
-            // GTE's and Qwen3's positions are rotations inside the attention,
-            // counted from 0 in every sequence (`encoder_gte`, and llama.cpp's
-            // graph for Qwen3); no table, no offset.
-            Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
-            Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
-            Architecture::Mistral3(_) => return Err(not_yet(&config, "step 50")),
-            Architecture::Qwen3_5(_) => return Err(not_yet(&config, "step 52")),
-        };
+        let (positions, position_offset) = positions_of(&config)?;
         // An embedder's pooling stands in its sentence-transformers files; a
         // classifier's head stands in its class name and it ships no such
         // files (the three label models of the set, read on 2026-11-13).
@@ -893,6 +876,28 @@ impl Model {
     }
 }
 
+/// The rows of the position table of `config`, or the longest position a
+/// model whose positions are rotations was trained for, and the family's
+/// position offset: the length a load estimates its budget at and, on the
+/// llama.cpp path, sizes its context by (`LlamaLoad::prepare`).
+pub fn positions_of(config: &ModelConfig) -> Result<(usize, u32), Error> {
+    Ok(match &config.architecture {
+        Architecture::Bert(encoder) => (encoder.max_position_embeddings, 0),
+        // XLM-RoBERTa numbers the positions of the non-padding tokens
+        // from padding_idx + 1 on (transformers,
+        // create_position_ids_from_input_ids); a packed batch has no
+        // padding, so the offset is all that remains of that rule.
+        Architecture::XlmRoberta(encoder) => (encoder.max_position_embeddings, encoder.pad_token_id + 1),
+        // GTE's and Qwen3's positions are rotations inside the attention,
+        // counted from 0 in every sequence (`encoder_gte`, and llama.cpp's
+        // graph for Qwen3); no table, no offset.
+        Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
+        Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
+        Architecture::Mistral3(_) => return Err(not_yet(config, "step 50")),
+        Architecture::Qwen3_5(_) => return Err(not_yet(config, "step 52")),
+    })
+}
+
 fn not_yet(config: &ModelConfig, step: &str) -> Error {
     Error::unsupported(format!(
         "the model path for {} (class {}) is not built yet; the plan brings it up in {step}",
@@ -1151,6 +1156,16 @@ impl LlamaLoad {
         let request = Request { model_name: &name, weights: LLAMA_WEIGHTS, source_files: &sources };
         let gguf_bytes = Cache::expected_len(&request, &converter)?;
         let need = Need::estimate_llama(config, gguf_bytes, positions, u64::from(settings.ubatch))?;
+        // The estimate's key-value cache and compute bound are sized for
+        // the context the load makes: its rows are `n_ctx` (issue
+        // 261122-1607). Both follow from `positions` by the same `R`; a
+        // change to one that missed the other is refused here.
+        if need.batch_tokens != settings.rows as usize {
+            return Err(Error::internal(format!(
+                "the llama.cpp estimate is sized for {} context cells and the load makes a context of n_ctx {}",
+                need.batch_tokens, settings.rows
+            )));
+        }
         Ok(LlamaLoad { converter, name, sources, cache: Cache::new(cache_dir), settings, need })
     }
 
@@ -1273,6 +1288,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the scratch directory is made");
         dir
+    }
+
+    /// Qwen3-Embedding-0.6B's `config.json` in the fields the estimate and
+    /// the context read (`models/Qwen3-Embedding-0.6B/config.json`).
+    const QWEN3: &str = r#"{"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3", "hidden_size": 1024,
+        "num_hidden_layers": 28, "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 128,
+        "intermediate_size": 3072, "vocab_size": 151669, "max_position_embeddings": 32768,
+        "rms_norm_eps": 1e-06, "rope_theta": 1000000, "rope_scaling": null, "hidden_act": "silu",
+        "attention_bias": false, "tie_word_embeddings": true, "use_sliding_window": false}"#;
+
+    #[test]
+    fn the_llama_estimate_is_sized_for_the_context_the_load_makes() {
+        // Issue 261122-1607: the estimate's cells are the context's n_ctx,
+        // and its physical batch the context's n_ubatch, for the length the
+        // load takes and for lengths on either side of the token bound.
+        let config = ModelConfig::from_value(&Value::parse(QWEN3.as_bytes()).expect("json")).expect("qwen3");
+        let (positions, offset) = positions_of(&config).expect("qwen3 has a length");
+        assert_eq!((positions, offset), (32_768, 0), "the model's own length, with no smaller token limit");
+        for length in [1, 512, 8191, 8192, 8193, positions, 40_000] {
+            for ubatch in [UBATCH, Ubatch::Rows, Ubatch::Fixed(512)] {
+                let settings = ContextSettings::for_length(length, ubatch).expect("settings");
+                let need = Need::estimate_llama(&config, 0, length, u64::from(settings.ubatch)).expect("an estimate");
+                assert_eq!(need.batch_tokens, settings.rows as usize, "n_ctx at {length} tokens");
+                assert_eq!(need.max_length, length);
+                let reference = Need::estimate_llama(&config, 0, length, u64::from(ubatch.rows(settings.rows)))
+                    .expect("an estimate");
+                assert_eq!(need, reference, "n_ubatch at {length} tokens");
+            }
+        }
+        let settings = ContextSettings::for_length(positions, UBATCH).expect("settings");
+        assert_eq!((settings.rows, settings.ubatch), (32_768, 2048), "the context of the load of record");
     }
 
     #[test]

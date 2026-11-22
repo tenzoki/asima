@@ -100,7 +100,13 @@
 //! mapped weight files stay mapped and are **not** wrapped as GPU buffers,
 //! so the memory reading of step 6 counts the copies in the footprint and
 //! the file term is zero; the budget check of `crate::weights::budget` runs
-//! before the copy, unchanged.
+//! before the copy, unchanged. On its way into MLX's buffer each parameter
+//! passes through the host once: it is converted into one buffer of exactly
+//! its halves (the fused projection into its rows of one such buffer), which
+//! MLX copies and the binder frees. The system allocator keeps freed pages
+//! of that size in the footprint (`crate::weights::budget`, `# The MLX
+//! path`, the staging term), so the conversion allocates nothing beside
+//! that one buffer per tensor: no buffer per thread, no buffer that grows.
 //!
 //! # The mask form
 //!
@@ -382,39 +388,59 @@ impl fmt::Debug for EncoderBertMlx {
     }
 }
 
-/// `bytes`, elements of `from`, as binary16 bits: a half stays as it is, a
-/// float or a bfloat16 is rounded to the nearest half (`f32_to_f16`).
-fn convert_to_f16(bytes: &[u8], from: WeightDtype) -> Vec<u16> {
+/// `bytes`, elements of `from`, written into `out` as binary16 bits, one
+/// half per element: a half stays as it is, a float or a bfloat16 is
+/// rounded to the nearest half (`f32_to_f16`).
+fn convert_into(bytes: &[u8], from: WeightDtype, out: &mut [u16]) {
+    assert_eq!(bytes.len(), out.len() * from.size(), "one half per element");
     match from {
-        WeightDtype::F16 => bytes.chunks_exact(2).map(|chunk| u16::from_ne_bytes([chunk[0], chunk[1]])).collect(),
-        WeightDtype::F32 => bytes
-            .chunks_exact(4)
-            .map(|chunk| f32_to_f16(f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])))
-            .collect(),
-        WeightDtype::Bf16 => bytes
-            .chunks_exact(2)
-            .map(|chunk| f32_to_f16(bf16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]]))))
-            .collect(),
+        WeightDtype::F16 => {
+            for (half, chunk) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                *half = u16::from_ne_bytes([chunk[0], chunk[1]]);
+            }
+        }
+        WeightDtype::F32 => {
+            for (half, chunk) in out.iter_mut().zip(bytes.chunks_exact(4)) {
+                *half = f32_to_f16(f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+            }
+        }
+        WeightDtype::Bf16 => {
+            for (half, chunk) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                *half = f32_to_f16(bf16_to_f32(u16::from_ne_bytes([chunk[0], chunk[1]])));
+            }
+        }
     }
 }
 
-/// [`convert_to_f16`] over the machine's cores for a large tensor: the word
-/// table of multilingual-e5-base is 192 million elements, and the
-/// conversion is the whole of the load's CPU work.
-fn to_f16_bits(bytes: &[u8], from: WeightDtype) -> Vec<u16> {
+/// [`convert_into`] over the machine's cores for a large tensor, each thread
+/// writing its own range of `out`: the word table of multilingual-e5-base is
+/// 192 million elements, and the conversion is the whole of the load's CPU
+/// work. The threads write into the caller's one buffer and allocate
+/// nothing, so the host staging of a load is that buffer alone
+/// (`crate::weights::budget`, `# The MLX path`, the staging term).
+fn to_f16_into(bytes: &[u8], from: WeightDtype, out: &mut [u16]) {
     const PER_THREAD_MINIMUM: usize = 1 << 20;
-    let size = from.size();
-    let elements = bytes.len() / size;
+    let elements = out.len();
     let threads = thread::available_parallelism().map_or(1, usize::from).min(elements / PER_THREAD_MINIMUM).max(1);
     if threads == 1 {
-        return convert_to_f16(bytes, from);
+        convert_into(bytes, from, out);
+        return;
     }
-    let per_thread = elements.div_ceil(threads) * size;
+    assert_eq!(bytes.len(), elements * from.size(), "one half per element");
+    let per_thread = elements.div_ceil(threads);
     thread::scope(|scope| {
-        let handles: Vec<_> =
-            bytes.chunks(per_thread).map(|chunk| scope.spawn(move || convert_to_f16(chunk, from))).collect();
-        handles.into_iter().flat_map(|handle| handle.join().expect("a conversion thread does not panic")).collect()
-    })
+        for (source, target) in bytes.chunks(per_thread * from.size()).zip(out.chunks_mut(per_thread)) {
+            scope.spawn(move || convert_into(source, from, target));
+        }
+    });
+}
+
+/// `bytes`, elements of `from`, as binary16 bits in one buffer of exactly
+/// their halves ([`to_f16_into`]).
+fn to_f16_bits(bytes: &[u8], from: WeightDtype) -> Vec<u16> {
+    let mut out = vec![0u16; bytes.len() / from.size()];
+    to_f16_into(bytes, from, &mut out);
+    out
 }
 
 /// Looks tensors up by the names `EncoderBert::new` binds, with the same
@@ -479,15 +505,18 @@ impl<'w> Binder<'w> {
     }
 
     /// The three projections of a layer as one `3w × w` weight, transposed,
-    /// and one `3w` bias, as the own path fuses them.
+    /// and one `3w` bias, as the own path fuses them; each projection is
+    /// converted straight into its rows of the fused buffer.
     fn fused(&mut self, prefixes: [&str; 3], width: usize) -> Result<Map, Error> {
-        let mut weight_bits = Vec::with_capacity(3 * width * width);
-        let mut bias_bits = Vec::with_capacity(3 * width);
-        for prefix in prefixes {
+        let mut weight_bits = vec![0u16; 3 * width * width];
+        let mut bias_bits = vec![0u16; 3 * width];
+        for ((prefix, weight_rows), bias_rows) in
+            prefixes.into_iter().zip(weight_bits.chunks_mut(width * width)).zip(bias_bits.chunks_mut(width))
+        {
             let weight = self.tensor(&format!("{prefix}.weight"), &[width, width], false)?;
-            weight_bits.extend(to_f16_bits(weight.bytes(), weight.weight_dtype()));
+            to_f16_into(weight.bytes(), weight.weight_dtype(), weight_rows);
             let bias = self.tensor(&format!("{prefix}.bias"), &[width], true)?;
-            bias_bits.extend(to_f16_bits(bias.bytes(), bias.weight_dtype()));
+            to_f16_into(bias.bytes(), bias.weight_dtype(), bias_rows);
         }
         let weight = self.array(&weight_bits, &[3 * width, width])?;
         Ok(Map { weight_t: self.transposed(&weight)?, bias: self.array(&bias_bits, &[3 * width])? })
@@ -944,20 +973,32 @@ mod tests {
         assert_eq!(MaskForm::DEFAULT.name(), MaskForm::parse(MaskForm::DEFAULT.name()).unwrap().name());
     }
 
+    /// The single-threaded conversion into a buffer of its own.
+    fn halves(bytes: &[u8], from: WeightDtype) -> Vec<u16> {
+        let mut out = vec![0u16; bytes.len() / from.size()];
+        convert_into(bytes, from, &mut out);
+        out
+    }
+
     #[test]
     fn every_weight_dtype_converts_to_halves_and_the_split_keeps_the_order() {
         let floats: Vec<u8> = [1.0f32, -2.5, 0.1].iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let halves = convert_to_f16(&floats, WeightDtype::F32);
-        assert_eq!(halves[0], f32_to_f16(1.0));
-        assert_eq!(halves[1], f32_to_f16(-2.5));
-        assert_eq!(halves[2], f32_to_f16(0.1));
+        let converted = halves(&floats, WeightDtype::F32);
+        assert_eq!(converted[0], f32_to_f16(1.0));
+        assert_eq!(converted[1], f32_to_f16(-2.5));
+        assert_eq!(converted[2], f32_to_f16(0.1));
         let bf16: Vec<u8> = crate::gpu::reference::f32_to_bf16(3.0).to_ne_bytes().to_vec();
-        assert_eq!(convert_to_f16(&bf16, WeightDtype::Bf16), [f32_to_f16(3.0)]);
+        assert_eq!(halves(&bf16, WeightDtype::Bf16), [f32_to_f16(3.0)]);
         let f16: Vec<u8> = f32_to_f16(1.5).to_ne_bytes().to_vec();
-        assert_eq!(convert_to_f16(&f16, WeightDtype::F16), [f32_to_f16(1.5)]);
-        // The threaded conversion equals the plain one over a large table.
+        assert_eq!(halves(&f16, WeightDtype::F16), [f32_to_f16(1.5)]);
+        // The threaded conversion equals the plain one over a large table,
+        // whose element count the threads do not divide evenly.
         let large: Vec<u8> =
-            (0..(3 << 20)).map(|i| (i % 251) as f32 * 0.25).flat_map(|v: f32| v.to_ne_bytes()).collect();
-        assert_eq!(to_f16_bits(&large, WeightDtype::F32), convert_to_f16(&large, WeightDtype::F32));
+            (0..(3 << 20) + 7).map(|i| (i % 251) as f32 * 0.25).flat_map(|v: f32| v.to_ne_bytes()).collect();
+        assert_eq!(to_f16_bits(&large, WeightDtype::F32), halves(&large, WeightDtype::F32));
+        // A slice of a larger buffer is written and nothing beside it.
+        let mut fused = vec![7u16; 5];
+        to_f16_into(&floats, WeightDtype::F32, &mut fused[1..4]);
+        assert_eq!(fused, [7, converted[0], converted[1], converted[2], 7]);
     }
 }

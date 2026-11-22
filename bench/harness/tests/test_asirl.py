@@ -290,6 +290,14 @@ class FakeRootTest(unittest.TestCase):
         records = self.root / asirl.MLXC_BUILD_RECORDS
         records.mkdir(parents=True)
         (records / "20261114T140400Z.json").write_text(json.dumps({"mlx_c": {"tag": "v0.8.0"}, "mlx": {"tag": "v0.32.4"}}), encoding="utf-8")
+        # The llama.cpp build records: the newest failed, so the one before
+        # names the linked archives.
+        records = self.root / asirl.LLAMACPP_BUILD_RECORDS
+        records.mkdir(parents=True)
+        for name, status, commit in (("20261116T145239Z", "built", "cd959bae"), ("20261117T061432Z", "failed", "ffffffff")):
+            (records / f"{name}.json").write_text(
+                json.dumps({"status": status, "llama_cpp": {"tag": "v0.9.0", "commit": commit}}), encoding="utf-8"
+            )
         # No override of the process reaches a test unasked.
         patcher = mock.patch.dict(os.environ)
         patcher.start()
@@ -595,6 +603,18 @@ class ConfigurationTest(FakeRootTest):
         self.assertNotIn("cache_rule", info.settings)
         self.assertEqual(info.details["backend"]["backend"], "own")
 
+    def test_the_llamacpp_versions_come_from_the_newest_record_that_built(self):
+        records = self.root / asirl.LLAMACPP_BUILD_RECORDS
+        self.assertEqual(asirl.llamacpp_versions(self.root), {"llama_cpp_version": "v0.9.0", "llama_cpp_commit": "cd959bae"})
+        (records / "20261116T145239Z.json").write_text(json.dumps({"status": "built", "llama_cpp": {}}), encoding="utf-8")
+        with self.assertRaises(AdapterError):
+            asirl.llamacpp_versions(self.root)
+        for path in records.glob("*.json"):
+            path.unlink()
+        with self.assertRaises(AdapterError) as missing:
+            asirl.llamacpp_versions(self.root)
+        self.assertIn("make llamacpp", str(missing.exception))
+
     def test_the_llamacpp_configuration_runs_with_the_cache_directory(self):
         # Layer plan step 11: the runner given build/asirl-cache/, the
         # screening override dropped.
@@ -611,6 +631,9 @@ class ConfigurationTest(FakeRootTest):
         self.assertEqual((first.details["cache"]["state"], first.details["cache"]["build_seconds"]), ("built", 1.5))
         self.assertEqual(first.settings["backend"], "llamacpp")
         self.assertEqual(first.settings["n_ubatch"], memory.LLAMA_UBATCH)
+        # Spec C2.4: the record names the backend's release and commit, from
+        # the newest build record that built.
+        self.assertEqual((first.settings["llama_cpp_version"], first.settings["llama_cpp_commit"]), ("v0.9.0", "cd959bae"))
         self.assertIn("GGUF", first.settings["load"])
         self.assertNotIn("cache_state", first.settings)
         second = self.info("llamacpp-f16", entry)

@@ -147,7 +147,12 @@ adapter takes the backend's facts into `settings`. `wraps_weight_files`
 answers that the configuration wraps a mapped file, the cached GGUF, and
 `builds_cached_file` answers that it runs from a cached file, so that
 `memory.py` makes its build reading in an empty directory of its own, which
-it hands the adapter through `use_cache_dir`. `ASIRL_LLAMACPP_UBATCH`, the
+it hands the adapter through `use_cache_dir`. The settings name the
+llama.cpp release and commit the linked archives were built from, as the
+newest build record with the status `built` under
+`bench/results/llamacpp-build/` states them (`llama_cpp_version`,
+`llama_cpp_commit`; spec C2.4), as an MLX configuration names mlx-c's and
+MLX's. `ASIRL_LLAMACPP_UBATCH`, the
 runtime's screening override, is removed from the runner's environment, so
 a record carries the runtime's own value.
 
@@ -214,6 +219,7 @@ BACKEND_MLX = "mlx"
 BACKEND_LLAMACPP = "llamacpp"
 MASK_FORM_VARIABLE = "ASIRL_MLX_MASK_FORM"
 MLXC_BUILD_RECORDS = Path("bench/results/mlxc-build")
+LLAMACPP_BUILD_RECORDS = Path("bench/results/llamacpp-build")
 
 
 def configuration_name(backend: str, weights: str) -> str:
@@ -459,6 +465,21 @@ def mlx_versions(root: Path) -> dict[str, str]:
         return {"mlx_c_version": record["mlx_c"]["tag"], "mlx_version": record["mlx"]["tag"]}
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise AdapterError(f"{records[-1]} does not carry the two tags: {error}") from error
+
+
+def llamacpp_versions(root: Path) -> dict[str, str]:
+    """The llama.cpp release and commit the linked archives were built from,
+    as the newest build record with the status `built` states them (module
+    header); the record of a failed build is passed over."""
+    for path in sorted((root / LLAMACPP_BUILD_RECORDS).glob("*.json"), reverse=True):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if record.get("status") != "built":
+                continue
+            return {"llama_cpp_version": record["llama_cpp"]["tag"], "llama_cpp_commit": record["llama_cpp"]["commit"]}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise AdapterError(f"{path} does not carry llama.cpp's tag and commit: {error}") from error
+    raise AdapterError(f"no build record with the status built under {root / LLAMACPP_BUILD_RECORDS}; run make llamacpp")
 
 
 def candidates(context: AdapterContext) -> Sequence[Candidate]:
@@ -865,6 +886,7 @@ class AsirlAdapter(Adapter):
             "pooling": self._pooling,
             "normalise": LLAMACPP_NORMALISE,
             "n_ubatch": memory.LLAMA_UBATCH,
+            **llamacpp_versions(self._root),
         }
 
     def run(self, requests: Sequence[Request]) -> RunResult:

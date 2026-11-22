@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "asirl",
+  "configuration": "own-f16",
+  "project_version": "0.1.0+0dc1b9542077.dirty",
+  "date": "2026-11-22T21:48:57Z",
+  "session": {
+    "id": "20261122T214857Z"
+  },
+  "request_set": {
+    "path": "bench/requests/snowflake-arctic-embed-m-v2.0/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 1.55029296875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.217527874978259,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.55029296875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.55029296875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.55029296875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 0dc1b95420770942a480fc960e879ab9f74b96b9; the library's inputs differ from the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 768,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 512,
+    "memory_limit": "the machine's own figure",
+    "normalise": "unit length where a Normalize module follows the pooling",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "as the model's sentence-transformers modules prescribe",
+    "query_prefix": "query: ",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "own-f16",
+    "chip_class": "m2",
+    "backend": "own",
+    "weights": "f16",
+    "kernel_variants": "attention=m2,embed=m2,gate=m2,linear=m2,norm=m2,pool=m2"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/model.safetensors",
+      "sha256": "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/config.json",
+      "sha256": "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer_config.json",
+      "sha256": "6f00514620aff01ba8b7291b2394e98daca5be264cb743805232d9ae27494b2a"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/modules.json",
+      "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/1_Pooling/config.json",
+      "sha256": "2b1d283d4e7e9a64eef827933051d26478d271766eb234c76012f9012cd97907"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/config_sentence_transformers.json",
+      "sha256": "e4037d7ad09d5c33b4c8b132e485f2fc0866707688ce46d2c642f066be1d3bd4"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/configuration_hf_alibaba_nlp_gte.py",
+      "sha256": "d31622918ecf738d1bb082bb27fe8141c3189238cef51d464c7f68e32bbe3d54"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/snowflake-arctic-embed-m-v2.0/modeling_hf_alibaba_nlp_gte.py",
+      "sha256": "f8dff057e7c91790771f24ac8b8c172ab5c863835194872539c74fa5f538ed4c"
+    }
+  ],
+  "run": {
+    "loading_seconds": 0.410283166,
+    "warmup_seconds": 7.6191515,
+    "timed_seconds": 8.011380458
+  },
+  "readings": {
+    "peak_footprint_bytes": 399230584,
+    "peak_resident_bytes": 747782144,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "the weight files asirl maps once and whole, by the rule of runtime/src/weights/mod.rs Weights::open: model.safetensors, else the shards model.safetensors.index.json names, else pytorch_model.bin",
+    "files": [
+      {
+        "path": "models/snowflake-arctic-embed-m-v2.0/model.safetensors",
+        "bytes": 1221487872
+      }
+    ],
+    "bytes": 1221487872
+  },
+  "reading": {
+    "rule": "the peak footprint of the asirl process plus the bytes of the weight files it mapped and wrapped as GPU buffers (ruling 4.6 of 2026-11-12)",
+    "bytes": 1620718456
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "within"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate at the model's configured length (Model::load)",
+    "max_length": 8192,
+    "sequences": 16,
+    "batch_tokens": 8192,
+    "weight_bytes": 1221487872,
+    "copy_bytes": 226492416,
+    "table_bytes": 289603584,
+    "activation_bytes": 402685952,
+    "bytes": 2140269824,
+    "difference_bytes": 519551368,
+    "above_reading": true
+  }
+}
