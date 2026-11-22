@@ -36,17 +36,16 @@ What the command does per model and project
    applied (issue `261113-1251-*`, reading (1), ruled 2026-11-13); the
    record's `settings` then carry that limit. The screening of point 4 and
    the protocol runner name none and hold a text to the cap, as before.
-3. The choice, in two cases that are disjoint and complete because the kind of
-   result is a fact of the model:
-   - the kind has a verdict (the three encoder kinds): a candidate drops out
-     when the project cannot run it, when its verdict is `fail` or when its
-     closeness could not be measured. The remaining candidates are screened,
-     and the one with the lowest median is selected; a single remaining one is
-     selected without a screening;
-   - the kind has no verdict (generated text, until the user has ruled): a
-     candidate drops out only when the project cannot run it, and every
-     remaining one is selected, in the order `candidates` gives.
-   A candidate that stands in for another project is listed and never selected.
+3. The choice, the same for every kind, since every kind has a verdict (the
+   generated text's since plan step 54, against the model's bar in
+   `closeness_generation`): a candidate drops out when the project cannot
+   run it, when its verdict is `fail` or when its closeness could not be
+   measured. The remaining candidates are screened, and the one with the
+   lowest median is selected; a single remaining one is selected without a
+   screening. A candidate that stands in for another project is listed and
+   never selected. Selection records of generated text written before plan
+   step 54 select every candidate the project could run; they are read as
+   they stand.
 4. The screening: a session of `protocol.Session` with one candidate, three
    rounds in place of ten and without the passes that do not decide, on the
    frozen request set. It writes no result record: the warm-up time, the three
@@ -98,7 +97,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, Union
 
-from bench.harness import closeness, machine, manifest, protocol, raw, records, stats
+from bench.harness import closeness, closeness_generation, machine, manifest, protocol, raw, records, stats
 from bench.harness.adapters.base import (
     DEFAULT_CONFIGURATION,
     Adapter,
@@ -484,7 +483,7 @@ class Run:
             raise AdapterContractError(f"{self.project}: the tokens do not fit the check prompts: {error}") from error
         raw_path = self.paths.raw / self.model["dir"] / f"{self.session_id}-{self.project}-{candidate.name}.json"
         closeness.write_generation_tokens(raw_path, stored)
-        measurement = closeness.generation_measurement(reference, tokens)
+        measurement = closeness.generation_measurement(reference, tokens, model=self.model["name"])
         measured.closeness_record = closeness.closeness_record(
             **common,
             project_version=measured.info.version,
@@ -505,18 +504,17 @@ class Run:
     # --- Choice and screening ----------------------------------------------------
 
     def choose(self, measured: list[_Measured]) -> tuple[list[str], str | None, dict | None]:
-        """Apply the two cases, screen where needed, and return the selected
-        names, the reason when none is, and the machine report of the first
-        screening."""
-        has_verdict = self.kind in closeness.KINDS_WITH_VERDICT
+        """Drop, screen where needed, and return the selected names, the
+        reason when none is, and the machine report of the first screening.
+        Every kind has a verdict (`closeness.KINDS_WITH_VERDICT`)."""
         for entry in measured:
             if entry.candidate.stands_in_for is not None:
                 entry.reason = f"stands in for {entry.candidate.stands_in_for} and is never timed"
             elif entry.cannot_run is not None:
                 entry.dropped, entry.reason = True, f"the project cannot run it: {entry.cannot_run}"
-            elif has_verdict and entry.status == closeness.STATUS_NOT_MEASURABLE:
+            elif entry.status == closeness.STATUS_NOT_MEASURABLE:
                 entry.dropped, entry.reason = True, f"its closeness could not be measured: {entry.closeness_record['reason']}"
-            elif has_verdict and entry.verdict == closeness.VERDICT_FAIL:
+            elif entry.verdict == closeness.VERDICT_FAIL:
                 entry.dropped, entry.reason = True, "its closeness verdict is fail"
         remaining = [entry for entry in measured if not entry.dropped and entry.candidate.stands_in_for is None]
 
@@ -524,10 +522,6 @@ class Run:
         if not remaining:
             reasons = "; ".join(f"{entry.candidate.name} ({entry.reason})" for entry in measured)
             return [], f"no candidate remains: {reasons}", None
-        if not has_verdict:
-            for entry in remaining:
-                entry.selected = True
-            return [entry.candidate.name for entry in remaining], None, None
         if len(remaining) == 1:
             remaining[0].selected = True
             remaining[0].reason = "the single candidate that remains; selected without a screening"
@@ -591,6 +585,13 @@ class Run:
             self._write_selection([], [], f"the project cannot run the model: {reason}", None, None)
             return self.written
 
+        if self.kind == KIND_GENERATE:
+            # Before the first candidate is loaded: without a bar no record
+            # of generated text can be written.
+            try:
+                closeness_generation.bar_of(self.model["name"])
+            except closeness_generation.NoBarError as error:
+                raise ConfigurationsError(str(error)) from error
         check_set = self.check_set()
         reference = self.reference()
         single = candidates is None

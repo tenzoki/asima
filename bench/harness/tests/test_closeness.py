@@ -245,7 +245,7 @@ class PairLabelFiguresTest(unittest.TestCase):
 
 
 class GenerationFiguresTest(unittest.TestCase):
-    def test_the_three_figures_without_a_verdict(self):
+    def test_the_three_figures_and_the_verdict_against_the_models_bar(self):
         reference = [
             closeness.GenerationReference("g-001", 3, (10, 11, 12, 13), ((10, 1, 2, 3, 4), (11, 1, 2, 3, 4), (12, 1, 2, 3, 4), (13, 1, 2, 3, 4))),
             closeness.GenerationReference("g-002", 2, (20, 21), ((20, 5, 6, 7, 8), (21, 5, 6, 7, 8))),
@@ -255,8 +255,9 @@ class GenerationFiguresTest(unittest.TestCase):
             [0, 0, 10, 11, 4, 99, 0],  # positions 2..5: 10, 11 equal; 4 in top five; 99 outside
             [0, 20, 21],  # both equal
         ]
-        measurement = closeness.generation_measurement(reference, tokens)
-        self.assertEqual(measurement.verdict, "none")
+        measurement = closeness.generation_measurement(reference, tokens, model="qwen3.5:9b")
+        # 4 of 6 lies below the 9B's bar.
+        self.assertEqual(measurement.verdict, "fail")
         self.assertEqual(measurement.kind, "generate")
         self.assertEqual(measurement.figures["positions"], 6)
         self.assertAlmostEqual(measurement.figures["most_likely_equal_share"], 4 / 6)
@@ -271,7 +272,7 @@ class GenerationFiguresTest(unittest.TestCase):
         self.assertEqual(measurement.figures["tie_positions"], 0)
         self.assertEqual(measurement.figures["tie_treatment"], closeness.TIE_TREATMENT)
         self.assertAlmostEqual(measurement.figures["most_likely_equal_share_outside_ties"], 4 / 6)
-        self.assertEqual(measurement.thresholds, {})
+        self.assertEqual(measurement.thresholds, {"most_likely_equal_share_minimum": 0.94873046875})
 
     def test_a_reference_tie_position_counts_like_every_other_and_is_counted_apart(self):
         # Positions 2 and 3 of the continuation are ties; the configuration differs at 1 and 3.
@@ -280,7 +281,7 @@ class GenerationFiguresTest(unittest.TestCase):
                 "g-001", 2, (10, 11, 12, 13), ((10, 1, 2, 3, 4),) * 4, prompt_ids=(5, 6), continuation_ids=(10, 11, 12, 13), tie_positions=(2, 3)
             )
         ]
-        measurement = closeness.generation_measurement(reference, [[0, 10, 99, 12, 98]])
+        measurement = closeness.generation_measurement(reference, [[0, 10, 99, 12, 98]], model="qwen3.5:9b")
         figures = measurement.figures
         self.assertEqual(figures["positions"], 4)
         self.assertAlmostEqual(figures["most_likely_equal_share"], 2 / 4)
@@ -295,7 +296,7 @@ class GenerationFiguresTest(unittest.TestCase):
     def test_a_sequence_too_short_for_its_continuation_is_refused(self):
         reference = [closeness.GenerationReference("g-001", 3, (10, 11), ((10,), (11,)))]
         with self.assertRaises(closeness.ClosenessError):
-            closeness.generation_measurement(reference, [[0, 0, 10]])
+            closeness.generation_measurement(reference, [[0, 0, 10]], model="qwen3.5:9b")
 
 
 def reference_record(prompts) -> dict:
@@ -354,7 +355,7 @@ class GenerationReferenceReaderTest(unittest.TestCase):
         self.assertEqual(first.sequence, (7, 8, 9, 10, 11, 12, 13))
         self.assertEqual(prompts[1].sequence, (5, 20, 21))
         # The figures over the read record, against the reference's own continuation.
-        measurement = closeness.generation_measurement(prompts, [list(p.sequence[1:]) + [0] for p in prompts])
+        measurement = closeness.generation_measurement(prompts, [list(p.sequence[1:]) + [0] for p in prompts], model="qwen3.5:9b")
         self.assertEqual(measurement.figures["most_likely_equal_share"], 1.0)
         self.assertEqual(measurement.figures["tie_positions"], 2)
 

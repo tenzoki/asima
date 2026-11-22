@@ -45,8 +45,9 @@ Figures per kind
     generate       the share of positions whose most likely token equals the
                    original's, the share where it is among the original's five
                    highest, and per prompt the first position that differs.
-                   No threshold and the verdict `none`, until the user has
-                   ruled (plan step 54). `read_generation_reference` reads the
+                   The verdict is `pass` when the first share is at least the
+                   model's bar, `closeness_generation` (plan step 54).
+                   `read_generation_reference` reads the
                    record step 11 wrote (`bench/reference/<model>/generation.json`,
                    the layout of `bench/tools/reference/generation.py`), and
                    `generation_measurement` takes the parsed reference with
@@ -82,7 +83,16 @@ file with its hash under `raw_results`.
 Thresholds (spec C7, proposals): every cosine at least 0.999; identical
 token labels for at least 99.9 percent of the tokens; identical pair labels
 for at least 99.5 percent of the pairs and a mean absolute probability
-difference of at most 0.01.
+difference of at most 0.01. Generated text: an equal share of the most
+likely next token at least the model's bar, which `closeness_generation`
+holds per model (the user's ruling 3.1 of 2026-11-12), a share equal to the
+bar passing; the record's `thresholds` carry the bar.
+
+Records of generated text written before plan step 54 carry empty
+`thresholds` and the verdict `none`; they are not rewritten and are read as
+they stand. The two forms are told apart by the thresholds alone: empty
+thresholds go with the verdict `none`, the model's bar with the verdict its
+figures give. The harness writes the first form no more.
 
 The record
 ----------
@@ -119,7 +129,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from bench.harness import records
+from bench.harness import closeness_generation, records
 from bench.harness.frozen import sha256_of
 from bench.harness.raw import (
     ANSWERED_STATES,
@@ -152,9 +162,12 @@ VERDICT_NONE = "none"
 VERDICTS = (VERDICT_PASS, VERDICT_FAIL, VERDICT_NONE)
 
 KINDS = ENCODER_KINDS + (KIND_GENERATE,)
-# The kinds whose figures decide a verdict today.
-KINDS_WITH_VERDICT = ENCODER_KINDS
+# The kinds whose figures decide a verdict: every kind since plan step 54.
+KINDS_WITH_VERDICT = ENCODER_KINDS + (KIND_GENERATE,)
 
+# The thresholds of the encoder kinds. Generated text's bar is the model's
+# (`closeness_generation.thresholds_of`); its entry here is the empty form of
+# the records written before plan step 54 (module header).
 THRESHOLDS: Mapping[str, Mapping[str, float]] = {
     KIND_EMBED: {"cosine_minimum": 0.999},
     KIND_LABEL_TOKENS: {"identical_share_minimum": 0.999},
@@ -483,14 +496,20 @@ def _pair_label_figures(compared: list[tuple[Result, Result]], unanswered: list[
 
 
 def generation_measurement(
-    reference: Sequence[GenerationReference], tokens: Sequence[Sequence[int]]
+    reference: Sequence[GenerationReference], tokens: Sequence[Sequence[int]], *, model: str
 ) -> Measurement:
-    """The three figures for generated text, without a verdict. `tokens` holds
-    per prompt what `Adapter.most_likely_tokens` returned for the prompt ids
-    followed by the continuation: one token per id of the sequence, the entry
-    at `i` being the token the configuration puts after `sequence[:i + 1]`.
-    The entries that stand for the continuation are those from
-    `prompt_length - 1` on, as many as the continuation has positions."""
+    """The three figures for generated text and the verdict against the bar
+    of `model`. `tokens` holds per prompt what `Adapter.most_likely_tokens`
+    returned for the prompt ids followed by the continuation: one token per
+    id of the sequence, the entry at `i` being the token the configuration
+    puts after `sequence[:i + 1]`. The entries that stand for the
+    continuation are those from `prompt_length - 1` on, as many as the
+    continuation has positions. Raises `ClosenessError` for a model without a
+    bar."""
+    try:
+        bar = closeness_generation.bar_of(model)
+    except closeness_generation.NoBarError as error:
+        raise ClosenessError(str(error)) from error
     if len(reference) != len(tokens):
         raise ClosenessError(f"{len(tokens)} token sequences for {len(reference)} prompts")
     positions = equal = in_top_five = ties = ties_differing = 0
@@ -542,13 +561,15 @@ def generation_measurement(
         "most_likely_equal_share_outside_ties": (equal - (ties - ties_differing)) / outside if outside else None,
         "tie_treatment": TIE_TREATMENT,
     }
+    share = figures[closeness_generation.SHARE_FIGURE]
+    passed = share is not None and closeness_generation.passes(share, bar)
     return Measurement(
         kind=KIND_GENERATE,
         figures=figures,
         excluded=(),
         unanswered=(),
-        thresholds=THRESHOLDS[KIND_GENERATE],
-        verdict=VERDICT_NONE,
+        thresholds=closeness_generation.thresholds_of(model),
+        verdict=VERDICT_PASS if passed else VERDICT_FAIL,
     )
 
 
@@ -732,16 +753,39 @@ def problems(record: Any) -> list[str]:
     for key in ("excluded", "unanswered"):
         if not isinstance(record.get(key), list):
             found.append(f"{key} is not a list")
-    if kind in KINDS and record.get("thresholds") != THRESHOLDS[kind]:
-        found.append(f"thresholds are not those of the kind {kind}")
+    before_verdict = _written_before_verdict(record)
+    thresholds = None
+    if kind in KINDS:
+        try:
+            thresholds = _thresholds_of(kind, record.get("model"), before_verdict)
+        except closeness_generation.NoBarError as error:
+            found.append(str(error))
+        else:
+            if record.get("thresholds") != thresholds:
+                found.append(f"thresholds are not those of the kind {kind}" + (f" for {record.get('model')}" if kind == KIND_GENERATE else ""))
     verdict = record.get("verdict")
     if verdict not in VERDICTS:
         found.append(f"verdict is {verdict!r}, not one of {', '.join(VERDICTS)}")
-    elif kind in KINDS and (verdict == VERDICT_NONE) != (kind not in KINDS_WITH_VERDICT):
-        found.append(f"the verdict {verdict} does not fit the kind {kind}")
-    if kind in KINDS and isinstance(record.get("figures"), dict):
-        found.extend(_figure_problems(kind, record["figures"], record.get("verdict")))
+    elif kind in KINDS and (verdict == VERDICT_NONE) != before_verdict:
+        found.append(f"the verdict {verdict} does not fit the kind {kind} with these thresholds")
+    if kind in KINDS and thresholds is not None and isinstance(record.get("figures"), dict):
+        found.extend(_figure_problems(kind, record["figures"], record.get("verdict"), thresholds, before_verdict))
     return found
+
+
+def _written_before_verdict(record: Mapping[str, Any]) -> bool:
+    """A record of generated text in the form written before plan step 54:
+    empty thresholds, which go with the verdict `none` (module header)."""
+    return record.get("kind") == KIND_GENERATE and record.get("thresholds") == THRESHOLDS[KIND_GENERATE]
+
+
+def _thresholds_of(kind: str, model: Any, before_verdict: bool) -> Mapping[str, float]:
+    """The thresholds a measured record of `kind` and `model` carries. Raises
+    `closeness_generation.NoBarError` for generated text of a model without a
+    bar."""
+    if kind != KIND_GENERATE or before_verdict:
+        return THRESHOLDS[kind]
+    return closeness_generation.thresholds_of(str(model))
 
 
 _RECORD_KEYS = (
@@ -768,13 +812,14 @@ _FIGURE_KEYS = {
 }
 
 
-def _figure_problems(kind: str, figures: Mapping[str, Any], verdict: Any) -> list[str]:
+def _figure_problems(
+    kind: str, figures: Mapping[str, Any], verdict: Any, thresholds: Mapping[str, float], before_verdict: bool
+) -> list[str]:
     """The figures carry the keys of their kind, and the verdict is the one
     the figures give under the thresholds."""
     found = [f"figures.{key} is missing" for key in _FIGURE_KEYS[kind] if key not in figures]
     if found:
         return found
-    thresholds = THRESHOLDS[kind]
     expected = None
     if kind == KIND_EMBED:
         expected = VERDICT_PASS if figures["every_text_reaches_threshold"] is True else VERDICT_FAIL
@@ -792,8 +837,15 @@ def _figure_problems(kind: str, figures: Mapping[str, Any], verdict: Any) -> lis
             and figures["pairs_unanswered"] == 0
             else VERDICT_FAIL
         )
-    else:
+    elif before_verdict:
         expected = VERDICT_NONE
+    else:
+        share = figures[closeness_generation.SHARE_FIGURE]
+        expected = (
+            VERDICT_PASS
+            if _is_number(share) and closeness_generation.passes(share, thresholds[closeness_generation.THRESHOLD_KEY])
+            else VERDICT_FAIL
+        )
     if verdict in VERDICTS and verdict != expected:
         found.append(f"the verdict is {verdict}, the figures give {expected}")
     return found

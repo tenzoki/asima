@@ -1,7 +1,7 @@
 """The choice of a configuration with fake adapters that have candidates: a
-failing candidate, one the project cannot run, a single remaining one, a kind
-without a verdict, a stand-in and an empty selection; the screening of three
-rounds; the selection record and its check. No test runs a model."""
+failing candidate, one the project cannot run, a single remaining one,
+generated text under a bar, a stand-in and an empty selection; the screening
+of three rounds; the selection record and its check. No test runs a model."""
 
 from __future__ import annotations
 
@@ -13,8 +13,9 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
-from bench.harness import closeness, configurations, raw, records
+from bench.harness import closeness, closeness_generation, configurations, raw, records
 from bench.harness.adapters.base import Candidate, CannotRun, DoesNotTakePart, token_limit
 from bench.harness.requests import parse_request_bytes
 from bench.harness.tests.fakes import (
@@ -64,6 +65,10 @@ class CommandTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # The fake generative model's bar: three of its four positions.
+        bars = mock.patch.dict(closeness_generation.BARS, {"tiny:1b": 0.75})
+        bars.start()
+        self.addCleanup(bars.stop)
         (self.root / "models.toml").write_text(VALID_MANIFEST, encoding="utf-8")
         for directory, lines in (("tiny-embedder", EMBED_LINES), ("tiny-1b", GENERATE_LINES)):
             (self.root / "requests" / directory).mkdir(parents=True)
@@ -299,7 +304,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.run_cli(module, "--model", "tiny-embedder", "--candidate", "zz"), 1)
         self.assertIn("no candidate named zz", self.errors)
 
-    # --- A kind without a verdict ----------------------------------------------
+    # --- Generated text under a bar -----------------------------------------------
 
     def write_generation_reference(self):
         """The reference record of the generative model: one check prompt of
@@ -332,7 +337,7 @@ class CommandTest(unittest.TestCase):
         }
         (directory / "generation.json").write_text(json.dumps(record), encoding="utf-8")
 
-    def test_generated_text_is_measured_through_most_likely_tokens_and_every_runnable_candidate_is_selected(self):
+    def test_generated_text_is_measured_through_most_likely_tokens_and_screened_under_the_bar(self):
         self.write_generation_reference()
 
         def exact(sequences):
@@ -342,11 +347,22 @@ class CommandTest(unittest.TestCase):
         def off_at_the_tie(sequences):
             return [[8, 9, 10, 99, 12, 13, 0] for _ in sequences]
 
+        def off_twice(sequences):
+            return [[8, 9, 10, 99, 98, 13, 0] for _ in sequences]
+
         module = self.module(
-            [Candidate("q4"), Candidate("q8"), Candidate("ollama-q4", stands_in_for="ollama"), Candidate("blind"), Candidate("broken")],
+            [
+                Candidate("q4"),
+                Candidate("q3"),
+                Candidate("q8"),
+                Candidate("ollama-q4", stands_in_for="ollama"),
+                Candidate("blind"),
+                Candidate("broken"),
+            ],
             {
-                "q4": {"most_likely": off_at_the_tie},
-                "q8": {"most_likely": exact},
+                "q4": {"most_likely": off_at_the_tie, "base_seconds": 1.0},
+                "q3": {"most_likely": off_twice, "base_seconds": 0.5},
+                "q8": {"most_likely": exact, "base_seconds": 2.0},
                 "ollama-q4": {"most_likely": off_at_the_tie},
                 "blind": {},
                 "broken": CannotRun("cannot load"),
@@ -354,31 +370,51 @@ class CommandTest(unittest.TestCase):
         )
         self.assertEqual(self.run_cli(module, "--model", "tiny:1b"), 0, self.errors)
         selection = self.selection("tiny-1b")
-        # No verdict: every candidate the project can run is selected, the stand-in never.
-        self.assertEqual(selection["selected"], ["q4", "q8", "blind"])
+        # The share equal to the bar passes, one position fewer fails; the
+        # passing rungs are screened and the lowest median is selected.
+        self.assertEqual(selection["selected"], ["q4"])
+        self.assertIsNone(selection["reason"])
         self.assertEqual(selection["kind"], "generate")
         by_name = {entry["name"]: entry for entry in selection["candidates"]}
+        self.assertEqual(by_name["q4"]["closeness"]["verdict"], "pass")
+        self.assertEqual(by_name["q4"]["reason"], "the lowest screening median")
+        self.assertEqual(by_name["q3"]["closeness"]["verdict"], "fail")
+        self.assertTrue(by_name["q3"]["dropped"])
+        self.assertIsNone(by_name["q3"]["screening"])
+        for name in ("q4", "q8"):
+            screening = by_name[name]["screening"]
+            self.assertFalse(by_name[name]["dropped"])
+            self.assertEqual(len(screening["run_seconds"]), 3)
+            self.assertEqual(screening["median_seconds"], sorted(screening["run_seconds"])[1])
+            self.assertTrue(screening["token_rule_met"])
+        self.assertLess(by_name["q4"]["screening"]["median_seconds"], by_name["q8"]["screening"]["median_seconds"])
+        self.assertFalse(by_name["q8"]["selected"])
         self.assertTrue(by_name["broken"]["dropped"])
-        self.assertFalse(by_name["q4"]["dropped"])
-        self.assertIsNone(by_name["q4"]["screening"])
         self.assertFalse(by_name["ollama-q4"]["selected"])
+        self.assertIsNone(by_name["ollama-q4"]["screening"])
+        # A candidate without scores is not measurable and drops out.
+        self.assertTrue(by_name["blind"]["dropped"])
+        self.assertIn("could not be measured", by_name["blind"]["reason"])
         exact_record = self.closeness_record("tiny-1b", "fake", "q8")
-        self.assertEqual((exact_record["status"], exact_record["verdict"]), ("measured", "none"))
+        self.assertEqual((exact_record["status"], exact_record["verdict"]), ("measured", "pass"))
+        self.assertEqual(exact_record["thresholds"], {"most_likely_equal_share_minimum": 0.75})
         self.assertEqual(exact_record["figures"]["most_likely_equal_share"], 1.0)
         self.assertEqual(exact_record["figures"]["positions"], 4)
         self.assertFalse(exact_record["verdict_does_not_decide_participation"])
         off_record = self.closeness_record("tiny-1b", "fake", "q4")
+        self.assertEqual(off_record["verdict"], "pass")
         self.assertEqual(off_record["figures"]["most_likely_equal_share"], 0.75)
         self.assertEqual(off_record["figures"]["most_likely_in_top_five_share"], 0.75)
         self.assertEqual(off_record["figures"]["tie_positions_differing"], 1)
         self.assertEqual(off_record["figures"]["most_likely_equal_share_outside_ties"], 1.0)
         self.assertEqual(off_record["figures"]["prompts"][0]["first_differing_position"], 1)
+        twice_record = self.closeness_record("tiny-1b", "fake", "q3")
+        self.assertEqual((twice_record["figures"]["most_likely_equal_share"], twice_record["verdict"]), (0.5, "fail"))
         # The stand-in's record speaks for ollama in its single configuration.
         standin = self.closeness_record("tiny-1b", "ollama", "default")
         self.assertEqual(standin["measured_through"], {"project": "fake", "candidate": "ollama-q4"})
         self.assertTrue(standin["verdict_does_not_decide_participation"])
         self.assertEqual(standin["figures"]["most_likely_equal_share"], 0.75)
-        # A candidate without scores is not measurable and still selected.
         blind = self.closeness_record("tiny-1b", "fake", "blind")
         self.assertEqual(blind["status"], "not_measurable")
         self.assertIn("no scores", blind["reason"])
@@ -388,10 +424,28 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(tokens["reference"], exact_record["reference"])
         self.assertEqual(
             sorted(path.name for path in (self.root / "raw" / "tiny-1b").iterdir()),
-            [f"{SESSION}-fake-ollama-q4.json", f"{SESSION}-fake-q4.json", f"{SESSION}-fake-q8.json"],
+            [f"{SESSION}-fake-{name}.json" for name in ("ollama-q4", "q3", "q4", "q8")],
         )
-        # Nothing was screened: no run was taken.
-        self.assertEqual([event for event in self.log if event[1] == "run"], [])
+        # Every record passes the two checks of the command lines.
+        (self.root / "checksets" / "FROZEN.sha256").write_text(
+            f"{parse_request_bytes(request_bytes(GENERATION_CHECK), 'g').sha256}  generation/tiny-1b.jsonl\n", encoding="utf-8"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(configurations.main(["--check", str(self.root / "selection")]), 0)
+            self.assertEqual(
+                closeness.main(["--check", str(self.root / "closeness"), "--frozen", str(self.root / "checksets" / "FROZEN.sha256")]),
+                0,
+            )
+
+    def test_a_model_without_a_bar_stops_the_generative_run(self):
+        self.write_generation_reference()
+        del closeness_generation.BARS["tiny:1b"]
+        module = self.module([Candidate("q8")], {"q8": {"most_likely": lambda sequences: [list(s[1:]) + [0] for s in sequences]}})
+        self.assertEqual(self.run_cli(module, "--model", "tiny:1b"), 1)
+        self.assertIn("no closeness bar", self.errors)
+        # Refused before the first candidate was loaded.
+        self.assertEqual([event for event in self.log if event[1] == "load"], [])
+        self.assertFalse((self.root / "raw").exists())
 
     def test_a_missing_generation_reference_stops_the_run(self):
         module = self.module([Candidate("q8")], {"q8": {"most_likely": lambda sequences: []}})

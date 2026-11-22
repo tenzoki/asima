@@ -1,0 +1,395 @@
+{
+  "schema": 1,
+  "model": "ministral-3:14b",
+  "project": "llamacpp",
+  "kind": "generate",
+  "project_version": "0.9.0",
+  "date": "2026-11-22T15:55:51Z",
+  "session": {
+    "id": "20261122T155551Z"
+  },
+  "request_set": {
+    "path": "bench/requests/ministral-3-14b/requests.jsonl",
+    "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb"
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 0.77099609375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.185016917064786,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.75146484375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.77099609375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.77099609375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "q4_k_m",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": false,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "generate",
+        "memory": "KV cache and recurrent state cleared before every request and every scored sequence",
+        "model_file_type": "Q4_K - Medium",
+        "n_batch": 2048,
+        "n_ctx": 16384,
+        "n_seq_max": 1,
+        "n_ubatch": 2048,
+        "prompt_feed": "chunks of n_batch tokens, scores requested for the last token only",
+        "sampling": {
+          "end_token_exclusion": "llama_sampler_init_logit_bias puts -infinity on every end-of-generation token of the vocabulary",
+          "end_tokens_excluded": [
+            {
+              "id": 2,
+              "piece": "</s>"
+            }
+          ],
+          "rule": "greedy: the token with the highest score, the lowest id on an exact tie (llama_sampler_init_greedy)",
+          "temperature": 0
+        },
+        "scores": {
+          "chunk": 512,
+          "read": "llama_get_logits_ith at every position of prompt and continuation, fed in chunks",
+          "rule": "argmax over the whole vocabulary, the lowest id on an exact tie, no token excluded"
+        },
+        "template": {
+          "add_generation_prompt": true,
+          "bos": "the bos the template renders is stripped and tokenisation adds it once",
+          "chat_template_kwargs": "the request's template_vars, each value as JSON; enable_thinking is read from them as llama-server reads it",
+          "source": "the chat template embedded in the GGUF file (tokenizer.chat_template, copied from the publisher's chat_template.jinja by the converter), rendered by llama.cpp's own jinja engine (common/chat.cpp) as llama-server renders it"
+        },
+        "threads": 4,
+        "threads_batch": 4,
+        "token_rule": "the runner drives the decode loop and stops after exactly max_tokens tokens, never on an end token; the stop cause is the limit",
+        "tokenizer": "the model's own, from the GGUF file; the rendered prompt is tokenised in one call with add_special and parse_special, as llama-server tokenises a chat prompt",
+        "configuration": "q4_k_m",
+        "rung_type": "Q4_K_M"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/ministral-3-14b-q4_k_m.gguf",
+          "sha256": "ef22098ad8ac263dc525e45f87ab25070fb411a481ed43e0c8f0624fc0951494"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/ministral-3-14b/20261122T155551Z-llamacpp-q4_k_m.json",
+        "sha256": "20b5ae0432a3ebe9d66de655062988b3c8fe5e7595885fa348af2d583932d372",
+        "status": "measured",
+        "verdict": "fail"
+      },
+      "dropped": true,
+      "reason": "its closeness verdict is fail",
+      "screening": null,
+      "selected": false
+    },
+    {
+      "name": "q5_k_m",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": false,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "generate",
+        "memory": "KV cache and recurrent state cleared before every request and every scored sequence",
+        "model_file_type": "Q5_K - Medium",
+        "n_batch": 2048,
+        "n_ctx": 16384,
+        "n_seq_max": 1,
+        "n_ubatch": 2048,
+        "prompt_feed": "chunks of n_batch tokens, scores requested for the last token only",
+        "sampling": {
+          "end_token_exclusion": "llama_sampler_init_logit_bias puts -infinity on every end-of-generation token of the vocabulary",
+          "end_tokens_excluded": [
+            {
+              "id": 2,
+              "piece": "</s>"
+            }
+          ],
+          "rule": "greedy: the token with the highest score, the lowest id on an exact tie (llama_sampler_init_greedy)",
+          "temperature": 0
+        },
+        "scores": {
+          "chunk": 512,
+          "read": "llama_get_logits_ith at every position of prompt and continuation, fed in chunks",
+          "rule": "argmax over the whole vocabulary, the lowest id on an exact tie, no token excluded"
+        },
+        "template": {
+          "add_generation_prompt": true,
+          "bos": "the bos the template renders is stripped and tokenisation adds it once",
+          "chat_template_kwargs": "the request's template_vars, each value as JSON; enable_thinking is read from them as llama-server reads it",
+          "source": "the chat template embedded in the GGUF file (tokenizer.chat_template, copied from the publisher's chat_template.jinja by the converter), rendered by llama.cpp's own jinja engine (common/chat.cpp) as llama-server renders it"
+        },
+        "threads": 4,
+        "threads_batch": 4,
+        "token_rule": "the runner drives the decode loop and stops after exactly max_tokens tokens, never on an end token; the stop cause is the limit",
+        "tokenizer": "the model's own, from the GGUF file; the rendered prompt is tokenised in one call with add_special and parse_special, as llama-server tokenises a chat prompt",
+        "configuration": "q5_k_m",
+        "rung_type": "Q5_K_M"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/ministral-3-14b-q5_k_m.gguf",
+          "sha256": "a37b43346977fe85b450407fec53a7ac15ca96d8808b6f226d0c524a7e86e96b"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/ministral-3-14b/20261122T155551Z-llamacpp-q5_k_m.json",
+        "sha256": "3183af947e654dadf2fa1e667ca030daba55fb32abff39efb4c3db64f12a8384",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 226.190278083,
+        "run_seconds": [
+          223.388936166,
+          223.276400792,
+          227.391316042
+        ],
+        "median_seconds": 223.388936166,
+        "token_rule_met": true
+      },
+      "selected": false
+    },
+    {
+      "name": "q8_0",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": false,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "generate",
+        "memory": "KV cache and recurrent state cleared before every request and every scored sequence",
+        "model_file_type": "Q8_0",
+        "n_batch": 2048,
+        "n_ctx": 16384,
+        "n_seq_max": 1,
+        "n_ubatch": 2048,
+        "prompt_feed": "chunks of n_batch tokens, scores requested for the last token only",
+        "sampling": {
+          "end_token_exclusion": "llama_sampler_init_logit_bias puts -infinity on every end-of-generation token of the vocabulary",
+          "end_tokens_excluded": [
+            {
+              "id": 2,
+              "piece": "</s>"
+            }
+          ],
+          "rule": "greedy: the token with the highest score, the lowest id on an exact tie (llama_sampler_init_greedy)",
+          "temperature": 0
+        },
+        "scores": {
+          "chunk": 512,
+          "read": "llama_get_logits_ith at every position of prompt and continuation, fed in chunks",
+          "rule": "argmax over the whole vocabulary, the lowest id on an exact tie, no token excluded"
+        },
+        "template": {
+          "add_generation_prompt": true,
+          "bos": "the bos the template renders is stripped and tokenisation adds it once",
+          "chat_template_kwargs": "the request's template_vars, each value as JSON; enable_thinking is read from them as llama-server reads it",
+          "source": "the chat template embedded in the GGUF file (tokenizer.chat_template, copied from the publisher's chat_template.jinja by the converter), rendered by llama.cpp's own jinja engine (common/chat.cpp) as llama-server renders it"
+        },
+        "threads": 4,
+        "threads_batch": 4,
+        "token_rule": "the runner drives the decode loop and stops after exactly max_tokens tokens, never on an end token; the stop cause is the limit",
+        "tokenizer": "the model's own, from the GGUF file; the rendered prompt is tokenised in one call with add_special and parse_special, as llama-server tokenises a chat prompt",
+        "configuration": "q8_0",
+        "rung_type": "Q8_0"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/ministral-3-14b-q8_0.gguf",
+          "sha256": "1a2f87189d68d32161a323660998016966277558035dfdbc43885f4619012bd0"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/ministral-3-14b/20261122T155551Z-llamacpp-q8_0.json",
+        "sha256": "ab808a5699a34c9d1638dace023bd6a5813254317ce0f83caf1bfa6f0ac2e26e",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 204.227849292,
+        "run_seconds": [
+          202.600203834,
+          202.062830625,
+          202.773975833
+        ],
+        "median_seconds": 202.600203834,
+        "token_rule_met": true
+      },
+      "selected": true
+    },
+    {
+      "name": "bf16",
+      "stands_in_for": null,
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": false,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "generate",
+        "memory": "KV cache and recurrent state cleared before every request and every scored sequence",
+        "model_file_type": "BF16",
+        "n_batch": 2048,
+        "n_ctx": 16384,
+        "n_seq_max": 1,
+        "n_ubatch": 2048,
+        "prompt_feed": "chunks of n_batch tokens, scores requested for the last token only",
+        "sampling": {
+          "end_token_exclusion": "llama_sampler_init_logit_bias puts -infinity on every end-of-generation token of the vocabulary",
+          "end_tokens_excluded": [
+            {
+              "id": 2,
+              "piece": "</s>"
+            }
+          ],
+          "rule": "greedy: the token with the highest score, the lowest id on an exact tie (llama_sampler_init_greedy)",
+          "temperature": 0
+        },
+        "scores": {
+          "chunk": 512,
+          "read": "llama_get_logits_ith at every position of prompt and continuation, fed in chunks",
+          "rule": "argmax over the whole vocabulary, the lowest id on an exact tie, no token excluded"
+        },
+        "template": {
+          "add_generation_prompt": true,
+          "bos": "the bos the template renders is stripped and tokenisation adds it once",
+          "chat_template_kwargs": "the request's template_vars, each value as JSON; enable_thinking is read from them as llama-server reads it",
+          "source": "the chat template embedded in the GGUF file (tokenizer.chat_template, copied from the publisher's chat_template.jinja by the converter), rendered by llama.cpp's own jinja engine (common/chat.cpp) as llama-server renders it"
+        },
+        "threads": 4,
+        "threads_batch": 4,
+        "token_rule": "the runner drives the decode loop and stops after exactly max_tokens tokens, never on an end token; the stop cause is the limit",
+        "tokenizer": "the model's own, from the GGUF file; the rendered prompt is tokenised in one call with add_special and parse_special, as llama-server tokenises a chat prompt",
+        "configuration": "bf16",
+        "rung_type": "bf16"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/bench/vendor/gguf/ministral-3-14b-bf16.gguf",
+          "sha256": "2de7a393f926ec53d50e0b896e9eb5080a26f373359f2589673163207e4e5958"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/ministral-3-14b/20261122T155551Z-llamacpp-bf16.json",
+        "sha256": "cbd98665b2f7301a858903f5c3b835dbf64b7e9d8d9cc3464a2ff94e09a628bc",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 259.7919205,
+        "run_seconds": [
+          259.147253375,
+          260.30434225,
+          263.01957475
+        ],
+        "median_seconds": 260.30434225,
+        "token_rule_met": true
+      },
+      "selected": false
+    },
+    {
+      "name": "ollama-q4_k_m",
+      "stands_in_for": "ollama",
+      "settings": {
+        "add_bos_token": true,
+        "add_eos_token": false,
+        "backend": "Metal, every layer offloaded (n_gpu_layers 999)",
+        "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+        "flash_attention": "auto, as the library decides per model",
+        "kind": "generate",
+        "memory": "KV cache and recurrent state cleared before every request and every scored sequence",
+        "model_file_type": "Q4_K - Medium",
+        "n_batch": 2048,
+        "n_ctx": 16384,
+        "n_seq_max": 1,
+        "n_ubatch": 2048,
+        "prompt_feed": "chunks of n_batch tokens, scores requested for the last token only",
+        "sampling": {
+          "end_token_exclusion": "llama_sampler_init_logit_bias puts -infinity on every end-of-generation token of the vocabulary",
+          "end_tokens_excluded": [
+            {
+              "id": 2,
+              "piece": "</s>"
+            }
+          ],
+          "rule": "greedy: the token with the highest score, the lowest id on an exact tie (llama_sampler_init_greedy)",
+          "temperature": 0
+        },
+        "scores": {
+          "chunk": 512,
+          "read": "llama_get_logits_ith at every position of prompt and continuation, fed in chunks",
+          "rule": "argmax over the whole vocabulary, the lowest id on an exact tie, no token excluded"
+        },
+        "template": {
+          "add_generation_prompt": true,
+          "bos": "the bos the template renders is stripped and tokenisation adds it once",
+          "chat_template_kwargs": "the request's template_vars, each value as JSON; enable_thinking is read from them as llama-server reads it",
+          "source": "the chat template embedded in the GGUF file (tokenizer.chat_template, copied from the publisher's chat_template.jinja by the converter), rendered by llama.cpp's own jinja engine (common/chat.cpp) as llama-server renders it"
+        },
+        "threads": 4,
+        "threads_batch": 4,
+        "token_rule": "the runner drives the decode loop and stops after exactly max_tokens tokens, never on an end token; the stop cause is the limit",
+        "tokenizer": "the model's own, from the GGUF file; the rendered prompt is tokenised in one call with add_special and parse_special, as llama-server tokenises a chat prompt",
+        "configuration": "ollama-q4_k_m",
+        "rung_type": "Ollama's file as its store holds it"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/.ollama/models/blobs/sha256-ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed",
+          "sha256": "ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/ministral-3-14b/20261122T155551Z-ollama-default.json",
+        "sha256": "32ab322dfa1bae83088f9761ef74fcbc57216822344cfbbe47436b7ce83f9cd7",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "stands in for ollama and is never timed",
+      "screening": null,
+      "selected": false
+    }
+  ],
+  "selected": [
+    "q8_0"
+  ],
+  "reason": null
+}
