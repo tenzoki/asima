@@ -78,13 +78,22 @@
 //! `NSURL`, `NSLock` and four more classes), Accelerate (`cblas_sgemm` of
 //! `libggml-blas.a`), libobjc, libc++ and libSystem (libdispatch and pthread
 //! among it). The Metal shaders are embedded in `libggml-metal.a`
-//! (`GGML_METAL_EMBED_LIBRARY`), so no shader file is placed. Neither
-//! project's archives define a symbol the other's linked members define:
-//! `libggml-base.a` and mlx-c's `libgguflib.a` share the name `gguf_get_key`,
-//! and no object linked from mlx-c references it, so its member is never
-//! loaded (the `make audit-own-code` link line shows both archives and the
-//! link succeeds without a duplicate). A missing archive fails the build,
-//! naming it and `make llamacpp`.
+//! (`GGML_METAL_EMBED_LIBRARY`), so no shader file is placed. One symbol is
+//! defined by an archive of each project: `gguf_get_key`, in mlx-c's
+//! `libgguflib.a` (gguflib.c.o) and in `libggml-base.a` (gguf.cpp.o), two
+//! different functions under one C name. The archive order below does not
+//! decide which one a caller binds: both definitions are strong, so a link
+//! that loads both members fails, and each caller (MLX's GGUF loader, three
+//! members of `libllama.a`) references a symbol only its own project's
+//! member defines, so loading a caller loads its own definition. The list's
+//! `duplicate_symbols` names the callers and their bindings, and `make
+//! audit-own-code` shows them from the archives and fails on a duplicate the
+//! list does not name. The own code calls the llama.cpp loader and not
+//! MLX's (`mlx_load_gguf`), so a link of the runtime loads ggml's member
+//! only; a later step that calls both loaders fails to link with a
+//! duplicate symbol rather than binding one project to the other's
+//! function. A missing archive fails the build, naming it and `make
+//! llamacpp`.
 
 use std::env;
 use std::fs;

@@ -17,9 +17,9 @@
   },
   "extensions": {},
   "control": {
-    "state": "answered",
+    "state": "implemented",
     "answer_ref": "261122-2304-is-qwen3-embeddings-llama-cpp-context-capped-at-the-token-bound-or-sized-to-its-maximum-length.md",
-    "implementation_ref": null,
+    "implementation_ref": "edddcfe",
     "superseded_by": null,
     "deferral": null
   }

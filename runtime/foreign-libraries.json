@@ -1,5 +1,5 @@
 {
-  "about": "The one list of what the shipped runtime may link beside its own code and Apple's system libraries: the static archives of exactly two foreign projects at their pinned commits (a component fetched as a release archive, which carries no commit, is pinned by the archive's SHA-256, and code vendored in another component's tree by that tree's commit), with every component their build fetches and compiles into those archives, the system frameworks and libraries those archives need, and the symbols asirl's own objects must not reference. `make audit-own-code` (runtime/audit_own_code.py) holds the link line and the own objects to it. A change to this file is a change to the spec (261115-1226-spec-asirl-three-backend-layer-v1.md, C10). `deployment_target` is the macOS version every listed archive and the own objects are built for; the build scripts read it and their pins from here, and the audit holds the own build settings to it. `cpu_targets` are the admitted CPU targets of every compilation of CPU code that goes into the shipped build, in order, the last the ceiling (the M2's Armv8.6-A); a compilation names one of them or takes the toolchain default apple-m1, and none names the build machine. Paths are relative to the workspace root.",
+  "about": "The one list of what the shipped runtime may link beside its own code and Apple's system libraries: the static archives of exactly two foreign projects at their pinned commits (a component fetched as a release archive, which carries no commit, is pinned by the archive's SHA-256, and code vendored in another component's tree by that tree's commit), with every component their build fetches and compiles into those archives, the system frameworks and libraries those archives need, and the symbols asirl's own objects must not reference. `make audit-own-code` (runtime/audit_own_code.py) holds the link line and the own objects to it. A change to this file is a change to the spec (261115-1226-spec-asirl-three-backend-layer-v1.md, C10). `deployment_target` is the macOS version every listed archive and the own objects are built for; the build scripts read it and their pins from here, and the audit holds the own build settings to it. `cpu_targets` are the admitted CPU targets of every compilation of CPU code that goes into the shipped build, in order, the last the ceiling (the M2's Armv8.6-A); a compilation names one of them or takes the toolchain default apple-m1, and none names the build machine. `duplicate_symbols` names every symbol two listed archives define, with each definition's member and, for every member of a listed archive that references it, the archive whose definition it binds; the audit fails on a duplicate it does not name and shows the named binding from the archives' symbols. Paths are relative to the workspace root.",
   "deployment_target": "27.0",
   "cpu_targets": ["apple-m1", "apple-m2"],
   "projects": [
@@ -170,6 +170,21 @@
     "llama_chat_apply_template": {
       "criterion": "C3, 2c",
       "reason": "llama.cpp's chat-template code; the templates are asirl's"
+    }
+  },
+  "duplicate_symbols": {
+    "gguf_get_key": {
+      "definitions": {
+        "libgguflib.a": "gguflib.c.o",
+        "libggml-base.a": "gguf.cpp.o"
+      },
+      "callers": {
+        "libmlx.a(gguf.cpp.o)": "libgguflib.a",
+        "libllama.a(llama-adapter.cpp.o)": "libggml-base.a",
+        "libllama.a(llama-model-loader.cpp.o)": "libggml-base.a",
+        "libllama.a(llama-model.cpp.o)": "libggml-base.a"
+      },
+      "reason": "two different C functions under one name: gguflib's `int gguf_get_key(gguf_ctx *, gguf_key *)` and ggml's `const char * gguf_get_key(const struct gguf_context *, int64_t)`. Both are strong, so a link that loads both members fails; each caller also references a symbol its own project's member alone defines (MLX's gguf.cpp.o gguflib's gguf_open, llama.cpp's callers ggml's gguf_* API), so a link that loads a caller loads its own definition, and `make audit-own-code` shows this from the archives (issue 261118-1001)"
     }
   }
 }
