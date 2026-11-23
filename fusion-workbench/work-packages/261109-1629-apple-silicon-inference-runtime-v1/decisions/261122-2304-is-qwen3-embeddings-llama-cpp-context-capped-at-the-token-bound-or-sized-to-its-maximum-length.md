@@ -12,3 +12,5 @@ Options:
 **Filed by:** orchestrator, Kai Stalmann <ks@qantr.com>
 
 Evidence: spec C8 (line 284) and its round-2 ruling (line 44); layer plan `## Approach` item 3; issue `261122-1607-…` and its `Resolved:` line; the memory record above.
+---
+Answered: this record, option 1 — the llama.cpp context stays R = max(T, L), 32 768 for Qwen3-Embedding-0.6B; the ruling of 2026-11-14 (spec round 2, item 6, option 1: context from the token bound) is revoked, and spec C8 is amended to name max(T, L); ruled by user, Kai Stalmann <ks@qantr.com>
