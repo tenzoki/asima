@@ -221,6 +221,34 @@
       }
     }
   },
+  "pending": {
+    "llamacpp": {
+      "mistral3": {
+        "kind": "generate",
+        "lifted_by": "L22",
+        "weights": [
+          "q8_0"
+        ]
+      }
+    },
+    "mlx": {
+      "mistral3": {
+        "kind": "generate",
+        "lifted_by": "L21",
+        "weights": [
+          "q8_g64"
+        ]
+      },
+      "qwen3_5": {
+        "kind": "generate",
+        "lifted_by": "L21",
+        "weights": [
+          "nvfp4mo_mxfp8"
+        ]
+      }
+    },
+    "own": {}
+  },
   "schema": 1,
   "source": "bench/models.toml"
 }

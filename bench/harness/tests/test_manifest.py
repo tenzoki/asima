@@ -316,7 +316,9 @@ class RoutingEntryTest(unittest.TestCase):
         found = self.changed(labels_on_llamacpp)
         self.assertIn('model "tiny-sat": routing.m2: the backend llamacpp cannot answer a model of kind label_tokens; it answers embed', found)
         self.assertIn(
-            'model "tiny-sat": routing.m2: the backend llamacpp has no model code for model_type xlm-token; it has for qwen3', found
+            'model "tiny-sat": routing.m2: the backend llamacpp has no model code for model_type xlm-token; it has for qwen3; '
+            "ahead of its model code it admits model_type mistral3",
+            found,
         )
         message = self.one(lambda data: self.entry(data, "tiny-gte", "m2").update(backend="mlx", versions={"project": "mlx-c", "version": "0.8.0", "commit": "a" * 40}))
         self.assertIn("the backend mlx has no model code for model_type gte", message)
@@ -359,6 +361,81 @@ class RoutingEntryTest(unittest.TestCase):
 
     def test_an_unknown_key_of_an_entry_is_refused(self):
         self.assertIn("unknown key(s) speed", self.one(lambda data: self.entry(data, "tiny-bert", "m2").update(speed=1)))
+
+    # The pending list (module header, "The two lists of a backend").
+
+    def routed_generative(self, family: str, backend: str, weights: str):
+        """A change that routes the fixture's generative model, as `family`,
+        to `backend` with `weights` on both classes."""
+
+        def change(data):
+            generative = self.model(data, "tiny-1b")
+            generative["architecture"] = family
+            generative["files"].append({"path": "config.json", "size": 600, "sha256": "a6" * 32})
+            project = manifest.FOREIGN_PROJECTS.get(backend)
+            generative["routing"] = {}
+            for chip_class in manifest.ROUTING_CLASSES:
+                entry = {"backend": backend, "weights": weights, "machine": manifest.CLASS_MACHINES[chip_class], "session": ""}
+                if project is not None:
+                    version, commit = PINS[project]
+                    entry["versions"] = {"project": project, "version": version, "commit": commit}
+                generative["routing"][chip_class] = entry
+
+        return change
+
+    def test_the_pending_list_holds_the_three_entries_of_step_39(self):
+        self.assertEqual(
+            {backend: {family: dict(entry) for family, entry in families.items()} for backend, families in manifest.BACKEND_PENDING.items()},
+            {
+                "mlx": {
+                    "qwen3_5": {"kind": "generate", "weights": ("nvfp4mo_mxfp8",), "lifted_by": "L21"},
+                    "mistral3": {"kind": "generate", "weights": ("q8_g64",), "lifted_by": "L21"},
+                },
+                "llamacpp": {"mistral3": {"kind": "generate", "weights": ("q8_0",), "lifted_by": "L22"}},
+            },
+        )
+
+    def test_the_pending_list_is_disjoint_from_the_loadable_list(self):
+        for backend, families in manifest.BACKEND_PENDING.items():
+            for family in families:
+                self.assertNotIn(family, manifest.BACKEND_CAPABILITIES[backend]["model_types"], f"{backend}: {family}")
+
+    def test_a_generative_entry_the_pending_list_names_passes(self):
+        self.assertEqual(self.changed(self.routed_generative("qwen3_5", "mlx", "nvfp4mo_mxfp8")), [])
+        self.assertEqual(self.changed(self.routed_generative("mistral3", "llamacpp", "q8_0")), [])
+        self.assertEqual(self.changed(self.routed_generative("mistral3", "mlx", "q8_g64")), [])
+
+    def test_weights_the_pending_entry_does_not_name_are_refused(self):
+        found = self.changed(self.routed_generative("qwen3_5", "mlx", "f16"))
+        self.assertEqual(len(found), 2, found)
+        self.assertIn(
+            'model "tiny-1b": routing.m2: the backend mlx admits model_type qwen3_5 ahead of its model code '
+            "(until plan step L21) as kind generate with weights nvfp4mo_mxfp8 only, not kind generate with weights 'f16'; "
+            "its model code serves model_type bert, xlm-roberta, xlm-token with weights f16",
+            found,
+        )
+        # A pending entry admits its weights for its own family alone.
+        def bert_on_mlx(data):
+            mlx = {"project": "mlx-c", "version": PINS["mlx-c"][0], "commit": PINS["mlx-c"][1]}
+            self.entry(data, "tiny-bert", "m2").update(backend="mlx", weights="nvfp4mo_mxfp8", versions=mlx)
+
+        self.assertEqual(
+            self.one(bert_on_mlx), 'model "tiny-bert": routing.m2: weights must be one the backend mlx offers: f16'
+        )
+        found = self.changed(self.routed_generative("mistral3", "mlx", "q8_0"))
+        self.assertTrue(found and all("as kind generate with weights q8_g64 only" in problem for problem in found), found)
+
+    def test_a_family_the_backend_admits_under_neither_list_is_refused(self):
+        found = self.changed(self.routed_generative("qwen3_5", "llamacpp", "q8_0"))
+        self.assertIn('model "tiny-1b": routing.m2: weights must be one the backend llamacpp offers: f16', found)
+        self.assertIn('model "tiny-1b": routing.m2: the backend llamacpp cannot answer a model of kind generate; it answers embed', found)
+        self.assertIn(
+            'model "tiny-1b": routing.m2: the backend llamacpp has no model code for model_type qwen3_5; it has for qwen3; '
+            "ahead of its model code it admits model_type mistral3",
+            found,
+        )
+        found = self.changed(self.routed_generative("qwen3_5", "own", "nvfp4mo_mxfp8"))
+        self.assertIn('model "tiny-1b": routing.m2: the backend own has no model code for model_type qwen3_5; it has for bert, xlm-roberta, xlm-token, gte', found)
 
 
 if __name__ == "__main__":

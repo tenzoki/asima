@@ -893,14 +893,16 @@ pub fn positions_of(config: &ModelConfig) -> Result<(usize, u32), Error> {
         // graph for Qwen3); no table, no offset.
         Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
         Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
-        Architecture::Mistral3(_) => return Err(not_yet(config, "step 50")),
-        Architecture::Qwen3_5(_) => return Err(not_yet(config, "step 52")),
+        // The layer plan's steps bring the generative paths up: L21 the MLX
+        // path of both families, L22 Ministral's llama.cpp path.
+        Architecture::Mistral3(_) => return Err(not_yet(config, "L21 (mlx) and L22 (llamacpp)")),
+        Architecture::Qwen3_5(_) => return Err(not_yet(config, "L21")),
     })
 }
 
 fn not_yet(config: &ModelConfig, step: &str) -> Error {
     Error::unsupported(format!(
-        "the model path for {} (class {}) is not built yet; the plan brings it up in {step}",
+        "the model path for {} (class {}) is not yet supported by this build; the layer plan brings it up in {step}",
         config.model_type, config.class
     ))
 }
@@ -1392,7 +1394,7 @@ mod tests {
             )
         };
         let text = format!(
-            r#"{{"schema": 1, "capabilities": {{}}, "classes": {{
+            r#"{{"schema": 1, "capabilities": {{}}, "pending": {{}}, "classes": {{
                 "m2": {{"machine": "apple-m2-max-64gb", "members": {}, "families": {{"bert": ["own", "mlx"]}}}},
                 "m3": {{"machine": "apple-m3-max-128gb", "members": {}, "families": {{"bert": ["own", "mlx"]}}}}}}}}"#,
             member("own"),

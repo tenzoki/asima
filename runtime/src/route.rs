@@ -15,8 +15,8 @@
 //!   option 1);
 //! - **families**, per `model_type` of the members, the preference order of
 //!   the family rule for a model outside the set: the members' backend
-//!   first, then every other backend with model code for the family
-//!   (decision `261115-1524-what-key-does-the-router-read-…`, option 1).
+//!   first, then every other backend with model code for the family or an
+//!   entry of the pending list admitting it (decision `261115-1524-what-key-does-the-router-read-…`, option 1).
 //!
 //! # The choice
 //!
@@ -44,6 +44,21 @@
 //! unit test here holds [`Backend::model_types`], [`Backend::kinds`] and
 //! [`Backend::weights`] to it, so the predicates and the family orders the
 //! generator wrote cannot drift apart.
+//!
+//! # Admitted ahead of the model code
+//!
+//! The table's `pending` list ([`Pending`]) names, per backend and family,
+//! what the manifest admits although this build has no model code for it,
+//! with the plan step that brings the code up (`bench/harness/manifest.py`,
+//! `BACKEND_PENDING`; companion plan `261124-2006-…`, step 39). The unit
+//! test holds it disjoint from the predicates, so a backend and a family
+//! fall in exactly one of three cases: the predicate serves it, `pending`
+//! names it, or neither. Where the backend an override, a member or the
+//! family rule names fails [`Backend::serves`] and `pending` names the
+//! configuration's family for it, the load is refused with
+//! [`Code::Unsupported`](crate::error::Code::Unsupported) as not yet
+//! supported, naming the step ([`Table::not_yet_supported`]); otherwise the
+//! predicate's refusal stands.
 //!
 //! `runtime/routing.json` is the table of the routing entries of
 //! `bench/models.toml`, which carry the nine encoders (layer plan step 13).
@@ -125,6 +140,19 @@ pub struct Capability {
     pub weights: Vec<String>,
 }
 
+/// One entry of the pending list: what the manifest admits for a family on
+/// a backend ahead of its model code (module header, `# Admitted ahead of
+/// the model code`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    /// The kind the entry admits.
+    pub kind: String,
+    /// The weights it admits.
+    pub weights: Vec<String>,
+    /// The plan step that brings the model code up.
+    pub lifted_by: String,
+}
+
 /// A model of the set, as the table of one chip class holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -156,6 +184,8 @@ pub struct ClassTable {
 pub struct Table {
     /// The capability list, one entry per backend of the file.
     pub capabilities: HashMap<String, Capability>,
+    /// The pending list: backend, then family.
+    pub pending: HashMap<String, HashMap<String, Pending>>,
     m2: ClassTable,
     m3: ClassTable,
 }
@@ -192,6 +222,7 @@ impl Table {
                 Capability { model_types: list("model_types")?, kinds: list("kinds")?, weights: list("weights")? };
             capabilities.insert(name.clone(), capability);
         }
+        let pending = pending_list(&root)?;
         let classes = root.get("classes").ok_or_else(|| fault("classes is missing"))?;
         let class = |name: &str| {
             classes
@@ -199,7 +230,7 @@ impl Table {
                 .ok_or_else(|| fault(&format!("classes.{name} is missing")))
                 .and_then(|value| class_table(value, name))
         };
-        Ok(Table { capabilities, m2: class(ChipClass::M2.name())?, m3: class(ChipClass::M3.name())? })
+        Ok(Table { capabilities, pending, m2: class(ChipClass::M2.name())?, m3: class(ChipClass::M3.name())? })
     }
 
     /// The table of chip class `class`.
@@ -209,6 +240,36 @@ impl Table {
             ChipClass::M2 => &self.m2,
             ChipClass::M3 => &self.m3,
         }
+    }
+
+    /// The pending entry of `family` on `backend`, where the list names one.
+    #[must_use]
+    pub fn pending_of(&self, backend: Backend, family: &str) -> Option<&Pending> {
+        self.pending.get(backend.name()).and_then(|families| families.get(family))
+    }
+
+    /// Whether `backend` serves `config` ([`Backend::serves`]); where it
+    /// does not and the pending list names the family for it, the refusal
+    /// is the one of the module header, `# Admitted ahead of the model
+    /// code` ([`Table::not_yet_supported`]), else the predicate's own.
+    pub fn serves(&self, backend: Backend, config: &ModelConfig) -> Result<(), Error> {
+        backend.serves(config).map_err(|error| self.not_yet_supported(backend, config).unwrap_or(error))
+    }
+
+    /// The refusal of a load the pending list names for `backend` and the
+    /// family of `config`: [`Code::Unsupported`](crate::error::Code::Unsupported)
+    /// naming the plan step that brings the model code up; `None` where the
+    /// list names none.
+    #[must_use]
+    pub fn not_yet_supported(&self, backend: Backend, config: &ModelConfig) -> Option<Error> {
+        self.pending_of(backend, &config.model_type).map(|pending| {
+            Error::unsupported(format!(
+                "the model path for {} over {} is not yet supported by this build; the routing entry admits it, and plan step {} brings it up",
+                config.model_type,
+                backend.name(),
+                pending.lifted_by
+            ))
+        })
     }
 
     /// The route of a load (module header, `# The choice`): `config` is the
@@ -235,11 +296,11 @@ impl Table {
         };
 
         if let Some(backend) = options.backend {
-            backend.serves(config)?;
+            self.serves(backend, config)?;
             return route(backend, Reason::Override, member.filter(|member| member.backend == backend));
         }
         if let Some(member) = member {
-            member.backend.serves(config).map_err(|error| {
+            self.serves(member.backend, config).map_err(|error| {
                 Error::new(
                     error.code(),
                     format!(
@@ -274,6 +335,11 @@ impl Table {
                 Ok(()) => return route(backend, Reason::Family, None),
                 Err(error) => refusals.push(error.reason().to_string()),
             }
+        }
+        // No backend of the order serves the model: the first the pending
+        // list names for its family says when one will.
+        if let Some(error) = order.iter().find_map(|&backend| self.not_yet_supported(backend, config)) {
+            return Err(error);
         }
         Err(Error::unsupported(format!(
             "no backend of the family order of model_type {} on chip class {} admits the model: {}",
@@ -319,6 +385,28 @@ fn text(value: &Value, key: &str, what: &str) -> Result<String, Error> {
 /// A backend named by the field `key`, `what` naming it in the error.
 fn backend(name: &str, what: &str) -> Result<Backend, Error> {
     Backend::parse(name).map_err(|_| fault(&format!("{what} names the unknown backend {name}")))
+}
+
+/// The pending list of the table `root`: backend, then family (module
+/// header, `# Admitted ahead of the model code`).
+fn pending_list(root: &Value) -> Result<HashMap<String, HashMap<String, Pending>>, Error> {
+    let mut pending = HashMap::new();
+    for (name, families) in object(root, "pending")? {
+        Backend::parse(name).map_err(|_| fault(&format!("pending names the unknown backend {name}")))?;
+        let entries = families.as_object().ok_or_else(|| fault(&format!("pending.{name} is not an object")))?;
+        let mut admitted = HashMap::new();
+        for (family, entry) in entries {
+            let what = format!("pending.{name}.{family}");
+            let lifted_by = text(entry, "lifted_by", &what)?;
+            if lifted_by.is_empty() {
+                return Err(fault(&format!("{what}.lifted_by is empty")));
+            }
+            let weights = strings(entry.get("weights"), &format!("{what}.weights"))?;
+            admitted.insert(family.clone(), Pending { kind: text(entry, "kind", &what)?, weights, lifted_by });
+        }
+        pending.insert(name.clone(), admitted);
+    }
+    Ok(pending)
 }
 
 /// The table of one class, `name` its key.
@@ -387,7 +475,7 @@ mod tests {
             )
         };
         let text = format!(
-            r#"{{"schema": 1, "source": "a fixture", "capabilities": {{}},
+            r#"{{"schema": 1, "source": "a fixture", "capabilities": {{}}, "pending": {{}},
               "classes": {{
                 "m2": {{"machine": "apple-m2-max-64gb",
                         "members": {{"{bert}": {}, "{xlmr}": {}}},
@@ -423,13 +511,30 @@ mod tests {
         }
         assert_eq!(table.class(ChipClass::M2).machine, "apple-m2-max-64gb");
         assert_eq!(table.class(ChipClass::M3).machine, "apple-m3-max-128gb");
+        // The pending list names every backend, no (backend, family) the
+        // predicates serve, and the step that lifts each entry, so a
+        // backend and a family fall in exactly one of three cases.
+        let mut pending: Vec<&str> = table.pending.keys().map(String::as_str).collect();
+        pending.sort_unstable();
+        assert_eq!(pending, all, "the pending list names every backend and no other");
+        for backend in Backend::ALL {
+            for (family, entry) in &table.pending[backend.name()] {
+                assert!(
+                    !backend.model_types().contains(&family.as_str()),
+                    "{}: {family} is pending and served",
+                    backend.name()
+                );
+                assert!(!entry.lifted_by.is_empty(), "{}: {family} names no step", backend.name());
+            }
+        }
         // Every family order the generator wrote is admitted by the capability
-        // list, so no order names a backend without model code for it.
+        // list or the pending list, so no order names a backend that has
+        // neither model code for the family nor an entry admitting it.
         for class in [ChipClass::M2, ChipClass::M3] {
             for (family, order) in &table.class(class).families {
-                for backend in order {
+                for &backend in order {
                     assert!(
-                        backend.model_types().contains(&family.as_str()),
+                        backend.model_types().contains(&family.as_str()) || table.pending_of(backend, family).is_some(),
                         "{}: {family} names {}",
                         class.name(),
                         backend.name()
@@ -437,6 +542,95 @@ mod tests {
                 }
             }
         }
+    }
+
+    const QWEN3_5: &str = r#"{"architectures": ["Qwen3_5ForConditionalGeneration"], "model_type": "qwen3_5",
+        "tie_word_embeddings": false, "text_config": {"hidden_size": 4096, "num_hidden_layers": 4,
+        "num_attention_heads": 16, "num_key_value_heads": 4, "head_dim": 256, "intermediate_size": 12288,
+        "vocab_size": 248320, "max_position_embeddings": 262144, "rms_norm_eps": 1e-06, "hidden_act": "silu",
+        "attn_output_gate": true, "layer_types": ["linear_attention", "linear_attention", "linear_attention",
+        "full_attention"], "linear_conv_kernel_dim": 4, "linear_key_head_dim": 128, "linear_num_key_heads": 16,
+        "linear_num_value_heads": 32, "linear_value_head_dim": 128, "mlp_only_layers": [],
+        "rope_parameters": {"mrope_interleaved": true, "mrope_section": [11, 11, 10], "rope_type": "default",
+        "rope_theta": 10000000, "partial_rotary_factor": 0.25}}}"#;
+
+    const MISTRAL3: &str = r#"{"architectures": ["Mistral3ForConditionalGeneration"], "model_type": "mistral3",
+        "text_config": {"hidden_size": 5120, "num_hidden_layers": 40, "num_attention_heads": 32,
+        "num_key_value_heads": 8, "head_dim": 128, "intermediate_size": 16384, "vocab_size": 131072,
+        "max_position_embeddings": 262144, "rms_norm_eps": 1e-05, "hidden_act": "silu", "sliding_window": null,
+        "rope_parameters": {"rope_type": "yarn", "rope_theta": 1000000000.0, "factor": 16.0, "beta_fast": 32.0,
+        "beta_slow": 1.0, "original_max_position_embeddings": 16384, "mscale": 1.0, "mscale_all_dim": 1.0,
+        "llama_4_scaling_beta": 0.1}}, "vision_config": {"hidden_size": 1024}}"#;
+
+    /// A table in the generator's shape with the pending list of step 39 and
+    /// the four approved generative entries of layer step 20: the Qwen3.5
+    /// model on MLX on both classes, the Ministral model on llama.cpp on the
+    /// M2 class and on MLX on the M3 class.
+    fn pending_fixture() -> Table {
+        let qwen = crate::sha256::hex(QWEN3_5.as_bytes());
+        let mistral = crate::sha256::hex(MISTRAL3.as_bytes());
+        let member = |name: &str, model_type: &str, backend: &str, weights: &str| {
+            format!(
+                r#"{{"name": "{name}", "model_type": "{model_type}", "backend": "{backend}", "weights": "{weights}", "apple9_kernels": []}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"schema": 1, "source": "a fixture", "capabilities": {{}},
+              "pending": {{"own": {{}},
+                "mlx": {{"qwen3_5": {{"kind": "generate", "weights": ["nvfp4mo_mxfp8"], "lifted_by": "L21"}},
+                         "mistral3": {{"kind": "generate", "weights": ["q8_g64"], "lifted_by": "L21"}}}},
+                "llamacpp": {{"mistral3": {{"kind": "generate", "weights": ["q8_0"], "lifted_by": "L22"}}}}}},
+              "classes": {{
+                "m2": {{"machine": "apple-m2-max-64gb",
+                        "members": {{"{qwen}": {}, "{mistral}": {}}},
+                        "families": {{"qwen3_5": ["mlx"], "mistral3": ["llamacpp", "mlx"]}}}},
+                "m3": {{"machine": "apple-m3-max-128gb",
+                        "members": {{"{qwen}": {}, "{mistral}": {}}},
+                        "families": {{"qwen3_5": ["mlx"], "mistral3": ["mlx", "llamacpp"]}}}}}}}}"#,
+            member("qwen3.5:9b", "qwen3_5", "mlx", "nvfp4mo_mxfp8"),
+            member("ministral-3:14b", "mistral3", "llamacpp", "q8_0"),
+            member("qwen3.5:9b", "qwen3_5", "mlx", "nvfp4mo_mxfp8"),
+            member("ministral-3:14b", "mistral3", "mlx", "q8_g64"),
+        );
+        Table::parse(&text).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn not_yet(text: &str, class: ChipClass, options: &LoadOptions) -> String {
+        let error = pending_fixture()
+            .choose(class, &config(text), &crate::sha256::hex(text.as_bytes()), options)
+            .expect_err("pending");
+        assert_eq!(error.code(), Code::Unsupported, "{error}");
+        error.reason().to_string()
+    }
+
+    #[test]
+    fn a_member_the_pending_list_names_is_refused_as_not_yet_supported() {
+        let routed = LoadOptions::default();
+        let text = |family: &str, backend: &str, step: &str| {
+            format!(
+                "the model path for {family} over {backend} is not yet supported by this build; the routing entry admits it, and plan step {step} brings it up"
+            )
+        };
+        for class in [ChipClass::M2, ChipClass::M3] {
+            let reason = not_yet(QWEN3_5, class, &routed);
+            assert!(reason.starts_with("the routing entry of qwen3.5:9b on chip class"), "{reason}");
+            assert!(reason.ends_with(&text("qwen3_5", "mlx", "L21")), "{reason}");
+        }
+        assert!(not_yet(MISTRAL3, ChipClass::M2, &routed).ends_with(&text("mistral3", "llamacpp", "L22")));
+        assert!(not_yet(MISTRAL3, ChipClass::M3, &routed).ends_with(&text("mistral3", "mlx", "L21")));
+        // By override: the named backend's pending entry, the same text.
+        let mlx = LoadOptions { backend: Some(Backend::Mlx), ..LoadOptions::default() };
+        assert_eq!(not_yet(MISTRAL3, ChipClass::M2, &mlx), text("mistral3", "mlx", "L21"));
+        assert_eq!(not_yet(QWEN3_5, ChipClass::M3, &mlx), text("qwen3_5", "mlx", "L21"));
+        // A backend the pending list names nothing for keeps the predicate's refusal.
+        let llama = LoadOptions { backend: Some(Backend::LlamaCpp), ..LoadOptions::default() };
+        let reason = not_yet(QWEN3_5, ChipClass::M2, &llama);
+        assert!(reason.contains("the backend llamacpp has no model code for model_type qwen3_5"), "{reason}");
+        // Outside the set, the family rule: the first pending backend of the order.
+        let modified =
+            MISTRAL3.replace("\"hidden_act\": \"silu\"", "\"hidden_act\": \"silu\", \"note\": \"fine-tuned\"");
+        assert_eq!(not_yet(&modified, ChipClass::M2, &routed), text("mistral3", "llamacpp", "L22"));
+        assert_eq!(not_yet(&modified, ChipClass::M3, &routed), text("mistral3", "mlx", "L21"));
     }
 
     #[test]
@@ -529,14 +723,23 @@ mod tests {
         for (text, needle) in [
             (r#"{"schema": 2}"#, "schema is not 1"),
             (r#"{"schema": 1, "capabilities": {"onnx": {}}, "classes": {}}"#, "unknown backend onnx"),
-            (r#"{"schema": 1, "capabilities": {}, "classes": {}}"#, "classes.m2 is missing"),
+            (r#"{"schema": 1, "capabilities": {}, "classes": {}}"#, "pending is not an object"),
+            (
+                r#"{"schema": 1, "capabilities": {}, "pending": {"onnx": {}}, "classes": {}}"#,
+                "pending names the unknown backend onnx",
+            ),
+            (
+                r#"{"schema": 1, "capabilities": {}, "pending": {"mlx": {"qwen3_5": {"kind": "generate", "weights": [], "lifted_by": ""}}}, "classes": {}}"#,
+                "pending.mlx.qwen3_5.lifted_by is empty",
+            ),
+            (r#"{"schema": 1, "capabilities": {}, "pending": {}, "classes": {}}"#, "classes.m2 is missing"),
         ] {
             let error = Table::parse(text).expect_err(text);
             assert_eq!(error.code(), Code::Format);
             assert!(error.reason().contains(needle), "{error}");
         }
         let kernels_on_m2 = format!(
-            r#"{{"schema": 1, "capabilities": {{}}, "classes": {{"m2": {{"machine": "x", "families": {{}}, "members": {{"{}": {{"name": "a", "model_type": "bert", "backend": "own", "weights": "f16", "apple9_kernels": ["linear"]}}}}}}}}}}"#,
+            r#"{{"schema": 1, "capabilities": {{}}, "pending": {{}}, "classes": {{"m2": {{"machine": "x", "families": {{}}, "members": {{"{}": {{"name": "a", "model_type": "bert", "backend": "own", "weights": "f16", "apple9_kernels": ["linear"]}}}}}}}}}}"#,
             "0".repeat(64)
         );
         assert!(

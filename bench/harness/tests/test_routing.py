@@ -87,6 +87,45 @@ class TableTest(unittest.TestCase):
         self.assertEqual(sorted(capabilities), sorted(manifest.BACKENDS))
         self.assertEqual(capabilities["llamacpp"], {"model_types": ["qwen3"], "kinds": ["embed"], "weights": ["f16"]})
 
+    def test_the_pending_list_travels_in_the_table(self):
+        pending = self.generate()["pending"]
+        self.assertEqual(sorted(pending), sorted(manifest.BACKENDS))
+        self.assertEqual(pending["own"], {})
+        self.assertEqual(
+            pending["mlx"],
+            {
+                "qwen3_5": {"kind": "generate", "weights": ["nvfp4mo_mxfp8"], "lifted_by": "L21"},
+                "mistral3": {"kind": "generate", "weights": ["q8_g64"], "lifted_by": "L21"},
+            },
+        )
+        self.assertEqual(pending["llamacpp"], {"mistral3": {"kind": "generate", "weights": ["q8_0"], "lifted_by": "L22"}})
+
+    def test_a_pending_familys_order_names_its_backends(self):
+        def generative(family, backends):
+            def change(data):
+                entry = model(data, "tiny-1b")
+                entry["architecture"] = family
+                entry["files"].append({"path": "config.json", "size": 600, "sha256": "a6" * 32})
+                entry["routing"] = {}
+                for chip_class, (backend, weights) in backends.items():
+                    project = manifest.FOREIGN_PROJECTS[backend]
+                    entry["routing"][chip_class] = {
+                        "backend": backend,
+                        "weights": weights,
+                        "machine": manifest.CLASS_MACHINES[chip_class],
+                        "session": "",
+                        "versions": {"project": project, "version": PINS[project][0], "commit": PINS[project][1]},
+                    }
+
+            return change
+
+        qwen = self.generate(generative("qwen3_5", {"m2": ("mlx", "nvfp4mo_mxfp8"), "m3": ("mlx", "nvfp4mo_mxfp8")}))
+        self.assertEqual(qwen["classes"]["m2"]["families"]["qwen3_5"], ["mlx"])
+        self.assertEqual(qwen["classes"]["m3"]["members"]["a6" * 32]["weights"], "nvfp4mo_mxfp8")
+        mistral = self.generate(generative("mistral3", {"m2": ("llamacpp", "q8_0"), "m3": ("mlx", "q8_g64")}))
+        self.assertEqual(mistral["classes"]["m2"]["families"]["mistral3"], ["llamacpp", "mlx"])
+        self.assertEqual(mistral["classes"]["m3"]["families"]["mistral3"], ["mlx", "llamacpp"])
+
     def test_a_family_split_across_backends_is_refused_naming_the_members(self):
         def split(data):
             # A second bert member on the M3 class that routes to MLX.

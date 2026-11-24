@@ -91,7 +91,7 @@ set carries one entry per chip class: `m2`, the GPU family Apple8, measured on
 `apple-m3-max-128gb` (`machine.MEASUREMENT_MACHINES`). The check refuses an
 entry whose `machine` is not its class's machine, an unknown backend, weights
 the backend does not offer, an entry on a model whose `kind` or `model_type`
-the backend has no code for (`BACKEND_CAPABILITIES`), a `versions` table
+the backend admits under neither of its two lists, a `versions` table
 that differs from the pin of `runtime/foreign-libraries.json` or stands on an
 `own` entry, `apple9_kernels` or `variant_sessions` anywhere but on an `m3`
 entry whose backend is `own`, and a model that carries one class's entry and
@@ -102,9 +102,29 @@ routing entries names its `config.json` among `files` with a `sha256`; the
 family key is `model_type` where it stands and `architecture` otherwise
 (`family_of`).
 
+The two lists of a backend (companion plan `261124-2006-…`, step 39). An
+entry passes when one of them admits its family, its kind and its weights:
+
+    BACKEND_CAPABILITIES   what this build can load: the `model_type`s the
+                           backend has model code for, the kinds it answers,
+                           the weights it offers; equal to the runtime's
+                           predicates (`Backend::model_types`, `kinds`,
+                           `weights` in runtime/src/model/mod.rs)
+    BACKEND_PENDING        what the manifest admits ahead of the model code,
+                           per backend and family: one kind, the weights, and
+                           `lifted_by`, the plan step that brings the model
+                           code up and moves the entry into the first list;
+                           disjoint from the first list, and empty once its
+                           last step is done
+
+The runtime refuses a load the second list names with `Code::Unsupported`,
+"not yet supported by this build", naming `lifted_by`
+(runtime/src/route.rs). Keyed by family, the second list admits a weights
+name for that family alone: `nvfp4mo_mxfp8` on `mlx` is no weights of `bert`.
+
 A model without any routing entry is admitted. In `bench/models.toml` the
 nine encoders carry their entries (layer step 13) and the generative models
-have none until the generation part is routed; the
+have none until the generation part is routed (layer step 20); the
 release check of `bench/harness/routing.py` (`--release`) is the one that
 refuses a model of the set without both entries.
 
@@ -221,6 +241,22 @@ BACKEND_CAPABILITIES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
         "model_types": ("qwen3",),
         "kinds": (KIND_EMBED,),
         "weights": ("f16",),
+    },
+}
+# What the manifest admits ahead of the model code (module header, "The two
+# lists of a backend"): backend, then family, then the one kind, the weights
+# and the plan step that lifts the entry into BACKEND_CAPABILITIES and the
+# predicates. The generator writes it into runtime/routing.json beside the
+# capability list, and runtime/src/route.rs holds it disjoint from the
+# predicates. Steps L21 (mlx) and L22 (llamacpp) of the layer plan each move
+# their own entries out; after L22 the table is empty.
+BACKEND_PENDING: Mapping[str, Mapping[str, Mapping[str, Any]]] = {
+    "mlx": {
+        "qwen3_5": {"kind": KIND_GENERATE, "weights": ("nvfp4mo_mxfp8",), "lifted_by": "L21"},
+        "mistral3": {"kind": KIND_GENERATE, "weights": ("q8_g64",), "lifted_by": "L21"},
+    },
+    "llamacpp": {
+        "mistral3": {"kind": KIND_GENERATE, "weights": ("q8_0",), "lifted_by": "L22"},
     },
 }
 # The project of runtime/foreign-libraries.json each foreign backend links.
@@ -664,15 +700,7 @@ def _check_entry(
     _choice(entry, "backend", BACKENDS, here, found)
     capability = BACKEND_CAPABILITIES.get(backend) if isinstance(backend, str) else None
     if capability is not None:
-        if entry.get("weights") not in capability["weights"]:
-            found.append(f"{here}: weights must be one the backend {backend} offers: {', '.join(capability['weights'])}")
-        if kind not in capability["kinds"]:
-            found.append(f"{here}: the backend {backend} cannot answer a model of kind {kind}; it answers {', '.join(capability['kinds'])}")
-        if family not in capability["model_types"]:
-            found.append(
-                f"{here}: the backend {backend} has no model code for model_type {family}; "
-                f"it has for {', '.join(capability['model_types'])}"
-            )
+        _check_admitted(entry.get("weights"), kind, family, backend, capability, here, found)
     machine = CLASS_MACHINES[chip_class]
     if entry.get("machine") != machine:
         found.append(f"{here}: machine must be {machine}, the machine that measures chip class {chip_class}, not {entry.get('machine')!r}")
@@ -692,6 +720,44 @@ def _check_entry(
         found.append(f"{here}: {' and '.join(apple9)} stand on an m3 entry whose backend is own, and nowhere else")
     elif apple9:
         _check_apple9(entry, here, found)
+
+
+def _check_admitted(
+    weights: Any,
+    kind: Any,
+    family: Any,
+    backend: str,
+    capability: Mapping[str, tuple[str, ...]],
+    here: str,
+    found: list[str],
+) -> None:
+    """Whether the backend's loadable list or its pending entry for the
+    family admits the entry (module header, "The two lists of a backend")."""
+    if weights in capability["weights"] and kind in capability["kinds"] and family in capability["model_types"]:
+        return
+    pending_families = BACKEND_PENDING.get(backend, {})
+    pending = pending_families.get(family) if isinstance(family, str) else None
+    if pending is not None:
+        if kind == pending["kind"] and weights in pending["weights"]:
+            return
+        found.append(
+            f"{here}: the backend {backend} admits model_type {family} ahead of its model code "
+            f"(until plan step {pending['lifted_by']}) as kind {pending['kind']} with weights "
+            f"{', '.join(pending['weights'])} only, not kind {kind} with weights {weights!r}; "
+            f"its model code serves model_type {', '.join(capability['model_types'])} with weights "
+            f"{', '.join(capability['weights'])}"
+        )
+        return
+    if weights not in capability["weights"]:
+        found.append(f"{here}: weights must be one the backend {backend} offers: {', '.join(capability['weights'])}")
+    if kind not in capability["kinds"]:
+        found.append(f"{here}: the backend {backend} cannot answer a model of kind {kind}; it answers {', '.join(capability['kinds'])}")
+    if family not in capability["model_types"]:
+        ahead = f"; ahead of its model code it admits model_type {', '.join(pending_families)}" if pending_families else ""
+        found.append(
+            f"{here}: the backend {backend} has no model code for model_type {family}; "
+            f"it has for {', '.join(capability['model_types'])}{ahead}"
+        )
 
 
 def _check_versions(versions: Any, project: str, here: str, pins: _PinReader, found: list[str]) -> None:

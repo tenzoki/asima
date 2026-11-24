@@ -24,6 +24,7 @@ recognise-…`, option 1):
       "schema": 1,
       "source": "<the manifest it was generated from>",
       "capabilities": {"<backend>": {"model_types": [...], "kinds": [...], "weights": [...]}},
+      "pending": {"<backend>": {"<model_type>": {"kind": "generate", "weights": [...], "lifted_by": "L21"}}},
       "classes": {
         "m2": {
           "machine": "apple-m2-max-64gb",
@@ -39,10 +40,16 @@ manifest records for its config.json, with the class's backend and weights
 and, on `m3`, the Apple9 kernels that ship for it (always empty on `m2`).
 `families` holds, per `model_type` of the class's members, the preference
 order of the family rule for a model outside the set: the backend its members
-route to first, then every other backend whose capability list names the
-`model_type`, in the order of `manifest.BACKENDS`. `capabilities` is
-`manifest.BACKEND_CAPABILITIES`, the static list runtime/src/route.rs holds
-the runtime's predicates to.
+route to first, then every other backend whose capability list or pending
+list names the `model_type`, in the order of `manifest.BACKENDS`.
+`capabilities` is `manifest.BACKEND_CAPABILITIES`, the static list
+runtime/src/route.rs holds the runtime's predicates to. `pending` is
+`manifest.BACKEND_PENDING`, one object per backend (empty where it admits
+nothing ahead of its model code): what a routing entry may name although this
+build has no model code for it, and the plan step that brings it up
+(companion plan `261124-2006-…`, step 39). runtime/src/route.rs holds it
+disjoint from the predicates and refuses a load it names as not yet
+supported.
 
 What it refuses
 ---------------
@@ -127,7 +134,11 @@ def table(loaded: manifest.Manifest) -> dict[str, Any]:
             capable = [
                 backend
                 for backend in manifest.BACKENDS
-                if backend != first and family in manifest.BACKEND_CAPABILITIES[backend]["model_types"]
+                if backend != first
+                and (
+                    family in manifest.BACKEND_CAPABILITIES[backend]["model_types"]
+                    or family in manifest.BACKEND_PENDING.get(backend, {})
+                )
             ]
             families[family] = [first, *capable]
         classes[chip_class] = {
@@ -141,7 +152,14 @@ def table(loaded: manifest.Manifest) -> dict[str, Any]:
         backend: {key: list(values) for key, values in manifest.BACKEND_CAPABILITIES[backend].items()}
         for backend in manifest.BACKENDS
     }
-    return {"schema": SCHEMA, "source": loaded.path, "capabilities": capabilities, "classes": classes}
+    pending = {
+        backend: {
+            family: {"kind": entry["kind"], "weights": list(entry["weights"]), "lifted_by": entry["lifted_by"]}
+            for family, entry in manifest.BACKEND_PENDING.get(backend, {}).items()
+        }
+        for backend in manifest.BACKENDS
+    }
+    return {"schema": SCHEMA, "source": loaded.path, "capabilities": capabilities, "pending": pending, "classes": classes}
 
 
 def render(routing: Mapping[str, Any]) -> str:
