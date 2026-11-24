@@ -246,6 +246,21 @@ template-check:
 # character. The test prints the count of conversations compared and
 # identical, and names the first differing one with the offset.
 .PHONY: template-check
+## nvfp4-check: Compare the nvfp4 tensors of asirl's cached MLX file with Ollama's reference file, block for block, on the CPU, and write the record under bench/results/nvfp4-check/ (MODEL)
+nvfp4-check:
+	@test -n "$(MODEL)" || { echo "MODEL is required: a model with a [models.ollama] table in bench/models.toml, for example qwen3.5-9b" >&2; exit 2; }
+	bench/.venv/bin/python -B -m bench.tools.nvfp4_check --model $(MODEL)
+# Spec C5.8 (companion plan 261116-1028, step 26): in each nvfp4 tensor at
+# least 99.97 percent of the blocks of 16 carry the reference's scale and all
+# 16 codes, and every global scale is bit-equal. Reads the cached file
+# build/asirl-cache/<MODEL>-nvfp4mo_mxfp8-<hex>.safetensors, which the
+# runtime builds (asirl::model::mlx_cached_file), and the reference in
+# Ollama's store ($OLLAMA_MODELS or ~/.ollama/models) in place, each blob it
+# compares checked against its digest; it fetches and writes nothing there.
+# Numpy under bench/.venv (`make venv`), no GPU. Exits 1 on the verdict
+# fail, 2 when it cannot compare; bench/tools/nvfp4_check.py's header has
+# the record's fields. The runtime reads none of this.
+.PHONY: nvfp4-check
 ## next-token-check: Compare the most likely next token with the uncompressed original's (MODEL)
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:

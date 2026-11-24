@@ -17,12 +17,13 @@ The two language lines above bind every session: replies in the chat are German;
 
 ## Validating a change
 
-`make help` is the entry point: it lists every target of the plan, and a target marked `planned` has no rule yet. A change to the runtime is validated with these four, and `make lint` runs after every Rust edit:
+`make help` is the entry point: it lists every target of the plan, and a target marked `planned` has no rule yet. A change to the runtime is validated with the first four of these, `make lint` runs after every Rust edit, and the fifth runs only after a change to the files it names:
 
 - `make build`: builds the runtime library; `rust-toolchain.toml` pins the compiler and `runtime/build.rs` compiles the Objective-C Metal host module with the system clang.
 - `make test`: runs the units and the GPU routines, which need no model (the GPU self-test on the device among them), then the model walk of `runtime/tests/capi_models.rs` in release over every encoder model fetched under `models/`, skipping a model that is not fetched by name; with `models/` filled the walk takes minutes.
 - `make lint`: rustfmt, then clippy with warnings as errors.
 - `make audit-own-code`: confirms that the workspace holds no external package, that the link line names only system libraries, frameworks and the archives `runtime/foreign-libraries.json` lists in their listed build directories, that no object of asirl's own references a symbol that list forbids, that every listed project and component has its licence under `LICENSES/` naming its pin, and that every build of the shipped runtime (the own settings and the newest build record of each listed project) names a CPU target the list admits, at most `apple-m2`, and never `native`.
+- `make nvfp4-check MODEL=qwen3.5-9b`: after a change to `runtime/gpu/kernels/nvfp4.metal`, `runtime/src/gpu/routines/nvfp4.rs` or `runtime/src/mlx/recipe.rs`, compares the 9B's nvfp4 tensors in asirl's cached file block for block with the reference file and holds them to spec C5.8, which no unit test reaches; it needs the 9B fetched, Ollama's 9B store present and a built cache.
 
 A change to the harness is validated with:
 
