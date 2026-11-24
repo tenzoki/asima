@@ -33,8 +33,10 @@
 # for these files; it was computed with `shasum -a 256` over the fetched file
 # under models/<dir>/, after `git hash-object` found its blob id equal to the
 # `git_oid` listed. The `[models.routing.m2]` tables rest on the compare
-# sessions their comments name; the `[models.routing.m3]` tables are not yet
-# measured.
+# sessions their comments name; the `[models.routing.m3]` tables rest on the
+# M3 Max routing sessions their comments name, and for
+# snowflake-arctic-embed-m-v2.0 and Qwen3-Embedding-0.6B on the closeness
+# records their comments name, whose sessions layer step 23 writes.
 #
 # Which files an entry lists. The weights in the one format the publisher's
 # reference implementation loads (safetensors, or the PyTorch checkpoint where
@@ -210,12 +212,21 @@ weights = "f16"
 machine = "apple-m2-max-64gb"
 session = "20261113T211715Z"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The own path on the M3 class. Routing session 20261124T084955Z
+# (bench/results/asirl-sessions/all-MiniLM-L6-v2/), median seconds and spread:
+# asirl own-f16 0.595 (0.012), asirl mlx-f16 0.752 (0.007). own-f16 leads
+# mlx-f16 beyond variation.
+# No Apple9 variant ships: the variant-selection record 20261124T073850Z
+# (bench/results/variant-selection/all-MiniLM-L6-v2/) dropped attention, norm,
+# pool and embed, none leading own-f16 beyond variation on the model's total
+# time.
 [models.routing.m3]
 backend = "own"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T084955Z"
+apple9_kernels = []
+variant_sessions = {}
 
 [[models]]
 name = "bge-small-en-v1.5"
@@ -320,12 +331,21 @@ weights = "f16"
 machine = "apple-m2-max-64gb"
 session = "20261113T211927Z"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The own path on the M3 class. Routing session 20261124T085109Z
+# (bench/results/asirl-sessions/bge-small-en-v1.5/), median seconds and
+# spread: asirl own-f16 1.142 (0.020), asirl mlx-f16 1.380 (0.011). own-f16
+# leads mlx-f16 beyond variation.
+# No Apple9 variant ships: the variant-selection record 20261124T074007Z
+# (bench/results/variant-selection/bge-small-en-v1.5/) dropped attention,
+# norm, embed and pool, none leading own-f16 beyond variation on the model's
+# total time.
 [models.routing.m3]
 backend = "own"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T085109Z"
+apple9_kernels = []
+variant_sessions = {}
 
 [[models]]
 name = "multilingual-e5-base"
@@ -431,12 +451,18 @@ project = "mlx-c"
 version = "0.8.0"
 commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The MLX path on the M3 class. Routing session 20261124T085145Z
+# (bench/results/asirl-sessions/multilingual-e5-base/), median seconds and
+# spread: asirl mlx-f16 3.496 (0.108), asirl own-f16 3.871 (0.190). mlx-f16
+# leads own-f16 beyond variation.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
 [models.routing.m3]
 backend = "mlx"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T085145Z"
 
 [models.routing.m3.versions]
 project = "mlx-c"
@@ -531,12 +557,18 @@ project = "mlx-c"
 version = "0.8.0"
 commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The MLX path on the M3 class. Routing session 20261124T085338Z
+# (bench/results/asirl-sessions/bge-m3/), median seconds and spread: asirl
+# mlx-f16 10.589 (0.473), asirl own-f16 12.416 (0.797). mlx-f16 leads own-f16
+# beyond variation.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
 [models.routing.m3]
 backend = "mlx"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T085338Z"
 
 [models.routing.m3.versions]
 project = "mlx-c"
@@ -647,12 +679,22 @@ weights = "f16"
 machine = "apple-m2-max-64gb"
 session = "20261113T214435Z"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The own path on the M3 class, the one configuration with model code for the
+# family gte, so there is no routing session to time it in. Its closeness
+# record of the M3 Max admits it there: bench/results/closeness/
+# snowflake-arctic-embed-m-v2.0/20261124T085802Z-asirl-own-f16.json, verdict
+# pass. session stays empty; L23 writes step 37's compare session of record.
+# No Apple9 variant ships: the variant-selection record 20261124T074211Z
+# (bench/results/variant-selection/snowflake-arctic-embed-m-v2.0/) dropped
+# attention, norm, embed and pool, none leading own-f16 beyond variation on
+# the model's total time.
 [models.routing.m3]
 backend = "own"
 weights = "f16"
 machine = "apple-m3-max-128gb"
 session = ""
+apple9_kernels = []
+variant_sessions = {}
 
 # PROPOSAL participation, awaiting the user's ruling: Qwen3-Embedding-0.6B
 # carries no [models.ort] and no [models.ollama] table, because ax-k2-1
@@ -730,7 +772,11 @@ project = "llama.cpp"
 version = "0.9.0"
 commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The llama.cpp path on the M3 class, the one configuration with model code
+# for the family qwen3, so there is no routing session to time it in. Its
+# closeness record of the M3 Max admits it there: bench/results/closeness/
+# Qwen3-Embedding-0.6B/20261124T085809Z-asirl-llamacpp-f16.json, verdict pass.
+# session stays empty; L23 writes step 37's compare session of record.
 [models.routing.m3]
 backend = "llamacpp"
 weights = "f16"
@@ -825,12 +871,18 @@ project = "mlx-c"
 version = "0.8.0"
 commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The MLX path on the M3 class. Routing session 20261124T085922Z
+# (bench/results/asirl-sessions/sat-3l-sm/), median seconds and spread: asirl
+# mlx-f16 1.146 (0.022), asirl own-f16 1.217 (0.041). mlx-f16 leads own-f16
+# beyond variation.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
 [models.routing.m3]
 backend = "mlx"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T085922Z"
 
 [models.routing.m3.versions]
 project = "mlx-c"
@@ -917,12 +969,18 @@ project = "mlx-c"
 version = "0.8.0"
 commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The MLX path on the M3 class. Routing session 20261124T085957Z
+# (bench/results/asirl-sessions/xlm-roberta-base-mapa_coarse-ner/), median
+# seconds and spread: asirl mlx-f16 3.211 (0.065), asirl own-f16 3.666
+# (0.050). mlx-f16 leads own-f16 beyond variation.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
 [models.routing.m3]
 backend = "mlx"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T085957Z"
 
 [models.routing.m3.versions]
 project = "mlx-c"
@@ -1006,12 +1064,18 @@ project = "mlx-c"
 version = "0.8.0"
 commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
-# not yet measured on the M3 Max; step 36 replaces it
+# The MLX path on the M3 class. Routing session 20261124T090136Z
+# (bench/results/asirl-sessions/bge-m3-zeroshot-v2.0-c/), median seconds and
+# spread: asirl mlx-f16 3.578 (0.027), asirl own-f16 4.173 (0.034). mlx-f16
+# leads own-f16 beyond variation.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
 [models.routing.m3]
 backend = "mlx"
 weights = "f16"
 machine = "apple-m3-max-128gb"
-session = ""
+session = "20261124T090136Z"
 
 [models.routing.m3.versions]
 project = "mlx-c"
