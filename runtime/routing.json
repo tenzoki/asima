@@ -53,8 +53,15 @@
         "gte": [
           "own"
         ],
+        "mistral3": [
+          "llamacpp",
+          "mlx"
+        ],
         "qwen3": [
           "llamacpp"
+        ],
+        "qwen3_5": [
+          "mlx"
         ],
         "xlm-roberta": [
           "mlx",
@@ -116,12 +123,26 @@
           "name": "multilingual-e5-base",
           "weights": "f16"
         },
+        "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6": {
+          "apple9_kernels": [],
+          "backend": "llamacpp",
+          "model_type": "mistral3",
+          "name": "ministral-3:14b",
+          "weights": "q8_0"
+        },
         "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9": {
           "apple9_kernels": [],
           "backend": "llamacpp",
           "model_type": "qwen3",
           "name": "Qwen3-Embedding-0.6B",
           "weights": "f16"
+        },
+        "d0883072e01861ed0b2d47be3c16c36a8e81c224c7ffaa310c6558fb3f932b05": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "qwen3_5",
+          "name": "qwen3.5:9b",
+          "weights": "nvfp4mo_mxfp8"
         },
         "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791": {
           "apple9_kernels": [],
@@ -141,8 +162,15 @@
         "gte": [
           "own"
         ],
+        "mistral3": [
+          "mlx",
+          "llamacpp"
+        ],
         "qwen3": [
           "llamacpp"
+        ],
+        "qwen3_5": [
+          "mlx"
         ],
         "xlm-roberta": [
           "mlx",
@@ -204,12 +232,26 @@
           "name": "multilingual-e5-base",
           "weights": "f16"
         },
+        "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "mistral3",
+          "name": "ministral-3:14b",
+          "weights": "q8_g64"
+        },
         "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9": {
           "apple9_kernels": [],
           "backend": "llamacpp",
           "model_type": "qwen3",
           "name": "Qwen3-Embedding-0.6B",
           "weights": "f16"
+        },
+        "d0883072e01861ed0b2d47be3c16c36a8e81c224c7ffaa310c6558fb3f932b05": {
+          "apple9_kernels": [],
+          "backend": "mlx",
+          "model_type": "qwen3_5",
+          "name": "qwen3.5:9b",
+          "weights": "nvfp4mo_mxfp8"
         },
         "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791": {
           "apple9_kernels": [],

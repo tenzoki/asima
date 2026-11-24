@@ -38,6 +38,13 @@
 # snowflake-arctic-embed-m-v2.0 and Qwen3-Embedding-0.6B on the closeness
 # records their comments name, whose sessions layer step 23 writes.
 #
+# Added on 2026-11-24 (layer plan step 20): the `sha256` of the two generative
+# models' config.json, confirmed the same way, and their routing tables of
+# both classes, which rest on the screenings their comments name (analysis
+# 261124-1451-asirl-generative-routing.md, layer step 19). The manifest admits
+# them ahead of their model code (step 39); the runtime refuses a load of
+# either model as not yet supported until layer steps 21 and 22.
+#
 # Which files an entry lists. The weights in the one format the publisher's
 # reference implementation loads (safetensors, or the PyTorch checkpoint where
 # no safetensors file is published), config.json, tokenizer.json with
@@ -1131,6 +1138,7 @@ git_oid = "e4c1cb7dba5096b43b9d92bc781aba5e3aa8acd8"
 path = "config.json"
 size = 3126
 git_oid = "273ce437e01baf96a07cd9eb3d5f48bac8d7c657"
+sha256 = "d0883072e01861ed0b2d47be3c16c36a8e81c224c7ffaa310c6558fb3f932b05"
 
 [[models.files]]
 path = "tokenizer.json"
@@ -1154,6 +1162,49 @@ tag = "qwen3.5:9b"
 id = "d63f830f28d5"
 runner = "mlx"
 quantisation = "nvfp4"
+
+# The MLX path on the M2 class, in the recipe nvfp4mo_mxfp8 (analysis
+# 261124-1451-asirl-generative-routing.md, layer step 19). Screening of
+# selection 20261122T170315Z (bench/results/selection/qwen3.5-9b/), median
+# seconds and range: MLX nvfp4mo_mxfp8 187.419 (1.472), MLX q8_g64 207.957
+# (1.657), llama.cpp q8_0 244.749 (1.450); Ollama's figure of record, runner
+# MLX, 169.718 (13.499). The 16 GB evidence is the same configuration: 5.794
+# GiB of files plus 0.036 GiB of cache, 5.83 GiB.
+# A load stays refused as not yet supported until layer step 21 (L21) brings
+# the model code.
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m2]
+backend = "mlx"
+weights = "nvfp4mo_mxfp8"
+machine = "apple-m2-max-64gb"
+session = "20261122T170315Z"
+
+[models.routing.m2.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
+
+# The MLX path on the M3 class, in the recipe nvfp4mo_mxfp8. Screening of
+# selection 20261124T103459Z (bench/results/selection/qwen3.5-9b/), median
+# seconds and range: MLX nvfp4mo_mxfp8 131.722 (0.532), MLX q8_g64 159.626
+# (0.509), llama.cpp q8_0 171.233 (0.520); no Ollama timing on the M3 Max.
+# The 16 GB evidence is the same configuration, 5.83 GiB.
+# A load stays refused as not yet supported until layer step 21 (L21).
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m3]
+backend = "mlx"
+weights = "nvfp4mo_mxfp8"
+machine = "apple-m3-max-128gb"
+session = "20261124T103459Z"
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
 
 [[models]]
 name = "ministral-3:14b"
@@ -1219,6 +1270,7 @@ git_oid = "c2462f3d6e7b26b3789533706c1a3a8af1420fc7"
 path = "config.json"
 size = 1550
 git_oid = "9fb1dd07e8db656da614aa0c6328420b76f2872f"
+sha256 = "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6"
 
 [[models.files]]
 path = "generation_config.json"
@@ -1265,3 +1317,48 @@ quantisation = "Q4_K_M"
 variant_digest = "sha256:129e04c05b562f6e6ea7ec07ef0b0a61ef1aeaedb91ac524e67a1672eba7bb36"
 model_blob_digest = "sha256:ed0048213f900d87c8ce99f23f5e5a6802d31ca17fdc499496e0060b5647f1ed"
 model_blob_size = 8236880608
+
+# The llama.cpp path on the M2 class, in q8_0 (analysis
+# 261124-1451-asirl-generative-routing.md, layer step 19). Screening of
+# selection 20261122T155551Z (bench/results/selection/ministral-3-14b/),
+# median seconds and range: llama.cpp q8_0 202.600 (0.711), MLX q8_g64 205.977
+# (1.267); Ollama's figure of record, runner llama.cpp, 203.333 (30.344). The
+# same-session baseline 20261111T182007Z agrees: llama.cpp q8_0 202.868
+# (1.188), MLX q8_g64 206.299 (1.785). The 16 GB evidence is llama.cpp q5_k_m:
+# 8.960 GiB of file plus 1.748 GiB of cache, 10.71 GiB; the routed q8_0 reads
+# 15.121 GiB.
+# A load stays refused as not yet supported until layer step 22 (L22) brings
+# the model code.
+[models.routing.m2]
+backend = "llamacpp"
+weights = "q8_0"
+machine = "apple-m2-max-64gb"
+session = "20261122T155551Z"
+
+[models.routing.m2.versions]
+project = "llama.cpp"
+version = "0.9.0"
+commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+
+# The MLX path on the M3 class, in q8_g64, by the user's ruling of 2026-11-24
+# on the step-19 analysis: the two classes route this model to different
+# backends. Screening of selection 20261124T112649Z
+# (bench/results/selection/ministral-3-14b/), median seconds and range: MLX
+# q8_g64 134.911 (0.128), llama.cpp q8_0 142.894 (0.847); no Ollama timing
+# and no same-session timing of the two on the M3 Max. The 16 GB evidence is
+# llama.cpp q5_k_m, 10.71 GiB; no passing MLX rung lies within 12 GiB, and the
+# routed q8_g64 reads 15.113 GiB.
+# A load stays refused as not yet supported until layer step 21 (L21).
+# versions names mlx-c, the project the backend links; MLX 0.32.4 at
+# 36969c094354086e15d2a327a9c50feb20b9cf11 is the component of that pin in
+# runtime/foreign-libraries.json.
+[models.routing.m3]
+backend = "mlx"
+weights = "q8_g64"
+machine = "apple-m3-max-128gb"
+session = "20261124T112649Z"
+
+[models.routing.m3.versions]
+project = "mlx-c"
+version = "0.8.0"
+commit = "a26f2d584a14ec619ae8db9a09be03becd47598a"
