@@ -81,12 +81,31 @@ pub struct mlx_string {
 pub type mlx_dtype = c_int;
 /// `MLX_BOOL`, the first enumerator.
 pub const MLX_BOOL: mlx_dtype = 0;
+/// `MLX_UINT8`: the scales `mlx_quantize` writes in the modes `mxfp8` and
+/// `nvfp4` (e8m0 and e4m3 bit patterns).
+pub const MLX_UINT8: mlx_dtype = 1;
+/// `MLX_UINT32`: the packed codes `mlx_quantize` writes.
+pub const MLX_UINT32: mlx_dtype = 3;
 /// `MLX_INT32`.
 pub const MLX_INT32: mlx_dtype = 7;
 /// `MLX_FLOAT16`.
 pub const MLX_FLOAT16: mlx_dtype = 9;
 /// `MLX_FLOAT32`.
 pub const MLX_FLOAT32: mlx_dtype = 10;
+/// `MLX_BFLOAT16`: the published weights of the generative models, and the
+/// affine mode's scales and biases.
+pub const MLX_BFLOAT16: mlx_dtype = 12;
+
+/// `mlx_optional_int` of `optional.h`: an `int` that may be absent. A value
+/// struct, not a handle.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct mlx_optional_int {
+    /// The value, read where `has_value` is set.
+    pub value: c_int,
+    /// Whether `value` is given.
+    pub has_value: bool,
+}
 
 /// `mlx_device_type` of `device.h`, a C enum.
 pub type mlx_device_type = c_int;
@@ -136,6 +155,12 @@ unsafe extern "C" {
     pub fn mlx_array_data_float32(arr: mlx_array) -> *const f32;
     /// The data of an evaluated float16 array, null otherwise.
     pub fn mlx_array_data_float16(arr: mlx_array) -> *const float16_t;
+    /// The data of an evaluated array as bytes, null otherwise. MLX's
+    /// `array::data<T>` casts the pointer without looking at the dtype, so
+    /// this reads an array of any type.
+    pub fn mlx_array_data_uint8(arr: mlx_array) -> *const u8;
+    /// The bytes of the array's elements, `size` times the item size.
+    pub fn mlx_array_nbytes(arr: mlx_array) -> usize;
 
     // --- vector.h --------------------------------------------------------------
 
@@ -143,6 +168,10 @@ unsafe extern "C" {
     pub fn mlx_vector_array_new_data(data: *const mlx_array, size: usize) -> mlx_vector_array;
     /// Frees a vector of arrays.
     pub fn mlx_vector_array_free(vec: mlx_vector_array) -> c_int;
+    /// The number of arrays in the vector.
+    pub fn mlx_vector_array_size(vec: mlx_vector_array) -> usize;
+    /// The array at `idx`; a result handle whose `ctx` is null is allocated.
+    pub fn mlx_vector_array_get(res: *mut mlx_array, vec: mlx_vector_array, idx: usize) -> c_int;
 
     // --- string.h --------------------------------------------------------------
 
@@ -344,6 +373,21 @@ unsafe extern "C" {
         shape_num: usize,
         vals: mlx_array,
         dtype: mlx_dtype,
+        s: mlx_stream,
+    ) -> c_int;
+    /// `mx.quantize`: `w` quantised along its last axis in groups of
+    /// `group_size` at `bits` bits in `mode` (`"affine"`, `"mxfp8"`,
+    /// `"nvfp4"`, ...), the result the packed codes and the scales, and for
+    /// `affine` the biases; a result vector whose `ctx` is null is
+    /// allocated. The cache build's quantiser of the mxfp8 and affine
+    /// tensors (layer plan, `### The quantisation ruling and the cache`).
+    pub fn mlx_quantize(
+        res: *mut mlx_vector_array,
+        w: mlx_array,
+        group_size: mlx_optional_int,
+        bits: mlx_optional_int,
+        mode: *const c_char,
+        global_scale: mlx_array,
         s: mlx_stream,
     ) -> c_int;
     /// An array of `shape` filled with zero.

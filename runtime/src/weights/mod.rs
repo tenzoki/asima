@@ -39,6 +39,7 @@ pub mod budget;
 pub mod mmap;
 pub mod pickle;
 pub mod safetensors;
+pub mod safetensors_write;
 pub mod torch_zip;
 
 use std::path::{Path, PathBuf};
@@ -47,7 +48,7 @@ use crate::error::Error;
 use crate::gpu::routines::Operand;
 use crate::gpu::routines::linear::WeightDtype;
 use crate::gpu::{Buffer, Device};
-use mmap::MappedFile;
+use mmap::{MappedFile, WrappedRange};
 use safetensors::{Dtype, Header, Index, TensorInfo};
 use torch_zip::Checkpoint;
 
@@ -141,6 +142,15 @@ impl<'a> Tensor<'a> {
     pub fn bytes(&self) -> &'a [u8] {
         let start = self.offset();
         &self.file.mapped.bytes()[start..start + self.info.byte_len()]
+    }
+
+    /// The pages that hold the tensor, wrapped as a GPU buffer of their own
+    /// without a copy, whether or not the file is wrapped
+    /// ([`mmap::MappedFile::wrap_range`]): the cache build's way to hand one
+    /// tensor to the GPU at a time.
+    pub fn wrap_range(&self, device: &Device) -> Result<WrappedRange<'a>, Error> {
+        let start = self.offset();
+        self.file.mapped.wrap_range(device, start, start + self.info.byte_len())
     }
 
     /// The tensor on the GPU: its file's buffer and the offset inside it.

@@ -29,9 +29,15 @@
 //!
 //! The bytes of the last page beyond the end of the file are zero, as the
 //! system fills a partial page, and no tensor reaches them.
+//!
+//! The one exception to one buffer per file is the cache build, which wraps
+//! one tensor's pages at a time ([`MappedFile::wrap_range`],
+//! [`WrappedRange`], `# Ranges`), so that it never holds a whole shard as a
+//! GPU buffer.
 
 use std::ffi::{c_int, c_void};
 use std::fs::File;
+use std::marker::PhantomData;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -153,6 +159,86 @@ impl MappedFile {
     #[must_use]
     pub fn buffer(&self) -> Option<&Buffer> {
         self.buffer.as_ref()
+    }
+
+    /// Wraps the whole pages that hold bytes `begin..end` of the file as a
+    /// GPU buffer of its own, without a copy, and leaves the rest of the
+    /// mapping unwrapped (`# Ranges` below). The buffer borrows the file, so
+    /// it is released before the mapping is.
+    pub fn wrap_range(&self, device: &Device, begin: usize, end: usize) -> Result<WrappedRange<'_>, Error> {
+        if begin >= end || end > self.length {
+            return Err(Error::internal(format!(
+                "the byte range [{begin}, {end}) is no non-empty range of a file of {} bytes",
+                self.length
+            ))
+            .in_file(&self.path));
+        }
+        let page = page_size();
+        let start = begin / page * page;
+        let length = (end - start).div_ceil(page) * page;
+        // SAFETY: the mapping is page aligned and `page_length` bytes from it
+        // are mapped; `start` is a page boundary and `start + length` lies
+        // within `page_length`, since `end <= length`. The buffer borrows
+        // `self`, so it is dropped before the mapping, and the memory is
+        // read-only, which the routines that take a weight never write.
+        let buffer = unsafe { device.wrap_buffer(self.address.as_ptr().add(start), length) }.map_err(|error| {
+            Error::io(format!("the GPU did not wrap bytes [{begin}, {end}): {error}")).in_file(&self.path)
+        })?;
+        Ok(WrappedRange { buffer, offset: begin - start, start, _file: PhantomData })
+    }
+}
+
+/// The whole pages around one byte range of a mapped file, wrapped as a GPU
+/// buffer of their own ([`MappedFile::wrap_range`]).
+///
+/// # Ranges
+///
+/// The cache build (`crate::mlx::cache_build`) reads a source of 17 GB one
+/// tensor at a time, so it wraps one tensor's pages at a time and never a
+/// whole shard: the build's file term is then the largest range it wrapped
+/// at once (`crate::weights::budget`, `# The build`), not the shards. The
+/// alignment rule is the one above, applied to the range: the buffer starts
+/// at the page boundary at or below the range's first byte and covers whole
+/// pages, and the range's first byte lies at [`WrappedRange::offset`]
+/// inside it.
+#[derive(Debug)]
+pub struct WrappedRange<'file> {
+    buffer: Buffer,
+    offset: usize,
+    start: usize,
+    _file: PhantomData<&'file MappedFile>,
+}
+
+impl WrappedRange<'_> {
+    /// The buffer over the pages.
+    #[must_use]
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    /// The offset of the range's first byte inside the buffer.
+    #[must_use]
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// The file offset of the buffer's first byte, a page boundary.
+    #[must_use]
+    pub fn start(&self) -> usize {
+        self.start
+    }
+
+    /// The bytes wrapped, whole pages: what the range adds to the build's
+    /// file term while it lives.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.buffer.len()
+    }
+
+    /// Whether no byte is wrapped; never, since an empty range is refused.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.buffer.is_empty()
     }
 }
 

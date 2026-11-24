@@ -3,7 +3,9 @@
 //! declared in a header under `bench/vendor/mlx-c/mlx/c/` with the same name,
 //! the same parameters (count, names and type spelling) and the same return
 //! type; every `#[repr(C)]` handle struct is a header typedef around one
-//! `void* ctx`; and every enumerator constant carries the position the
+//! `void* ctx`, and the one value struct, `mlx_optional_int`, carries the
+//! header's fields in the header's order; and every enumerator constant
+//! carries the position the
 //! header's enum gives it. The headers are read from the mlx-c checkout
 //! `runtime/foreign-libraries.json` names, the one the archives were built
 //! in; the test fails, naming `make mlxc`, when they are absent, since the
@@ -31,7 +33,8 @@
 //!
 //! A Rust type is spelled in C through one table ([`c_spelling`]): `c_int`
 //! as `int`, `c_char` as `char`, `c_void` as `void`, `f32` as `float`, `f64`
-//! as `double`, `usize` as `size_t`, `u16` as `uint16_t`, the handles and
+//! as `double`, `usize` as `size_t`, `u16` as `uint16_t`, `u8` as
+//! `uint8_t`, the handles and
 //! aliases by name, pointers from the inside out, and `Option<unsafe extern
 //! "C" fn(<args>)>` as `void(*)(<args>)`. Both spellings are compared with
 //! every blank removed. A header's `const` on a by-value parameter (`const
@@ -309,6 +312,7 @@ fn c_spelling(rust_type: &str) -> String {
         "f64" => "double",
         "usize" => "size_t",
         "u16" => "uint16_t",
+        "u8" => "uint8_t",
         "bool" => "bool",
         other => other,
     };
@@ -447,6 +451,13 @@ fn every_function_of_ffi_is_declared_in_the_headers_with_the_same_signature() {
     // family are not declared (`runtime/src/mlx/encoder_bert_mlx.rs`,
     // `# The heads`).
     assert!(rust.functions.contains_key("mlx_tanh"), "mlx_tanh is missing from ffi.rs");
+    // The cache build's quantiser of the mxfp8 and affine tensors and the
+    // readback of its results (companion plan step 25).
+    for name in
+        ["mlx_quantize", "mlx_vector_array_size", "mlx_vector_array_get", "mlx_array_data_uint8", "mlx_array_nbytes"]
+    {
+        assert!(rust.functions.contains_key(name), "{name} is missing from ffi.rs");
+    }
     println!(
         "mlx_layout: {} functions of ffi.rs held to {} declarations in {}",
         rust.functions.len(),
@@ -464,8 +475,18 @@ fn every_handle_struct_of_ffi_is_one_opaque_pointer_in_the_headers() {
     for (name, fields) in &rust.structs {
         let header = headers.structs.get(name).unwrap_or_else(|| panic!("{name} is in ffi.rs and in no header"));
         assert_eq!(header, fields, "{name}: the fields differ (header, ffi.rs)");
-        assert_eq!(fields, &[("ctx".to_string(), "void*".to_string())], "{name}: one opaque pointer");
+        // The optionals of `optional.h` are value structs passed by value
+        // (`mlx_quantize`'s group size and bits); every other struct is a
+        // handle.
+        if !name.starts_with("mlx_optional_") {
+            assert_eq!(fields, &[("ctx".to_string(), "void*".to_string())], "{name}: one opaque pointer");
+        }
     }
+    assert_eq!(
+        rust.structs.get("mlx_optional_int").map(Vec::as_slice),
+        Some(&[("value".to_string(), "int".to_string()), ("has_value".to_string(), "bool".to_string())][..]),
+        "mlx_optional_int is an int and a flag, in that order"
+    );
 }
 
 #[test]

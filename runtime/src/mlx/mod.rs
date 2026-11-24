@@ -85,9 +85,19 @@
 //!
 //! `encoder_bert_mlx` (step 3) is the XLM-RoBERTa forward written over these
 //! wrappers.
+//!
+//! `recipe` and `cache_build` (companion plan
+//! `261116-1028-plan-asirl-quantisation-cache-and-caller-gguf-v1.md`, step
+//! 25) build the quantised file a generative model of the MLX path loads
+//! from the cache: the recipe says per architecture what each published
+//! tensor becomes, and the build writes it tensor by tensor, through
+//! [`quantize`] for the mxfp8 and affine tensors and through the own nvfp4
+//! kernel (`crate::gpu::routines::nvfp4`) for the nvfp4 ones.
 
+pub mod cache_build;
 pub mod encoder_bert_mlx;
 pub mod ffi;
+pub mod recipe;
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -249,35 +259,49 @@ fn status(code: c_int, what: &str) -> Result<(), Error> {
 
 // --- Types -------------------------------------------------------------------------
 
-/// The element types the experiment uses, by their `mlx_dtype` enumerators.
+/// The element types the runtime uses, by their `mlx_dtype` enumerators:
+/// the forward's, and the cache build's (bf16 in, uint32 codes and uint8 or
+/// bf16 scales out).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dtype {
     /// `MLX_BOOL`.
     Bool,
+    /// `MLX_UINT8`.
+    Uint8,
+    /// `MLX_UINT32`.
+    Uint32,
     /// `MLX_INT32`.
     Int32,
     /// `MLX_FLOAT16`.
     Float16,
     /// `MLX_FLOAT32`.
     Float32,
+    /// `MLX_BFLOAT16`.
+    Bfloat16,
 }
 
 impl Dtype {
     fn to_c(self) -> ffi::mlx_dtype {
         match self {
             Dtype::Bool => ffi::MLX_BOOL,
+            Dtype::Uint8 => ffi::MLX_UINT8,
+            Dtype::Uint32 => ffi::MLX_UINT32,
             Dtype::Int32 => ffi::MLX_INT32,
             Dtype::Float16 => ffi::MLX_FLOAT16,
             Dtype::Float32 => ffi::MLX_FLOAT32,
+            Dtype::Bfloat16 => ffi::MLX_BFLOAT16,
         }
     }
 
     fn from_c(value: ffi::mlx_dtype) -> Result<Self, Error> {
         match value {
             ffi::MLX_BOOL => Ok(Dtype::Bool),
+            ffi::MLX_UINT8 => Ok(Dtype::Uint8),
+            ffi::MLX_UINT32 => Ok(Dtype::Uint32),
             ffi::MLX_INT32 => Ok(Dtype::Int32),
             ffi::MLX_FLOAT16 => Ok(Dtype::Float16),
             ffi::MLX_FLOAT32 => Ok(Dtype::Float32),
+            ffi::MLX_BFLOAT16 => Ok(Dtype::Bfloat16),
             other => {
                 Err(Error::new(Code::Gpu, format!("mlx: an array of dtype {other}, which the experiment does not use")))
             }
@@ -443,6 +467,36 @@ impl Array {
     /// A bool array of `shape` copied from `data`.
     pub fn from_bool(data: &[bool], shape: &[usize]) -> Result<Self, Error> {
         Array::from_data(data.as_ptr().cast(), data.len(), shape, Dtype::Bool)
+    }
+
+    /// A bfloat16 array of `shape` copied from `bytes`, two little-endian
+    /// bytes per element: a tensor of a mapped weight file as it lies, with
+    /// no conversion on the host (the cache build, `cache_build`). MLX
+    /// copies the bytes before returning; a bf16 value has no alignment
+    /// MLX's copy depends on beyond its two bytes.
+    pub fn from_bf16_bytes(bytes: &[u8], shape: &[usize]) -> Result<Self, Error> {
+        if !bytes.len().is_multiple_of(2) {
+            return Err(Error::new(Code::Argument, format!("mlx: {} bytes are no whole bf16 elements", bytes.len())));
+        }
+        Array::from_data(bytes.as_ptr().cast(), bytes.len() / 2, shape, Dtype::Bfloat16)
+    }
+
+    /// The elements of the array as bytes in their own type, evaluated
+    /// first, borrowed from MLX's buffer for as long as the array lives.
+    /// The array must be row-contiguous, as every array an operation
+    /// allocates fresh is (`mlx_quantize`'s results among them); a view MLX
+    /// shares with another array may not be, and is not read here.
+    pub fn bytes(&self) -> Result<&[u8], Error> {
+        self.eval()?;
+        // SAFETY: the handle is live while `self` is; after evaluation the
+        // pointer is to `nbytes` bytes that live as long as the array, which
+        // the returned borrow of `self` keeps.
+        let data = unsafe { ffi::mlx_array_data_uint8(self.0) };
+        if data.is_null() {
+            return Err(take_error("mlx_array_data_uint8"));
+        }
+        let length = unsafe { ffi::mlx_array_nbytes(self.0) };
+        Ok(unsafe { std::slice::from_raw_parts(data, length) })
     }
 
     /// A float32 scalar.
@@ -828,6 +882,37 @@ pub fn zeros(shape: &[usize], dtype: Dtype, s: &Stream) -> Result<Array, Error> 
     let shape = c_shape(shape)?;
     // SAFETY: the stream handle is live for the call; `shape` holds `len` ints.
     op("mlx_zeros", |res| unsafe { ffi::mlx_zeros(res, shape.as_ptr(), shape.len(), dtype.to_c(), s.0) })
+}
+
+/// `mlx_quantize`: `w` quantised along its last axis in groups of `group`
+/// elements at `bits` bits in `mode`, without a global scale; the result
+/// is MLX's, in its order: the packed codes and the scales, and in the
+/// mode `affine` the biases.
+pub fn quantize(w: &Array, group: u32, bits: u32, mode: &CStr, s: &Stream) -> Result<Vec<Array>, Error> {
+    let optional = |value: u32, what: &str| -> Result<ffi::mlx_optional_int, Error> {
+        Ok(ffi::mlx_optional_int { value: c_count(value as usize, what)?, has_value: true })
+    };
+    let (group, bits) = (optional(group, "a group size")?, optional(bits, "a bit width")?);
+    let mut result = ffi::mlx_vector_array { ctx: ptr::null_mut() };
+    // SAFETY: every handle is live for the call; the mode string is
+    // NUL-terminated and outlives it; the null global scale is `may be
+    // null`; the result vector with a null `ctx` is allocated by the call.
+    let code = unsafe { ffi::mlx_quantize(&raw mut result, w.0, group, bits, mode.as_ptr(), Array::raw(None), s.0) };
+    if code != 0 || result.ctx.is_null() {
+        if !result.ctx.is_null() {
+            // SAFETY: a vector the call allocated, freed once.
+            unsafe { ffi::mlx_vector_array_free(result) };
+        }
+        return Err(take_error("mlx_quantize"));
+    }
+    let vector = VectorArray(result);
+    // SAFETY: the vector is live while `vector` is.
+    let count = unsafe { ffi::mlx_vector_array_size(vector.0) };
+    (0..count)
+        // SAFETY: the vector is live for the call and `index` is below its
+        // size; the result handle with a null `ctx` is allocated by the call.
+        .map(|index| op("mlx_vector_array_get", |res| unsafe { ffi::mlx_vector_array_get(res, vector.0, index) }))
+        .collect()
 }
 
 /// `mlx_fast_layer_norm` over the last axis; `weight` and `bias` may be

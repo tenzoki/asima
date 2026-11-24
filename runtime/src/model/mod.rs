@@ -114,6 +114,22 @@
 //! reports [`CacheState::Unused`]. `ASIRL_LLAMACPP_UBATCH` replaces the
 //! measured physical batch for the screening it was chosen by
 //! ([`crate::llama::embedder::Ubatch`]); unset applies the measured value.
+//!
+//! # The quantised MLX file
+//!
+//! A generative model the routing sends to the MLX path in a quantised
+//! configuration (`nvfp4mo_mxfp8` for `qwen3_5`, `q8_g64` for `mistral3`
+//! on the M3 class) is loaded from a file the cache holds, built from the
+//! published weights by the recipe of its architecture
+//! (`crate::mlx::recipe`, `crate::mlx::cache_build`; companion plan
+//! `261116-1028-…`, step 25). [`mlx_cached_file`] is the one way to that
+//! file: it reads the configuration and the weight headers, takes the
+//! recipe, and opens the file or builds it, with the budget's build term
+//! checked on a miss before the build starts (`crate::weights::budget`, `#
+//! The build`) and the shader library set before MLX is reached. A load of
+//! either family is still refused as not yet supported ([`positions_of`])
+//! until the MLX model code of the layer plan's step 21 calls it; until
+//! then the tests reach it directly (`runtime/tests/mlx_cache.rs`).
 
 pub mod encoder_bert;
 pub mod encoder_gte;
@@ -132,7 +148,9 @@ use crate::gpu::variants::{self, Kernel, VariantSet};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
 use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
+use crate::mlx::cache_build::{BuildReport, MlxQuantisedFile};
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
+use crate::mlx::recipe::Recipe;
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::route::{Reason, Route, Table};
@@ -1140,11 +1158,7 @@ impl LlamaLoad {
                 "the llama.cpp path loads a GGUF file it builds into the cache directory, and no cache directory is named (asirl_load_options.cache_dir)",
             )
         })?;
-        let name = dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| Error::argument("the model directory has no name to key the cached file by").in_file(dir))?;
+        let name = cache_name(dir)?;
         let converter = Qwen3Gguf::open(dir)?;
         let sources: Vec<PathBuf> = converter.weights().files().map(Path::to_path_buf).collect();
         let ubatch = match std::env::var(Ubatch::VARIABLE) {
@@ -1233,6 +1247,70 @@ impl LlamaLoad {
         )?;
         Ok((ModelPath::EmbedderLlama(embedder), cached.state, cached.build_seconds))
     }
+}
+
+/// The model's name in a cached file's name: the model directory's own
+/// name.
+fn cache_name(dir: &Path) -> Result<String, Error> {
+    dir.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| Error::argument("the model directory has no name to key the cached file by").in_file(dir))
+}
+
+/// The quantised MLX file of a generative model in the cache, opened or
+/// built (module header, `# The quantised MLX file`).
+#[derive(Debug)]
+pub struct MlxCached {
+    /// The cached file, open, with how the cache was used.
+    pub cached: crate::cache::Cached,
+    /// What the build measured, where this call built the file.
+    pub build: Option<BuildReport>,
+    /// The build term the budget admitted the build under.
+    pub build_need: Need,
+}
+
+/// Opens the quantised MLX file of the model in `dir` in the configuration
+/// `weights_name` from the cache `options.cache_dir` names, building it on a
+/// miss (module header, `# The quantised MLX file`). The budget's build
+/// term is checked on a miss before the build starts, under
+/// `options.memory_limit` where set; the shader library is set from
+/// `options.shader_library` before MLX is reached.
+pub fn mlx_cached_file(dir: &Path, weights_name: &str, options: &LoadOptions) -> Result<MlxCached, Error> {
+    let config = ModelConfig::read(dir)?;
+    let weights = Weights::open(dir)?;
+    let recipe = Recipe::for_model(&config, weights_name, &weights).map_err(|error| error.in_file(dir))?;
+    let vocab = match &config.architecture {
+        Architecture::Qwen3_5(qwen) => qwen.decoder.vocab_size,
+        Architecture::Mistral3(mistral) => mistral.decoder.vocab_size,
+        _ => return Err(Error::internal("a recipe for a family without one")),
+    };
+    let cache_dir = options.cache_dir.as_deref().ok_or_else(|| {
+        Error::argument(format!(
+            "the MLX path loads the weights {weights_name} from a file it builds into the cache directory, and no cache directory is named (asirl_load_options.cache_dir)"
+        ))
+    })?;
+    crate::mlx::set_shader_library(options.shader_library.as_deref())?;
+    let name = cache_name(dir)?;
+    let sources: Vec<PathBuf> = weights.files().map(Path::to_path_buf).collect();
+    let mut budget = Budget::of_machine()?;
+    if let Some(limit) = options.memory_limit {
+        budget = budget.cap(limit);
+    }
+    let build_need = Need::estimate_mlx_build(&recipe.build_terms(crate::gpu::page_size() as u64, vocab as u64));
+    let admit_build = || {
+        budget.admit(&build_need).map_err(|error| {
+            Error::new(
+                error.code(),
+                format!("the build of the cached MLX file does not fit the budget: {}", error.reason()),
+            )
+        })
+    };
+    let format = MlxQuantisedFile::new(&weights, recipe);
+    let request = Request { model_name: &name, weights: weights_name, source_files: &sources };
+    let cached = Cache::new(cache_dir).open_or_build_within(&request, &format, &admit_build)?;
+    let build = if cached.state == CacheState::Built { format.report() } else { None };
+    Ok(MlxCached { cached, build, build_need })
 }
 
 /// The cache rule of a load over the MLX path: `ASIRL_MLX_CACHE_MULTIPLE`'s

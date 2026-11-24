@@ -250,6 +250,32 @@
 //! it. The memory run records the build's reading beside the load's
 //! (`bench/harness/memory.py`, "The build reading").
 //!
+//! **The quantised MLX file** of a generative model (`crate::mlx::cache_build`,
+//! companion plan `261116-1028-…`, step 25) is built tensor by tensor, and
+//! the build holds one tensor's worth at a time ([`BuildTerms`], counted by
+//! `crate::mlx::recipe::Recipe::build_terms`). [`Need::estimate_mlx_build`]
+//! holds:
+//!
+//! - **weights**: the largest range wrapped at once as a GPU buffer, the
+//!   pages of the largest nvfp4 tensor ([`crate::weights::mmap::WrappedRange`]),
+//!   the build's file term under the ruled reading;
+//! - **copies**: the larger of what one tensor holds in Metal buffers on its
+//!   way through: an nvfp4 tensor's packed output in the kernel's buffers
+//!   and once more on the host before it is written, or an mxfp8 or affine
+//!   tensor's copy in an MLX array and `mlx_quantize`'s output beside it
+//!   (`embed_tokens`, 248 320 × 4 096 on the 9B), MLX's buffer cache being
+//!   cleared after each;
+//! - **staging**: the largest tensor converted on the host into bf16;
+//! - **tables** as the load's, the runtime's own tables of the vocabulary;
+//! - **activations**: the cache's write buffer and the build's own small
+//!   heap ([`BUILD_BUFFER_BYTES`]);
+//! - **the runtime** of MLX, [`MLX_RUNTIME_BYTES`], since the build runs
+//!   `mlx_quantize`.
+//!
+//! The reading it bounds is the peak footprint of the process that built
+//! plus that file term (`runtime/tests/mlx_cache.rs`, the ignored test,
+//! reports both against 12 GiB).
+//!
 //! # What the machine provides
 //!
 //! [`machine_memory`] reads `hw.memsize` through `sysctlbyname`, the
@@ -321,6 +347,25 @@ pub const LLAMA_COMPUTE_BYTES: u64 = 160 << 20;
 /// file: the cache's 8 MiB write buffer and the cast's chunk of 65 536
 /// values widened to f32 (module header, `# The build`).
 pub const BUILD_BUFFER_BYTES: u64 = (8 << 20) + (1 << 16) * 4;
+
+/// What the build of a quantised MLX file holds at once, in bytes, per kind
+/// of tensor (module header, `# The build`): each the largest over the
+/// recipe's tensors of that kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BuildTerms {
+    /// The pages of the largest nvfp4 tensor, wrapped as a GPU buffer.
+    pub wrapped: u64,
+    /// The largest nvfp4 output: codes, scales and global scale.
+    pub nvfp4_output: u64,
+    /// The largest tensor `mlx_quantize` takes, copied into an MLX array.
+    pub mlx_input: u64,
+    /// The largest output of `mlx_quantize`.
+    pub mlx_output: u64,
+    /// The largest tensor converted into bf16 on the host.
+    pub converted: u64,
+    /// The model's vocabulary, for the runtime's tables.
+    pub vocab: u64,
+}
 
 /// The limit of MLX's buffer cache a load over the MLX path applies (module
 /// header, `# The MLX path`).
@@ -622,6 +667,26 @@ impl Need {
             sequences: 0,
             batch_tokens: 0,
         })
+    }
+
+    /// The build term of the quantised MLX file of a generative model
+    /// (module header, `# The build`): what the build holds at once while it
+    /// writes, from the recipe's [`BuildTerms`].
+    #[must_use]
+    pub fn estimate_mlx_build(terms: &BuildTerms) -> Need {
+        Need {
+            backend: Backend::Mlx,
+            weights: terms.wrapped,
+            copies: (2 * terms.nvfp4_output).max(terms.mlx_input + terms.mlx_output),
+            staging: terms.converted,
+            tables: terms.vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations: BUILD_BUFFER_BYTES,
+            runtime: MLX_RUNTIME_BYTES,
+            cache: 0,
+            max_length: 0,
+            sequences: 0,
+            batch_tokens: 0,
+        }
     }
 
     /// Every term together.
