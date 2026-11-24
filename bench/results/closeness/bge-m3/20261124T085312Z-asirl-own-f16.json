@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-m3",
+  "project": "asirl",
+  "configuration": "own-f16",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "own-f16"
+  },
+  "kind": "embed",
+  "date": "2026-11-24T08:53:12Z",
+  "session": {
+    "id": "20261124T085312Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-m3.jsonl",
+    "sha256": "142241489b37796efc5a010f7d765de528fcf0a59374d5fa1563b346433dd93c"
+  },
+  "reason": null,
+  "project_version": "0.1.0+452258e368f4",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 8192,
+    "memory_limit": "the machine's own figure",
+    "normalise": "unit length where a Normalize module follows the pooling",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "as the model's sentence-transformers modules prescribe",
+    "query_prefix": "",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "own-f16",
+    "chip_class": "m3",
+    "backend": "own",
+    "weights": "f16",
+    "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+      "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config.json",
+      "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+      "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer_config.json",
+      "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/1_Pooling/config.json",
+      "sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/sentence_bert_config.json",
+      "sha256": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config_sentence_transformers.json",
+      "sha256": "1eef72430e7194a1e59680e635aed81ffa083f05668dbc5bb1c56c04c0999c38"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-m3/closeness.json",
+    "sha256": "af16f14a2473fe2fdf827b3b3763bf5e55dd61e1d2d36cc7eb744bf69edc182a"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-m3/20261124T085312Z-asirl-own-f16.json",
+    "sha256": "449f4ecb4dfda997e78fc31d1d9cee486529517e25b5f5236ede83a7d4b0630f"
+  },
+  "figures": {
+    "texts_compared": 254,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.9999461638505238,
+    "cosine_first_percentile": 0.999971435237632,
+    "cosine_mean": 0.999998500459961,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-046",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "over the limit of 8192; asirl shortened the text to its first 8192 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

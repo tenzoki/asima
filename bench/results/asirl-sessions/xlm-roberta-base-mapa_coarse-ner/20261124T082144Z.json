@@ -1,0 +1,430 @@
+{
+  "schema": 1,
+  "kind": "asirl_session",
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "asirl",
+  "date": "2026-11-24T08:21:44Z",
+  "session": {
+    "id": "20261124T082144Z",
+    "mode": "all_loaded",
+    "rounds": 10,
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_sum_bytes": 1125091992
+  },
+  "request_set": {
+    "path": "bench/requests/xlm-roberta-base-mapa_coarse-ner/requests.jsonl",
+    "sha256": "d9f9ac1aa1be924aaeead51683cd032d3c33fa390b228c6ce5a11c6408859f81",
+    "kind": "label_tokens",
+    "requests": 16
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.81591796875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.178423249977641,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.81591796875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.81591796875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.81591796875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "configurations": [
+    {
+      "name": "own-f16",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+        "kind": "label_tokens",
+        "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+        "last_window": "remainder",
+        "memory_limit": "the machine's own figure",
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "special_positions": "keep",
+        "stride": 128,
+        "threshold": 0,
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "window": 512,
+        "configuration": "own-f16",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/config.json",
+          "sha256": "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer_config.json",
+          "sha256": "b0768eacd4da1ea8d4e4c029214ce9922fce88ee355f5a66bf6aacdc671193ce"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/special_tokens_map.json",
+          "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261124T082014Z-asirl-own-f16.json",
+        "sha256": "81c60c8b72dbc87f4cfa0f51e0bd7ac8aae5b0877e1cd37a14165487b7cf5595",
+        "session": "20261124T082014Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.242601458,
+      "warmup_seconds": 3.6688261669999997,
+      "runs": [
+        {
+          "round": 1,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.629544,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.641530666,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.6470179160000002,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.630648334,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.649696875,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.611847167,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.639748125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.634477208,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.608753875,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.669232375,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        3.629544,
+        3.641530666,
+        3.6470179160000002,
+        3.630648334,
+        3.649696875,
+        3.611847167,
+        3.639748125,
+        3.634477208,
+        3.608753875,
+        3.669232375
+      ],
+      "median_seconds": 3.6371126665,
+      "spread_seconds": 0.06047849999999988,
+      "gpu": {
+        "process_time_ns": 34677903041,
+        "wall_seconds": 36.362496541,
+        "ratio": 0.9536722266002676,
+        "system_utilisation_mean_percent": 97.33333333333333,
+        "system_utilisation_max_percent": 98.0,
+        "system_samples": 3
+      },
+      "memory": {
+        "peak_footprint_bytes": 609715640,
+        "peak_resident_bytes": 410599424,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    },
+    {
+      "name": "own-f16-a9.norm",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+        "kind": "label_tokens",
+        "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+        "last_window": "remainder",
+        "memory_limit": "the machine's own figure",
+        "over_window": "windows advanced by the stride, scores averaged where they overlap",
+        "special_positions": "keep",
+        "stride": 128,
+        "threshold": 0,
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "window": 512,
+        "configuration": "own-f16-a9.norm",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=apple9"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/pytorch_model.bin",
+          "sha256": "2682385daf3878c8eb6dc9062be544e0355353799db7c808e1f919d001c1ad86"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/config.json",
+          "sha256": "905982aee3f46d6764a63120df1af1136e1343b731cdb4c8ec7f20aa37bc4c00"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer.json",
+          "sha256": "46afe88da5fd71bdbab5cfab5e84c1adce59c246ea5f9341bbecef061891d0a7"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/tokenizer_config.json",
+          "sha256": "b0768eacd4da1ea8d4e4c029214ce9922fce88ee355f5a66bf6aacdc671193ce"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/xlm-roberta-base-mapa_coarse-ner/special_tokens_map.json",
+          "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261124T082142Z-asirl-own-f16-a9.norm.json",
+        "sha256": "dfd9a74ee77928ebfc52ff4265ae6dd72909bdb915f2b9f9763a3b5327c83436",
+        "session": "20261124T082142Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.238688333,
+      "warmup_seconds": 3.679652125,
+      "runs": [
+        {
+          "round": 1,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.6090248750000002,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.6185312080000003,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.663905208,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.626748708,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.603960792,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.640279625,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.61982925,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.661564209,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.618414334,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.619894625,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        3.6090248750000002,
+        3.6185312080000003,
+        3.663905208,
+        3.626748708,
+        3.603960792,
+        3.640279625,
+        3.61982925,
+        3.661564209,
+        3.618414334,
+        3.619894625
+      ],
+      "median_seconds": 3.6198619375,
+      "spread_seconds": 0.059944416,
+      "gpu": {
+        "process_time_ns": 34597824458,
+        "wall_seconds": 36.282152834,
+        "ratio": 0.9535769450146404,
+        "system_utilisation_mean_percent": 97.33333333333333,
+        "system_utilisation_max_percent": 98.0,
+        "system_samples": 3
+      },
+      "memory": {
+        "peak_footprint_bytes": 609142080,
+        "peak_resident_bytes": 410107904,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    }
+  ],
+  "lead_tests": [
+    {
+      "candidate": "own-f16",
+      "competitor": "own-f16-a9.norm",
+      "leads": false,
+      "gap_seconds": -0.01725072900000013,
+      "larger_spread_seconds": 0.06047849999999988
+    },
+    {
+      "candidate": "own-f16-a9.norm",
+      "competitor": "own-f16",
+      "leads": false,
+      "gap_seconds": 0.01725072900000013,
+      "larger_spread_seconds": 0.06047849999999988
+    }
+  ]
+}

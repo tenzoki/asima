@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "ministral-3:14b",
+  "project": "mlx",
+  "configuration": "q8_g64",
+  "measured_through": {
+    "project": "mlx",
+    "candidate": "q8_g64"
+  },
+  "kind": "generate",
+  "date": "2026-11-24T11:26:49Z",
+  "session": {
+    "id": "20261124T112649Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/generation/ministral-3-14b.jsonl",
+    "sha256": "7db22d0f120883a8081ae9e01cc9e1cfdd02a87894235fe3607bdae3394b1a26"
+  },
+  "reason": null,
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "generate",
+    "device": "Device(gpu, 0)",
+    "context": 16384,
+    "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+    "prefill_step_size": 2048,
+    "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+    "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+    "scores": {
+      "chunk": 2048,
+      "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+      "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+    },
+    "rung": "q8_g64",
+    "quantisation": {
+      "bits": 8,
+      "group_size": 64,
+      "mode": "affine"
+    },
+    "dtype": "bfloat16",
+    "sampling": {
+      "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+      "temperature": 0,
+      "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+      "end_tokens_excluded": [
+        {
+          "id": 2,
+          "piece": "</s>"
+        }
+      ]
+    },
+    "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+    "template": {
+      "add_generation_prompt": true,
+      "chat_template_kwargs": "the request's template_vars",
+      "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+      "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+    },
+    "tokenizer": "TokenizersBackend from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+    "configuration": "q8_g64",
+    "rung_type": "affine, 8 bits, group size 64"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/ministral-3-14b-q8_g64/model-00001-of-00003.safetensors",
+      "sha256": "31575749dace66f25c075b7309292ad41c0c1676764bbe14374ab69eef39ec29"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/ministral-3-14b-q8_g64/model-00002-of-00003.safetensors",
+      "sha256": "ddc3c482bb1b3444a2238505c47fe181210adcdb1ab15e1bfd14516c5f302291"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/ministral-3-14b-q8_g64/model-00003-of-00003.safetensors",
+      "sha256": "762a4562f4e42a1b64314e5b825cc78bc355481cb6c83c484d149972dbab7bcb"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/ministral-3-14b/generation.json",
+    "sha256": "9de704ed90b913ccf84afe564a6643ad0ff411da7f77aca2346e5514b225581b"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/ministral-3-14b/20261124T112649Z-mlx-q8_g64.json",
+    "sha256": "e93e04b80551f373f933f4cb534b434f271ed933710d8aad1193abce8b6ff839"
+  },
+  "figures": {
+    "positions": 4096,
+    "most_likely_equal_share": 0.990478515625,
+    "most_likely_in_top_five_share": 1.0,
+    "prompts": [
+      {
+        "id": "g-001",
+        "positions": 256,
+        "first_differing_position": 86,
+        "tie_positions": 5,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-002",
+        "positions": 256,
+        "first_differing_position": 4,
+        "tie_positions": 5,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-003",
+        "positions": 256,
+        "first_differing_position": 196,
+        "tie_positions": 3,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-004",
+        "positions": 256,
+        "first_differing_position": 103,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-005",
+        "positions": 256,
+        "first_differing_position": 79,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-006",
+        "positions": 256,
+        "first_differing_position": 146,
+        "tie_positions": 3,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-007",
+        "positions": 256,
+        "first_differing_position": 135,
+        "tie_positions": 5,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-008",
+        "positions": 256,
+        "first_differing_position": 103,
+        "tie_positions": 4,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-009",
+        "positions": 256,
+        "first_differing_position": 151,
+        "tie_positions": 1,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-010",
+        "positions": 256,
+        "first_differing_position": 143,
+        "tie_positions": 2,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-011",
+        "positions": 256,
+        "first_differing_position": 28,
+        "tie_positions": 4,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-012",
+        "positions": 256,
+        "first_differing_position": 15,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-013",
+        "positions": 256,
+        "first_differing_position": 35,
+        "tie_positions": 9,
+        "tie_positions_differing": 5
+      },
+      {
+        "id": "g-014",
+        "positions": 256,
+        "first_differing_position": 95,
+        "tie_positions": 6,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-015",
+        "positions": 256,
+        "first_differing_position": 196,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-016",
+        "positions": 256,
+        "first_differing_position": 37,
+        "tie_positions": 1,
+        "tie_positions_differing": 0
+      }
+    ],
+    "tie_positions": 59,
+    "tie_positions_differing": 18,
+    "most_likely_equal_share_outside_ties": 0.9947981174139212,
+    "tie_treatment": "a position where the reference's two highest scores round to the same bfloat16 value (bf16_tie_positions) counts like every other position: the configuration's token is compared with the token the reference resolved in float32; the counts of such positions and of those where the configuration differs stand beside the shares, with the equal share outside them"
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "most_likely_equal_share_minimum": 0.943603515625
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

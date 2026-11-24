@@ -1,0 +1,207 @@
+{
+  "schema": 1,
+  "kind": "setup_check",
+  "date": "2026-11-24T06:06:37Z",
+  "session": {
+    "id": "20261124T060637Z"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 2.8876953125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 17.8688296249602,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.8876953125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.8876953125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.8876953125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "toolchains": {
+    "go": {
+      "version": "go version go1.27.4 darwin/arm64",
+      "reason": null
+    },
+    "uv": {
+      "version": "uv 0.13.9 (Homebrew 2026-11-17 aarch64-apple-darwin)",
+      "reason": null
+    }
+  },
+  "chip_class": "m3",
+  "commit": "faee9e81f0c57420891e07cc94eec55aec30c0e5",
+  "required_commit": "faee9e81f0c57420891e07cc94eec55aec30c0e5",
+  "bundle": {
+    "name": "asirl-foreign-8a64f8f2dd74.tar",
+    "sha256": "8a64f8f2dd74c9f00b1489b5a0e63c3b1bc708e1fd264dd7657966158d2f195b",
+    "record": "bench/results/foreign-bundle/20261117T132644Z.json"
+  },
+  "checks": [
+    {
+      "name": "git",
+      "status": "pass",
+      "finding": "HEAD faee9e81f0c5; 0 uncommitted path(s), 0 new record(s), 0 tool-state path(s) not judged",
+      "details": {
+        "head": "faee9e81f0c57420891e07cc94eec55aec30c0e5",
+        "required_commit": "faee9e81f0c57420891e07cc94eec55aec30c0e5",
+        "tool_state": 0,
+        "new_records": [],
+        "rewritten_records": [],
+        "uncommitted": []
+      }
+    },
+    {
+      "name": "rust",
+      "status": "pass",
+      "finding": "rustc 1.97.1 (8bab26f4f 2026-07-14); rust-toolchain.toml pins 1.97.1",
+      "details": {
+        "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+        "channel": "1.97.1"
+      }
+    },
+    {
+      "name": "xcode",
+      "status": "pass",
+      "finding": "SDK 27.2, macOS 27.2.1; the build records name SDK 27.2, the list targets macOS 27.0",
+      "details": {
+        "sdk": "27.2",
+        "macos": "27.2.1",
+        "build_record_sdks": {
+          "mlx-c": "27.2",
+          "llama.cpp": "27.2"
+        },
+        "deployment_target": "27.0"
+      }
+    },
+    {
+      "name": "venv",
+      "status": "pass",
+      "finding": "107 locked package(s), 107 installed",
+      "details": {
+        "locked": 107,
+        "installed": 107,
+        "missing": [],
+        "other_version": [],
+        "not_locked": []
+      }
+    },
+    {
+      "name": "models",
+      "status": "pass",
+      "finding": "10 in-place, 102 verified",
+      "details": {
+        "exit": 0,
+        "summary": "10 in-place, 102 verified",
+        "failures": []
+      }
+    },
+    {
+      "name": "frozen",
+      "status": "pass",
+      "finding": "bench/checksets: 13 frozen file(s) match; bench/requests: 11 frozen file(s) match",
+      "details": {
+        "bench/checksets": {
+          "passed": 13,
+          "problems": []
+        },
+        "bench/requests": {
+          "passed": 11,
+          "problems": []
+        }
+      }
+    },
+    {
+      "name": "comparison_projects",
+      "status": "pass",
+      "finding": "mlx 0.32.4, mlx-embeddings 0.1.0, mlx-lm 0.32.2; llama.cpp install at cd959bae99ff; ONNX Runtime 1.25.0 library 2475226c9bc2; ollama 0.40.0",
+      "details": {
+        "mlx": {
+          "mlx": "0.32.4",
+          "mlx-embeddings": "0.1.0",
+          "mlx-lm": "0.32.2"
+        },
+        "llamacpp": {
+          "stamp": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+          "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+          "runner": true
+        },
+        "ort": {
+          "library_sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08",
+          "pinned": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08",
+          "version": "1.25.0",
+          "runner": true
+        },
+        "ollama": {
+          "versions": [
+            "0.40.0"
+          ],
+          "pinned": "0.40.0"
+        }
+      }
+    },
+    {
+      "name": "foreign_archives",
+      "status": "fail",
+      "finding": "62 file(s) of asirl-foreign-8a64f8f2dd74.tar (bench/results/foreign-bundle/20261117T132644Z.json): 1 differ, the first: runtime/foreign-libraries.json has the SHA-256 16de656b4778a1d91cabcc6647be139ebc4418dac102948219a3938f71628fbb, the bundle was made under 56980133f1bd7d0005a06c32b6f9d6aff589be0024b390f713e10122af32cf78",
+      "details": {
+        "name": "asirl-foreign-8a64f8f2dd74.tar",
+        "sha256": "8a64f8f2dd74c9f00b1489b5a0e63c3b1bc708e1fd264dd7657966158d2f195b",
+        "record": "bench/results/foreign-bundle/20261117T132644Z.json",
+        "files": 62,
+        "problems": [
+          "runtime/foreign-libraries.json has the SHA-256 16de656b4778a1d91cabcc6647be139ebc4418dac102948219a3938f71628fbb, the bundle was made under 56980133f1bd7d0005a06c32b6f9d6aff589be0024b390f713e10122af32cf78"
+        ]
+      }
+    },
+    {
+      "name": "chip_class",
+      "status": "pass",
+      "finding": "the runtime reports m3; apple-m3-max-128gb measures the class m3",
+      "details": {
+        "reported": "m3",
+        "machine": "apple-m3-max-128gb",
+        "expected": "m3"
+      }
+    },
+    {
+      "name": "disk",
+      "status": "pass",
+      "finding": "2851 GiB free, at least 30 required",
+      "details": {
+        "free_bytes": 3061650960384,
+        "minimum_gib": 30
+      }
+    },
+    {
+      "name": "load",
+      "status": "pass",
+      "finding": "one-minute load average 2.89, the machine check's bar 3.0",
+      "details": {
+        "load_average_1m": 2.8876953125,
+        "load_max": 3.0,
+        "checked": true,
+        "machine_failures": []
+      }
+    }
+  ],
+  "verdict": "fail"
+}

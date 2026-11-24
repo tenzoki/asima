@@ -1,0 +1,422 @@
+{
+  "schema": 1,
+  "kind": "asirl_session",
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "asirl",
+  "date": "2026-11-24T08:25:07Z",
+  "session": {
+    "id": "20261124T082507Z",
+    "mode": "all_loaded",
+    "rounds": 10,
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_sum_bytes": 1741852392
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3-zeroshot-v2.0-c/requests.jsonl",
+    "sha256": "70b3d8033273877282fe21d54c38f516d20aa8cb197b4e1ca74159321c6015a2",
+    "kind": "label_pairs",
+    "requests": 16
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.86767578125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.176974792033434,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.943359375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.943359375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.86767578125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "configurations": [
+    {
+      "name": "own-f16",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelPairs call per request",
+        "kind": "label_pairs",
+        "label_rule": "argmax over the scores; probabilities are the softmax",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "over_limit": "shortened to the limit, the longer text giving first, special tokens kept",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/config.json",
+          "sha256": "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer_config.json",
+          "sha256": "f90024142df07163e5e6c5b9a6ad7c8c68b22a9112af11e3db4559a9ff90f737"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261124T082448Z-asirl-own-f16.json",
+        "sha256": "75a73f344687244b656295903b545fc523e350f3674a532d03ea18e427416a35",
+        "session": "20261124T082448Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.161057917,
+      "warmup_seconds": 4.274943583,
+      "runs": [
+        {
+          "round": 1,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.188871208,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.18306625,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.167064916,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.182344084,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.159296584,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.173891459,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.1547145,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.174165708,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.155234167,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.177794375,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        4.188871208,
+        4.18306625,
+        4.167064916,
+        4.182344084,
+        4.159296584,
+        4.173891459,
+        4.1547145,
+        4.174165708,
+        4.155234167,
+        4.177794375
+      ],
+      "median_seconds": 4.1740285835,
+      "spread_seconds": 0.03415670800000026,
+      "gpu": {
+        "process_time_ns": 41037941417,
+        "wall_seconds": 41.71644325100001,
+        "ratio": 0.9837353863099596,
+        "system_utilisation_mean_percent": 97.75,
+        "system_utilisation_max_percent": 98.0,
+        "system_samples": 4
+      },
+      "memory": {
+        "peak_footprint_bytes": 871237504,
+        "peak_resident_bytes": 1280737280,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    },
+    {
+      "name": "own-f16-a9.attention",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelPairs call per request",
+        "kind": "label_pairs",
+        "label_rule": "argmax over the scores; probabilities are the softmax",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "over_limit": "shortened to the limit, the longer text giving first, special tokens kept",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16-a9.attention",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=apple9,embed=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+          "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/config.json",
+          "sha256": "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+          "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer_config.json",
+          "sha256": "f90024142df07163e5e6c5b9a6ad7c8c68b22a9112af11e3db4559a9ff90f737"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261124T082458Z-asirl-own-f16-a9.attention.json",
+        "sha256": "9073d91016caf0bfa08dca17eb83898f46f2af82c99fe836d42643800c6973de",
+        "session": "20261124T082458Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.27519525,
+      "warmup_seconds": 4.274316,
+      "runs": [
+        {
+          "round": 1,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.191737459,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.175529041,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.187467583,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.173484209,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.179552625,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.16370125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.180303042,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.165369375,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.180628333,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.16419725,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        4.191737459,
+        4.175529041,
+        4.187467583,
+        4.173484209,
+        4.179552625,
+        4.16370125,
+        4.180303042,
+        4.165369375,
+        4.180628333,
+        4.16419725
+      ],
+      "median_seconds": 4.177540833,
+      "spread_seconds": 0.0280362089999997,
+      "gpu": {
+        "process_time_ns": 41111660292,
+        "wall_seconds": 41.761970167,
+        "ratio": 0.9844281801744624,
+        "system_utilisation_mean_percent": 98.0,
+        "system_utilisation_max_percent": 98.0,
+        "system_samples": 4
+      },
+      "memory": {
+        "peak_footprint_bytes": 870614888,
+        "peak_resident_bytes": 1280393216,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    }
+  ],
+  "lead_tests": [
+    {
+      "candidate": "own-f16",
+      "competitor": "own-f16-a9.attention",
+      "leads": false,
+      "gap_seconds": 0.003512249499999953,
+      "larger_spread_seconds": 0.03415670800000026
+    },
+    {
+      "candidate": "own-f16-a9.attention",
+      "competitor": "own-f16",
+      "leads": false,
+      "gap_seconds": -0.003512249499999953,
+      "larger_spread_seconds": 0.03415670800000026
+    }
+  ]
+}

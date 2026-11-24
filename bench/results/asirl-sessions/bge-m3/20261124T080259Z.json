@@ -1,0 +1,462 @@
+{
+  "schema": 1,
+  "kind": "asirl_session",
+  "model": "bge-m3",
+  "project": "asirl",
+  "date": "2026-11-24T08:02:59Z",
+  "session": {
+    "id": "20261124T080259Z",
+    "mode": "all_loaded",
+    "rounds": 10,
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_sum_bytes": 1911067424
+  },
+  "request_set": {
+    "path": "bench/requests/bge-m3/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.90771484375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 2.128811666974798,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.90771484375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.90771484375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.90771484375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "configurations": [
+    {
+      "name": "own-f16",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 1024,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 8192,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config.json",
+          "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer_config.json",
+          "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/modules.json",
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/1_Pooling/config.json",
+          "sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/sentence_bert_config.json",
+          "sha256": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config_sentence_transformers.json",
+          "sha256": "1eef72430e7194a1e59680e635aed81ffa083f05668dbc5bb1c56c04c0999c38"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261124T075729Z-asirl-own-f16.json",
+        "sha256": "c371d5a0d925a3f776fb44a8604462c64ce2ec7f939f6dcfbf170b2bc347c4dd",
+        "session": "20261124T075729Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.728356583,
+      "warmup_seconds": 13.3700685,
+      "runs": [
+        {
+          "round": 1,
+          "position": 1,
+          "repeat": false,
+          "seconds": 12.94711575,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 2,
+          "repeat": false,
+          "seconds": 12.830907833,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 1,
+          "repeat": false,
+          "seconds": 12.788006082999999,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 2,
+          "repeat": false,
+          "seconds": 12.911441959,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 1,
+          "repeat": false,
+          "seconds": 12.934378042,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 2,
+          "repeat": false,
+          "seconds": 13.110139708,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 1,
+          "repeat": false,
+          "seconds": 13.124228875,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 2,
+          "repeat": false,
+          "seconds": 13.201726416,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 1,
+          "repeat": false,
+          "seconds": 13.182303166,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 2,
+          "repeat": false,
+          "seconds": 13.2180955,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        12.94711575,
+        12.830907833,
+        12.788006082999999,
+        12.911441959,
+        12.934378042,
+        13.110139708,
+        13.124228875,
+        13.201726416,
+        13.182303166,
+        13.2180955
+      ],
+      "median_seconds": 13.028627729,
+      "spread_seconds": 0.43008941700000136,
+      "gpu": {
+        "process_time_ns": 128560151333,
+        "wall_seconds": 130.248343332,
+        "ratio": 0.9870386681641176,
+        "system_utilisation_mean_percent": 99.0,
+        "system_utilisation_max_percent": 100.0,
+        "system_samples": 13
+      },
+      "memory": {
+        "peak_footprint_bytes": 1026705952,
+        "peak_resident_bytes": 1883127808,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    },
+    {
+      "name": "own-f16-a9.norm",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 1024,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 8192,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16-a9.norm",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=apple9,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+          "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config.json",
+          "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+          "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer_config.json",
+          "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/modules.json",
+          "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/1_Pooling/config.json",
+          "sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/sentence_bert_config.json",
+          "sha256": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config_sentence_transformers.json",
+          "sha256": "1eef72430e7194a1e59680e635aed81ffa083f05668dbc5bb1c56c04c0999c38"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261124T080244Z-asirl-own-f16-a9.norm.json",
+        "sha256": "c86bdbbf7f74a06c1216defa75d245559d4003116c8ea104464a559d7aee87d8",
+        "session": "20261124T080244Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.722574125,
+      "warmup_seconds": 13.274203208,
+      "runs": [
+        {
+          "round": 1,
+          "position": 2,
+          "repeat": false,
+          "seconds": 12.871502625,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 1,
+          "repeat": false,
+          "seconds": 12.813636917,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 2,
+          "repeat": false,
+          "seconds": 12.8298465,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 1,
+          "repeat": false,
+          "seconds": 12.836525458,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 2,
+          "repeat": false,
+          "seconds": 13.004817708,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 1,
+          "repeat": false,
+          "seconds": 13.053217292,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 2,
+          "repeat": false,
+          "seconds": 13.172607125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 1,
+          "repeat": false,
+          "seconds": 13.15951175,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 2,
+          "repeat": false,
+          "seconds": 13.215085833,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 1,
+          "repeat": false,
+          "seconds": 13.21222125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        12.871502625,
+        12.813636917,
+        12.8298465,
+        12.836525458,
+        13.004817708,
+        13.053217292,
+        13.172607125,
+        13.15951175,
+        13.215085833,
+        13.21222125
+      ],
+      "median_seconds": 13.029017499999998,
+      "spread_seconds": 0.40144891599999966,
+      "gpu": {
+        "process_time_ns": 128518632750,
+        "wall_seconds": 130.168972458,
+        "ratio": 0.9873215584571622,
+        "system_utilisation_mean_percent": 99.33333333333333,
+        "system_utilisation_max_percent": 100.0,
+        "system_samples": 12
+      },
+      "memory": {
+        "peak_footprint_bytes": 1016662464,
+        "peak_resident_bytes": 1882783744,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    }
+  ],
+  "lead_tests": [
+    {
+      "candidate": "own-f16",
+      "competitor": "own-f16-a9.norm",
+      "leads": false,
+      "gap_seconds": 0.00038977099999826237,
+      "larger_spread_seconds": 0.43008941700000136
+    },
+    {
+      "candidate": "own-f16-a9.norm",
+      "competitor": "own-f16",
+      "leads": false,
+      "gap_seconds": -0.00038977099999826237,
+      "larger_spread_seconds": 0.43008941700000136
+    }
+  ]
+}

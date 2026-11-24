@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "kind": "variant_selection",
+  "project": "asirl",
+  "model": "all-MiniLM-L6-v2",
+  "date": "2026-11-24T07:38:50Z",
+  "session": {
+    "id": "20261124T073850Z"
+  },
+  "chip_class": "m3",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "stage_pass": {
+    "command": "ASIRL_STAGE_MODEL=all-MiniLM-L6-v2 cargo test --offline --release --test variants -- --ignored --exact --nocapture stage_shares_of_one_timed_pass",
+    "backend": "own",
+    "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2",
+    "requests": 40,
+    "gpu_total_seconds": 0.5726909599034116,
+    "stage_seconds": {
+      "embedding": 0.0026251249946653843,
+      "qkv projection": 0.11049137637019157,
+      "attention": 0.06558725098147988,
+      "output projection": 0.04539399908389896,
+      "norm + residual": 0.02966341737192124,
+      "intermediate (gelu)": 0.14513470965903252,
+      "gate": 0,
+      "down projection": 0.16645129083190113,
+      "pooling": 0.007343790610320866,
+      "label head": 0
+    },
+    "kernel_shares": {
+      "attention": 0.11452468359644029,
+      "embed": 0.004583842208908152,
+      "gate": 0,
+      "linear": 0.816271617110678,
+      "norm": 0.05179655250176149,
+      "pool": 0.012823304582212104
+    },
+    "head_share": 0,
+    "dispatched": [
+      "attention",
+      "embed",
+      "linear",
+      "norm",
+      "pool"
+    ],
+    "apple9_kernels": [
+      "attention",
+      "embed",
+      "norm",
+      "pool"
+    ]
+  },
+  "order": [
+    "attention",
+    "norm",
+    "pool",
+    "embed"
+  ],
+  "base": {
+    "configuration": "own-f16",
+    "closeness": {
+      "path": "bench/results/closeness/all-MiniLM-L6-v2/20261124T073852Z-asirl-own-f16.json",
+      "sha256": "78bd69d69f605cf994a916633167d01436407b687602f9c90ea6611c8083cb96",
+      "session": "20261124T073852Z",
+      "verdict": "pass"
+    }
+  },
+  "candidates": [
+    {
+      "kernel": "attention",
+      "share": 0.11452468359644029,
+      "current": "own-f16",
+      "extended": "own-f16-a9.attention",
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261124T073852Z-asirl-own-f16-a9.attention.json",
+        "sha256": "4e5992fa9530ed18c90d053b6f165c2d20ef60005348a7ae6e02dc25d96286e2",
+        "session": "20261124T073852Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T073853Z",
+        "path": "bench/results/asirl-sessions/all-MiniLM-L6-v2/20261124T073853Z.json",
+        "sha256": "4b473ca38b32cf8a6528b5bf9e56dd5f279c4f8651a948693a9cbc1775ebaddd"
+      },
+      "current_median_seconds": 0.5943124584999999,
+      "current_spread_seconds": 0.008483750000000012,
+      "extended_median_seconds": 0.5998528755,
+      "extended_spread_seconds": 0.0033163339999999764,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.attention does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "norm",
+      "share": 0.05179655250176149,
+      "current": "own-f16",
+      "extended": "own-f16-a9.norm",
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261124T073911Z-asirl-own-f16-a9.norm.json",
+        "sha256": "436d48d8d45280dcc3a2135da4972e8e19462966a37be887d27af0639d2fdeb4",
+        "session": "20261124T073911Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T073911Z",
+        "path": "bench/results/asirl-sessions/all-MiniLM-L6-v2/20261124T073911Z.json",
+        "sha256": "c04c731c4f9e7827dc63a30587f5a6a5f1b3395b96fef59b2d825aab73d18b74"
+      },
+      "current_median_seconds": 0.5935454579999999,
+      "current_spread_seconds": 0.006197459000000016,
+      "extended_median_seconds": 0.5925778335,
+      "extended_spread_seconds": 0.004429707999999977,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.norm does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "pool",
+      "share": 0.012823304582212104,
+      "current": "own-f16",
+      "extended": "own-f16-a9.pool",
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261124T073929Z-asirl-own-f16-a9.pool.json",
+        "sha256": "f70bc12faf0429275a7fa8a76a02abb6f091cb2458f4de4e7c023380e47da748",
+        "session": "20261124T073929Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T073929Z",
+        "path": "bench/results/asirl-sessions/all-MiniLM-L6-v2/20261124T073929Z.json",
+        "sha256": "cd7f776a2e9e0dd4ca032267ea22da5526169475b5583f305de9bc64eb909914"
+      },
+      "current_median_seconds": 0.5947533955,
+      "current_spread_seconds": 0.00757929199999996,
+      "extended_median_seconds": 0.5909363750000001,
+      "extended_spread_seconds": 0.0039328330000000244,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.pool does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "embed",
+      "share": 0.004583842208908152,
+      "current": "own-f16",
+      "extended": "own-f16-a9.embed",
+      "closeness": {
+        "path": "bench/results/closeness/all-MiniLM-L6-v2/20261124T073947Z-asirl-own-f16-a9.embed.json",
+        "sha256": "509b153061bb04292e44754f0e2a0a51b609c1b91dedcc668233a7932913e2a3",
+        "session": "20261124T073947Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T073947Z",
+        "path": "bench/results/asirl-sessions/all-MiniLM-L6-v2/20261124T073947Z.json",
+        "sha256": "ca1531df9e241ced425cc0f5a14f99e2171714d575740b5cc8b6261e34f03f91"
+      },
+      "current_median_seconds": 0.5949420415,
+      "current_spread_seconds": 0.005470542000000078,
+      "extended_median_seconds": 0.594888146,
+      "extended_spread_seconds": 0.005467748999999911,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.embed does not lead own-f16 beyond variation on the model's total time"
+    }
+  ],
+  "shipped": [],
+  "shipped_configuration": "own-f16"
+}

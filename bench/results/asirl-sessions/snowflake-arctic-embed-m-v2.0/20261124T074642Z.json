@@ -1,0 +1,470 @@
+{
+  "schema": 1,
+  "kind": "asirl_session",
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "asirl",
+  "date": "2026-11-24T07:46:42Z",
+  "session": {
+    "id": "20261124T074642Z",
+    "mode": "all_loaded",
+    "rounds": 10,
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_sum_bytes": 1129123056
+  },
+  "request_set": {
+    "path": "bench/requests/snowflake-arctic-embed-m-v2.0/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.70263671875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.172026958898641,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.76416015625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.70263671875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.70263671875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "configurations": [
+    {
+      "name": "own-f16",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 768,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "query: ",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,gate=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/model.safetensors",
+          "sha256": "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/config.json",
+          "sha256": "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer.json",
+          "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer_config.json",
+          "sha256": "6f00514620aff01ba8b7291b2394e98daca5be264cb743805232d9ae27494b2a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/modules.json",
+          "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/1_Pooling/config.json",
+          "sha256": "2b1d283d4e7e9a64eef827933051d26478d271766eb234c76012f9012cd97907"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/config_sentence_transformers.json",
+          "sha256": "e4037d7ad09d5c33b4c8b132e485f2fc0866707688ce46d2c642f066be1d3bd4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/configuration_hf_alibaba_nlp_gte.py",
+          "sha256": "d31622918ecf738d1bb082bb27fe8141c3189238cef51d464c7f68e32bbe3d54"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/modeling_hf_alibaba_nlp_gte.py",
+          "sha256": "f8dff057e7c91790771f24ac8b8c172ab5c863835194872539c74fa5f538ed4c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074222Z-asirl-own-f16.json",
+        "sha256": "e174ad1c9c5df188eb5132c0894ed79ecef1d63b867b8b8316cae9d78adc10ca",
+        "session": "20261124T074222Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.328177916,
+      "warmup_seconds": 5.091287041,
+      "runs": [
+        {
+          "round": 1,
+          "position": 1,
+          "repeat": false,
+          "seconds": 5.005569584,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.9839664169999995,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.970525458,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.9633775,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.956316,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.98205975,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.9663238750000005,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.991809625,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.972139125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 2,
+          "repeat": false,
+          "seconds": 5.004357792,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        5.005569584,
+        4.9839664169999995,
+        4.970525458,
+        4.9633775,
+        4.956316,
+        4.98205975,
+        4.9663238750000005,
+        4.991809625,
+        4.972139125,
+        5.004357792
+      ],
+      "median_seconds": 4.9770994375,
+      "spread_seconds": 0.049253583999999684,
+      "gpu": {
+        "process_time_ns": 48139223291,
+        "wall_seconds": 49.796445126,
+        "ratio": 0.9667200774913404,
+        "system_utilisation_mean_percent": 98.0,
+        "system_utilisation_max_percent": 99.0,
+        "system_samples": 4
+      },
+      "memory": {
+        "peak_footprint_bytes": 620365600,
+        "peak_resident_bytes": 748371968,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    },
+    {
+      "name": "own-f16-a9.embed",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 768,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "query: ",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16-a9.embed",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=apple9,gate=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/model.safetensors",
+          "sha256": "3d80d4727ac8759fb8624b690697c053a3d1992120111dc4a71178e608c26604"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/config.json",
+          "sha256": "2e0b386e7a826903b06c301f8d4dde2ac6279f7ccd3ea11f3911019a1ee0bc05"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer.json",
+          "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/tokenizer_config.json",
+          "sha256": "6f00514620aff01ba8b7291b2394e98daca5be264cb743805232d9ae27494b2a"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/special_tokens_map.json",
+          "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/modules.json",
+          "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/1_Pooling/config.json",
+          "sha256": "2b1d283d4e7e9a64eef827933051d26478d271766eb234c76012f9012cd97907"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/config_sentence_transformers.json",
+          "sha256": "e4037d7ad09d5c33b4c8b132e485f2fc0866707688ce46d2c642f066be1d3bd4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/configuration_hf_alibaba_nlp_gte.py",
+          "sha256": "d31622918ecf738d1bb082bb27fe8141c3189238cef51d464c7f68e32bbe3d54"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/snowflake-arctic-embed-m-v2.0/modeling_hf_alibaba_nlp_gte.py",
+          "sha256": "f8dff057e7c91790771f24ac8b8c172ab5c863835194872539c74fa5f538ed4c"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074634Z-asirl-own-f16-a9.embed.json",
+        "sha256": "3d124715e6f4ae350e3233d2beb087099fbfc2242b096f44b01ef64a31d0d49a",
+        "session": "20261124T074634Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.380653417,
+      "warmup_seconds": 5.097457542,
+      "runs": [
+        {
+          "round": 1,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.989872375,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.978556209,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.9821425,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.966586375,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.970947542,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.955247292,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.9886842080000005,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.97054825,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 2,
+          "repeat": false,
+          "seconds": 4.985362917,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 1,
+          "repeat": false,
+          "seconds": 4.977393791,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        4.989872375,
+        4.978556209,
+        4.9821425,
+        4.966586375,
+        4.970947542,
+        4.955247292,
+        4.9886842080000005,
+        4.97054825,
+        4.985362917,
+        4.977393791
+      ],
+      "median_seconds": 4.977975,
+      "spread_seconds": 0.03462508299999989,
+      "gpu": {
+        "process_time_ns": 48144750875,
+        "wall_seconds": 49.765341459,
+        "ratio": 0.9674353568871792,
+        "system_utilisation_mean_percent": 98.0,
+        "system_utilisation_max_percent": 100.0,
+        "system_samples": 4
+      },
+      "memory": {
+        "peak_footprint_bytes": 619169472,
+        "peak_resident_bytes": 747896832,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    }
+  ],
+  "lead_tests": [
+    {
+      "candidate": "own-f16",
+      "competitor": "own-f16-a9.embed",
+      "leads": false,
+      "gap_seconds": 0.0008755625000000933,
+      "larger_spread_seconds": 0.049253583999999684
+    },
+    {
+      "candidate": "own-f16-a9.embed",
+      "competitor": "own-f16",
+      "leads": false,
+      "gap_seconds": -0.0008755625000000933,
+      "larger_spread_seconds": 0.049253583999999684
+    }
+  ]
+}

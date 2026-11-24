@@ -1,0 +1,454 @@
+{
+  "schema": 1,
+  "kind": "asirl_session",
+  "model": "multilingual-e5-base",
+  "project": "asirl",
+  "date": "2026-11-24T07:50:57Z",
+  "session": {
+    "id": "20261124T075057Z",
+    "mode": "all_loaded",
+    "rounds": 10,
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_sum_bytes": 966216680
+  },
+  "request_set": {
+    "path": "bench/requests/multilingual-e5-base/requests.jsonl",
+    "sha256": "6b0e011328c91cf46e1230a50e63f589e86d4020c73a28ac529001030cf0d782",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.62255859375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1731919581070542,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.62255859375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.62255859375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.62255859375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "configurations": [
+    {
+      "name": "own-f16",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 768,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "passage: ",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "query: ",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/config.json",
+          "sha256": "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/tokenizer_config.json",
+          "sha256": "efb5c0d09722e5fe59a462cd2a9976ee216d55b037597d997cd3fe833216da15"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/special_tokens_map.json",
+          "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/modules.json",
+          "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/1_Pooling/config.json",
+          "sha256": "f586ab6c734af7b8d14d898bfa7faa886f23b46f86dd1730514309893af13d75"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/sentence_bert_config.json",
+          "sha256": "948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261124T075053Z-asirl-own-f16.json",
+        "sha256": "dc0df881bd2029246aacac9476051b824f015ff557aefe56b083df9a9d547d65",
+        "session": "20261124T075053Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.269183416,
+      "warmup_seconds": 3.868772833,
+      "runs": [
+        {
+          "round": 1,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.796893416,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.783093667,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.774812708,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.785942709,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.775654875,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.7729969580000002,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.757310125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.789555541,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.775406125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.799694875,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        3.796893416,
+        3.783093667,
+        3.774812708,
+        3.785942709,
+        3.775654875,
+        3.7729969580000002,
+        3.757310125,
+        3.789555541,
+        3.775406125,
+        3.799694875
+      ],
+      "median_seconds": 3.779374271,
+      "spread_seconds": 0.04238475000000008,
+      "gpu": {
+        "process_time_ns": 36086810167,
+        "wall_seconds": 37.811360999,
+        "ratio": 0.9543906702526364,
+        "system_utilisation_mean_percent": 97.0,
+        "system_utilisation_max_percent": 98.0,
+        "system_samples": 3
+      },
+      "memory": {
+        "peak_footprint_bytes": 548308552,
+        "peak_resident_bytes": 578584576,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    },
+    {
+      "name": "own-f16-a9.attention",
+      "status": "timed",
+      "project_version": "0.1.0+452258e368f4",
+      "settings": {
+        "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+        "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "dimension": 768,
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+        "kind": "embed",
+        "limit": 512,
+        "memory_limit": "the machine's own figure",
+        "normalise": "unit length where a Normalize module follows the pooling",
+        "over_limit": "shortened to the first limit tokens, special tokens kept",
+        "passage_prefix": "passage: ",
+        "pooling": "as the model's sentence-transformers modules prescribe",
+        "query_prefix": "query: ",
+        "tokenizer": "the model's tokenizer.json, read by the runtime",
+        "configuration": "own-f16-a9.attention",
+        "chip_class": "m3",
+        "backend": "own",
+        "weights": "f16",
+        "kernel_variants": "attention=apple9,embed=m2,linear=m2,norm=m2,pool=m2"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/model.safetensors",
+          "sha256": "a18a44fad1d0b46ded15928144138cff1135d5cc8233bdd90be5f18822de09a7"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/config.json",
+          "sha256": "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/tokenizer.json",
+          "sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/tokenizer_config.json",
+          "sha256": "efb5c0d09722e5fe59a462cd2a9976ee216d55b037597d997cd3fe833216da15"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/special_tokens_map.json",
+          "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/modules.json",
+          "sha256": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/1_Pooling/config.json",
+          "sha256": "f586ab6c734af7b8d14d898bfa7faa886f23b46f86dd1730514309893af13d75"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/multilingual-e5-base/sentence_bert_config.json",
+          "sha256": "948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/multilingual-e5-base/20261124T075055Z-asirl-own-f16-a9.attention.json",
+        "sha256": "bbe717e21d732d8ff82c571fb3202625a3b76afba57c1a4971edcb7817c4d8f3",
+        "session": "20261124T075055Z",
+        "verdict": "pass"
+      },
+      "loading_seconds": 0.356989416,
+      "warmup_seconds": 3.868304125,
+      "runs": [
+        {
+          "round": 1,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.778567333,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 2,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.759854792,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 3,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.783240208,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 4,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.7684944590000002,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 5,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.7847839580000002,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 6,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.754197125,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 7,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.764815916,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 8,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.758817709,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 9,
+          "position": 2,
+          "repeat": false,
+          "seconds": 3.78690325,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        },
+        {
+          "round": 10,
+          "position": 1,
+          "repeat": false,
+          "seconds": 3.770527875,
+          "counted": true,
+          "token_rule_met": null,
+          "requests": []
+        }
+      ],
+      "run_seconds": [
+        3.778567333,
+        3.759854792,
+        3.783240208,
+        3.7684944590000002,
+        3.7847839580000002,
+        3.754197125,
+        3.764815916,
+        3.758817709,
+        3.78690325,
+        3.770527875
+      ],
+      "median_seconds": 3.769511167,
+      "spread_seconds": 0.03270612499999981,
+      "gpu": {
+        "process_time_ns": 36010118417,
+        "wall_seconds": 37.710202625,
+        "ratio": 0.9549171287965202,
+        "system_utilisation_mean_percent": 97.0,
+        "system_utilisation_max_percent": 98.0,
+        "system_samples": 3
+      },
+      "memory": {
+        "peak_footprint_bytes": 537282048,
+        "peak_resident_bytes": 578600960,
+        "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+      },
+      "token_rule": {
+        "applies": false,
+        "met": null,
+        "misses": 0
+      }
+    }
+  ],
+  "lead_tests": [
+    {
+      "candidate": "own-f16",
+      "competitor": "own-f16-a9.attention",
+      "leads": false,
+      "gap_seconds": -0.0098631039999999,
+      "larger_spread_seconds": 0.04238475000000008
+    },
+    {
+      "candidate": "own-f16-a9.attention",
+      "competitor": "own-f16",
+      "leads": false,
+      "gap_seconds": 0.0098631039999999,
+      "larger_spread_seconds": 0.04238475000000008
+    }
+  ]
+}

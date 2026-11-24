@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "sat-3l-sm",
+  "project": "asirl",
+  "configuration": "own-f16-a9.attention",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "own-f16-a9.attention"
+  },
+  "kind": "label_tokens",
+  "date": "2026-11-24T08:18:21Z",
+  "session": {
+    "id": "20261124T081821Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/sat-3l-sm.jsonl",
+    "sha256": "21fd21d8519016199de95a24261b005a4bfe0b1894cee093df6b766b4b9b484c"
+  },
+  "reason": null,
+  "project_version": "0.1.0+452258e368f4",
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "full",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "drop",
+    "stride": 256,
+    "threshold": 0.25,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "own-f16-a9.attention",
+    "chip_class": "m3",
+    "backend": "own",
+    "weights": "f16",
+    "kernel_variants": "attention=apple9,embed=m2,linear=m2,norm=m2"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+      "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/config.json",
+      "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/sat-3l-sm/closeness.json",
+    "sha256": "b046b96dd3eddaeb0d3765707e8f91f56f9985903f622b9d96487d02f8184d76"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/sat-3l-sm/20261124T081821Z-asirl-own-f16-a9.attention.json",
+    "sha256": "406707151a0303af01136a55e58bd8f26bdbc33400e5b5088d4f109e9a39c582"
+  },
+  "figures": {
+    "texts_compared": 145,
+    "texts_unanswered": 0,
+    "tokens_total": 28468,
+    "tokens_identical": 28467,
+    "identical_share": 0.9999648728396796,
+    "ids_differ": []
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "kind": "variant_selection",
+  "project": "asirl",
+  "model": "bge-m3",
+  "date": "2026-11-24T07:57:03Z",
+  "session": {
+    "id": "20261124T075703Z"
+  },
+  "chip_class": "m3",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "stage_pass": {
+    "command": "ASIRL_STAGE_MODEL=bge-m3 cargo test --offline --release --test variants -- --ignored --exact --nocapture stage_shares_of_one_timed_pass",
+    "backend": "own",
+    "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2,pool=m2",
+    "requests": 40,
+    "gpu_total_seconds": 12.137649209122173,
+    "stage_seconds": {
+      "embedding": 0.005311166518367827,
+      "qkv projection": 2.740238004247658,
+      "attention": 0.6475312080001459,
+      "output projection": 0.9910595832625404,
+      "norm + residual": 0.21996462368406355,
+      "intermediate (gelu)": 3.646205707686022,
+      "gate": 0,
+      "down projection": 3.8868566651362926,
+      "pooling": 0.0004822505870833993,
+      "label head": 0
+    },
+    "kernel_shares": {
+      "attention": 0.053348980255047015,
+      "embed": 0.0004375778560461416,
+      "gate": 0,
+      "linear": 0.92805120384157,
+      "norm": 0.018122506252590237,
+      "pool": 3.97317947466268e-05
+    },
+    "head_share": 0,
+    "dispatched": [
+      "attention",
+      "embed",
+      "linear",
+      "norm",
+      "pool"
+    ],
+    "apple9_kernels": [
+      "attention",
+      "embed",
+      "norm",
+      "pool"
+    ]
+  },
+  "order": [
+    "attention",
+    "norm",
+    "embed",
+    "pool"
+  ],
+  "base": {
+    "configuration": "own-f16",
+    "closeness": {
+      "path": "bench/results/closeness/bge-m3/20261124T075729Z-asirl-own-f16.json",
+      "sha256": "c371d5a0d925a3f776fb44a8604462c64ce2ec7f939f6dcfbf170b2bc347c4dd",
+      "session": "20261124T075729Z",
+      "verdict": "pass"
+    }
+  },
+  "candidates": [
+    {
+      "kernel": "attention",
+      "share": 0.053348980255047015,
+      "current": "own-f16",
+      "extended": "own-f16-a9.attention",
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261124T075743Z-asirl-own-f16-a9.attention.json",
+        "sha256": "18feb7eca21dc0c61eb7b47a7a599c5c7406f86ff08d76fca6f60af3043daeaf",
+        "session": "20261124T075743Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T075758Z",
+        "path": "bench/results/asirl-sessions/bge-m3/20261124T075758Z.json",
+        "sha256": "68d5ff52b43c42b7eb3b4ba66445fb921b4c84f367e2259301713b9c0b50b677"
+      },
+      "current_median_seconds": 12.501187999999999,
+      "current_spread_seconds": 0.9829543750000003,
+      "extended_median_seconds": 12.4996129585,
+      "extended_spread_seconds": 0.9139577500000016,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.attention does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "norm",
+      "share": 0.018122506252590237,
+      "current": "own-f16",
+      "extended": "own-f16-a9.norm",
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261124T080244Z-asirl-own-f16-a9.norm.json",
+        "sha256": "c86bdbbf7f74a06c1216defa75d245559d4003116c8ea104464a559d7aee87d8",
+        "session": "20261124T080244Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T080259Z",
+        "path": "bench/results/asirl-sessions/bge-m3/20261124T080259Z.json",
+        "sha256": "0f92c4865f08b9d64f1874d64812250f404006c0745c995e1c5a31ac1557be95"
+      },
+      "current_median_seconds": 13.028627729,
+      "current_spread_seconds": 0.43008941700000136,
+      "extended_median_seconds": 13.029017499999998,
+      "extended_spread_seconds": 0.40144891599999966,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.norm does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "embed",
+      "share": 0.0004375778560461416,
+      "current": "own-f16",
+      "extended": "own-f16-a9.embed",
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261124T080756Z-asirl-own-f16-a9.embed.json",
+        "sha256": "7961cfd7cb1e0b380170e33cd06a1fa1f0e5ec7b1121cd5fe8b478c7fac22c42",
+        "session": "20261124T080756Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T080811Z",
+        "path": "bench/results/asirl-sessions/bge-m3/20261124T080811Z.json",
+        "sha256": "5906fca440560725f21704efdca374114be36e4b93be2c6832c67b991d5bd147"
+      },
+      "current_median_seconds": 12.923169937499999,
+      "current_spread_seconds": 0.6123619160000011,
+      "extended_median_seconds": 12.94152825,
+      "extended_spread_seconds": 0.5817855420000004,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.embed does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "pool",
+      "share": 3.97317947466268e-05,
+      "current": "own-f16",
+      "extended": "own-f16-a9.pool",
+      "closeness": {
+        "path": "bench/results/closeness/bge-m3/20261124T081305Z-asirl-own-f16-a9.pool.json",
+        "sha256": "c25e02913c5a43286b48bdb9e9ee0e5bf767d22b2fbaa40fdb9805b6c8a01056",
+        "session": "20261124T081305Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T081321Z",
+        "path": "bench/results/asirl-sessions/bge-m3/20261124T081321Z.json",
+        "sha256": "18aac48d8e88d34f040eb482dae18f9d2be10d6605183a9218e3bde1f6d87799"
+      },
+      "current_median_seconds": 12.9237821665,
+      "current_spread_seconds": 0.5126230419999995,
+      "extended_median_seconds": 12.917208645999999,
+      "extended_spread_seconds": 0.55153125,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.pool does not lead own-f16 beyond variation on the model's total time"
+    }
+  ],
+  "shipped": [],
+  "shipped_configuration": "own-f16"
+}

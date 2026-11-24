@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "status": "not_measurable",
+  "model": "ministral-3:14b",
+  "project": "ollama",
+  "configuration": "default",
+  "measured_through": {
+    "project": "ollama",
+    "candidate": "default"
+  },
+  "kind": "generate",
+  "date": "2026-11-24T09:16:06Z",
+  "session": {
+    "id": "20261124T091606Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/generation/ministral-3-14b.jsonl",
+    "sha256": "7db22d0f120883a8081ae9e01cc9e1cfdd02a87894235fe3607bdae3394b1a26"
+  },
+  "reason": "the adapter returns no scores: OllamaAdapter returns no scores",
+  "project_version": null,
+  "settings": null,
+  "model_files": null,
+  "reference": null,
+  "raw_results": null,
+  "figures": null,
+  "excluded": null,
+  "unanswered": null,
+  "thresholds": null,
+  "verdict": null,
+  "verdict_does_not_decide_participation": true,
+  "note": "the configuration is taken as ax-k2-1 runs it whatever the figure",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

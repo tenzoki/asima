@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "all-MiniLM-L6-v2",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "mlx-f16"
+  },
+  "kind": "embed",
+  "date": "2026-11-24T08:49:54Z",
+  "session": {
+    "id": "20261124T084954Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/all-MiniLM-L6-v2.jsonl",
+    "sha256": "d88ffcb97eea4b40bcad9fb00040f05b2fef0c77b457378a90d0b08f200a91ca"
+  },
+  "reason": null,
+  "project_version": "0.1.0+452258e368f4",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 384,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 256,
+    "memory_limit": "the machine's own figure",
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "mean",
+    "query_prefix": "",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "mlx-f16",
+    "chip_class": "m3",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 75530240,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 137438953472,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/model.safetensors",
+      "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/config.json",
+      "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer.json",
+      "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/tokenizer_config.json",
+      "sha256": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/special_tokens_map.json",
+      "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/1_Pooling/config.json",
+      "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/sentence_bert_config.json",
+      "sha256": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/all-MiniLM-L6-v2/config_sentence_transformers.json",
+      "sha256": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/all-MiniLM-L6-v2/closeness.json",
+    "sha256": "bcba5e6d14070c1ecb73da38d4d942ba9c5107ffb3208f871b96b69352e675bf"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/all-MiniLM-L6-v2/20261124T084954Z-asirl-mlx-f16.json",
+    "sha256": "2d1e1e77e5ca040393d8256e05d5f54f83b10f06a1b3862d7752dfe30553f894"
+  },
+  "figures": {
+    "texts_compared": 224,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.999997334360355,
+    "cosine_first_percentile": 0.9999975847183886,
+    "cosine_mean": 0.9999987023733451,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-016",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "583 tokens, over the limit of 256; the tokenizer cut the input to the first 256 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "over the limit of 256; asirl shortened the text to its first 256 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

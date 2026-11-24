@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-m3-zeroshot-v2.0-c",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "mlx-f16"
+  },
+  "kind": "label_pairs",
+  "date": "2026-11-24T09:01:28Z",
+  "session": {
+    "id": "20261124T090128Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-m3-zeroshot-v2.0-c.jsonl",
+    "sha256": "871794fa4e3a3cd6a18f8ce836a676dabe2335eda3985d53f51e7f2e307e9f74"
+  },
+  "reason": null,
+  "project_version": "0.1.0+452258e368f4",
+  "settings": {
+    "batching": "the pairs of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit 452258e368f4696d45e22627461026fd2b07798b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelPairs call per request",
+    "kind": "label_pairs",
+    "label_rule": "argmax over the scores; probabilities are the softmax",
+    "limit": 512,
+    "memory_limit": "the machine's own figure",
+    "over_limit": "shortened to the limit, the longer text giving first, special tokens kept",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "mlx-f16",
+    "chip_class": "m3",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "pooling": null,
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 201408520,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 137438953472,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/model.safetensors",
+      "sha256": "618f70fd09844f1030e92f16f09bfe101378e0d65f8b4d1b172599f134f82ca4"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/config.json",
+      "sha256": "5449085fe904cdb0715398c7abf7fd049c3fc057e06353aa6a4701a6180ae4a1"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer.json",
+      "sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/tokenizer_config.json",
+      "sha256": "f90024142df07163e5e6c5b9a6ad7c8c68b22a9112af11e3db4559a9ff90f737"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3-zeroshot-v2.0-c/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-m3-zeroshot-v2.0-c/closeness.json",
+    "sha256": "d790867e992db42f28626fa486e9e66c423eae3c2c1c65cb79305fc058837f12"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-m3-zeroshot-v2.0-c/20261124T090128Z-asirl-mlx-f16.json",
+    "sha256": "8fa2c04749e48e4a1c1362d1d898f40abfddbe959152706bd71e36a1ed4ac7c8"
+  },
+  "figures": {
+    "pairs_compared": 1000,
+    "pairs_unanswered": 0,
+    "pairs_identical": 1000,
+    "identical_share": 1.0,
+    "mean_absolute_probability_difference": 0.00046118957165999986
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "identical_share_minimum": 0.995,
+    "mean_absolute_probability_difference_maximum": 0.01
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

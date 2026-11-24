@@ -1,0 +1,147 @@
+{
+  "schema": 1,
+  "kind": "variant_selection",
+  "project": "asirl",
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "date": "2026-11-24T08:20:06Z",
+  "session": {
+    "id": "20261124T082006Z"
+  },
+  "chip_class": "m3",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "stage_pass": {
+    "command": "ASIRL_STAGE_MODEL=xlm-roberta-base-mapa_coarse-ner cargo test --offline --release --test variants -- --ignored --exact --nocapture stage_shares_of_one_timed_pass",
+    "backend": "own",
+    "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2",
+    "requests": 16,
+    "gpu_total_seconds": 3.4633499649353325,
+    "stage_seconds": {
+      "embedding": 0.00278412492480129,
+      "qkv projection": 0.7232060848036781,
+      "attention": 0.45172195916529745,
+      "output projection": 0.25369945727288723,
+      "norm + residual": 0.0643668791744858,
+      "intermediate (gelu)": 0.9679661667905748,
+      "gate": 0,
+      "down projection": 0.9967869595857337,
+      "pooling": 0,
+      "label head": 0.0028183332178741693
+    },
+    "kernel_shares": {
+      "attention": 0.13042919824411447,
+      "embed": 0.0008038820659157023,
+      "gate": 0,
+      "linear": 0.8493680102316199,
+      "norm": 0.0185851501656396,
+      "pool": 0
+    },
+    "head_share": 0.0008137592927103435,
+    "dispatched": [
+      "attention",
+      "embed",
+      "linear",
+      "norm"
+    ],
+    "apple9_kernels": [
+      "attention",
+      "embed",
+      "norm",
+      "pool"
+    ]
+  },
+  "order": [
+    "attention",
+    "norm",
+    "embed"
+  ],
+  "base": {
+    "configuration": "own-f16",
+    "closeness": {
+      "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261124T082014Z-asirl-own-f16.json",
+      "sha256": "81c60c8b72dbc87f4cfa0f51e0bd7ac8aae5b0877e1cd37a14165487b7cf5595",
+      "session": "20261124T082014Z",
+      "verdict": "pass"
+    }
+  },
+  "candidates": [
+    {
+      "kernel": "attention",
+      "share": 0.13042919824411447,
+      "current": "own-f16",
+      "extended": "own-f16-a9.attention",
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261124T082015Z-asirl-own-f16-a9.attention.json",
+        "sha256": "86d20c55e9455fa40712111005c6d742f86db90a89ab2c76074e66c69a512817",
+        "session": "20261124T082015Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T082016Z",
+        "path": "bench/results/asirl-sessions/xlm-roberta-base-mapa_coarse-ner/20261124T082016Z.json",
+        "sha256": "e6f7af13879164386c7b40c483ca2fa26b06cb8e9435510c174398c526e137c7"
+      },
+      "current_median_seconds": 3.6318925,
+      "current_spread_seconds": 0.07711437599999993,
+      "extended_median_seconds": 3.592732312,
+      "extended_spread_seconds": 0.05495783300000001,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.attention does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "norm",
+      "share": 0.0185851501656396,
+      "current": "own-f16",
+      "extended": "own-f16-a9.norm",
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261124T082142Z-asirl-own-f16-a9.norm.json",
+        "sha256": "dfd9a74ee77928ebfc52ff4265ae6dd72909bdb915f2b9f9763a3b5327c83436",
+        "session": "20261124T082142Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T082144Z",
+        "path": "bench/results/asirl-sessions/xlm-roberta-base-mapa_coarse-ner/20261124T082144Z.json",
+        "sha256": "8618e80453098ac14f904eb99e18333c39a7229afe8820bab65da4e7cf6229f9"
+      },
+      "current_median_seconds": 3.6371126665,
+      "current_spread_seconds": 0.06047849999999988,
+      "extended_median_seconds": 3.6198619375,
+      "extended_spread_seconds": 0.059944416,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.norm does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "embed",
+      "share": 0.0008038820659157023,
+      "current": "own-f16",
+      "extended": "own-f16-a9.embed",
+      "closeness": {
+        "path": "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261124T082310Z-asirl-own-f16-a9.embed.json",
+        "sha256": "b2122741ee6aca0145712e8e759055b84304c0348c5fe251549447fd0afd2a3b",
+        "session": "20261124T082310Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T082311Z",
+        "path": "bench/results/asirl-sessions/xlm-roberta-base-mapa_coarse-ner/20261124T082311Z.json",
+        "sha256": "7821de239bd36f1557b00ddd5182caef3ba63a5b571657bbf65002a5920c2f0f"
+      },
+      "current_median_seconds": 3.650368125,
+      "current_spread_seconds": 0.07473320800000005,
+      "extended_median_seconds": 3.6495777914999996,
+      "extended_spread_seconds": 0.06009924999999994,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.embed does not lead own-f16 beyond variation on the model's total time"
+    }
+  ],
+  "shipped": [],
+  "shipped_configuration": "own-f16"
+}

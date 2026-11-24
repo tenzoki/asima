@@ -1,0 +1,635 @@
+{
+  "schema": 1,
+  "model": "qwen3.5:9b",
+  "project": "mlx",
+  "kind": "generate",
+  "project_version": "0.32.4",
+  "date": "2026-11-24T10:34:59Z",
+  "session": {
+    "id": "20261124T103459Z"
+  },
+  "request_set": {
+    "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+    "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.556640625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.218366458080709,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.51806640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.556640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.556640625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "name": "q4_g64",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "q4_g64",
+        "quantisation": {
+          "bits": 4,
+          "group_size": 64,
+          "mode": "affine"
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "q4_g64",
+        "rung_type": "affine, 4 bits, group size 64"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-q4_g64/model.safetensors",
+          "sha256": "e1f2a78750abdc4eeb4d41a49675dcf63667bda29b3144a93ea80dcc1c0a4f27"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-q4_g64.json",
+        "sha256": "b3218eae5d5d56fb956e0a21c2cf6e721459169e362966a97d0a1a144d1b9aaa",
+        "status": "measured",
+        "verdict": "fail"
+      },
+      "dropped": true,
+      "reason": "its closeness verdict is fail",
+      "screening": null,
+      "selected": false
+    },
+    {
+      "name": "nvfp4_mxfp8",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "nvfp4_mxfp8",
+        "quantisation": {
+          "recipe": "ollama-mixed",
+          "layers": {
+            "mxfp8 g32": 34,
+            "nvfp4 g16 with a global scale": 168
+          },
+          "bf16_layers": 48,
+          "global_scale": "per nvfp4 tensor amax = max |W| of the bf16 weight in float32, passed to mx.quantize as global_scale; written as <layer>.global_scale = amax / 2688 in float32, the factor the layer's output is multiplied by",
+          "source_dtype": "bfloat16"
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "nvfp4_mxfp8",
+        "rung_type": "Ollama's mixed recipe: mxfp8 group size 32 on the head, the embeddings and the full-attention projections; nvfp4 group size 16 with a per-tensor global scale on the other quantised linear layers; the rest bf16"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4_mxfp8/model-00001-of-00002.safetensors",
+          "sha256": "a45f6c289ae5a55413e49f0d4c085ba0a94053321c9e733e373213ebe14504f9"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4_mxfp8/model-00002-of-00002.safetensors",
+          "sha256": "fe1633615a66d7497ccbbef67ef1407ea269d5ab38f47c9ff328df4c8723e3be"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-nvfp4_mxfp8.json",
+        "sha256": "6d29a3bbd94e5d8d78d2a147519c66ee4d2fe3a472ef49578bfa0c8006577fee",
+        "status": "measured",
+        "verdict": "fail"
+      },
+      "dropped": true,
+      "reason": "its closeness verdict is fail",
+      "screening": null,
+      "selected": false
+    },
+    {
+      "name": "nvfp4s_mxfp8",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "nvfp4s_mxfp8",
+        "quantisation": {
+          "recipe": "ollama-mixed",
+          "layers": {
+            "mxfp8 g32": 34,
+            "nvfp4 g16 with a global scale": 168
+          },
+          "bf16_layers": 48,
+          "global_scale": "per nvfp4 tensor amax = max |W| of the bf16 weight in float32; written as <layer>.global_scale = amax * float32(1 / 2688) in float32, the factor the layer's output is multiplied by",
+          "source_dtype": "bfloat16",
+          "block_scales": "searched per block of 16: gs = amax * float32(1 / 2688), the written global scale; the e4m3 values from 8 steps below to 8 steps above the round-to-nearest-even e4m3 of blockamax / 6 / gs, positive and at most 448; codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1; the s of the smallest sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the mxfp8 layers through mx.quantize (discussion 261115-1705, C24)",
+          "block_scale_search_seconds": 51.92989924992435
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "nvfp4s_mxfp8",
+        "rung_type": "Ollama's mixed recipe as nvfp4_mxfp8, with each nvfp4 block scale chosen by a search over 17 e4m3 values around blockamax / 6 for the smallest squared error instead of from the block's amax"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4s_mxfp8/model-00001-of-00002.safetensors",
+          "sha256": "b6e69aeca695e60266e58b061e8d682d9227f5ea1b62759ca60a7e7818811950"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4s_mxfp8/model-00002-of-00002.safetensors",
+          "sha256": "fe1633615a66d7497ccbbef67ef1407ea269d5ab38f47c9ff328df4c8723e3be"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-nvfp4s_mxfp8.json",
+        "sha256": "c1ac2aee0a2ff11038a7a87bbeb4c7c98d85d1632355b6b69993ad94ea835eec",
+        "status": "measured",
+        "verdict": "fail"
+      },
+      "dropped": true,
+      "reason": "its closeness verdict is fail",
+      "screening": null,
+      "selected": false
+    },
+    {
+      "name": "nvfp4mo_mxfp8",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "nvfp4mo_mxfp8",
+        "quantisation": {
+          "recipe": "ollama-mixed",
+          "layers": {
+            "mxfp8 g32": 34,
+            "nvfp4 g16 with a global scale": 168
+          },
+          "bf16_layers": 48,
+          "global_scale": "per nvfp4 tensor G = max |W| of the bf16 weight in float32; for mlp.gate_proj and mlp.up_proj of a layer, and for linear_attn.in_proj_qkv and linear_attn.in_proj_z of a layer, the larger G of the pair; written as <layer>.global_scale = G * float32(1 / 2688) in float32, the factor the layer's output is multiplied by",
+          "source_dtype": "bfloat16",
+          "block_scales": "NVIDIA ModelOpt fbcdc16c2 reproduced (analysis 261115-1928): per block of 16 all 126 positive finite e4m3 values s, codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1, the s of the smallest sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the search runs at gs = G_search * float32(1 / 2688) with G_search the shared G for mlp.gate_proj and mlp.up_proj and the tensor's own G otherwise; then the export cast against the written G: s' = e4m3 round half up of clamp(((G_search * (s / 448)) / 6 * 448) / (G / 6), 2^-9, 448) in float32, and the codes requantised as fp4 of w / (s' * gs); the mxfp8 layers through mx.quantize",
+          "block_scale_search_seconds": 368.12455587496515
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "nvfp4mo_mxfp8",
+        "rung_type": "Ollama's mixed recipe as nvfp4_mxfp8, with NVIDIA ModelOpt's nvfp4 reproduced: each block scale searched over all 126 positive e4m3 values for the smallest squared error; gate_proj and up_proj of a layer share the larger global amax before the search, in_proj_qkv and in_proj_z of a layer search at their own and share the larger at export, where each block scale is cast again to e4m3 (round half up) and the codes requantised"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4mo_mxfp8/model-00001-of-00002.safetensors",
+          "sha256": "873775eee276fe3bf6ccee46cf804367cd7acb8a02b109b4c9f7823afe7795ba"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4mo_mxfp8/model-00002-of-00002.safetensors",
+          "sha256": "fe1633615a66d7497ccbbef67ef1407ea269d5ab38f47c9ff328df4c8723e3be"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-nvfp4mo_mxfp8.json",
+        "sha256": "5bb51e8e52b547f4b1af5a2de5fc4de7a0eb6be67414ed624ee8308a33d42f3f",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the lowest screening median",
+      "screening": {
+        "warmup_seconds": 130.04142462508753,
+        "run_seconds": [
+          131.43064200005028,
+          131.96279145800509,
+          131.72155841602944
+        ],
+        "median_seconds": 131.72155841602944,
+        "token_rule_met": true
+      },
+      "selected": true
+    },
+    {
+      "name": "nvfp4_g16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "nvfp4_g16",
+        "quantisation": {
+          "recipe": "nvfp4-uniform",
+          "layers": {
+            "nvfp4 g16 with a global scale": 249
+          },
+          "bf16_layers": 1,
+          "global_scale": "per nvfp4 tensor amax = max |W| of the bf16 weight in float32, passed to mx.quantize as global_scale; written as <layer>.global_scale = amax / 2688 in float32, the factor the layer's output is multiplied by",
+          "source_dtype": "bfloat16"
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "nvfp4_g16",
+        "rung_type": "nvfp4, group size 16, with a per-tensor global scale, on every linear layer; the embeddings bf16"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4_g16/model-00001-of-00002.safetensors",
+          "sha256": "b448a4d74b3ecfbfa7a4384aaee3ef84d865e8c40a2f0839492c76feb23b6bc2"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4_g16/model-00002-of-00002.safetensors",
+          "sha256": "b67c0056dc2ab63289f4fae523ae4493c7bd70a31b7c5916cd1bba4156c3e18a"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-nvfp4_g16.json",
+        "sha256": "286c10558d9d6d2f59d718a3a2605f80352d51f208e53970f1d6db0d3a6875cb",
+        "status": "measured",
+        "verdict": "fail"
+      },
+      "dropped": true,
+      "reason": "its closeness verdict is fail",
+      "screening": null,
+      "selected": false
+    },
+    {
+      "name": "q8_g64",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "q8_g64",
+        "quantisation": {
+          "bits": 8,
+          "group_size": 64,
+          "mode": "affine"
+        },
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "q8_g64",
+        "rung_type": "affine, 8 bits, group size 64"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-q8_g64/model-00001-of-00002.safetensors",
+          "sha256": "0ac20bb45d09347af8b393cfe53c72e3e97e6624e6632254e0b949687b948d7f"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-q8_g64/model-00002-of-00002.safetensors",
+          "sha256": "754e5a119dc0719e2bf708047d57b29f568a9a33de1014c0b95f8a880c7425e3"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-q8_g64.json",
+        "sha256": "590c0db2e631b8b646298278337c6901caa85c2719a3dd5532721504d1dd7cef",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 159.17643366695847,
+        "run_seconds": [
+          159.79018308292143,
+          159.62634033395443,
+          159.2816519580083
+        ],
+        "median_seconds": 159.62634033395443,
+        "token_rule_met": true
+      },
+      "selected": false
+    },
+    {
+      "name": "bf16",
+      "stands_in_for": null,
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": "bf16",
+        "quantisation": "none: the published precision, bfloat16",
+        "dtype": "bfloat16",
+        "sampling": {
+          "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+          "temperature": 0,
+          "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+          "end_tokens_excluded": [
+            {
+              "id": 248044,
+              "piece": "<|endoftext|>"
+            },
+            {
+              "id": 248046,
+              "piece": "<|im_end|>"
+            }
+          ]
+        },
+        "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+        "template": {
+          "add_generation_prompt": true,
+          "chat_template_kwargs": "the request's template_vars",
+          "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+          "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+        },
+        "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+        "configuration": "bf16",
+        "rung_type": "none: the published bf16 precision"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00001-of-00004.safetensors",
+          "sha256": "d612804abd486c232ccf5e4f4e6585fac671eeec3b4e4fa35d5a1974ff340248"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00002-of-00004.safetensors",
+          "sha256": "ca63e9aa393cb83d7e9751c09caffcc27e8908fe0757901f7f0ed295719fe095"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00003-of-00004.safetensors",
+          "sha256": "5ace21eaabb08339ed3a9cd84b36474dfc857b27cdcf93a81b033d674e461380"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-bf16/model-00004-of-00004.safetensors",
+          "sha256": "2da4d602a9e856abed386491e3eeba9abe41aec5fde0719e66e40d1ea61008d2"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-mlx-bf16.json",
+        "sha256": "c2af9503c89b7b081c8023ee2483d865518319eeea7c7714881ea86b8372b210",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": null,
+      "screening": {
+        "warmup_seconds": 285.12752229208127,
+        "run_seconds": [
+          285.05821612500586,
+          285.13911079103127,
+          285.10807258298155
+        ],
+        "median_seconds": 285.10807258298155,
+        "token_rule_met": true
+      },
+      "selected": false
+    },
+    {
+      "name": "ollama-nvfp4",
+      "stands_in_for": "ollama",
+      "settings": {
+        "kind": "generate",
+        "device": "Device(gpu, 0)",
+        "context": 16384,
+        "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+        "prefill_step_size": 2048,
+        "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+        "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+        "scores": {
+          "chunk": 2048,
+          "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+          "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+        },
+        "rung": null,
+        "quantisation": "Ollama's file as its store holds it: nvfp4 (group 16, e4m3 scales, one float32 scale per tensor applied to the layer's output) and mxfp8 (group 32, e8m0 scales) per tensor as hf_quant_config.json names them",
+        "sampling": null,
+        "token_rule": "the stand-in is measured, never timed",
+        "template": null,
+        "tokenizer": null,
+        "configuration": "ollama-nvfp4",
+        "rung_type": "Ollama's file as its store holds it"
+      },
+      "model_files": [
+        {
+          "path": "/Users/kai/.ollama/models/blobs/sha256-d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+          "sha256": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/qwen3.5-9b/20261124T103459Z-ollama-default.json",
+        "sha256": "77faa6fb63880043d5361b63a7f05e283c2b9f5a3f04878fb4c478383717cc08",
+        "status": "measured",
+        "verdict": "fail"
+      },
+      "dropped": false,
+      "reason": "stands in for ollama and is never timed",
+      "screening": null,
+      "selected": false
+    }
+  ],
+  "selected": [
+    "nvfp4mo_mxfp8"
+  ],
+  "reason": null
+}

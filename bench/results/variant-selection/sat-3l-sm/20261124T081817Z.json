@@ -1,0 +1,147 @@
+{
+  "schema": 1,
+  "kind": "variant_selection",
+  "project": "asirl",
+  "model": "sat-3l-sm",
+  "date": "2026-11-24T08:18:17Z",
+  "session": {
+    "id": "20261124T081817Z"
+  },
+  "chip_class": "m3",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "stage_pass": {
+    "command": "ASIRL_STAGE_MODEL=sat-3l-sm cargo test --offline --release --test variants -- --ignored --exact --nocapture stage_shares_of_one_timed_pass",
+    "backend": "own",
+    "kernel_variants": "attention=m2,embed=m2,linear=m2,norm=m2",
+    "requests": 24,
+    "gpu_total_seconds": 1.1041477504186332,
+    "stage_seconds": {
+      "embedding": 0.003457791870459914,
+      "qkv projection": 0.2308581240940839,
+      "attention": 0.13855820917524397,
+      "output projection": 0.08067412511445582,
+      "norm + residual": 0.020011416519992054,
+      "intermediate (gelu)": 0.30735191656276584,
+      "gate": 0,
+      "down projection": 0.31941916700452566,
+      "pooling": 0,
+      "label head": 0.0038170000771060586
+    },
+    "kernel_shares": {
+      "attention": 0.1254888298442941,
+      "embed": 0.003131638740511771,
+      "gate": 0,
+      "linear": 0.8497987089319136,
+      "norm": 0.018123857529397498,
+      "pool": 0
+    },
+    "head_share": 0.0034569649538830813,
+    "dispatched": [
+      "attention",
+      "embed",
+      "linear",
+      "norm"
+    ],
+    "apple9_kernels": [
+      "attention",
+      "embed",
+      "norm",
+      "pool"
+    ]
+  },
+  "order": [
+    "attention",
+    "norm",
+    "embed"
+  ],
+  "base": {
+    "configuration": "own-f16",
+    "closeness": {
+      "path": "bench/results/closeness/sat-3l-sm/20261124T081820Z-asirl-own-f16.json",
+      "sha256": "766cc41274e0da7321493ad79b088fa52614c0897cba592287760cea1153109d",
+      "session": "20261124T081820Z",
+      "verdict": "pass"
+    }
+  },
+  "candidates": [
+    {
+      "kernel": "attention",
+      "share": 0.1254888298442941,
+      "current": "own-f16",
+      "extended": "own-f16-a9.attention",
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261124T081821Z-asirl-own-f16-a9.attention.json",
+        "sha256": "e2d5b5ca0b0f20b3cd096e8d6151ab042509292765cb042e5ccd891cac179bfb",
+        "session": "20261124T081821Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T081822Z",
+        "path": "bench/results/asirl-sessions/sat-3l-sm/20261124T081822Z.json",
+        "sha256": "07fb54471d5a0b602f925ee60f27b7349842e2465ceef492dcfee346a183cc01"
+      },
+      "current_median_seconds": 1.2459466665,
+      "current_spread_seconds": 0.03965595799999999,
+      "extended_median_seconds": 1.2337952085000001,
+      "extended_spread_seconds": 0.023259249999999954,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.attention does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "norm",
+      "share": 0.018123857529397498,
+      "current": "own-f16",
+      "extended": "own-f16-a9.norm",
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261124T081856Z-asirl-own-f16-a9.norm.json",
+        "sha256": "8a41f61764a53d7cf1e482c9bd2a1eac4e3a929117560b81025d87bff39b76df",
+        "session": "20261124T081856Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T081857Z",
+        "path": "bench/results/asirl-sessions/sat-3l-sm/20261124T081857Z.json",
+        "sha256": "9953410bf6db7f85d9be5093bcf1770d6b4f55c4349dddd3b6e67b4626070c49"
+      },
+      "current_median_seconds": 1.208056187,
+      "current_spread_seconds": 0.01802316699999995,
+      "extended_median_seconds": 1.2058367295,
+      "extended_spread_seconds": 0.022988958000000004,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.norm does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "embed",
+      "share": 0.003131638740511771,
+      "current": "own-f16",
+      "extended": "own-f16-a9.embed",
+      "closeness": {
+        "path": "bench/results/closeness/sat-3l-sm/20261124T081930Z-asirl-own-f16-a9.embed.json",
+        "sha256": "fd42371b4c0b064dd173cffdc031f56723d4cf6d6c34e9b902c08e7d87944a83",
+        "session": "20261124T081930Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T081931Z",
+        "path": "bench/results/asirl-sessions/sat-3l-sm/20261124T081931Z.json",
+        "sha256": "475f3c47798466a0ebcc6c4acd5d8bd587861fa787c16080bfc303ed3483942e"
+      },
+      "current_median_seconds": 1.2195102709999999,
+      "current_spread_seconds": 0.035656416999999996,
+      "extended_median_seconds": 1.2063710205,
+      "extended_spread_seconds": 0.04076037500000007,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.embed does not lead own-f16 beyond variation on the model's total time"
+    }
+  ],
+  "shipped": [],
+  "shipped_configuration": "own-f16"
+}

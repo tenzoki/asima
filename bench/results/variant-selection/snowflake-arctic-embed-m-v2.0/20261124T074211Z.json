@@ -1,0 +1,174 @@
+{
+  "schema": 1,
+  "kind": "variant_selection",
+  "project": "asirl",
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "date": "2026-11-24T07:42:11Z",
+  "session": {
+    "id": "20261124T074211Z"
+  },
+  "chip_class": "m3",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  },
+  "stage_pass": {
+    "command": "ASIRL_STAGE_MODEL=snowflake-arctic-embed-m-v2.0 cargo test --offline --release --test variants -- --ignored --exact --nocapture stage_shares_of_one_timed_pass",
+    "backend": "own",
+    "kernel_variants": "attention=m2,embed=m2,gate=m2,linear=m2,norm=m2,pool=m2",
+    "requests": 40,
+    "gpu_total_seconds": 4.767658329568803,
+    "stage_seconds": {
+      "embedding": 0.003985000657849014,
+      "qkv projection": 0.7874352477956563,
+      "attention": 0.33971637778449804,
+      "output projection": 0.29211425106041133,
+      "norm + residual": 0.09515479113906622,
+      "intermediate (gelu)": 2.0161355396267027,
+      "gate": 0.10009445459581912,
+      "down projection": 1.132535792188719,
+      "pooling": 0.000486874720081687,
+      "label head": 0
+    },
+    "kernel_shares": {
+      "attention": 0.07125434632712506,
+      "embed": 0.0008358402348453156,
+      "gate": 0.020994468914653088,
+      "linear": 0.886854832790398,
+      "norm": 0.019958391428538506,
+      "pool": 0.00010212030444004592
+    },
+    "head_share": 0,
+    "dispatched": [
+      "attention",
+      "embed",
+      "gate",
+      "linear",
+      "norm",
+      "pool"
+    ],
+    "apple9_kernels": [
+      "attention",
+      "embed",
+      "norm",
+      "pool"
+    ]
+  },
+  "order": [
+    "attention",
+    "norm",
+    "embed",
+    "pool"
+  ],
+  "base": {
+    "configuration": "own-f16",
+    "closeness": {
+      "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074222Z-asirl-own-f16.json",
+      "sha256": "e174ad1c9c5df188eb5132c0894ed79ecef1d63b867b8b8316cae9d78adc10ca",
+      "session": "20261124T074222Z",
+      "verdict": "pass"
+    }
+  },
+  "candidates": [
+    {
+      "kernel": "attention",
+      "share": 0.07125434632712506,
+      "current": "own-f16",
+      "extended": "own-f16-a9.attention",
+      "closeness": {
+        "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074229Z-asirl-own-f16-a9.attention.json",
+        "sha256": "d47e6606f87712917af441bf2eb88e5e50502d3b9d0547c5379ac722ad2a8ba8",
+        "session": "20261124T074229Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T074236Z",
+        "path": "bench/results/asirl-sessions/snowflake-arctic-embed-m-v2.0/20261124T074236Z.json",
+        "sha256": "ffe51543fcd4501b5a3e65e53e5fc2bcc56c6bf1a38abc6a2b56bdff97dc1d0f"
+      },
+      "current_median_seconds": 4.916929,
+      "current_spread_seconds": 0.10014604200000043,
+      "extended_median_seconds": 4.874566145999999,
+      "extended_spread_seconds": 0.08999608400000003,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.attention does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "norm",
+      "share": 0.019958391428538506,
+      "current": "own-f16",
+      "extended": "own-f16-a9.norm",
+      "closeness": {
+        "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074430Z-asirl-own-f16-a9.norm.json",
+        "sha256": "358ac5a9783db87148637e26ffcc8c525333b777339617bbd470514cb9d07d31",
+        "session": "20261124T074430Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T074437Z",
+        "path": "bench/results/asirl-sessions/snowflake-arctic-embed-m-v2.0/20261124T074437Z.json",
+        "sha256": "3d076377b84b6981e01143bc92be9448ee33daa435e5e126d4e14c28cfe6fd32"
+      },
+      "current_median_seconds": 4.985463,
+      "current_spread_seconds": 0.03859183299999991,
+      "extended_median_seconds": 4.9839879585,
+      "extended_spread_seconds": 0.04346729199999988,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.norm does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "embed",
+      "share": 0.0008358402348453156,
+      "current": "own-f16",
+      "extended": "own-f16-a9.embed",
+      "closeness": {
+        "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074634Z-asirl-own-f16-a9.embed.json",
+        "sha256": "3d124715e6f4ae350e3233d2beb087099fbfc2242b096f44b01ef64a31d0d49a",
+        "session": "20261124T074634Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T074642Z",
+        "path": "bench/results/asirl-sessions/snowflake-arctic-embed-m-v2.0/20261124T074642Z.json",
+        "sha256": "c4fb0258f762e37dfefb44e349c8c95d793091aca81b99596e411c127648917a"
+      },
+      "current_median_seconds": 4.9770994375,
+      "current_spread_seconds": 0.049253583999999684,
+      "extended_median_seconds": 4.977975,
+      "extended_spread_seconds": 0.03462508299999989,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.embed does not lead own-f16 beyond variation on the model's total time"
+    },
+    {
+      "kernel": "pool",
+      "share": 0.00010212030444004592,
+      "current": "own-f16",
+      "extended": "own-f16-a9.pool",
+      "closeness": {
+        "path": "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261124T074839Z-asirl-own-f16-a9.pool.json",
+        "sha256": "d97072067184cbd3f7e712e7d445a57e16afa9040cf195813380ded7b4f20419",
+        "session": "20261124T074839Z",
+        "verdict": "pass"
+      },
+      "session": {
+        "id": "20261124T074846Z",
+        "path": "bench/results/asirl-sessions/snowflake-arctic-embed-m-v2.0/20261124T074846Z.json",
+        "sha256": "77748f721ca3b26e47da7a93b2743a534eb06a750384de89cf15f7b8c1be6749"
+      },
+      "current_median_seconds": 4.961587021,
+      "current_spread_seconds": 0.055369958000000885,
+      "extended_median_seconds": 4.960010354,
+      "extended_spread_seconds": 0.0479382510000006,
+      "leads": false,
+      "verdict": "dropped",
+      "reason": "own-f16-a9.pool does not lead own-f16 beyond variation on the model's total time"
+    }
+  ],
+  "shipped": [],
+  "shipped_configuration": "own-f16"
+}
