@@ -100,6 +100,8 @@ flowchart TD
   S35 --> S36["36 M3 class encoder entries"]
   L13["L13 encoder entries, both classes"] --> S36
   S35 --> L19["L19 generative routing, both classes"]
+  L19 --> S39["S39 third companion: generative models admitted, refused at load"]
+  S39 --> L20
   S36 --> S37["37 user at the M3 Max: sessions of record, both parts"]
   L20["L20 generative entries, both classes"] --> S37
   P55["P55 generation memory"] --> S37
@@ -109,7 +111,7 @@ flowchart TD
   S38 --> L23["L23 entries name the sessions of record"]
 ```
 
-Read as a critic would: the graph is a DAG, layered from the shipped-build work (`L7`, 28, 29) through the harness (30, 31) and the variant mechanism (32, 34) to the three user sessions (33, 35, 37) and the report (38). Its widest fan-in is step 37, which needs both parts' code finished and both classes' entries written. Its widest fan-out is `L7`. Every edge is a `Dependencies:` line of a step here, or of `L8`, `L11`, `L19` or `L23`, which name steps 30, 28, 35 and 38. Edges implied by a chain are not drawn: `L14` before `L15`, and `L7` before everything after it.
+Read as a critic would: the graph is a DAG, layered from the shipped-build work (`L7`, 28, 29) through the harness (30, 31) and the variant mechanism (32, 34) to the three user sessions (33, 35, 37) and the report (38). Its widest fan-in is step 37, which needs both parts' code finished and both classes' entries written. Its widest fan-out is `L7`. Every edge is a `Dependencies:` line of a step here, or of `L8`, `L11`, `L19` or `L23`, which name steps 30, 28, 35 and 38, or of step 39 of the third companion `261124-2006-plan-asirl-generative-models-admitted-ahead-of-their-code-v1.md` and `L20`, which name `L19` and 39 (added 2026-11-24). Edges implied by a chain are not drawn: `L14` before `L15`, and `L7` before everything after it.
 
 ## Implementation Steps
 

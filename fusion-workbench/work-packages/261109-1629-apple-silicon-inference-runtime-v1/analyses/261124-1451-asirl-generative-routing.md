@@ -173,3 +173,6 @@ None. The cross-session judgement and Ollama's M3 participation are questions fo
 
 - [ ] The M3 class's backend for ministral-3:14b: MLX `q8_g64` on the rule's reading of the screenings, against the M2 class's llama.cpp `q8_0` (approval clause (b)). The user's to rule before step 20.
 - [ ] Does Ollama count as an admitted competitor in the M3 class's routing rule when its file falls one position (9B) and two positions (14B) short of the bar on the M3 Max? The verdict does not decide its participation as a competitor (the flag, C3's fifth criterion). For routing it matters only for the 14B, and only if an M3 Ollama figure is taken before step 20.
+
+---
+User ruling, 2026-11-24 ("1"): ministral-3:14b is routed per class as the rule names it, M2 llama.cpp q8_0 and M3 MLX q8_g64; layer steps 21 and 22 build model code for both backends.

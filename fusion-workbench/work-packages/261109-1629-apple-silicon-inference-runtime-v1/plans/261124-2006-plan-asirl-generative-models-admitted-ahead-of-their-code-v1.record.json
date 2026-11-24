@@ -1,0 +1,30 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "22dd4231-2ad9-4b54-8bfc-8bf6651d5b39",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "plan",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/plans/261124-2006-plan-asirl-generative-models-admitted-ahead-of-their-code-v1.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "in_progress",
+    "steps": [
+      {
+        "id": "39",
+        "state": "in_progress"
+      }
+    ],
+    "criteria": [],
+    "acceptance": null
+  }
+}
