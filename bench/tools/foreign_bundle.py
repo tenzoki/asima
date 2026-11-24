@@ -49,8 +49,13 @@ The record
 ----------
 
 `bench/results/foreign-bundle/<session id>.json`, written once, never
-overwritten. A pack whose tar equals the newest record's (same SHA-256)
-writes no record, as a build script that built nothing writes none.
+overwritten. A pack whose tar equals the newest record's (same SHA-256) and
+whose list equals the one that record was made under (same SHA-256) writes
+no record, as a build script that built nothing writes none. A pack of the
+same tar under a changed list writes a new record that carries the current
+list's SHA-256 and the same tar name: the name is derived from the tar's
+content alone, and the setup check and `unpack` hold the list to the newest
+record's, so without that record no tree would pass after a list-only change.
 
     {
       "schema": 1, "kind": "foreign_bundle", "date", "session": {"id"},
@@ -293,7 +298,7 @@ def pack(
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> tuple[Path, Path | None]:
     """Make the bundle; return the tar and the record written, None when the
-    newest record already describes this tar."""
+    newest record already describes this tar under this list."""
     members, references, list_reference = collect(root)
     out_dir = root / OUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -303,8 +308,10 @@ def pack(
     tar_path = out_dir / bundle_name(sha256)
     os.replace(partial, tar_path)
 
+    # The setup check and `unpack` hold the list to the newest record's list
+    # hash, so a list-only change needs a new record even for the same tar.
     newest = newest_bundle_record(root)
-    if newest is not None and newest[1]["bundle"]["sha256"] == sha256:
+    if newest is not None and newest[1]["bundle"]["sha256"] == sha256 and newest[1]["list"]["sha256"] == list_reference["sha256"]:
         return tar_path, None
     started = now()
     record = {
@@ -470,7 +477,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             record = read_json(record_path) if record_path is not None else newest_bundle_record(root)[1]
             print(f"{relative(tar_path, root)}: {record['bundle']['files']} files, SHA-256 {record['bundle']['sha256']}")
             if record_path is None:
-                print("the newest bundle record already names this tar; no record written")
+                print("the newest bundle record already names this tar under this list; no record written")
             else:
                 print(f"record {relative(record_path, root)}")
         else:

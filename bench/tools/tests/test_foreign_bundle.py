@@ -1,5 +1,5 @@
 """The foreign bundle over a scratch repository: what it holds, a
-deterministic tar named by its hash, one record per distinct tar, the
+deterministic tar named by its hash, one record per distinct tar and list, the
 refusals before anything is written, and an unpack that places the files at
 their paths and touches no other."""
 
@@ -166,6 +166,27 @@ class PackTest(unittest.TestCase):
         self.assertFalse(any(path.name.endswith(".partial.tar") or "partial" in path.name for path in (self.root / "build").iterdir()))
         self.assertIsNotNone(first)
 
+    def test_the_same_tar_under_a_changed_list_gives_a_new_record_with_that_list(self):
+        tar_path, first = self.pack(0)
+        data = tar_path.read_bytes()
+        listed = json.loads(json.dumps(THE_LIST))
+        listed["note"] = "a change to the list that changes no file of the bundle"
+        write_json(self.root / "runtime/foreign-libraries.json", listed)
+        again, second = self.pack(1)
+        self.assertEqual(again, tar_path)
+        self.assertEqual(again.read_bytes(), data)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(second, first)
+        record = json.loads(second.read_text(encoding="utf-8"))
+        self.assertEqual(record["bundle"]["name"], tar_path.name)
+        self.assertEqual(record["bundle"]["sha256"], sha256(data))
+        self.assertEqual(record["list"]["sha256"], sha256((self.root / "runtime/foreign-libraries.json").read_bytes()))
+        self.assertEqual(bundle.tree_differences(self.root, record), [])
+        # A third pack under the same list and the same files writes nothing.
+        _, third = self.pack(2)
+        self.assertIsNone(third)
+        self.assertEqual(len(list((self.root / bundle.RECORDS).glob("*.json"))), 2)
+
     def test_a_changed_file_gives_another_tar_and_a_new_record(self):
         self.pack(0)
         write(self.root / "bench/vendor/mlx-c/build/.build-stamp", b"another stamp\n")
@@ -272,6 +293,27 @@ class UnpackTest(unittest.TestCase):
         with self.assertRaisesRegex(bundle.BundleError, "the bundle was made under"):
             self.unpack()
         self.assertEqual(files_under(self.target), before)
+
+    def test_the_old_tar_unpacks_against_the_record_a_list_only_change_writes(self):
+        """The route the M3 Max takes after a list-only change: the M2 Max
+        packs again, which writes a record under the new list for the same
+        tar, and the tar copied earlier unpacks against it."""
+        self.unpack()
+        listed = json.loads(json.dumps(THE_LIST))
+        listed["note"] = "a change to the list that changes no file of the bundle"
+        write_json(self.source / "runtime/foreign-libraries.json", listed)
+        write_json(self.target / "runtime/foreign-libraries.json", listed)
+        with self.assertRaisesRegex(bundle.BundleError, "the bundle was made under"):
+            self.unpack()
+        old_tar = self.tar_path.read_bytes()
+        tar_path, record_path = bundle.pack(self.source, identify=lambda: IDENTITY, now=clock(1))
+        self.assertEqual(tar_path.read_bytes(), old_tar)
+        self.assertIsNotNone(record_path)
+        write(self.target / bundle.RECORDS / record_path.name, record_path.read_bytes())
+        newest, counts = self.unpack()
+        self.assertEqual(newest.name, record_path.name)
+        self.assertEqual(counts, {"placed": 0, "replaced": 0, "unchanged": 9})
+        self.assertEqual(bundle.tree_differences(self.target, json.loads(record_path.read_text(encoding="utf-8"))), [])
 
     def test_no_bundle_record_is_refused(self):
         for path in (self.target / bundle.RECORDS).glob("*.json"):

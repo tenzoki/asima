@@ -417,7 +417,8 @@ foreign-bundle:
 # checked against the newest build record it came from, the tar is
 # deterministic and named by its SHA-256, and the record names every file's
 # path, size and SHA-256, the build records and the list's SHA-256. A run
-# whose tar equals the newest record's writes no record. The tar lies under
+# whose tar and list both equal the newest record's writes no record; the
+# same tar under a changed list gets a new record. The tar lies under
 # build/, which git ignores.
 .PHONY: foreign-bundle
 ## foreign-unpack: Place the files of a bundle at their build directories after checking the tar against the newest bundle record (BUNDLE)

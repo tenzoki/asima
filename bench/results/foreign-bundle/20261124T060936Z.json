@@ -1,0 +1,475 @@
+{
+  "schema": 1,
+  "kind": "foreign_bundle",
+  "date": "2026-11-24T06:09:36Z",
+  "session": {
+    "id": "20261124T060936Z"
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  },
+  "bundle": {
+    "name": "asirl-foreign-8a64f8f2dd74.tar",
+    "path": "build/asirl-foreign-8a64f8f2dd74.tar",
+    "bytes": 269260800,
+    "sha256": "8a64f8f2dd74c9f00b1489b5a0e63c3b1bc708e1fd264dd7657966158d2f195b",
+    "files": 62
+  },
+  "list": {
+    "path": "runtime/foreign-libraries.json",
+    "sha256": "16de656b4778a1d91cabcc6647be139ebc4418dac102948219a3938f71628fbb"
+  },
+  "build_records": [
+    {
+      "project": "mlx-c",
+      "path": "bench/results/mlxc-build/20261116T220054Z.json",
+      "sha256": "3ea308c1d57fd0288bc7247272269f6ba503a7430b16d6e343557ad83d19cb62",
+      "date": "2026-11-16T22:00:54Z"
+    },
+    {
+      "project": "llama.cpp",
+      "path": "bench/results/llamacpp-build/20261117T061534Z.json",
+      "sha256": "98ecd88367ae639fd9a27e16fdd3950edeb0bd819205373b65c4a6699e49819b",
+      "date": "2026-11-17T06:15:34Z"
+    }
+  ],
+  "files": [
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/.build-stamp",
+      "role": "stamp",
+      "project": "llama.cpp",
+      "bytes": 119,
+      "sha256": "cc6cdf764b696b397b1799b76b3345b10d189d72a72f215ad9ab27470c96455a"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-alloc.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 3689,
+      "sha256": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-backend.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 29047,
+      "sha256": "34464da4b46314c710cd634626578c6f2a6811431d41eddaf5e8aa77082fea2a"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-blas.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 586,
+      "sha256": "e76cb8594dc9866d99e7d63191b9fff6ab8b50244b4a28ce3af0f962964a6b5b"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cann.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 4553,
+      "sha256": "2cdb134f27fe5c4ec19d52f1eb58f5355aa42b8f54bf385f0e487501c5df7362"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cpp.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 1652,
+      "sha256": "bc15ba002c68685df23faae42df0d2b3d58032011f88b649021ab92485862c72"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cpu.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 7753,
+      "sha256": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-cuda.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 1565,
+      "sha256": "9cbfcea49f6da4d07f41dc22fa8dbf870825faaa2a68e34e65fe30ea6c41e042"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-metal.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 2141,
+      "sha256": "322f36cd30f3e9e7aad7b5b9bc63078012fd0b7706ac4e24f5721b604f3d8980"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-openvino.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 1034,
+      "sha256": "c2e3f301e28ad815b4285888aad6130808a77e6acb4e8b558de63a648cf9743e"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-opt.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 14040,
+      "sha256": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-rpc.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 1184,
+      "sha256": "cffb226def0ac6bb77de273ff609aa852c7c7cff952e0e18af07613c2f2faa47"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-sycl.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 2492,
+      "sha256": "728e4f15d0853d63feb95dd596821c750181c26995fff57fe035e964e70fd85f"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-virtgpu.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 194,
+      "sha256": "ed231e7db3f0f58b84073f5ee67f9ec9d63046d1a7ed091c36a6cfe9f685a463"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-vulkan.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 952,
+      "sha256": "7eae5dad2cc7bb4d3eca828539f441816d5fd59fdc7b224d49aa229fc7b7248c"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-webgpu.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 328,
+      "sha256": "a91d855313a9e85e75ba597ff869a267247dea936a2c0faef03aeb7f1ea6e79c"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml-zendnn.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 498,
+      "sha256": "2cb034b842438281616ce647232d922fb224450323f0d422d2af567c334aa8ff"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/ggml.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 119365,
+      "sha256": "1aef7a5f465b1c19de305dd6f9a0c303f88e485133a94b9a0ee1cce6345c9101"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/gguf.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 11355,
+      "sha256": "e56714aab702e5ce62ee587a409643c08f7e93e8fbb77f48ef7cc85075f96fa4"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/llama-cpp.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 1102,
+      "sha256": "26175c5711004432b5678d6b14ce711a79388ff96eeff46dab3c9f8a3694521d"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/include/llama.h",
+      "role": "header",
+      "project": "llama.cpp",
+      "bytes": 91030,
+      "sha256": "f07ffbabd3fbe9ef21d97b4d4ce8328d9c2a123ccbf5266f04a3146d70ce4f91"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-base.a",
+      "role": "archive",
+      "project": "llama.cpp",
+      "bytes": 1077760,
+      "sha256": "482cfb144c380d9db45fae10c7bda07b518783d0d8ae134a3820ff7794657c26"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-blas.a",
+      "role": "archive",
+      "project": "llama.cpp",
+      "bytes": 21136,
+      "sha256": "3665f407dc3772f06169d045907031dd424b3cf0ccea7c1e0ea914f8adcf0823"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-cpu.a",
+      "role": "archive",
+      "project": "llama.cpp",
+      "bytes": 1223264,
+      "sha256": "cc2bc13072ecf288826c307f047d718dcfc9aa9e472dd4bddfdc192f3dd33198"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml-metal.a",
+      "role": "archive",
+      "project": "llama.cpp",
+      "bytes": 5749384,
+      "sha256": "812a06f83a2aa7beeb1019347b7fc577349b1961acc889e10f7e0d33dc53a080"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libggml.a",
+      "role": "archive",
+      "project": "llama.cpp",
+      "bytes": 41248,
+      "sha256": "25bd6e85db2b35204b968345bae0dc35a7234acadd0d0f7a412018041cbd5066"
+    },
+    {
+      "path": "bench/vendor/llama.cpp/install-lib/lib/libllama.a",
+      "role": "archive",
+      "project": "llama.cpp",
+      "bytes": 6613712,
+      "sha256": "7e9151def9057a2e3cb4bdaaea0b6548bb42e430e3a23f26a317d699a4d03c16"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/.build-stamp",
+      "role": "stamp",
+      "project": "mlx-c",
+      "bytes": 120,
+      "sha256": "c3a092b241d3cd8f050150b3dbb6c7141f35f2bb0d260ef3f96b9f095030a806"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libgguflib.a",
+      "role": "archive",
+      "project": "mlx-c",
+      "bytes": 31752,
+      "sha256": "1f832362a194bc1ef92e3b3b3127dadee00c93d0ebc1fe3c444ff35b93426dbf"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libjaccl.a",
+      "role": "archive",
+      "project": "mlx-c",
+      "bytes": 3183216,
+      "sha256": "f41a424c55cc52de6e9d571c5cf7d7996a93b58466535f6f9fdd13de2cd14b30"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libmlx.a",
+      "role": "archive",
+      "project": "mlx-c",
+      "bytes": 33480832,
+      "sha256": "a8b542de35dbc5ced0a6619cce757777a91858e70235da14070a54023120127e"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/libmlxc.a",
+      "role": "archive",
+      "project": "mlx-c",
+      "bytes": 1418016,
+      "sha256": "94ee9cfbe3a524cbd1478d04bf399a33420540c6798edde20105e50344ff4ffa"
+    },
+    {
+      "path": "bench/vendor/mlx-c/build/mlx.metallib",
+      "role": "metallib",
+      "project": "mlx-c",
+      "bytes": 215960800,
+      "sha256": "35038e2f4c6f9b4d7e3f0db675eed1009bcd1e9e06af55aac341ea3263220986"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/array.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 10297,
+      "sha256": "d2205ba0ce146ff722f2ca97c170facb19b28784e7ffa47a07cdad69651c9801"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/closure.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 5792,
+      "sha256": "b43a6d7c0e943a8df0f67377d49d92f4fa76eea79eed049adaff80e05ed854f7"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/compile.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1596,
+      "sha256": "266dc3f98e6223221bf7ad2f01f942f3b402890340742ca116f25e171c66a0ff"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/cuda.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 733,
+      "sha256": "ee99d74dc4131dca3ec7ab7d9015ff109481ee6fbcf3c015de7ebfdcc7df2644"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/device.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3557,
+      "sha256": "5a942ce9888d5ac241ae9cd456183ee36264f5a7f7f3953e101c311ca67171e5"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/distributed.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 2031,
+      "sha256": "68b1dcbdc8dc8c1b4d58220caa7aec2396776282691e99999ff6547b52f7e28e"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/distributed_group.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3173,
+      "sha256": "1c31588c5a7f05371a74d207cefe788be835154fc031fde8b15bdbe486cb06f8"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/error.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 693,
+      "sha256": "80090e79eb9add61961885e7aa491b9f47d1b838d188303734490e528b0db2c2"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/export.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1880,
+      "sha256": "723346c34761fb87c9a03a133ecff8f9fd8f83a3d80e680d63557c58739e11c1"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/fast.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 6017,
+      "sha256": "c6b7d449ad6e652a84eafa852c30e61248f32390aa811822e521b5d225bbfe2a"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/fft.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3252,
+      "sha256": "38c87a460e1338e8f5f1d9ee1159bfb274c8bc08ade66ffa6ebbe1c9d5fccad2"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/graph_utils.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1270,
+      "sha256": "5896da889e0c85f70594395498ed46ec401798d6bd3c9bdb53c0b3e937fcfeb3"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/half.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 440,
+      "sha256": "90d57285c4b8436fbea18758661e84bf962c13179d545bbaac52b176de899ed8"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/io.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1682,
+      "sha256": "4b69ffcfea5a96b635228e2384bf6ac0bedb6e1fbd6df4f4a3371cacdcae22eb"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/io_types.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3566,
+      "sha256": "845cb8922495e76c22a131a68406b0e29d93527566b310cf610f2e35708653ab"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/linalg.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3172,
+      "sha256": "d8f5bf42ab6f720efc15628ae261d388d4ab2ca31ea7d841ff1e8253595bddfb"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/map.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3386,
+      "sha256": "4d5df4eef2757ca76b83dea06935568611d439ad3a8687c3b0df739902377a4d"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/memory.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1142,
+      "sha256": "aa9241e80f661bcfdf4e1a9eb6123be52d3476fdbc6f7288dd3a3c5290b53be9"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/metal.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 920,
+      "sha256": "8361bdf3f004bdfaade0fdbd93aa53a09f3981647a52b5d30104af32e9321d2c"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/mlx.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 833,
+      "sha256": "ab688925d76cff3805235c2dd3f5985d1d41a8a23b5ecdef0bde0ac8d9b52582"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/ops.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 35276,
+      "sha256": "4c77b1db780456f85c015a48a9a45cae9eac90ccf75219eb1a83eb2c4a72e546"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/optional.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 687,
+      "sha256": "b0f20e24bd02cba4c2f624cd83f68a096a9d4ae6b2e4c4eb30d13719660ecf36"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/random.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 4010,
+      "sha256": "7b21eea9c4b0b19636365b114f36d54ed1e534d9b353446b37aae8f9c3ef4df3"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/stream.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 3689,
+      "sha256": "cc73482bf011f487d3aef4f1d1830bcd2eca7023009004412059570a9fb5c2f5"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/string.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 858,
+      "sha256": "29b3cfafb60b536a27c2ad96f9868c892e9242754868e1b770f55b7cf34ef598"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/transforms.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1712,
+      "sha256": "2cf31bbda041fdf60a83243cff2f9d000cff148b153f406158f8e77ff2072ceb"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/transforms_impl.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 1197,
+      "sha256": "2700a13d26aa07339a815b4762b74d9bd6ffa0a9a21298be828ca367b5817701"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/vector.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 5263,
+      "sha256": "56f523542a591e80833e4a523316174e951f0508cae71b9ece577e7f1d4b0e09"
+    },
+    {
+      "path": "bench/vendor/mlx-c/mlx/c/version.h",
+      "role": "header",
+      "project": "mlx-c",
+      "bytes": 225,
+      "sha256": "d1c9aecddd98ad6c16b7c56c056f5b1040a633c4548fe97297481fd625450810"
+    }
+  ]
+}
