@@ -2,7 +2,8 @@
 //! `runtime/include/asirl.h`, over the pipelines of [`crate::pipeline`]:
 //! loading, the model's kind and figures, and the error object here; the
 //! three encoder calls in [`embed`] and [`labels`]; the one result handle
-//! in [`result`].
+//! in [`result`]; the generation calls and the scoring call in
+//! [`generate`].
 //!
 //! The header is the contract and this module keeps to it; the test
 //! `runtime/tests/capi_layout.rs` reads both and refuses a function, a
@@ -30,6 +31,7 @@
 #![allow(non_camel_case_types)]
 
 pub mod embed;
+pub mod generate;
 pub mod labels;
 pub mod result;
 
@@ -42,7 +44,7 @@ use crate::config::Head;
 use crate::device::ChipClass;
 use crate::error::{Code, Error};
 use crate::gpu::Device;
-use crate::model::{Backend, LoadOptions, Model};
+use crate::model::{Backend, LoadOptions, Model, is_generative};
 use crate::route::Reason;
 
 /// The status of a call that succeeded: `ASIRL_OK` of the header.
@@ -55,6 +57,8 @@ pub const ASIRL_KIND_EMBED: i32 = 1;
 pub const ASIRL_KIND_LABEL_TOKENS: i32 = 2;
 /// `ASIRL_KIND_LABEL_PAIRS` of the header, a sequence classifier.
 pub const ASIRL_KIND_LABEL_PAIRS: i32 = 3;
+/// `ASIRL_KIND_GENERATE` of the header, a generative model.
+pub const ASIRL_KIND_GENERATE: i32 = 4;
 
 /// `ASIRL_BACKEND_ROUTED` of the header: the load option `backend` unset,
 /// the load routed.
@@ -97,9 +101,18 @@ fn backend_number(backend: Backend) -> i32 {
     }
 }
 
-/// The kind of a model, by its head.
+/// The kind of a model: a generative model by its configuration, an
+/// encoder by its head.
 fn kind_of(model: &Model) -> i32 {
-    match model.config().head {
+    kind_of_config(model.config())
+}
+
+/// The kind of a configuration, as [`kind_of`] answers it for a model.
+fn kind_of_config(config: &crate::config::ModelConfig) -> i32 {
+    if is_generative(config) {
+        return ASIRL_KIND_GENERATE;
+    }
+    match config.head {
         Head::None => ASIRL_KIND_EMBED,
         Head::TokenLabels(_) => ASIRL_KIND_LABEL_TOKENS,
         Head::SequenceLabels(_) => ASIRL_KIND_LABEL_PAIRS,
@@ -849,6 +862,29 @@ mod tests {
         assert!(message.contains("gpt2"), "{message}");
         println!("unsupported: {message}");
         std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn both_generative_models_answer_the_generate_kind_by_their_configuration() {
+        // The published config.json of each generative model, where it is
+        // fetched under models/; the kind reads the configuration alone, so
+        // no weight is loaded (issue 261125-0700).
+        let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../models");
+        for name in ["qwen3.5-9b", "ministral-3-14b"] {
+            let dir = models.join(name);
+            if !dir.join("config.json").is_file() {
+                println!("{name}: skipped, not fetched");
+                continue;
+            }
+            let config = crate::config::ModelConfig::read(&dir).expect("the configuration");
+            assert_eq!(config.head, Head::None, "{name} carries no head, so the head alone would answer embed");
+            assert_eq!(kind_of_config(&config), ASIRL_KIND_GENERATE, "{name}");
+        }
+        // The encoders answer by their head: the walk of runtime/tests/capi_models.rs.
+        assert_eq!(
+            [ASIRL_KIND_EMBED, ASIRL_KIND_LABEL_TOKENS, ASIRL_KIND_LABEL_PAIRS, ASIRL_KIND_GENERATE],
+            [1, 2, 3, 4]
+        );
     }
 
     #[test]

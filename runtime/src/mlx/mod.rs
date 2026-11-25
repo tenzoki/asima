@@ -1164,6 +1164,21 @@ pub fn argmax_axis(a: &Array, axis: usize, keepdims: bool, s: &Stream) -> Result
     op("mlx_argmax_axis", |res| unsafe { ffi::mlx_argmax_axis(res, a.0, axis, keepdims, s.0) })
 }
 
+/// `mlx_random_key`: the key of MLX's generator for `seed`.
+pub fn random_key(seed: u64) -> Result<Array, Error> {
+    // SAFETY: `res` is the slot `op` hands over.
+    op("mlx_random_key", |res| unsafe { ffi::mlx_random_key(res, seed) })
+}
+
+/// `mlx_random_categorical`: one index drawn along `axis` from the softmax
+/// of `logits` under `key`, as uint32. A measurement aid: the generation
+/// loop samples with its own code (`crate::pipeline::sampler`).
+pub fn random_categorical(logits: &Array, axis: usize, key: &Array, s: &Stream) -> Result<Array, Error> {
+    let axis = c_count(axis, "an axis")?;
+    // SAFETY: every handle is live for the call.
+    op("mlx_random_categorical", |res| unsafe { ffi::mlx_random_categorical(res, logits.0, axis, key.0, s.0) })
+}
+
 /// `x · sigmoid(x)`.
 pub fn silu(x: &Array, s: &Stream) -> Result<Array, Error> {
     multiply(x, &sigmoid(x, s)?, s)

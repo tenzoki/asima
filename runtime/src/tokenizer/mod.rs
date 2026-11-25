@@ -521,6 +521,18 @@ impl Tokenizer {
         self.finish(first, None, limit)
     }
 
+    /// The ids of one text with no special token added and no limit: what
+    /// the reference's `tokenizer(text, add_special_tokens=False)` gives. A
+    /// chat prompt is encoded this way, because its template has already
+    /// placed the special tokens (`bench/tools/reference/chat.py`,
+    /// `encode`).
+    #[must_use]
+    pub fn encode_without_special_tokens(&self, text: &str) -> Vec<u32> {
+        let mut ids = Vec::new();
+        self.encode_sequence(text, &mut ids);
+        ids
+    }
+
     /// Encodes a pair of texts through the pair template, with the limit as
     /// in [`encode`](Tokenizer::encode).
     #[must_use]

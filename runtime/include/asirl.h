@@ -5,8 +5,10 @@
  * target/release/libasirl.a (`make build`). It declares the encoder
  * interface of plan steps 31, 37 and 42: loading a model, its kind,
  * embedding texts, labelling tokens, labelling pairs, one result handle for
- * the three, releasing, and the error object. The generation calls and the
- * scoring call follow in step 53. docs/interface.md describes the
+ * the three, releasing, and the error object; and the generation interface
+ * of step 53: generating text from a prompt or a chat conversation, whole
+ * or piece by piece, with the token count and the stop cause, and the
+ * scoring call. docs/interface.md describes the
  * interface; runtime/src/capi/ implements it; runtime/tests/capi_layout.rs
  * holds this header and the Rust declarations together, so a prototype
  * here stands on one line, ending in `);`, and a constant on one line as
@@ -43,7 +45,9 @@
  * a token classifier (`...ForTokenClassification`,
  * `ASIRL_KIND_LABEL_TOKENS`) `asirl_label_tokens`, a sequence classifier
  * (`...ForSequenceClassification`, `ASIRL_KIND_LABEL_PAIRS`)
- * `asirl_label_pairs`. A call on a model of another kind fails with
+ * `asirl_label_pairs`, a generative model (`qwen3_5`, `mistral3`,
+ * `ASIRL_KIND_GENERATE`) `asirl_generate`, `asirl_generate_start` and
+ * `asirl_score`. A call on a model of another kind fails with
  * `ASIRL_ERROR_ARGUMENT` naming the call the model takes. The three calls
  * hand out one result type, `asirl_result`, whose accessors answer for the
  * kind that made it and give 0 or NULL for the others (the table in
@@ -82,7 +86,8 @@
  *
  * Ownership. Whatever a call hands out through an `out` argument, the
  * caller owns and releases with the matching release function
- * (`asirl_model_release`, `asirl_result_release`, `asirl_error_free`).
+ * (`asirl_model_release`, `asirl_result_release`,
+ * `asirl_generation_release`, `asirl_error_free`).
  * Whatever a call hands out as a plain pointer (`asirl_error_message`,
  * `asirl_result_vector`, `asirl_result_ids`, `asirl_result_labels`,
  * `asirl_result_scores`, `asirl_result_label_name`, `asirl_version`,
@@ -101,7 +106,31 @@
  * (runtime/tests/capi_models.rs holds it to that). A result and an error
  * object belong to the thread that holds them, as any heap object does.
  * `asirl_model_release` must not run while another call on the model is
- * in flight.
+ * in flight, nor while a generation started on it is unreleased.
+ *
+ * Generation. A generative model takes a prompt (`asirl_prompt`): a text,
+ * tokenised as the model's tokenizer prescribes, or a chat conversation,
+ * rendered into the prompt by the runtime's own interpreter of the model's
+ * published chat_template.jinja with the assistant's turn opened, the
+ * special tokens of tokenizer_config.json and the caller's template
+ * variables (a JSON value each, such as `enable_thinking` = `false`). The
+ * loop, the sampling and the stop handling are the runtime's own for every
+ * backend; no backend's tokenizer, template or sampler is called.
+ * `asirl_generate` runs to the end and the handle then holds the text;
+ * `asirl_generate_start` returns at once after the prompt pass and
+ * `asirl_generate_next` pulls one piece per generated token, until it
+ * returns `ASIRL_DONE`. A piece may be empty: the bytes of a character not
+ * yet complete, or text that may begin a stop sequence, are held back and
+ * come with a later piece. Generation ends on an end token (unless
+ * `ignore_end_token` is set), on a stop sequence, whose text and what
+ * follows are not output, or on `max_tokens`; `asirl_generation_token_count`
+ * and `asirl_generation_stop_cause` say how many tokens were generated and
+ * why it ended, during a stream and after it. One generation runs on a
+ * model at a time: a second start, a second `asirl_generate` or an
+ * `asirl_score` on the same model, from any thread, waits until the first
+ * generation has ended or is released. A generation must therefore not be
+ * started on a model while the same thread holds another unended stream on
+ * it.
  */
 
 #ifndef ASIRL_H
@@ -134,6 +163,25 @@ extern "C" {
 #define ASIRL_KIND_LABEL_TOKENS 2
 /* A sequence classifier: answers `asirl_label_pairs`. */
 #define ASIRL_KIND_LABEL_PAIRS 3
+/* A generative model: answers `asirl_generate`, `asirl_generate_start` and
+ * `asirl_score`. */
+#define ASIRL_KIND_GENERATE 4
+
+/* --- The end of a stream, what `asirl_generate_next` returns at the end ---- */
+
+/* No piece is left: neither `ASIRL_OK` nor an error. */
+#define ASIRL_DONE -1
+
+/* --- Stop causes, what `asirl_generation_stop_cause` answers --------------- */
+
+/* The generation runs, or the handle is NULL. */
+#define ASIRL_STOP_NONE 0
+/* An end token of the model was generated (counted, not output). */
+#define ASIRL_STOP_END_TOKEN 1
+/* A stop sequence was found; the text ends before it. */
+#define ASIRL_STOP_SEQUENCE 2
+/* `max_tokens` tokens were generated. */
+#define ASIRL_STOP_LIMIT 3
 
 /* --- Backends, what the load option `backend` takes ----------------------- */
 
@@ -187,6 +235,9 @@ typedef struct asirl_model asirl_model;
 typedef struct asirl_result asirl_result;
 /* What went wrong; a failing call makes one, `asirl_error_free` ends it. */
 typedef struct asirl_error asirl_error;
+/* A generation, running or ended; `asirl_generate_start` or
+ * `asirl_generate` makes one, `asirl_generation_release` ends it. */
+typedef struct asirl_generation asirl_generation;
 
 /* --- Options ---------------------------------------------------------------- */
 
@@ -297,6 +348,80 @@ typedef struct asirl_pair {
     const char *first;
     const char *second;
 } asirl_pair;
+
+/* One message of a chat conversation; each string NUL-terminated UTF-8. */
+typedef struct asirl_message {
+    /* `system`, `user` or `assistant`. */
+    const char *role;
+    /* The message's text. */
+    const char *content;
+    /* An assistant turn's reasoning, which a template may render apart from
+     * the content. NULL: none. */
+    const char *reasoning_content;
+} asirl_message;
+
+/* A template variable of a chat conversation: its name and its value as
+ * JSON text, such as `false`, `"de"` or `[1, 2]`. */
+typedef struct asirl_template_variable {
+    const char *name;
+    const char *value_json;
+} asirl_template_variable;
+
+/* What a generation starts from: a text, or a conversation. With `text`
+ * not NULL the prompt is that text and the other fields are 0; with `text`
+ * NULL it is the `message_count` messages, rendered with the
+ * `variable_count` variables (`variables` may be NULL for none). */
+typedef struct asirl_prompt {
+    const char *text;
+    const asirl_message *messages;
+    size_t message_count;
+    const asirl_template_variable *variables;
+    size_t variable_count;
+} asirl_prompt;
+
+/* What a caller may set for a generation. Zero means "not set". The
+ * controls act in this order: repetition penalty, temperature, top-k,
+ * top-p (runtime/src/pipeline/sampler.rs). */
+typedef struct asirl_generate_options {
+    /* 0: greedy decoding, the most likely token, the lowest id on a tie;
+     * the same request gives the same text on every run. Above 0: a token is
+     * drawn from the softmax of the scores divided by it. Negative is an
+     * argument error. */
+    float temperature;
+    /* Only the `top_k` most likely tokens can be drawn. 0: every token. */
+    uint32_t top_k;
+    /* Only the smallest set of the most likely tokens whose probabilities
+     * sum to at least `top_p` can be drawn, (0, 1]. 0: every token. */
+    float top_p;
+    /* A token already in the prompt or generated has its score divided by
+     * this where positive and multiplied where not: above 1 repeats less,
+     * below 1 more. 0: no penalty. */
+    float repetition_penalty;
+    /* The seed of the draw at a temperature above 0; the same seed draws
+     * the same tokens. */
+    uint64_t seed;
+    /* The most tokens to generate. 0: what the model's context leaves after
+     * the prompt. A prompt and `max_tokens` beyond the context is an
+     * argument error before anything runs. */
+    size_t max_tokens;
+    /* `stop_count` stop sequences, NUL-terminated UTF-8, none empty: the
+     * generation ends where the text holds one, and the text ends before
+     * it. NULL with a count of 0: none. */
+    const char *const *stop;
+    size_t stop_count;
+    /* 1: an end token does not end the generation; it is generated like any
+     * other token and the generation ends on a stop sequence or on
+     * `max_tokens`. 0: an end token ends it. */
+    int32_t ignore_end_token;
+} asirl_generate_options;
+
+/* One piece of a stream: its UTF-8 bytes, NUL-terminated, `length` bytes
+ * before the NUL, owned by the generation and valid until the next call on
+ * it. */
+typedef struct asirl_piece {
+    const char *text;
+    size_t length;
+} asirl_piece;
 
 /* --- The library ------------------------------------------------------------ */
 
@@ -441,6 +566,46 @@ int32_t asirl_result_shortened(const asirl_result *result, size_t index);
 size_t asirl_result_tokens(const asirl_result *result, size_t index);
 /* Releases a result. NULL does nothing. */
 void asirl_result_release(asirl_result *result);
+
+/* --- Generation ------------------------------------------------------------ */
+
+/* Generates from `prompt` to the end: on success `*out` holds the whole
+ * text (`asirl_generation_text`), the token count and the stop cause, and
+ * the caller owns it. `options` may be NULL. */
+int32_t asirl_generate(asirl_model *model, const asirl_prompt *prompt, const asirl_generate_options *options, asirl_generation **out, asirl_error **error);
+/* Starts a stream: renders and tokenises the prompt, runs the prompt pass
+ * and returns; on success `*out` is the generation the caller owns, pulled
+ * with `asirl_generate_next`. `options` may be NULL. */
+int32_t asirl_generate_start(asirl_model *model, const asirl_prompt *prompt, const asirl_generate_options *options, asirl_generation **out, asirl_error **error);
+/* Generates the next token and writes its piece to `*piece`: returns
+ * `ASIRL_OK` with a piece (which may be empty), `ASIRL_DONE` once the
+ * generation has ended and every piece was returned, or an error's code,
+ * which ends the generation. */
+int32_t asirl_generate_next(asirl_generation *generation, asirl_piece *piece, asirl_error **error);
+/* The text generated so far, NUL-terminated, its byte count written to
+ * `length` where it is not NULL: the whole text once the generation has
+ * ended. Owned by the generation and valid until the next call on it; ""
+ * for NULL. */
+const char *asirl_generation_text(const asirl_generation *generation, size_t *length);
+/* The tokens of the prompt; 0 for NULL. */
+size_t asirl_generation_prompt_tokens(const asirl_generation *generation);
+/* The tokens generated so far, an end token included; 0 for NULL. */
+size_t asirl_generation_token_count(const asirl_generation *generation);
+/* Why the generation ended, one of `ASIRL_STOP_*`; `ASIRL_STOP_NONE` while
+ * it runs and for NULL. */
+int32_t asirl_generation_stop_cause(const asirl_generation *generation);
+/* Releases a generation; one that had not ended frees the model for the
+ * next. NULL does nothing. */
+void asirl_generation_release(asirl_generation *generation);
+
+/* --- Scoring ---------------------------------------------------------------- */
+
+/* For `count` token ids, writes to `most_likely_next` the most likely next
+ * token after each position (the lowest id on an exact tie), from one prompt
+ * pass with nothing sampled: the measurement of the closeness of generated
+ * text, which the harness reads through the Go package. Waits for a
+ * generation on the model as a start does. */
+int32_t asirl_score(asirl_model *model, const uint32_t *ids, size_t count, uint32_t *most_likely_next, asirl_error **error);
 
 /* --- Errors ----------------------------------------------------------------- */
 

@@ -300,6 +300,13 @@ fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     expected.insert("ASIRL_KIND_EMBED".to_string(), i64::from(asirl::capi::ASIRL_KIND_EMBED));
     expected.insert("ASIRL_KIND_LABEL_TOKENS".to_string(), i64::from(asirl::capi::ASIRL_KIND_LABEL_TOKENS));
     expected.insert("ASIRL_KIND_LABEL_PAIRS".to_string(), i64::from(asirl::capi::ASIRL_KIND_LABEL_PAIRS));
+    // The generative kind, the end of a stream and the stop causes (step 53).
+    expected.insert("ASIRL_KIND_GENERATE".to_string(), i64::from(asirl::capi::ASIRL_KIND_GENERATE));
+    expected.insert("ASIRL_DONE".to_string(), i64::from(asirl::capi::generate::ASIRL_DONE));
+    expected.insert("ASIRL_STOP_NONE".to_string(), i64::from(asirl::capi::generate::ASIRL_STOP_NONE));
+    expected.insert("ASIRL_STOP_END_TOKEN".to_string(), i64::from(asirl::capi::generate::ASIRL_STOP_END_TOKEN));
+    expected.insert("ASIRL_STOP_SEQUENCE".to_string(), i64::from(asirl::capi::generate::ASIRL_STOP_SEQUENCE));
+    expected.insert("ASIRL_STOP_LIMIT".to_string(), i64::from(asirl::capi::generate::ASIRL_STOP_LIMIT));
     // The backends the load option `backend` takes (layer plan step 7).
     expected.insert("ASIRL_BACKEND_ROUTED".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_ROUTED));
     expected.insert("ASIRL_BACKEND_OWN".to_string(), i64::from(asirl::capi::ASIRL_BACKEND_OWN));
@@ -336,8 +343,9 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         assert_eq!(declared.returns, implemented.returns, "{name}: the return type differs");
         assert_eq!(declared.parameters, implemented.parameters, "{name}: the parameters differ");
     }
-    // The functions of the encoder interface (plan steps 31, 37 and 42),
-    // each by name; step 53 adds the generation and scoring calls here.
+    // The functions of the encoder interface (plan steps 31, 37 and 42)
+    // and of the generation interface and the scoring call (step 53), each
+    // by name.
     for name in [
         "asirl_version",
         "asirl_build",
@@ -367,6 +375,15 @@ fn every_function_of_the_header_is_an_extern_c_function_with_the_same_signature(
         "asirl_error_code",
         "asirl_error_message",
         "asirl_error_free",
+        "asirl_generate",
+        "asirl_generate_start",
+        "asirl_generate_next",
+        "asirl_generation_text",
+        "asirl_generation_prompt_tokens",
+        "asirl_generation_token_count",
+        "asirl_generation_stop_cause",
+        "asirl_generation_release",
+        "asirl_score",
     ] {
         assert!(header.functions.contains_key(name), "{name} is missing from the header");
     }
@@ -380,14 +397,24 @@ fn every_handle_and_option_struct_of_the_header_has_its_rust_type() {
         assert!(rust.structs.contains(handle), "the handle {handle} has no `pub struct {handle}` in src/capi");
         assert!(!rust.repr_c.contains_key(handle), "the handle {handle} is opaque and takes no #[repr(C)]");
     }
-    assert_eq!(header.opaque, ["asirl_model", "asirl_result", "asirl_error"]);
+    assert_eq!(header.opaque, ["asirl_model", "asirl_result", "asirl_error", "asirl_generation"]);
     let header_structs: Vec<&String> = header.structs.keys().collect();
     let rust_structs: Vec<&String> = rust.repr_c.keys().collect();
     assert_eq!(header_structs, rust_structs, "the header's structs and the #[repr(C)] structs differ");
     assert_eq!(
         header_structs,
-        ["asirl_embed_options", "asirl_label_options", "asirl_load_options", "asirl_pair"],
-        "the option structs and the pair of steps 31 and 37"
+        [
+            "asirl_embed_options",
+            "asirl_generate_options",
+            "asirl_label_options",
+            "asirl_load_options",
+            "asirl_message",
+            "asirl_pair",
+            "asirl_piece",
+            "asirl_prompt",
+            "asirl_template_variable"
+        ],
+        "the option structs and the pair of steps 31 and 37, and the generation's structs of step 53"
     );
     for (name, fields) in &header.structs {
         assert_eq!(fields, &rust.repr_c[name], "{name}: the fields differ");

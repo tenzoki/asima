@@ -176,6 +176,7 @@ use crate::mlx::decoder_mistral::DecoderMistral;
 use crate::mlx::decoder_qwen35::DecoderQwen35;
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
 use crate::mlx::recipe::{NVFP4MO_MXFP8, Recipe};
+use crate::pipeline::generate::{Chat, GenerateOptions, Generated, Generation, Lease, Prompt};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::route::{Reason, Route, Table};
@@ -797,6 +798,14 @@ pub struct Model {
     /// batch needs more; one per model, so calls on one model run one at a
     /// time.
     workspace: Mutex<Option<Workspace>>,
+    /// A generative model's template, special tokens and end ids
+    /// (`crate::pipeline::generate`, `# The input`), read before the
+    /// weights; `None` on an encoder.
+    chat: Option<Chat>,
+    /// One generation or scoring call at a time over the decoder's one
+    /// state (`crate::pipeline::generate`, `# One generation at a time per
+    /// model`).
+    lease: Lease,
 }
 
 impl Model {
@@ -818,6 +827,9 @@ impl Model {
         // its load is sized for (`crate::mlx::decoder`, GENERATE_CONTEXT).
         let generative = is_generative(&config);
         let modules = if config.head == Head::None && !generative { Some(SentenceModules::read(dir)?) } else { None };
+        // A generative model's template and end ids are read before the
+        // weights, so that a missing template refuses the load early.
+        let chat = if generative { Some(Chat::read(dir, &tokenizer)?) } else { None };
         // The sequences the position table takes: XLM-RoBERTa's offset
         // leaves `pad_token_id + 1` rows unused at its start.
         let usable = positions.saturating_sub(position_offset as usize).max(1);
@@ -869,6 +881,8 @@ impl Model {
             cache_state,
             cache_build_seconds,
             workspace: Mutex::new(None),
+            chat,
+            lease: Lease::default(),
         })
     }
 
@@ -1043,12 +1057,45 @@ impl Model {
         }
     }
 
-    /// Refuses `call`, an encoder's, on a generative model, which answers
-    /// through [`Model::decoder`].
+    /// A generative model's chat setup (`crate::pipeline::generate::Chat`);
+    /// `None` on an encoder.
+    #[must_use]
+    pub fn chat(&self) -> Option<&Chat> {
+        self.chat.as_ref()
+    }
+
+    /// The lease a generation or a scoring call holds
+    /// (`crate::pipeline::generate::Lease`).
+    #[must_use]
+    pub fn lease(&self) -> &Lease {
+        &self.lease
+    }
+
+    /// Starts a generation: the loop of [`crate::pipeline::generate`],
+    /// pulled piece by piece. An encoder refuses it with
+    /// [`Code::Argument`] naming the call it takes.
+    pub fn generate_start(&self, prompt: Prompt<'_>, options: &GenerateOptions) -> Result<Generation<'_>, Error> {
+        Generation::start(self, prompt, options)
+    }
+
+    /// Generates to the end and returns the text with the token count and
+    /// the stop cause.
+    pub fn generate(&self, prompt: Prompt<'_>, options: &GenerateOptions) -> Result<Generated, Error> {
+        Generation::start(self, prompt, options)?.complete()
+    }
+
+    /// The most likely next token after every position of `ids`, from one
+    /// prompt pass ([`crate::pipeline::generate::score`]).
+    pub fn score(&self, ids: &[u32]) -> Result<Vec<u32>, Error> {
+        crate::pipeline::generate::score(self, ids)
+    }
+
+    /// Refuses `call`, an encoder's, on a generative model with
+    /// [`Code::Argument`] naming the call the model takes.
     fn encoder(&self, call: &str) -> Result<(), Error> {
         if is_generative(&self.config) {
-            return Err(Error::unsupported(format!(
-                "{} is a generative model: it answers prompt and step (Model::decoder), and {call} is an encoder's call",
+            return Err(Error::argument(format!(
+                "{} is a generative model; it takes generate, not {call}",
                 self.config.model_type
             )));
         }

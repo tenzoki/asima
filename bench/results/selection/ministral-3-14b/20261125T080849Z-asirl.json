@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "model": "ministral-3:14b",
+  "project": "asirl",
+  "kind": "generate",
+  "project_version": "0.1.0+268b879d536e.dirty",
+  "date": "2026-11-25T08:08:49Z",
+  "session": {
+    "id": "20261125T080849Z"
+  },
+  "request_set": {
+    "path": "bench/requests/ministral-3-14b/requests.jsonl",
+    "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb"
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  },
+  "candidates": [
+    {
+      "name": "llamacpp-q8_0",
+      "stands_in_for": null,
+      "settings": {
+        "build": "commit 268b879d536e0b4e5ef4c9b69fc71f8beba01254; the library's inputs differ from the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+        "device": "the default Metal device",
+        "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+        "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Generate call per request, GenerateStream for the first piece, Score for the most likely tokens",
+        "kind": "generate",
+        "loop": "the runtime's own over the backend's decode seam: one prompt pass, then one step per generated token (runtime/src/pipeline/generate.rs)",
+        "memory_limit": "the machine's own figure",
+        "sampling": {
+          "seed": 0,
+          "temperature": "the request's; 0 is greedy, the token with the highest score, the lowest id on an exact tie (runtime/src/pipeline/sampler.rs)"
+        },
+        "scores": "the most likely next token after every position of a sequence from one prompt pass (Score)",
+        "template": "the model's chat_template.jinja rendered by the runtime's own template interpreter, the assistant's turn opened, the special tokens of tokenizer_config.json and the request's template_vars as variables",
+        "token_rule": "the option to continue past the end token set: every request generates exactly max_tokens tokens and stops on the limit",
+        "tokenizer": "the model's tokenizer.json, read by the runtime; the rendered prompt tokenised without special tokens added",
+        "configuration": "llamacpp-q8_0",
+        "chip_class": "m2",
+        "backend": "llamacpp",
+        "weights": "q8_0",
+        "kernel_variants": "",
+        "llama_cpp_version": "v0.9.0",
+        "llama_cpp_commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+      },
+      "model_files": [
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00001-of-00006.safetensors",
+          "sha256": "a381935aa826a6960e752ab889f51b26870fa4ae34580dc5d33bba3b616a1e3b"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00002-of-00006.safetensors",
+          "sha256": "f71f44e7d6408e2933ecf1fe007be40993c1ce2f5a6dec4a73ac85d8d6d4de0b"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00003-of-00006.safetensors",
+          "sha256": "4d680c111fee9689b2c170ef058ead26887b88816f05b7701363754e23caa771"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00004-of-00006.safetensors",
+          "sha256": "e7d394bc2e748439194f5ccbea3900e31987f5e740cfdef24c94a3ada1097290"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00005-of-00006.safetensors",
+          "sha256": "727054c31319d016cce95822b67d0dfee7b67793f59c9d1fd171931692bee12c"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00006-of-00006.safetensors",
+          "sha256": "56eb280079466b136fd33638f1b3095cfa9fdb84006a23b36c8944dc7156fdb7"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model.safetensors.index.json",
+          "sha256": "50d07948f11d89b5eddc5fb21485484555376c0627a9537b37f3f17cc9f5a103"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/config.json",
+          "sha256": "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/generation_config.json",
+          "sha256": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tokenizer.json",
+          "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tokenizer_config.json",
+          "sha256": "f59f7294e4f26383d0ea93840fe21cf197784be0842a8301a0343e8c34ed0d6d"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/special_tokens_map.json",
+          "sha256": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/chat_template.jinja",
+          "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+        },
+        {
+          "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tekken.json",
+          "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843"
+        }
+      ],
+      "closeness": {
+        "path": "bench/results/closeness/ministral-3-14b/20261125T080849Z-asirl-llamacpp-q8_0.json",
+        "sha256": "25bef0496927c8cb10324cc2f707fde81c9d502fa10a6f2f08f45e25a16b0865",
+        "status": "measured",
+        "verdict": "pass"
+      },
+      "dropped": false,
+      "reason": "the single candidate that remains; selected without a screening",
+      "screening": null,
+      "selected": true
+    }
+  ],
+  "selected": [
+    "llamacpp-q8_0"
+  ],
+  "reason": null
+}

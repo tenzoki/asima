@@ -10,8 +10,9 @@ one candidate, the routed configuration (module header, "The configuration
 names"): the command writes a selection record for a project with
 candidates only (`bench/harness/configurations.py`), the `compare-check` of
 step 32 reads it, and a single candidate is selected without a screening,
-so naming it costs no run. Step 54 adds the compression schemes of the
-generative models beside it. The closeness record of asirl carries the flag
+so naming it costs no run. A generative model has the routed configuration
+and, where the layer plan's step 19 names it apart, the 16 GB evidence
+configuration (module header, "Generation"). The closeness record of asirl carries the flag
 "the verdict does not decide participation" unset, because asirl's verdict
 decides.
 
@@ -40,7 +41,7 @@ load; the record carries their SHA-256.
 What the project cannot run yet, the adapter says at `create`, so that a
 run over a part records `cannot_run` for the model and goes on: a kind the
 runner does not serve (the three encoder kinds are served from step 37 on,
-generation comes with step 53), and an architecture the runtime has no path
+generation from step 53), and an architecture the runtime has no path
 for, read as `model_type` of the model's `config.json` and held to
 `BUILT_MODEL_TYPES`, the list `Model::load` in `runtime/src/model/mod.rs`
 accepts; the steps that bring up an architecture extend both.
@@ -164,6 +165,30 @@ into `settings.chip_class`, so every closeness, result, selection and memory
 record of asirl states the class the runtime chose beside the machine block
 that names the machine (`bench/harness/machine.py`). A runner that names no
 class, or another, is refused: it was built before step 29.
+
+Generation (plan step 53). A generative model (`qwen3_5`, `mistral3`) runs
+in a quantised configuration, `<backend>-<weights>` of its routing entry
+(`mlx-nvfp4mo_mxfp8` for the 9B on both classes, `llamacpp-q8_0` for the
+14B on the M2 class and `mlx-q8_g64` on the M3 class), from a file the
+runtime builds once into the cache directory `build/asirl-cache/` and finds
+on every later load, so the runner is given `--cache-dir` for it and
+`builds_cached_file` answers yes. `candidates` names that configuration and,
+where it differs, the 16 GB evidence configuration of the model, which the
+manifest states in the comments of its routing entries and
+`EVIDENCE_CONFIGURATIONS` restates: llama.cpp q5_k_m for the 14B on both
+classes, none apart for the 9B, whose evidence is its routed configuration.
+The runner (its header) generates each request through the Go package with
+the option to continue past the end token set, so every request generates
+exactly `max_tokens` tokens and reports the prompt's tokens, the generated
+tokens and the stop cause, which the protocol holds to the token rule;
+`first_piece_times` streams to the first non-empty piece; and
+`most_likely_tokens` is served by the package's `Score`, so that `make
+configurations PROJECT=asirl MODEL=<generative model>` writes asirl's
+closeness record of the generation kind through the adapter that is timed.
+The template, the tokenizer, the loop and the sampler are the runtime's own
+on every backend. The record's `settings` carry the backend, the weights
+and the versions of the archives the backend links, as an encoder
+configuration's do; the cache state stays in `details.cache`.
 """
 
 from __future__ import annotations
@@ -190,7 +215,15 @@ from bench.harness.adapters.base import (
     token_limit,
 )
 from bench.harness.adapters.ort import TOKEN_LABEL_SETTINGS
-from bench.harness.requests import ENCODER_KINDS, KIND_EMBED, KIND_LABEL_PAIRS, KIND_LABEL_TOKENS, Request
+from bench.harness.requests import (
+    ENCODER_KINDS,
+    KIND_EMBED,
+    KIND_GENERATE,
+    KIND_LABEL_PAIRS,
+    KIND_LABEL_TOKENS,
+    GenerateRequest,
+    Request,
+)
 
 PROJECT = "asirl"
 
@@ -203,14 +236,21 @@ MODELS_ROOT = Path("models")
 # bring up another architecture add it here and there: `bert` from step 30,
 # `xlm-roberta` and `xlm-token` (wtpsplit's name for the same encoder,
 # runtime/src/config.rs) from step 35, `gte` from step 38, `qwen3` (the
-# decoder as an embedder) from step 41.
-BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3")
+# decoder as an embedder) from step 41, `qwen3_5` and `mistral3` (the two
+# generative models) from layer steps 21 and 22 with step 53.
+BUILT_MODEL_TYPES = ("bert", "xlm-roberta", "xlm-token", "gte", "qwen3", "qwen3_5", "mistral3")
 
 # The chip classes `asirl_model_chip_class` names (runtime/src/device.rs).
 CHIP_CLASSES = ("m2", "m3")
 
-# The kinds the runner serves today, with the step that adds the others.
-KINDS_NOT_YET = {"generate": "step 53"}
+# The kinds the runner serves: the three encoder kinds and generation.
+SERVED_KINDS = (*ENCODER_KINDS, KIND_GENERATE)
+
+# The 16 GB evidence configuration of a generative model where it differs
+# from the routed one (module header, "Generation"), by model name: the
+# comments of the model's routing entries in bench/models.toml state it
+# (layer plan step 19), and the manifest has no field for it.
+EVIDENCE_CONFIGURATIONS = {"ministral-3:14b": "llamacpp-q5_k_m"}
 
 # The configuration names (module header): one per backend and weights of
 # the routing entries, `<backend>-<weights>`.
@@ -346,9 +386,8 @@ _RESULT_TYPES = {
 
 def _refuse_kind_not_served(model: Mapping[str, Any]) -> None:
     kind = model["kind"]
-    if kind not in ENCODER_KINDS:
-        later = KINDS_NOT_YET.get(kind, "a later step")
-        raise CannotRun(f"asirl serves the kind {kind} from {later} on; this build serves the encoder kinds")
+    if kind not in SERVED_KINDS:
+        raise CannotRun(f"asirl serves the kinds {', '.join(SERVED_KINDS)}, not {kind}")
 
 
 def _all_configurations() -> dict[str, tuple[str, str]]:
@@ -418,9 +457,12 @@ def wraps_weight_files(configuration: str) -> bool:
 
 def builds_cached_file(configuration: str) -> bool:
     """Whether `configuration` runs from a file the runtime builds into the
-    cache directory (module header): `llamacpp-f16` does. `memory.py` asks
-    this for the build reading."""
-    return backend_and_weights(configuration)[0] == BACKEND_LLAMACPP
+    cache directory (module header): every llama.cpp configuration, its
+    GGUF file, and every quantised MLX configuration, its quantised
+    safetensors file; the f16 MLX and own configurations read the published
+    weights. `memory.py` asks this for the build reading."""
+    backend, weights = backend_and_weights(configuration)
+    return backend == BACKEND_LLAMACPP or (backend == BACKEND_MLX and weights != "f16")
 
 
 def expected_cache_limit(configuration: str, model_dir: Path) -> int | None:
@@ -488,7 +530,12 @@ def candidates(context: AdapterContext) -> Sequence[Candidate]:
     names"). The measurement configurations are never candidates."""
     _refuse_kind_not_served(context.model)
     chip_class = runner_chip_class(context.repository_root)
-    return [Candidate(routed_configuration(context.model, chip_class))]
+    routed = routed_configuration(context.model, chip_class)
+    found = [Candidate(routed)]
+    evidence = EVIDENCE_CONFIGURATIONS.get(context.model["name"]) if context.model["kind"] == KIND_GENERATE else None
+    if evidence is not None and evidence != routed:
+        found.append(Candidate(evidence))
+    return found
 
 
 def create(context: AdapterContext) -> Adapter:
@@ -533,7 +580,7 @@ def create(context: AdapterContext) -> Adapter:
             f"with weights {weights}; it serves model_type {', '.join(capability['model_types'])} of kind "
             f"{', '.join(capability['kinds'])}"
         )
-    cache_limit = expected_cache_limit(configuration, model_dir) if backend == BACKEND_MLX else None
+    cache_limit = expected_cache_limit(configuration, model_dir) if configuration in mlx_configurations() else None
     cache_dir = root / CACHE_DIR if builds_cached_file(configuration) else None
     variants = kernel_variants_flag(configuration)
     variant_flags = ["--kernel-variants", variants] if variants is not None else []
@@ -543,7 +590,7 @@ def create(context: AdapterContext) -> Adapter:
         model_dir=model_dir,
         model_files=tuple(files),
         kind=kind,
-        arguments=[*arguments(model, token_limit(context)), "--backend", backend, "--weights", weights, *variant_flags],
+        arguments=[*arguments(model, None if kind == KIND_GENERATE else token_limit(context)), "--backend", backend, "--weights", weights, *variant_flags],
         cache_dir=cache_dir,
         configuration=configuration,
         environment=runner_environment(configuration),
@@ -598,12 +645,16 @@ def checked_model_file(models: manifest.Manifest, entry: manifest.FileEntry, roo
     return ModelFile(path=str(path), sha256=sha256)
 
 
-def arguments(model: Mapping[str, Any], limit: int) -> list[str]:
+def arguments(model: Mapping[str, Any], limit: int | None) -> list[str]:
     """The runner's flags for the model, beside the model directory (module
     header, "Settings per model"); `limit` is what the run holds a text or
-    pair to. A token-label model is held to its window instead."""
+    pair to. A token-label model is held to its window instead, and a
+    generative model to its context, which the runtime reads: its flags are
+    the kind alone."""
     kind = model["kind"]
     flags = ["--kind", kind]
+    if kind == KIND_GENERATE:
+        return flags
     if kind == KIND_EMBED:
         return flags + [
             "--limit", str(limit),
@@ -781,9 +832,11 @@ class AsirlAdapter(Adapter):
         settings["backend"] = backend
         settings["weights"] = weights
         settings["kernel_variants"] = self._kernel_variants(reported)
-        if backend == BACKEND_MLX:
+        if self._kind == KIND_GENERATE:
+            settings.update(self._generative_settings(details, backend))
+        elif backend == BACKEND_MLX:
             settings.update(self._mlx_settings(details))
-        if backend == BACKEND_LLAMACPP:
+        elif backend == BACKEND_LLAMACPP:
             settings.update(self._llamacpp_settings(details))
         return ProjectInfo(version=version, settings=settings, model_files=self._model_files, details=details)
 
@@ -870,6 +923,29 @@ class AsirlAdapter(Adapter):
             **mlx_versions(self._root),
         }
 
+    def _generative_settings(self, details: Mapping[str, Any], backend: str) -> dict[str, Any]:
+        """The record's `settings` of a generative configuration (module
+        header, "Generation"): the backend, the limits the runtime reports
+        for an MLX load, and the versions of the archives the backend links.
+        The configuration runs from a cached file, so the runner must report
+        a cache that was hit or built."""
+        cache = details.get("cache")
+        state = cache.get("state") if isinstance(cache, Mapping) else None
+        if state not in ("hit", "built"):
+            raise AdapterError(
+                f"{PROJECT}: the configuration {self.configuration} runs from a cached file and the runner reports the "
+                f"cache state {state!r}; rebuild it with {BUILD_TARGET}"
+            )
+        reported = details["backend"]
+        found: dict[str, Any] = {"backend": backend}
+        if backend == BACKEND_MLX:
+            found["memory_limit_bytes"] = reported.get("memory_limit_bytes")
+            found["cache_limit_bytes"] = reported.get("cache_limit_bytes")
+            found.update(mlx_versions(self._root))
+        else:
+            found.update(llamacpp_versions(self._root))
+        return found
+
     def _llamacpp_settings(self, details: Mapping[str, Any]) -> dict[str, Any]:
         """The record's `settings` of the llama.cpp configuration (module
         header): the backend the runner reports and the path's facts; the
@@ -895,16 +971,35 @@ class AsirlAdapter(Adapter):
         reply = self._call({"op": "run", "requests": [request_object(request) for request in requests]})
         return RunResult(
             seconds=reply["seconds"],
-            outcomes=tuple(RequestOutcome(outcome["id"]) for outcome in reply["outcomes"]),
+            outcomes=tuple(parse_outcome(outcome) for outcome in reply["outcomes"]),
         )
 
     def single_text_times(self, requests: Sequence[Request]) -> Sequence[float]:
+        if self._kind == KIND_GENERATE:
+            return super().single_text_times(requests)
         reply = self._call({"op": "single", "requests": [request_object(request) for request in requests]})
         return list(reply["seconds"])
 
+    def first_piece_times(self, requests: Sequence[Request]) -> Sequence[float]:
+        if self._kind != KIND_GENERATE:
+            return super().first_piece_times(requests)
+        reply = self._call({"op": "first_piece", "requests": [request_object(request) for request in requests]})
+        return list(reply["seconds"])
+
     def results(self, requests: Sequence[Request]) -> Sequence[raw.Result]:
+        if self._kind == KIND_GENERATE:
+            return super().results(requests)
         reply = self._call({"op": "results", "requests": [request_object(request) for request in requests]})
         return parse_results(reply["results"], self._kind)
+
+    def most_likely_tokens(self, sequences: Sequence[Sequence[int]]) -> Sequence[Sequence[int]]:
+        if self._kind != KIND_GENERATE:
+            return super().most_likely_tokens(sequences)
+        reply = self._call({"op": "scores", "sequences": [list(sequence) for sequence in sequences]})
+        tokens = [list(entry) for entry in reply["tokens"]]
+        if [len(entry) for entry in tokens] != [len(sequence) for sequence in sequences]:
+            raise AdapterContractError(f"{PROJECT}: the runner returned token lists that do not match the sequences")
+        return tokens
 
 
 def request_object(request: Request) -> dict:
@@ -915,7 +1010,30 @@ def request_object(request: Request) -> dict:
         return {"id": request.id, "texts": list(request.texts)}
     if request.kind == KIND_LABEL_PAIRS:
         return {"id": request.id, "pairs": [list(pair) for pair in request.pairs]}
+    if isinstance(request, GenerateRequest):
+        return {
+            "id": request.id,
+            "messages": [{"role": message.role, "content": message.content} for message in request.messages],
+            "template_vars": dict(request.template_vars),
+            "max_tokens": request.max_tokens,
+            "temperature": request.temperature,
+        }
     raise AdapterContractError(f"{PROJECT}: a request of the kind {request.kind} cannot be sent to the runner")
+
+
+def parse_outcome(outcome: Mapping[str, Any]) -> RequestOutcome:
+    """A runner outcome as the protocol runner reads it: the three token
+    fields and the details of a generation request, the id alone for an
+    encoder request."""
+    if "generated_tokens" not in outcome:
+        return RequestOutcome(outcome["id"])
+    return RequestOutcome(
+        outcome["id"],
+        prompt_tokens=outcome["prompt_tokens"],
+        generated_tokens=outcome["generated_tokens"],
+        stop_cause=outcome["stop_cause"],
+        details=dict(outcome.get("details", {})),
+    )
 
 
 def parse_results(entries: Sequence[Mapping[str, Any]], kind: str = KIND_EMBED) -> list[raw.Result]:

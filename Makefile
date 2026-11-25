@@ -95,7 +95,7 @@ test: routing-check
 	$(call LINK_METALLIB,target/debug/deps)
 	$(call LINK_METALLIB,target/release/deps)
 	cargo test --workspace --offline
-	ASIRL_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models
+	ASIRL_MODELS=$(CURDIR)/models cargo test --offline --release --test capi_models --test generate_prompts
 # runtime/tests/gpu_selftest.rs runs every function of the Metal host module
 # on the device, so the target needs a GPU of the Apple8 family or later,
 # asirl's floor (runtime/src/device.rs; runtime/tests/device.rs).
@@ -104,7 +104,11 @@ test: routing-check
 # interface, the error paths that need a model, and one model from sixteen
 # threads; a model that is not fetched is skipped by name. It runs in
 # release, because the tokenisation of nine models is slow in debug, and
-# shares the library build of `make build`. The first command also runs
+# shares the library build of `make build`. The same command runs
+# runtime/tests/generate_prompts.rs (plan step 53): every check prompt of
+# the two generative models rendered and tokenised by asirl's own template
+# interpreter and tokenizer must give the reference's prompt ids, and the
+# end ids must be the reference's; it loads no weights. The first command also runs
 # the MLX tests: runtime/tests/mlx_layout.rs (every declaration of
 # runtime/src/mlx/ffi.rs held to the mlx-c headers),
 # runtime/tests/mlx_selftest.rs (MLX's kernels against the CPU) and
@@ -141,12 +145,16 @@ examples: build
 	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=27.0 -I runtime/include examples/c/labels.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/labels-c
 	rm -f build/examples/embed-go && cd examples/go/embed && $(GO_ENV) go build -o $(CURDIR)/build/examples/embed-go .
 	rm -f build/examples/labels-go && cd examples/go/labels && $(GO_ENV) go build -o $(CURDIR)/build/examples/labels-go .
+	clang -std=c11 -Wall -Wextra -Werror -mmacosx-version-min=27.0 -I runtime/include examples/c/generate.c target/release/libasirl.a $(ASIRL_LINK_LIBS) -o build/examples/generate-c
+	rm -f build/examples/generate-go && cd examples/go/generate && $(GO_ENV) go build -o $(CURDIR)/build/examples/generate-go .
 	$(call RUN_EXAMPLE,embed-c,$(EXAMPLE_EMBED_MODEL))
 	$(call RUN_EXAMPLE,embed-go,$(EXAMPLE_EMBED_MODEL))
 	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_TOKENS_MODEL))
 	$(call RUN_EXAMPLE,labels-go,$(EXAMPLE_TOKENS_MODEL))
 	$(call RUN_EXAMPLE,labels-c,$(EXAMPLE_PAIRS_MODEL))
 	$(call RUN_EXAMPLE,labels-go,$(EXAMPLE_PAIRS_MODEL))
+	$(call RUN_GENERATE_EXAMPLE,generate-c,$(EXAMPLE_GENERATE_MODEL))
+	$(call RUN_GENERATE_EXAMPLE,generate-go,$(EXAMPLE_GENERATE_MODEL))
 # The C examples (examples/c/embed.c, examples/c/labels.c) are compiled with
 # the system clang for macOS 27.0 against runtime/include/asirl.h and linked
 # with the system linker against the static library and what its
@@ -161,6 +169,11 @@ examples: build
 # the embedding examples on the first embedder, the label examples on the
 # sentence-boundary model and on the zero-shot classifier, and a program
 # whose model is not fetched under models/ is skipped with a line saying so.
+# The generation examples (examples/c/generate.c, examples/go/generate, plan
+# step 53) stream a reply on the 9B with build/asirl-cache/ as the cache
+# directory, and run only where the 9B is fetched and its routed cached file
+# lies there: a load that found none would build it, minutes and about
+# 6 GiB, which `make configurations PROJECT=asirl MODEL=qwen3.5-9b` does.
 # A Go binary is removed before its build, because the Go build cache does
 # not read the archive's content: with the output in place a rebuilt
 # libasirl.a would not be linked again. The shader library is linked beside
@@ -169,8 +182,13 @@ ASIRL_LINK_LIBS = -lobjc -framework Foundation -framework Metal -L$(CURDIR)/benc
 EXAMPLE_EMBED_MODEL = all-MiniLM-L6-v2
 EXAMPLE_TOKENS_MODEL = sat-3l-sm
 EXAMPLE_PAIRS_MODEL = bge-m3-zeroshot-v2.0-c
+EXAMPLE_GENERATE_MODEL = qwen3.5-9b
+ASIRL_CACHE_DIR = build/asirl-cache
 # Run example $(1) on models/$(2) when that model is fetched, else say so.
 RUN_EXAMPLE = @if [ -f models/$(2)/config.json ]; then echo "build/examples/$(1) models/$(2)"; build/examples/$(1) models/$(2) || exit 1; else echo "build/examples/$(1): skipped, models/$(2) is not fetched"; fi
+# Run generation example $(1) on models/$(2) when that model is fetched and
+# a cached file of it lies in the cache directory, else say so.
+RUN_GENERATE_EXAMPLE = @if [ -f models/$(2)/config.json ] && ls $(ASIRL_CACHE_DIR)/$(2)-* >/dev/null 2>&1; then echo "build/examples/$(1) models/$(2) $(ASIRL_CACHE_DIR)"; build/examples/$(1) models/$(2) $(ASIRL_CACHE_DIR) || exit 1; else echo "build/examples/$(1): skipped, models/$(2) is not fetched or has no cached file in $(ASIRL_CACHE_DIR)"; fi
 .PHONY: examples
 ## test-go: Run the tests of the Go package with the module proxy switched off
 test-go: build
@@ -179,7 +197,10 @@ test-go: build
 # bge-m3-zeroshot-v2.0-c under ASIRL_MODELS when they are fetched, and
 # walks every model of CLOSENESS_ENCODERS through the package (plan step
 # 42), skipping a model that is not fetched by name; the error-path tests
-# over scratch files run without a model. GO_ENV keeps the module proxy off
+# over scratch files run without a model. go/asirl/generate_test.go (plan
+# step 53) loads the two generative models with build/asirl-cache/ as the
+# cache directory, skipping one that is not fetched or has no cached file
+# there, and tests every control of the generation on the 9B. GO_ENV keeps the module proxy off
 # (the package requires nothing), the build cache inside the tree and the
 # toolchain local.
 GO_ENV = GOCACHE=$(CURDIR)/build/go-cache GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOENV=off

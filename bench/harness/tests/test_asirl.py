@@ -4,8 +4,11 @@ runner does not serve, an unknown configuration, a missing or altered model
 file under either hash, an architecture the runtime has no path for, a
 backend without model code for it, a missing runner), the runner's flags per
 kind, and the child protocol against a fake child, a script that answers
-scripted replies for the three encoder kinds and echoes what it was started
-with. The configuration names `<backend>-<weights>` pick the backend through
+scripted replies for the three encoder kinds and for generation (plan step
+53: the outcomes with their token counts and stop cause, the first piece,
+the most likely tokens) and echoes what it was started with. A generative
+model's candidates are its routed configuration and, where it differs, its
+16 GB evidence configuration. The configuration names `<backend>-<weights>` pick the backend through
 the runner's `--backend` flag and never through the environment (issue
 `261117-1311-…`); the cache-limit measurement configurations are reachable
 by name and never candidates (issue `261117-2122-…`)."""
@@ -32,7 +35,7 @@ from bench.harness.adapters.base import (
     token_limit,
 )
 from bench.harness.requests import parse_request_bytes
-from bench.harness.tests.fakes import GIB, embed_set, request_bytes
+from bench.harness.tests.fakes import GIB, embed_set, generate_set, request_bytes
 
 # The BERT configuration of budget.rs's own test, as test_memory.py carries
 # it, and multilingual-e5-base's in the fields the estimate reads.
@@ -149,6 +152,31 @@ def qwen_model_entry() -> dict:
     return entry
 
 
+MINISTRAL_CONFIG = b'{"model_type": "mistral3", "hidden_size": 4, "intermediate_size": 8, "num_hidden_layers": 1, "vocab_size": 10, "max_position_embeddings": 16}\n'
+MINISTRAL_CONTENT = {**MODEL_CONTENT, "config.json": MINISTRAL_CONFIG}
+QWEN35_CONFIG = b'{"model_type": "qwen3_5", "hidden_size": 4, "intermediate_size": 8, "num_hidden_layers": 1, "vocab_size": 10, "max_position_embeddings": 16}\n'
+QWEN35_CONTENT = {**MODEL_CONTENT, "config.json": QWEN35_CONFIG}
+
+
+def generative_model_entry(name: str = "ministral-3:14b") -> dict:
+    """A generative model in the shape of the manifest's two: ministral-3:14b
+    routed to llama.cpp q8_0 on the M2 class and MLX q8_g64 on the M3 class,
+    qwen3.5:9b to MLX nvfp4mo_mxfp8 on both."""
+    ministral = name == "ministral-3:14b"
+    config = MINISTRAL_CONFIG if ministral else QWEN35_CONFIG
+    entry = model_entry(name=name, dir=name.replace(":", "-"), kind="generate", token_limit=16)
+    for key in ("pooling", "dimension", "query_prefix", "passage_prefix"):
+        del entry[key]
+    entry["files"][0] = {"path": "config.json", "size": len(config), "git_oid": git_blob_id(config)}
+    if ministral:
+        entry["routing"]["m2"].update(backend="llamacpp", weights="q8_0")
+        entry["routing"]["m3"].update(backend="mlx", weights="q8_g64")
+    else:
+        for chip_class in entry["routing"]:
+            entry["routing"][chip_class].update(backend="mlx", weights="nvfp4mo_mxfp8")
+    return entry
+
+
 def write_model(root: Path, model: dict, content: dict[str, bytes] | None = None) -> Path:
     directory = root / "models" / model["dir"]
     directory.mkdir(parents=True, exist_ok=True)
@@ -186,7 +214,7 @@ if sys.argv[1:] == ["--chip-class"]:
     print(os.environ.get("FAKE_CHIP_CLASS", "m2"))
     sys.exit(0)
 flags = dict(zip(sys.argv[1::2], sys.argv[2::2]))
-limit = int(flags["--limit"])
+limit = int(flags.get("--limit", 0))
 kind = flags["--kind"]
 loaded = False
 for line in sys.stdin:
@@ -231,9 +259,10 @@ for line in sys.stdin:
             cache += int(os.environ.get("FAKE_CACHE_SKEW", "0"))
             backend.update({"mask_form": os.environ.get("ASIRL_MLX_MASK_FORM") or "per-sequence", "cache_multiple": override, "memory_limit_bytes": memory_limit, "cache_limit_bytes": cache})
         cache = {"dir": None, "state": "unused", "build_seconds": None}
-        if taken == "llamacpp":
+        if "--cache-dir" in flags:
             # The runner builds into the directory --cache-dir names on the
-            # first load and hits it afterwards (bench/asirl-go, cacheDetails).
+            # first load and hits it afterwards (bench/asirl-go, cacheDetails):
+            # a llama.cpp configuration, or a quantised MLX one.
             directory = flags["--cache-dir"]
             os.makedirs(directory, exist_ok=True)
             marker = os.path.join(directory, "fake.gguf")
@@ -241,6 +270,14 @@ for line in sys.stdin:
             open(marker, "a").close()
             cache = {"dir": directory, "state": "built" if built else "hit", "build_seconds": 1.5 if built else None}
         reply = {"ok": True, "version": "0.1.0+abcdef012345.dirty", "chip_class": os.environ.get("FAKE_CHIP_CLASS", "m2"), "settings": {"kind": kind, "limit": limit, "flags": flags}, "details": {"program": "fake", "build": "commit abc", "backend": backend, "cache": cache}}
+    elif op == "run" and kind == "generate":
+        # Every request to exactly max_tokens, past the end token.
+        reply = {"ok": True, "seconds": 2.5, "outcomes": [{"id": r["id"], "prompt_tokens": 10 + len(r["messages"]), "generated_tokens": r["max_tokens"], "stop_cause": "limit", "details": {"generated_bytes": 3 * r["max_tokens"]}} for r in command["requests"]]}
+    elif op == "first_piece":
+        reply = {"ok": True, "seconds": [(i + 1) / 100 for i, _ in enumerate(command["requests"])]}
+    elif op == "scores":
+        # The next token after each position: the id after it, 0 at the end.
+        reply = {"ok": True, "tokens": [s[1:] + [0] for s in command["sequences"]]}
     elif op == "run":
         reply = {"ok": True, "seconds": 1.5, "outcomes": [{"id": r["id"]} for r in command["requests"]]}
     elif op == "single":
@@ -364,8 +401,20 @@ class CandidateTest(FakeRootTest):
 
     def test_a_kind_the_runner_does_not_serve_has_no_candidate(self):
         with self.assertRaises(CannotRun) as caught:
-            asirl.candidates(context(model_entry(kind="generate"), Path("/nowhere")))
-        self.assertIn("step 53", str(caught.exception))
+            asirl.candidates(context(model_entry(kind="summarise"), Path("/nowhere")))
+        self.assertIn("generate", str(caught.exception))
+        self.assertIn("summarise", str(caught.exception))
+
+    def test_a_generative_model_has_its_routed_and_its_16_gb_evidence_configuration(self):
+        # Plan step 53: the 14B's evidence, llama.cpp q5_k_m, differs from
+        # the routed configuration on both classes; the 9B's is its routed one.
+        self.assertEqual(self.names(generative_model_entry()), ["llamacpp-q8_0", "llamacpp-q5_k_m"])
+        self.assertEqual(self.names(generative_model_entry("qwen3.5:9b")), ["mlx-nvfp4mo_mxfp8"])
+        os.environ["FAKE_CHIP_CLASS"] = "m3"
+        self.assertEqual(self.names(generative_model_entry()), ["mlx-q8_g64", "llamacpp-q5_k_m"])
+        self.assertEqual(self.names(generative_model_entry("qwen3.5:9b")), ["mlx-nvfp4mo_mxfp8"])
+        # An encoder never has an evidence configuration of its own.
+        self.assertEqual(asirl.EVIDENCE_CONFIGURATIONS, {"ministral-3:14b": "llamacpp-q5_k_m"})
 
     def test_a_model_without_the_classs_entry_has_no_candidate(self):
         entry = model_entry()
@@ -661,6 +710,11 @@ class ConfigurationTest(FakeRootTest):
         self.assertTrue(asirl.builds_cached_file("llamacpp-f16"))
         for name in ("own-f16", *asirl.MLX_CONFIGURATIONS):
             self.assertFalse(asirl.builds_cached_file(name), name)
+        # Every quantised configuration of a generative model runs from a
+        # file the runtime builds into the cache (plan step 53).
+        for name in ("llamacpp-q8_0", "llamacpp-q5_k_m", "mlx-nvfp4mo_mxfp8", "mlx-q8_g64"):
+            self.assertTrue(asirl.builds_cached_file(name), name)
+        self.assertFalse(asirl.wraps_weight_files("mlx-nvfp4mo_mxfp8"))
         with self.assertRaises(AdapterContractError):
             asirl.builds_cached_file("llamacpp-q8")
         with self.assertRaises(AdapterContractError):
@@ -668,12 +722,12 @@ class ConfigurationTest(FakeRootTest):
 
 
 class CreateTest(unittest.TestCase):
-    def test_a_kind_the_runner_does_not_serve_cannot_run_and_names_the_step(self):
+    def test_a_kind_the_runner_does_not_serve_cannot_run_and_names_the_kinds(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with self.assertRaises(CannotRun) as caught:
-                asirl.create(context(model_entry(kind="generate"), root))
-            self.assertIn("step 53", str(caught.exception))
+                asirl.create(context(model_entry(kind="summarise"), root))
+            self.assertIn("label_pairs, generate", str(caught.exception))
 
     def test_a_token_label_model_without_window_settings_cannot_run(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -720,20 +774,25 @@ class CreateTest(unittest.TestCase):
     def test_an_architecture_the_runtime_has_no_path_for_cannot_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            content = {**MODEL_CONTENT, "config.json": b'{"model_type": "mistral3"}\n'}
+            content = {**MODEL_CONTENT, "config.json": b'{"model_type": "llama4"}\n'}
             model = model_entry()
             model["files"][0] = {"path": "config.json", "size": len(content["config.json"]), "git_oid": git_blob_id(content["config.json"])}
             write_model(root, model, content)
             with self.assertRaises(CannotRun) as caught:
                 asirl.create(context(model, root))
-            self.assertIn("mistral3", str(caught.exception))
+            self.assertIn("llama4", str(caught.exception))
             self.assertIn("Model::load", str(caught.exception))
 
     def test_the_architectures_of_steps_38_and_41_pass_the_architecture_check(self):
         # The check after the architecture is the runner, so with no runner
         # on disk a built architecture reaches the build target's message and
         # an unbuilt one does not.
-        for config in (b'{"model_type": "gte", "hidden_size": 768}\n', b'{"model_type": "qwen3", "hidden_size": 1024}\n'):
+        for config in (
+            b'{"model_type": "gte", "hidden_size": 768}\n',
+            b'{"model_type": "qwen3", "hidden_size": 1024}\n',
+            b'{"model_type": "qwen3_5"}\n',
+            b'{"model_type": "mistral3"}\n',
+        ):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 content = {**MODEL_CONTENT, "config.json": config}
@@ -979,6 +1038,57 @@ class FakeChildTest(unittest.TestCase):
             with self.assertRaises(AdapterError) as caught:
                 adapter.info()
             self.assertIn("build id", str(caught.exception))
+        finally:
+            adapter.unload()
+
+
+class GenerationTest(FakeRootTest):
+    def test_the_generation_protocol_from_load_to_exit(self):
+        # Plan step 53: the kind alone as the flags, the cache directory
+        # given, every request generated to max_tokens with its counts and
+        # stop cause, the first piece streamed, the most likely tokens scored.
+        write_runner(self.root, FAKE_RUNNER)
+        for name, content, configuration, backend in (
+            ("ministral-3:14b", MINISTRAL_CONTENT, "llamacpp-q8_0", "llamacpp"),
+            ("qwen3.5:9b", QWEN35_CONTENT, "mlx-nvfp4mo_mxfp8", "mlx"),
+        ):
+            entry = generative_model_entry(name)
+            write_model(self.root, entry, content)
+            adapter = asirl.create(context(entry, self.root))
+            self.assertEqual(adapter.configuration, configuration)
+            adapter.load()
+            try:
+                info = adapter.info()
+                flags = info.settings["flags"]
+                self.assertEqual(flags["--kind"], "generate")
+                self.assertNotIn("--limit", flags)
+                self.assertEqual(flags["--cache-dir"], str(self.root / "build" / "asirl-cache"))
+                self.assertEqual((info.settings["backend"], info.settings["weights"]), (backend, configuration.split("-", 1)[1]))
+                versions = ("mlx_c_version", "mlx_version") if backend == "mlx" else ("llama_cpp_version", "llama_cpp_commit")
+                self.assertTrue(all(key in info.settings for key in versions), info.settings)
+                self.assertIn(info.details["cache"]["state"], ("built", "hit"))
+                requests = generate_set().requests
+                run = adapter.run(requests)
+                self.assertEqual(run.seconds, 2.5)
+                for request, outcome in zip(requests, run.outcomes):
+                    self.assertEqual((outcome.request_id, outcome.generated_tokens, outcome.stop_cause), (request.id, request.max_tokens, "limit"))
+                    self.assertGreater(outcome.prompt_tokens, 0)
+                self.assertEqual(len(adapter.first_piece_times(requests)), len(requests))
+                self.assertEqual(adapter.most_likely_tokens([[5, 6, 7], [1]]), [[6, 7, 0], [0]])
+                with self.assertRaises(NotImplementedError):
+                    adapter.single_text_times(requests)
+                with self.assertRaises(NotImplementedError):
+                    adapter.results(requests)
+            finally:
+                adapter.unload()
+        # A runner reporting no cache for a generative configuration is refused.
+        write_runner(self.root, FAKE_RUNNER.replace('if "--cache-dir" in flags:', 'if False:'))
+        adapter = asirl.create(context(generative_model_entry(), self.root))
+        adapter.load()
+        try:
+            with self.assertRaises(AdapterError) as refused:
+                adapter.info()
+            self.assertIn("cache state", str(refused.exception))
         finally:
             adapter.unload()
 

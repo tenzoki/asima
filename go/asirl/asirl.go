@@ -1,7 +1,10 @@
 // Package asirl is the Go interface of the asirl inference runtime for
-// Apple Silicon Macs: a loaded model takes texts and returns embeddings
+// Apple Silicon Macs: a loaded encoder takes texts and returns embeddings
 // (Embed), token labels (LabelTokens) or pair labels (LabelPairs), the one
-// of the three its head answers, which Kind names.
+// of the three its head answers, and a loaded generative model takes a
+// prompt or a chat conversation and returns generated text, whole
+// (Generate) or piece by piece (GenerateStream), and the most likely next
+// token at every position of a sequence (Score); Kind names which.
 //
 // The package wraps the C interface of runtime/include/asirl.h through cgo
 // and nothing else; docs/interface.md describes both. It requires no other
@@ -113,16 +116,21 @@ const (
 	KindLabelTokens Kind = 2
 	// KindLabelPairs: a sequence classifier, which answers LabelPairs.
 	KindLabelPairs Kind = 3
+	// KindGenerate: a generative model, which answers Generate,
+	// GenerateStream and Score.
+	KindGenerate Kind = 4
 )
 
 var kindNames = map[Kind]string{
 	KindEmbed:       "embed",
 	KindLabelTokens: "label_tokens",
 	KindLabelPairs:  "label_pairs",
+	KindGenerate:    "generate",
 }
 
 // String names the kind as the request sets of the harness name it
-// (embed, label_tokens, label_pairs); an unknown number is printed as such.
+// (embed, label_tokens, label_pairs, generate); an unknown number is
+// printed as such.
 func (k Kind) String() string {
 	if name, ok := kindNames[k]; ok {
 		return name

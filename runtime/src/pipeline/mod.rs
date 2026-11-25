@@ -1,9 +1,10 @@
 //! The pipelines over a loaded model: what a call takes, what it returns,
 //! and the CPU bookkeeping between the two. [`embed`] is the embedding
 //! pipeline (step 30), [`label_tokens`] and [`label_pairs`] the two label
-//! pipelines (step 37); the generation pipeline follows in the plan's later
-//! steps. The request and result types here are what the C interface of
-//! step 31 wraps.
+//! pipelines (step 37), [`generate`] the generation loop and the scoring
+//! call over a generative model's decoder with its [`sampler`] and [`stop`]
+//! sequences (step 53). The request and result types here are what the C
+//! interface of step 31 wraps.
 //!
 //! # The packed batch
 //!
@@ -48,8 +49,11 @@
 //! timed.
 
 pub mod embed;
+pub mod generate;
 pub mod label_pairs;
 pub mod label_tokens;
+pub mod sampler;
+pub mod stop;
 pub mod timers;
 
 use std::thread;

@@ -1,6 +1,6 @@
 // asirl-runner runs one model through asirl's Go package, for the
 // measurement harness (plan step 31, "asirl as a project of the harness";
-// the label kinds from step 37). It uses the package go/asirl and nothing
+// the label kinds from step 37, generation from step 53). It uses the package go/asirl and nothing
 // else of the runtime, so that asirl is timed through its published
 // interface as every comparison project is timed through its own.
 //
@@ -15,11 +15,27 @@
 //	{"op": "run", "requests": [...]}     -> {"ok": true, "seconds": s, "outcomes": [{"id": ...}, ...]}
 //	{"op": "single", "requests": [...]}  -> {"ok": true, "seconds": [s, ...]}
 //	{"op": "results", "requests": [...]} -> {"ok": true, "results": [...]}
+//	{"op": "first_piece", "requests": [...]} -> {"ok": true, "seconds": [s, ...]}        (generate)
+//	{"op": "scores", "sequences": [[id, ...], ...]} -> {"ok": true, "tokens": [[id, ...], ...]} (generate)
 //	{"op": "exit"}                       -> the process ends
 //
 // A request is {"id", "role", "texts"} for an embedder, {"id", "texts"} for
-// a token-label model and {"id", "pairs"} for the classifier; generation
-// follows in step 53. "run" issues every request as one call of the
+// a token-label model, {"id", "pairs"} for the classifier and {"id",
+// "messages": [{"role", "content"}, ...], "template_vars": {...},
+// "max_tokens", "temperature"} for a generative model, the shape of
+// bench/llamacpp's runner. For a generative model "run" generates each
+// request through Generate, one after another, with the option to continue
+// past the end token set, so that every request generates exactly
+// max_tokens tokens (the report's token rule, part (c)); each outcome
+// carries the prompt's tokens, the generated tokens and the stop cause as
+// the package reports them, which the harness holds to the rule.
+// "first_piece" streams each request through GenerateStream until the
+// first non-empty piece and reports the seconds from the start of the
+// request to it. "scores" returns for each sequence of token ids the most
+// likely next token after each of its positions (Score), which the adapter
+// serves most_likely_tokens with. The chat template, the tokenizer, the
+// loop and the sampler are the runtime's own, for every backend. For the
+// encoder kinds "run" issues every request as one call of the
 // model's method over all its texts or pairs, one request after another,
 // and times the loop in this process from the first request to the last
 // result, so the harness charges the project for no hop. "single" times
@@ -86,6 +102,7 @@ const (
 	kindEmbed       = "embed"
 	kindLabelTokens = "label_tokens"
 	kindLabelPairs  = "label_pairs"
+	kindGenerate    = "generate"
 )
 
 const (
@@ -113,7 +130,7 @@ type options struct {
 func parseOptions() (options, error) {
 	var o options
 	flag.StringVar(&o.model, "model", "", "the model directory, as the publisher ships it")
-	flag.StringVar(&o.kind, "kind", "", "embed | label_tokens | label_pairs")
+	flag.StringVar(&o.kind, "kind", "", "embed | label_tokens | label_pairs | generate")
 	flag.IntVar(&o.limit, "limit", 0, "the token limit a text or pair is held to, special tokens included; label_tokens: the window")
 	flag.IntVar(&o.dimension, "dimension", 0, "embed: the dimension the model must yield")
 	flag.StringVar(&o.queryPrefix, "query-prefix", "", "embed: the prefix of a query text")
@@ -132,6 +149,12 @@ func parseOptions() (options, error) {
 	}
 	if o.model == "" {
 		return o, errors.New("--model is required")
+	}
+	if o.kind == kindGenerate {
+		if o.limit != 0 {
+			return o, errors.New("--limit is no setting of a generative model: a request's prompt and max_tokens are held to the model's context")
+		}
+		return o, nil
 	}
 	if o.limit <= 0 {
 		return o, errors.New("--limit must be positive")
@@ -156,22 +179,33 @@ func parseOptions() (options, error) {
 		}
 	case kindLabelPairs:
 	default:
-		return o, fmt.Errorf("--kind %q is not embed, label_tokens or label_pairs", o.kind)
+		return o, fmt.Errorf("--kind %q is not embed, label_tokens, label_pairs or generate", o.kind)
 	}
 	return o, nil
 }
 
 // request is one line of a request set as the adapter forwards it.
 type request struct {
-	ID    string      `json:"id"`
-	Role  string      `json:"role,omitempty"`
-	Texts []string    `json:"texts,omitempty"`
-	Pairs [][2]string `json:"pairs,omitempty"`
+	ID           string         `json:"id"`
+	Role         string         `json:"role,omitempty"`
+	Texts        []string       `json:"texts,omitempty"`
+	Pairs        [][2]string    `json:"pairs,omitempty"`
+	Messages     []message      `json:"messages,omitempty"`
+	TemplateVars map[string]any `json:"template_vars,omitempty"`
+	MaxTokens    int            `json:"max_tokens,omitempty"`
+	Temperature  float64        `json:"temperature,omitempty"`
+}
+
+// message is one message of a generation request.
+type message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
 }
 
 type command struct {
-	Op       string    `json:"op"`
-	Requests []request `json:"requests,omitempty"`
+	Op        string     `json:"op"`
+	Requests  []request  `json:"requests,omitempty"`
+	Sequences [][]uint32 `json:"sequences,omitempty"`
 }
 
 func main() {
@@ -252,7 +286,7 @@ func run() error {
 			if err := reply(map[string]any{"ok": true, "version": asirl.Version(), "chip_class": model.chipClass().String(), "settings": model.settings(), "details": details(o, model.loaded())}); err != nil {
 				return err
 			}
-		case "run", "single", "results":
+		case "run", "single", "results", "first_piece", "scores":
 			if model == nil {
 				if err := fail(fmt.Errorf("%s before load", cmd.Op)); err != nil {
 					return err
@@ -322,7 +356,13 @@ func newGroup(o options) (group, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", o.model, err)
 	}
+	if kind := model.Kind().String(); kind != o.kind {
+		model.Close()
+		return nil, fmt.Errorf("%s is a model of the kind %s, not %s", o.model, kind, o.kind)
+	}
 	switch o.kind {
+	case kindGenerate:
+		return &generator{o: o, model: model}, nil
 	case kindEmbed:
 		if model.Dimension() != o.dimension {
 			model.Close()
@@ -336,8 +376,12 @@ func newGroup(o options) (group, error) {
 	}
 }
 
-// serve carries out run, single and results over the requests.
+// serve carries out run, single and results over the requests, and for a
+// generative model run, first_piece and scores.
 func serve(model group, cmd command) (any, error) {
+	if g, ok := model.(*generator); ok {
+		return g.serve(cmd)
+	}
 	switch cmd.Op {
 	case "run":
 		started := time.Now()
@@ -536,6 +580,166 @@ func (l *labeller) chipClass() asirl.ChipClass {
 
 func (l *labeller) loaded() *asirl.Model {
 	return l.model
+}
+
+// --- The generative model --------------------------------------------------------
+
+type generator struct {
+	o     options
+	model *asirl.Model
+}
+
+// prompt is the request's conversation as the package takes it.
+func (g *generator) prompt(r request) (asirl.Prompt, error) {
+	if len(r.Messages) == 0 {
+		return asirl.Prompt{}, errors.New("no messages")
+	}
+	messages := make([]asirl.Message, 0, len(r.Messages))
+	for _, m := range r.Messages {
+		messages = append(messages, asirl.Message{Role: m.Role, Content: m.Content})
+	}
+	return asirl.Prompt{Messages: messages, Variables: r.TemplateVars}, nil
+}
+
+// generateOptions are a request's options: its temperature (the sampler's
+// seed fixed at 0, so a run at a temperature above 0 is repeatable) and
+// max_tokens, with the end token not ending the generation (the token rule).
+func (g *generator) generateOptions(r request) (*asirl.GenerateOptions, error) {
+	if r.MaxTokens <= 0 {
+		return nil, errors.New("max_tokens must be positive")
+	}
+	return &asirl.GenerateOptions{Temperature: float32(r.Temperature), MaxTokens: r.MaxTokens, IgnoreEndToken: true}, nil
+}
+
+func (g *generator) serve(cmd command) (any, error) {
+	switch cmd.Op {
+	case "run":
+		started := time.Now()
+		outcomes := make([]map[string]any, 0, len(cmd.Requests))
+		for _, r := range cmd.Requests {
+			outcome, err := g.generate(r)
+			if err != nil {
+				return nil, fmt.Errorf("request %s: %w", r.ID, err)
+			}
+			outcomes = append(outcomes, outcome)
+		}
+		return map[string]any{"ok": true, "seconds": time.Since(started).Seconds(), "outcomes": outcomes}, nil
+	case "first_piece":
+		seconds := make([]float64, 0, len(cmd.Requests))
+		for _, r := range cmd.Requests {
+			elapsed, err := g.firstPiece(r)
+			if err != nil {
+				return nil, fmt.Errorf("request %s: %w", r.ID, err)
+			}
+			seconds = append(seconds, elapsed)
+		}
+		return map[string]any{"ok": true, "seconds": seconds}, nil
+	case "scores":
+		tokens := make([][]uint32, 0, len(cmd.Sequences))
+		for index, sequence := range cmd.Sequences {
+			next, err := g.model.Score(sequence)
+			if err != nil {
+				return nil, fmt.Errorf("sequence %d: %w", index, err)
+			}
+			tokens = append(tokens, next)
+		}
+		return map[string]any{"ok": true, "tokens": tokens}, nil
+	}
+	return nil, fmt.Errorf("%s is no operation of a generative model; it serves run, first_piece and scores", cmd.Op)
+}
+
+// generate is one request through Generate, with its outcome.
+func (g *generator) generate(r request) (map[string]any, error) {
+	prompt, err := g.prompt(r)
+	if err != nil {
+		return nil, err
+	}
+	options, err := g.generateOptions(r)
+	if err != nil {
+		return nil, err
+	}
+	generated, err := g.model.Generate(prompt, options)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"id":               r.ID,
+		"prompt_tokens":    generated.PromptTokens,
+		"generated_tokens": generated.Tokens,
+		"stop_cause":       generated.StopCause.String(),
+		"details":          map[string]any{"generated_bytes": len(generated.Text)},
+	}, nil
+}
+
+// firstPiece streams one request until its first non-empty piece and
+// returns the seconds from the start of the request to it.
+func (g *generator) firstPiece(r request) (float64, error) {
+	started := time.Now()
+	prompt, err := g.prompt(r)
+	if err != nil {
+		return 0, err
+	}
+	options, err := g.generateOptions(r)
+	if err != nil {
+		return 0, err
+	}
+	stream, err := g.model.GenerateStream(prompt, options)
+	if err != nil {
+		return 0, err
+	}
+	defer stream.Close()
+	for {
+		piece, done, err := stream.Next()
+		if err != nil {
+			return 0, err
+		}
+		if done {
+			return 0, fmt.Errorf("no token of %d has a non-empty piece", r.MaxTokens)
+		}
+		if piece != "" {
+			return time.Since(started).Seconds(), nil
+		}
+	}
+}
+
+func (g *generator) compute(request, bool) error {
+	return errors.New("a generative model serves run, first_piece and scores")
+}
+
+func (g *generator) results(request) ([]map[string]any, error) {
+	return nil, errors.New("a generative model serves run, first_piece and scores")
+}
+
+func (g *generator) settings() map[string]any {
+	return map[string]any{
+		"kind":      kindGenerate,
+		"interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Generate call per request, GenerateStream for the first piece, Score for the most likely tokens",
+		"device":    "the default Metal device",
+		"template":  "the model's chat_template.jinja rendered by the runtime's own template interpreter, the assistant's turn opened, the special tokens of tokenizer_config.json and the request's template_vars as variables",
+		"tokenizer": "the model's tokenizer.json, read by the runtime; the rendered prompt tokenised without special tokens added",
+		"sampling": map[string]any{
+			"temperature": "the request's; 0 is greedy, the token with the highest score, the lowest id on an exact tie (runtime/src/pipeline/sampler.rs)",
+			"seed":        0,
+		},
+		"loop":         "the runtime's own over the backend's decode seam: one prompt pass, then one step per generated token (runtime/src/pipeline/generate.rs)",
+		"token_rule":   "the option to continue past the end token set: every request generates exactly max_tokens tokens and stops on the limit",
+		"first_piece":  "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+		"scores":       "the most likely next token after every position of a sequence from one prompt pass (Score)",
+		"memory_limit": "the machine's own figure",
+		"build":        asirl.Build(),
+	}
+}
+
+func (g *generator) close() {
+	_ = g.model.Close()
+}
+
+func (g *generator) chipClass() asirl.ChipClass {
+	return g.model.ChipClass()
+}
+
+func (g *generator) loaded() *asirl.Model {
+	return g.model
 }
 
 // --- The pair classifier ---------------------------------------------------------

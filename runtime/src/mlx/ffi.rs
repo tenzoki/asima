@@ -504,4 +504,17 @@ unsafe extern "C" {
     pub fn mlx_negative(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
     /// The index of the largest element along `axis`, the first on a tie.
     pub fn mlx_argmax_axis(res: *mut mlx_array, a: mlx_array, axis: c_int, keepdims: bool, s: mlx_stream) -> c_int;
+    /// The key of MLX's random generator for `seed` (`random.h`).
+    pub fn mlx_random_key(res: *mut mlx_array, seed: u64) -> c_int;
+    /// One draw along `axis` from the softmax of `logits`, under `key`
+    /// (`random.h`): MLX's categorical sampling, which the generation loop
+    /// never calls; `runtime/tests/sampler_cost.rs` measures asirl's own
+    /// sampler against it (plan step 53).
+    pub fn mlx_random_categorical(
+        res: *mut mlx_array,
+        logits: mlx_array,
+        axis: c_int,
+        key: mlx_array,
+        s: mlx_stream,
+    ) -> c_int;
 }

@@ -49,3 +49,18 @@ The GPU stages of the same timed pass, as shares of the GPU total: the four `lin
 The two Qwen3-Embedding-0.6B rows were measured on the own Qwen3 decoder path, which layer plan step 15 removed together with its `q/k head norm` stage timer; the model is served by the llama.cpp path since, and the rows stand as the record of 2026-11-13.
 
 For the three label models the kernel bound's stage split over the same request sets (an fp32 pass with random weights, `bench/results/kernel-bounds/encoders.json`) puts the products at 73 percent and the attention at 24 to 25 percent on the two token-label models with their 512-token windows, and the products at 92 percent on the zero-shot classifier.
+
+## The choice of the next token in generation
+
+Plan step 53 runs the generation loop on the CPU between two decode steps: the decoder's `step` returns the float32 scores of the whole vocabulary to the host, the runtime's own sampler (`runtime/src/pipeline/sampler.rs`) picks the next token, the stop matcher (`runtime/src/pipeline/stop.rs`) and the streaming decoder of the tokenizer turn it into a piece. No backend's sampler is called. `runtime/tests/sampler_cost.rs` times that choice against MLX's own sampling primitive, mlx-c's `mlx_random_categorical` (and `mlx_argmax_axis` for the greedy case), over one row of fixed pseudo-random scores of each generative model's vocabulary, each figure the median of 200 picks after ten warm-up picks (`cargo test --offline --release --test sampler_cost -- --nocapture`, 2026-11-25, M2 Max, one-minute load average 2.57 at the start, library build `0.1.0+268b879d536e.dirty`):
+
+| Way to pick | qwen3.5-9b, 248 320 scores | ministral-3-14b, 131 072 scores |
+|---|---|---|
+| CPU, greedy (temperature 0) | 162 µs | 123 µs |
+| CPU, draw at temperature 1 over the whole vocabulary | 956 µs | 517 µs |
+| CPU, draw at temperature 1 with top-k 40 and top-p 0.95 | 435 µs | 222 µs |
+| MLX categorical, the scores copied from the host | 415 µs | 296 µs |
+| MLX argmax, the scores copied from the host | 232 µs | 193 µs |
+| MLX categorical over scores already on the device | 433 µs | 347 µs |
+
+The CPU draw figures include a copy of the score row (about 1 MB for the 9B), which the loop does not make; the MLX figures include building the array, the evaluation on the GPU and the read-back of the index. Greedy decoding, which every request set and the token rule use, costs 0.12 to 0.16 ms per token on the CPU, below the MLX argmax over the same scores; a draw over the whole vocabulary is the one case where the CPU is slower than MLX's primitive, by about 0.5 ms per token on the 9B, and a draw with top-k is faster again. Against a decode step of the 9B, tens of milliseconds, each is under a few percent, so the choice stays on the CPU, where the loop owns the scores in any case. The measurement decides nothing and moves no stage.

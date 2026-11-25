@@ -35,7 +35,7 @@
 //! A Rust type is spelled in C through one table ([`c_spelling`]): `c_int`
 //! as `int`, `c_char` as `char`, `c_void` as `void`, `f32` as `float`, `f64`
 //! as `double`, `usize` as `size_t`, `u16` as `uint16_t`, `u8` as
-//! `uint8_t`, the handles and
+//! `uint8_t`, `u64` as `uint64_t`, the handles and
 //! aliases by name, pointers from the inside out, and `Option<unsafe extern
 //! "C" fn(<args>)>` as `void(*)(<args>)`. Both spellings are compared with
 //! every blank removed. A header's `const` on a by-value parameter (`const
@@ -314,6 +314,7 @@ fn c_spelling(rust_type: &str) -> String {
         "usize" => "size_t",
         "u16" => "uint16_t",
         "u8" => "uint8_t",
+        "u64" => "uint64_t",
         "bool" => "bool",
         other => other,
     };
