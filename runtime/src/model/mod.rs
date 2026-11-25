@@ -126,10 +126,15 @@
 //! file: it reads the configuration and the weight headers, takes the
 //! recipe, and opens the file or builds it, with the budget's build term
 //! checked on a miss before the build starts (`crate::weights::budget`, `#
-//! The build`) and the shader library set before MLX is reached. A load of
-//! either family is still refused as not yet supported ([`positions_of`])
-//! until the MLX model code of the layer plan's step 21 calls it; until
-//! then the tests reach it directly (`runtime/tests/mlx_cache.rs`).
+//! The build`) and the shader library set before MLX is reached. The load
+//! of either family over MLX calls it (`load_mlx_generate`, layer plan step
+//! 21): the budget is checked first with the generative terms
+//! (`crate::weights::budget`, `# The generative MLX path`) at
+//! [`generate_context`] positions, then the file is opened or built, its
+//! tensors copied into MLX arrays, and the family's decoder bound over them
+//! (`crate::mlx::decoder`); [`Model::decoder`] gives its two calls, and the
+//! encoders' calls are refused on it. Ministral's llama.cpp path is still
+//! refused by the route as not yet supported (layer plan step 22).
 
 pub mod encoder_bert;
 pub mod encoder_gte;
@@ -149,8 +154,11 @@ use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
 use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
 use crate::mlx::cache_build::{BuildReport, MlxQuantisedFile};
+use crate::mlx::decoder::{Bound, DecoderMlx, GENERATE_CONTEXT, TensorFile};
+use crate::mlx::decoder_mistral::DecoderMistral;
+use crate::mlx::decoder_qwen35::DecoderQwen35;
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
-use crate::mlx::recipe::Recipe;
+use crate::mlx::recipe::{NVFP4MO_MXFP8, Recipe};
 use crate::pipeline::timers::Timers;
 use crate::pipeline::{EmbedOptions, EmbedResult, LabelOptions, LabelPairsResult, LabelTokensResult};
 use crate::route::{Reason, Route, Table};
@@ -205,44 +213,79 @@ impl Backend {
     /// `crate::route` holds the three to the capability list the routing
     /// table carries from the generator. `xlm-token` is wtpsplit's name for
     /// the XLM-RoBERTa encoder (`crate::config`). `qwen3` is the llama.cpp
-    /// path's alone; the two generative families are refused before the
-    /// backend is asked (`not_yet`).
+    /// path's alone; the two generative families are the MLX path's (layer
+    /// plan step 21), and Ministral's llama.cpp path is admitted ahead of
+    /// its code by the routing table's pending list (`crate::route`).
     #[must_use]
     pub fn model_types(self) -> &'static [&'static str] {
         match self {
             Backend::Own => &["bert", "xlm-roberta", "xlm-token", "gte"],
-            Backend::Mlx => &["bert", "xlm-roberta", "xlm-token"],
+            Backend::Mlx => &["bert", "xlm-roberta", "xlm-token", "qwen3_5", "mistral3"],
             Backend::LlamaCpp => &["qwen3"],
         }
     }
 
     /// The kinds of model the backend answers, by the names of the request
-    /// sets: `embed`, `label_tokens`, `label_pairs` ([`kind_name`]).
+    /// sets: `embed`, `label_tokens`, `label_pairs`, `generate`
+    /// ([`model_kind`]); the union of [`Backend::kinds_of`] over its
+    /// families.
     #[must_use]
     pub fn kinds(self) -> &'static [&'static str] {
         match self {
-            Backend::Own | Backend::Mlx => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS],
+            Backend::Own => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS],
+            Backend::Mlx => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS, KIND_GENERATE],
             Backend::LlamaCpp => &[KIND_EMBED],
         }
     }
 
-    /// The weights the backend offers for an encoder: `f16`, the one
-    /// configuration every encoder path runs (the own path's measured
-    /// options, the MLX path's fp16 copy, the llama.cpp path's f16 GGUF).
+    /// The weights the backend offers, the union of [`Backend::weights_of`]
+    /// over its families: `f16`, the one configuration every encoder path
+    /// runs (the own path's measured options, the MLX path's fp16 copy, the
+    /// llama.cpp path's f16 GGUF), and on the MLX path the one quantised
+    /// configuration of each generative family.
     #[must_use]
     pub fn weights(self) -> &'static [&'static str] {
         match self {
-            Backend::Own | Backend::Mlx | Backend::LlamaCpp => &["f16"],
+            Backend::Own | Backend::LlamaCpp => &["f16"],
+            Backend::Mlx => &["f16", NVFP4MO_MXFP8, MISTRAL_MLX_WEIGHTS],
+        }
+    }
+
+    /// The kinds the backend answers `model_type` as: `generate` for the
+    /// generative families on the MLX path, else the backend's encoder
+    /// kinds. Keyed by family as the generator's groups are
+    /// (`bench/harness/manifest.py`, `BACKEND_MODEL_CODE`).
+    #[must_use]
+    pub fn kinds_of(self, model_type: &str) -> &'static [&'static str] {
+        match (self, model_type) {
+            (Backend::Mlx, "qwen3_5" | "mistral3") => &[KIND_GENERATE],
+            (Backend::Own | Backend::Mlx, _) => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS],
+            (Backend::LlamaCpp, _) => &[KIND_EMBED],
+        }
+    }
+
+    /// The weights the backend offers `model_type` in, the first its
+    /// default: on the MLX path `nvfp4mo_mxfp8` for `qwen3_5` and `q8_g64`
+    /// for `mistral3`, the configurations their cached files are built in
+    /// (`crate::mlx::recipe`), else `f16`. A weights name is a family's
+    /// own: `nvfp4mo_mxfp8` is no weights of `bert`.
+    #[must_use]
+    pub fn weights_of(self, model_type: &str) -> &'static [&'static str] {
+        match (self, model_type) {
+            (Backend::Mlx, "qwen3_5") => &[NVFP4MO_MXFP8],
+            (Backend::Mlx, "mistral3") => &[MISTRAL_MLX_WEIGHTS],
+            _ => &["f16"],
         }
     }
 
     /// Whether the backend has model code for `config` (module header, `#
     /// The backend`): its `model_type` among [`Backend::model_types`] and its
-    /// kind among [`Backend::kinds`]; `Ok` where it has, else the error
-    /// naming both.
+    /// kind among [`Backend::kinds_of`] that family; `Ok` where it has, else
+    /// the error naming both.
     pub fn serves(self, config: &ModelConfig) -> Result<(), Error> {
-        let kind = kind_name(&config.head);
-        if self.model_types().contains(&config.model_type.as_str()) && self.kinds().contains(&kind) {
+        let kind = model_kind(config);
+        let model_type = config.model_type.as_str();
+        if self.model_types().contains(&model_type) && self.kinds_of(model_type).contains(&kind) {
             return Ok(());
         }
         Err(Error::unsupported(format!(
@@ -255,13 +298,19 @@ impl Backend {
         )))
     }
 
-    /// The weights a load over this backend runs: `requested` where the
-    /// caller names one the backend offers, else `routed` (the routing
-    /// entry's) where given, else the first the backend offers. A name it
+    /// The weights a load of `model_type` over this backend runs:
+    /// `requested` where the caller names one the backend offers the
+    /// family in, else `routed` (the routing entry's) where given, else the
+    /// first it offers the family in ([`Backend::weights_of`]). A name it
     /// does not offer is [`Code::Argument`](crate::error::Code::Argument)
     /// naming what it offers.
-    pub fn weights_for(self, requested: Option<&str>, routed: Option<&str>) -> Result<&'static str, Error> {
-        let offered = self.weights();
+    pub fn weights_for(
+        self,
+        model_type: &str,
+        requested: Option<&str>,
+        routed: Option<&str>,
+    ) -> Result<&'static str, Error> {
+        let offered = self.weights_of(model_type);
         let (name, whose) = match (requested, routed) {
             (Some(name), _) => (name, "the load option weights"),
             (None, Some(name)) => (name, "the routing entry"),
@@ -269,7 +318,7 @@ impl Backend {
         };
         offered.iter().copied().find(|weights| *weights == name).ok_or_else(|| {
             Error::argument(format!(
-                "{whose} names the weights \"{name}\"; the backend {} offers {}",
+                "{whose} names the weights \"{name}\"; the backend {} offers {} for model_type {model_type}",
                 self.name(),
                 offered.join(", ")
             ))
@@ -283,8 +332,14 @@ pub const KIND_EMBED: &str = "embed";
 pub const KIND_LABEL_TOKENS: &str = "label_tokens";
 /// A sequence classifier, called with pairs.
 pub const KIND_LABEL_PAIRS: &str = "label_pairs";
+/// A generative model.
+pub const KIND_GENERATE: &str = "generate";
 
-/// The kind a model of this head answers.
+/// The configuration of the 14B's MLX path, `q8_g64`
+/// (`crate::mlx::recipe`, `AFFINE`).
+const MISTRAL_MLX_WEIGHTS: &str = "q8_g64";
+
+/// The kind a model of this head answers, for an encoder.
 #[must_use]
 pub fn kind_name(head: &Head) -> &'static str {
     match head {
@@ -292,6 +347,19 @@ pub fn kind_name(head: &Head) -> &'static str {
         Head::TokenLabels(_) => KIND_LABEL_TOKENS,
         Head::SequenceLabels(_) => KIND_LABEL_PAIRS,
     }
+}
+
+/// Whether `config` is a generative model: Qwen3.5 or Ministral 3.
+#[must_use]
+pub fn is_generative(config: &ModelConfig) -> bool {
+    matches!(config.architecture, Architecture::Qwen3_5(_) | Architecture::Mistral3(_))
+}
+
+/// The kind `config` answers: `generate` for a generative model, else the
+/// kind of its head ([`kind_name`]).
+#[must_use]
+pub fn model_kind(config: &ModelConfig) -> &'static str {
+    if is_generative(config) { KIND_GENERATE } else { kind_name(&config.head) }
 }
 
 /// What a caller may set when loading.
@@ -463,6 +531,11 @@ pub enum ModelPath {
     /// path and the cache`); the embed pipeline runs it through its own
     /// call per batch.
     EmbedderLlama(EmbedderLlama),
+    /// A generative model over MLX, loaded from the cached quantised file
+    /// (layer plan step 21, `crate::mlx::decoder`): Qwen3.5 and Ministral 3.
+    /// No pipeline of the encoders runs it; [`Model::decoder`] gives its two
+    /// calls.
+    DecoderMlx(Box<DecoderMlx>),
 }
 
 impl ModelPath {
@@ -474,6 +547,7 @@ impl ModelPath {
             ModelPath::EncoderGte(path) => path.shape(),
             ModelPath::EncoderBertMlx(path) => path.shape(),
             ModelPath::EmbedderLlama(path) => path.shape(),
+            ModelPath::DecoderMlx(path) => path.shape(),
         }
     }
 
@@ -485,6 +559,7 @@ impl ModelPath {
             ModelPath::EncoderGte(path) => path.options(),
             ModelPath::EncoderBertMlx(path) => path.options(),
             ModelPath::EmbedderLlama(path) => path.options(),
+            ModelPath::DecoderMlx(path) => path.options(),
         }
     }
 
@@ -496,7 +571,10 @@ impl ModelPath {
     pub fn head(&self) -> Option<&HeadPath> {
         match self {
             ModelPath::EncoderBert(path) => path.head(),
-            ModelPath::EncoderGte(_) | ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => None,
+            ModelPath::EncoderGte(_)
+            | ModelPath::EncoderBertMlx(_)
+            | ModelPath::EmbedderLlama(_)
+            | ModelPath::DecoderMlx(_) => None,
         }
     }
 
@@ -508,6 +586,7 @@ impl ModelPath {
             ModelPath::EncoderBert(path) => path.own_weight_bytes(),
             ModelPath::EncoderGte(path) => path.own_weight_bytes(),
             ModelPath::EncoderBertMlx(path) => path.own_weight_bytes(),
+            ModelPath::DecoderMlx(path) => path.own_weight_bytes(),
             ModelPath::EmbedderLlama(_) => 0,
         }
     }
@@ -517,7 +596,7 @@ impl ModelPath {
     /// methods instead.
     fn no_metal_pipelines() -> Error {
         Error::internal(
-            "the MLX and the llama.cpp path have no Metal pipelines; crate::pipeline runs them through EncoderBertMlx and EmbedderLlama and never reaches this",
+            "the MLX and the llama.cpp path have no Metal pipelines; crate::pipeline runs them through EncoderBertMlx and EmbedderLlama, Model::load refuses a generative model to them, and none reaches this",
         )
     }
 
@@ -549,6 +628,10 @@ impl ModelPath {
                 let shape = path.shape();
                 WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
             }
+            ModelPath::DecoderMlx(path) => {
+                let shape = path.shape();
+                WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
+            }
         }
     }
 
@@ -559,7 +642,7 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.buffers(files),
             ModelPath::EncoderGte(path) => path.buffers(files),
-            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => files,
+            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) | ModelPath::DecoderMlx(_) => files,
         }
     }
 
@@ -572,7 +655,9 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
-            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => Err(Self::no_metal_pipelines()),
+            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) | ModelPath::DecoderMlx(_) => {
+                Err(Self::no_metal_pipelines())
+            }
         }
     }
 
@@ -581,7 +666,9 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
             ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
-            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) => Err(Self::no_metal_pipelines()),
+            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) | ModelPath::DecoderMlx(_) => {
+                Err(Self::no_metal_pipelines())
+            }
         }
     }
 }
@@ -637,11 +724,18 @@ impl Model {
         // An embedder's pooling stands in its sentence-transformers files; a
         // classifier's head stands in its class name and it ships no such
         // files (the three label models of the set, read on 2026-11-13).
-        let modules = if config.head == Head::None { Some(SentenceModules::read(dir)?) } else { None };
+        // A generative model ships neither; its token limit is the context
+        // its load is sized for (`crate::mlx::decoder`, GENERATE_CONTEXT).
+        let generative = is_generative(&config);
+        let modules = if config.head == Head::None && !generative { Some(SentenceModules::read(dir)?) } else { None };
         // The sequences the position table takes: XLM-RoBERTa's offset
         // leaves `pad_token_id + 1` rows unused at its start.
         let usable = positions.saturating_sub(position_offset as usize).max(1);
-        let token_limit = modules.as_ref().and_then(|modules| modules.max_seq_length).unwrap_or(usable).min(usable);
+        let token_limit = if generative {
+            generate_context(positions)
+        } else {
+            modules.as_ref().and_then(|modules| modules.max_seq_length).unwrap_or(usable).min(usable)
+        };
 
         // The route: the caller's override, else the entry of the device's
         // chip class, else the family rule (module header, `# The backend`).
@@ -650,7 +744,15 @@ impl Model {
         let route = route_load(crate::route::embedded()?, chip_class, dir, &config, options)
             .map_err(|error| error.in_file(dir))?;
         let variants = select_variants(&route, chip_class, options)?;
-        let parts = Parts { dir, config: &config, position_offset, positions, options, modules: modules.as_ref() };
+        let parts = Parts {
+            dir,
+            config: &config,
+            position_offset,
+            positions,
+            options,
+            modules: modules.as_ref(),
+            weights_name: route.weights,
+        };
         let Loaded { path, weights, libraries, kernels, cache_state, cache_build_seconds } =
             load_over(route.backend, &parts, weights, &device, variants)
                 .map_err(|error| routed_failure(&error, &route, chip_class))?;
@@ -725,6 +827,7 @@ impl Model {
     pub fn backend_limits(&self) -> Option<MlxLimits> {
         match &self.path {
             ModelPath::EncoderBertMlx(path) => Some(path.limits()),
+            ModelPath::DecoderMlx(path) => Some(path.limits()),
             ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::EmbedderLlama(_) => None,
         }
     }
@@ -835,8 +938,31 @@ impl Model {
         &self.workspace
     }
 
+    /// The two calls of a generative model, `prompt` and `step`
+    /// (`crate::mlx::decoder`, `# The two calls`); `None` on an encoder.
+    #[must_use]
+    pub fn decoder(&self) -> Option<&DecoderMlx> {
+        match &self.path {
+            ModelPath::DecoderMlx(decoder) => Some(decoder),
+            _ => None,
+        }
+    }
+
+    /// Refuses `call`, an encoder's, on a generative model, which answers
+    /// through [`Model::decoder`].
+    fn encoder(&self, call: &str) -> Result<(), Error> {
+        if is_generative(&self.config) {
+            return Err(Error::unsupported(format!(
+                "{} is a generative model: it answers prompt and step (Model::decoder), and {call} is an encoder's call",
+                self.config.model_type
+            )));
+        }
+        Ok(())
+    }
+
     /// Embeds `texts`: the pipeline of [`crate::pipeline::embed`].
     pub fn embed(&self, texts: &[&str], options: &EmbedOptions) -> Result<EmbedResult, Error> {
+        self.encoder("embed")?;
         crate::pipeline::embed::embed(self, texts, options)
     }
 
@@ -849,12 +975,14 @@ impl Model {
         options: &EmbedOptions,
         timers: &mut Timers,
     ) -> Result<EmbedResult, Error> {
+        self.encoder("embed")?;
         crate::pipeline::embed::embed_timed(self, texts, options, timers)
     }
 
     /// Labels every token of `texts`: the pipeline of
     /// [`crate::pipeline::label_tokens`].
     pub fn label_tokens(&self, texts: &[&str], options: &LabelOptions) -> Result<LabelTokensResult, Error> {
+        self.encoder("label_tokens")?;
         crate::pipeline::label_tokens::label_tokens(self, texts, options)
     }
 
@@ -866,6 +994,7 @@ impl Model {
         options: &LabelOptions,
         timers: &mut Timers,
     ) -> Result<LabelTokensResult, Error> {
+        self.encoder("label_tokens")?;
         crate::pipeline::label_tokens::label_tokens_timed(self, texts, options, timers)
     }
 
@@ -877,12 +1006,14 @@ impl Model {
         options: &LabelOptions,
         timers: &mut Timers,
     ) -> Result<LabelPairsResult, Error> {
+        self.encoder("label_pairs")?;
         crate::pipeline::label_pairs::label_pairs_timed(self, pairs, options, timers)
     }
 
     /// Labels every pair of `pairs`: the pipeline of
     /// [`crate::pipeline::label_pairs`].
     pub fn label_pairs(&self, pairs: &[(&str, &str)], options: &LabelOptions) -> Result<LabelPairsResult, Error> {
+        self.encoder("label_pairs")?;
         crate::pipeline::label_pairs::label_pairs(self, pairs, options)
     }
 
@@ -890,6 +1021,7 @@ impl Model {
     /// (entry 0) and after each layer (entry `n`), each `ids.len() × width`
     /// row-major: the bring-up through the levels.
     pub fn hidden_states(&self, ids: &[u32]) -> Result<Vec<Vec<f32>>, Error> {
+        self.encoder("hidden_states")?;
         crate::pipeline::embed::hidden_states(self, ids)
     }
 }
@@ -911,18 +1043,19 @@ pub fn positions_of(config: &ModelConfig) -> Result<(usize, u32), Error> {
         // graph for Qwen3); no table, no offset.
         Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
         Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
-        // The layer plan's steps bring the generative paths up: L21 the MLX
-        // path of both families, L22 Ministral's llama.cpp path.
-        Architecture::Mistral3(_) => return Err(not_yet(config, "L21 (mlx) and L22 (llamacpp)")),
-        Architecture::Qwen3_5(_) => return Err(not_yet(config, "L21")),
+        // The generative models' positions are rotations too. Their MLX path
+        // is layer plan step 21's; Ministral's llama.cpp path, L22's, is
+        // refused by the route as not yet supported (`crate::route`).
+        Architecture::Mistral3(mistral) => (mistral.decoder.max_position_embeddings, 0),
+        Architecture::Qwen3_5(qwen) => (qwen.decoder.max_position_embeddings, 0),
     })
 }
 
-fn not_yet(config: &ModelConfig, step: &str) -> Error {
-    Error::unsupported(format!(
-        "the model path for {} (class {}) is not yet supported by this build; the layer plan brings it up in {step}",
-        config.model_type, config.class
-    ))
+/// The positions a generative load is sized for: [`GENERATE_CONTEXT`], or
+/// fewer where the model was trained for fewer (`positions`).
+#[must_use]
+pub fn generate_context(positions: usize) -> usize {
+    GENERATE_CONTEXT.min(positions).max(1)
 }
 
 /// The route of a load of the model directory `dir`, whose parsed
@@ -982,6 +1115,8 @@ struct Parts<'a> {
     positions: usize,
     options: &'a LoadOptions,
     modules: Option<&'a SentenceModules>,
+    /// The weights the route runs.
+    weights_name: &'static str,
 }
 
 /// What a load over one backend gives the model.
@@ -1007,9 +1142,12 @@ fn load_over(
     device: &Device,
     variants: VariantSet,
 ) -> Result<Loaded, Error> {
-    let Parts { dir, config, position_offset, positions, options, modules } = *parts;
+    let Parts { dir, config, position_offset, positions, options, modules, .. } = *parts;
     if backend == Backend::Mlx {
         crate::mlx::set_shader_library(options.shader_library.as_deref())?;
+    }
+    if is_generative(config) {
+        return load_mlx_generate(backend, parts, weights, device, variants);
     }
 
     // The budget check, before any GPU buffer exists, with the terms of
@@ -1124,7 +1262,9 @@ fn load_own_path(
         Architecture::Qwen3(_) => {
             return Err(Backend::Own.serves(config).err().unwrap_or_else(|| Error::internal("served and refused")));
         }
-        Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => unreachable!("refused by Model::load"),
+        Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => {
+            unreachable!("load_over sends a generative model to load_mlx_generate")
+        }
     };
     // Every pipeline is made once here, so that a routine the GPU
     // cannot run fails the load and not the first call.
@@ -1214,27 +1354,7 @@ impl LlamaLoad {
         };
         let cached = self.cache.open_or_build_within(&request, &self.converter, &admit_build)?;
         drop(self.converter);
-        let decoder = &qwen.decoder;
-        let dimension = |name: &str, value: usize| -> Result<u32, Error> {
-            u32::try_from(value)
-                .ok()
-                .filter(|&value| value > 0)
-                .ok_or_else(|| Error::format(format!("{name} is {value}, which the model path cannot take")))
-        };
-        let shape = BertShape {
-            width: dimension("hidden_size", decoder.hidden_size)?,
-            heads: dimension("num_attention_heads", decoder.num_attention_heads)?,
-            head_dim: dimension("head_dim", decoder.head_dim)?,
-            intermediate: dimension("intermediate_size", decoder.intermediate_size)?,
-            layers: dimension("num_hidden_layers", decoder.num_hidden_layers)?,
-            vocab: dimension("vocab_size", decoder.vocab_size)?,
-            positions: dimension("max_position_embeddings", decoder.max_position_embeddings)?,
-            types: 0,
-            position_offset: 0,
-            eps: decoder.rms_norm_eps as f32,
-            activation: encoder_bert::activation_of(decoder.hidden_act),
-            dtype: crate::gpu::routines::linear::WeightDtype::F16,
-        };
+        let shape = decoder_shape(&qwen.decoder, crate::gpu::routines::linear::WeightDtype::F16)?;
         let embedder = EmbedderLlama::load(&cached.path, shape, self.settings, modules.normalise)?;
         let reported = embedder.buffers();
         budget.admit(&self.need.with_reported_buffers(reported.kv, reported.compute, reported.output)).map_err(
@@ -1247,6 +1367,34 @@ impl LlamaLoad {
         )?;
         Ok((ModelPath::EmbedderLlama(embedder), cached.state, cached.build_seconds))
     }
+}
+
+/// A decoder's dimensions in the form the model reports them: no token
+/// types and no position offset, the weights of type `dtype`.
+fn decoder_shape(
+    decoder: &crate::config::DecoderConfig,
+    dtype: crate::gpu::routines::linear::WeightDtype,
+) -> Result<BertShape, Error> {
+    let dimension = |name: &str, value: usize| -> Result<u32, Error> {
+        u32::try_from(value)
+            .ok()
+            .filter(|&value| value > 0)
+            .ok_or_else(|| Error::format(format!("{name} is {value}, which the model path cannot take")))
+    };
+    Ok(BertShape {
+        width: dimension("hidden_size", decoder.hidden_size)?,
+        heads: dimension("num_attention_heads", decoder.num_attention_heads)?,
+        head_dim: dimension("head_dim", decoder.head_dim)?,
+        intermediate: dimension("intermediate_size", decoder.intermediate_size)?,
+        layers: dimension("num_hidden_layers", decoder.num_hidden_layers)?,
+        vocab: dimension("vocab_size", decoder.vocab_size)?,
+        positions: dimension("max_position_embeddings", decoder.max_position_embeddings)?,
+        types: 0,
+        position_offset: 0,
+        eps: decoder.rms_norm_eps as f32,
+        activation: encoder_bert::activation_of(decoder.hidden_act),
+        dtype,
+    })
 }
 
 /// The model's name in a cached file's name: the model directory's own
@@ -1351,6 +1499,86 @@ fn load_mlx_path(
     let dtype = weights.tensor(&format!("{prefix}{}", EncoderBertMlx::WORD_TABLE))?.weight_dtype();
     let shape = BertShape::of(encoder, position_offset, dtype)?;
     Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, &config.head, weights, mask_form, limits)?))
+}
+
+/// What binds a family's stack over the cached file's tensors, on the
+/// decoder's stream.
+type Bind<'a> = Box<dyn FnOnce(&TensorFile, &crate::mlx::Stream) -> Result<Bound, Error> + 'a>;
+
+/// The MLX path of a generative model (layer plan step 21; module header,
+/// `# The quantised MLX file`): the budget checked with the generative
+/// terms at [`generate_context`] positions and the cached file's length the
+/// recipe gives, before the cache is touched; then the cached file opened
+/// or built ([`mlx_cached_file`], whose build term is checked on a miss),
+/// its tensors copied into MLX arrays one at a time, and the family's stack
+/// bound over them (`crate::mlx::decoder`).
+fn load_mlx_generate(
+    backend: Backend,
+    parts: &Parts<'_>,
+    weights: Weights,
+    device: &Device,
+    variants: VariantSet,
+) -> Result<Loaded, Error> {
+    let Parts { dir, config, positions, options, weights_name, .. } = *parts;
+    if backend != Backend::Mlx {
+        return Err(backend.serves(config).err().unwrap_or_else(|| {
+            Error::internal(format!("a generative model reached the load over {}", backend.name()))
+        }));
+    }
+    if options.path.is_some() {
+        return Err(Error::argument(
+            "the MLX decoders run the cached quantised file; the path options (ASIRL_PATH) do not apply to them",
+        ));
+    }
+    let context = generate_context(positions);
+    let (file_bytes, largest) = {
+        let recipe = Recipe::for_model(config, weights_name, &weights).map_err(|error| error.in_file(dir))?;
+        let largest = recipe
+            .outputs()
+            .iter()
+            .map(|spec| (spec.shape.iter().product::<usize>() * spec.dtype.element_size()) as u64)
+            .max()
+            .unwrap_or(0);
+        let name = cache_name(dir)?;
+        let sources: Vec<PathBuf> = weights.files().map(Path::to_path_buf).collect();
+        let format = MlxQuantisedFile::new(&weights, recipe);
+        let request = Request { model_name: &name, weights: weights_name, source_files: &sources };
+        (Cache::expected_len(&request, &format)?, largest)
+    };
+    let mut budget = Budget::of_machine()?;
+    if let Some(limit) = options.memory_limit {
+        budget = budget.cap(limit);
+    }
+    let (need, limits) =
+        Need::estimate_mlx_generate(config, file_bytes, largest, context, cache_rule()?, budget.available())?;
+    budget.admit(&need)?;
+
+    let libraries = Libraries::compile(device, variants)?;
+    let cached = mlx_cached_file(dir, weights_name, options)?;
+    let path = &cached.cached.path;
+    let file = TensorFile::open(path)?;
+    let dtype = crate::gpu::routines::linear::WeightDtype::Bf16;
+    let (shape, bind): (BertShape, Bind<'_>) = match &config.architecture {
+        Architecture::Qwen3_5(qwen) => (
+            decoder_shape(&qwen.decoder, dtype)?,
+            Box::new(|file, s| Ok(Bound::Qwen35(DecoderQwen35::load(qwen, file, s)?))),
+        ),
+        Architecture::Mistral3(mistral) => (
+            decoder_shape(&mistral.decoder, dtype)?,
+            Box::new(|file, s| Ok(Bound::Mistral(DecoderMistral::load(mistral, file, s)?))),
+        ),
+        _ => return Err(Error::internal("a generative load of an encoder")),
+    };
+    let decoder = DecoderMlx::new(&file, shape, context, limits, bind).map_err(|error| error.in_file(path))?;
+    drop(file);
+    Ok(Loaded {
+        path: ModelPath::DecoderMlx(Box::new(decoder)),
+        weights,
+        libraries,
+        kernels: Vec::new(),
+        cache_state: cached.cached.state,
+        cache_build_seconds: cached.cached.build_seconds,
+    })
 }
 
 #[cfg(test)]

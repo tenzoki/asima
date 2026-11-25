@@ -288,7 +288,11 @@ impl Table {
         let route = |backend: Backend, reason: Reason, routed: Option<&Member>| -> Result<Route, Error> {
             Ok(Route {
                 backend,
-                weights: backend.weights_for(requested, routed.map(|member| member.weights.as_str()))?,
+                weights: backend.weights_for(
+                    &config.model_type,
+                    requested,
+                    routed.map(|member| member.weights.as_str()),
+                )?,
                 reason,
                 member: member.map(|member| member.name.clone()),
                 apple9_kernels: routed.map(|member| member.apple9_kernels.clone()).unwrap_or_default(),
@@ -562,10 +566,11 @@ mod tests {
         "beta_slow": 1.0, "original_max_position_embeddings": 16384, "mscale": 1.0, "mscale_all_dim": 1.0,
         "llama_4_scaling_beta": 0.1}}, "vision_config": {"hidden_size": 1024}}"#;
 
-    /// A table in the generator's shape with the pending list of step 39 and
-    /// the four approved generative entries of layer step 20: the Qwen3.5
-    /// model on MLX on both classes, the Ministral model on llama.cpp on the
-    /// M2 class and on MLX on the M3 class.
+    /// A table in the generator's shape with the pending list layer step 21
+    /// left of step 39's (Ministral on llama.cpp, L22) and the four approved
+    /// generative entries of layer step 20: the Qwen3.5 model on MLX on both
+    /// classes, the Ministral model on llama.cpp on the M2 class and on MLX
+    /// on the M3 class.
     fn pending_fixture() -> Table {
         let qwen = crate::sha256::hex(QWEN3_5.as_bytes());
         let mistral = crate::sha256::hex(MISTRAL3.as_bytes());
@@ -576,9 +581,7 @@ mod tests {
         };
         let text = format!(
             r#"{{"schema": 1, "source": "a fixture", "capabilities": {{}},
-              "pending": {{"own": {{}},
-                "mlx": {{"qwen3_5": {{"kind": "generate", "weights": ["nvfp4mo_mxfp8"], "lifted_by": "L21"}},
-                         "mistral3": {{"kind": "generate", "weights": ["q8_g64"], "lifted_by": "L21"}}}},
+              "pending": {{"own": {{}}, "mlx": {{}},
                 "llamacpp": {{"mistral3": {{"kind": "generate", "weights": ["q8_0"], "lifted_by": "L22"}}}}}},
               "classes": {{
                 "m2": {{"machine": "apple-m2-max-64gb",
@@ -603,34 +606,75 @@ mod tests {
         error.reason().to_string()
     }
 
+    fn routed(text: &str, class: ChipClass, options: &LoadOptions) -> Route {
+        pending_fixture()
+            .choose(class, &config(text), &crate::sha256::hex(text.as_bytes()), options)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
     #[test]
-    fn a_member_the_pending_list_names_is_refused_as_not_yet_supported() {
-        let routed = LoadOptions::default();
+    fn a_generative_member_routed_to_mlx_loads_and_one_the_pending_list_names_is_refused_as_not_yet_supported() {
+        let options = LoadOptions::default();
         let text = |family: &str, backend: &str, step: &str| {
             format!(
                 "the model path for {family} over {backend} is not yet supported by this build; the routing entry admits it, and plan step {step} brings it up"
             )
         };
+        // Layer step 21 lifted the two MLX entries: each member's own
+        // entry routes, in its family's configuration.
         for class in [ChipClass::M2, ChipClass::M3] {
-            let reason = not_yet(QWEN3_5, class, &routed);
-            assert!(reason.starts_with("the routing entry of qwen3.5:9b on chip class"), "{reason}");
-            assert!(reason.ends_with(&text("qwen3_5", "mlx", "L21")), "{reason}");
+            let route = routed(QWEN3_5, class, &options);
+            assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Member, "nvfp4mo_mxfp8"));
         }
-        assert!(not_yet(MISTRAL3, ChipClass::M2, &routed).ends_with(&text("mistral3", "llamacpp", "L22")));
-        assert!(not_yet(MISTRAL3, ChipClass::M3, &routed).ends_with(&text("mistral3", "mlx", "L21")));
-        // By override: the named backend's pending entry, the same text.
+        let route = routed(MISTRAL3, ChipClass::M3, &options);
+        assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Member, "q8_g64"));
+        // Ministral on llama.cpp is still pending (L22).
+        let reason = not_yet(MISTRAL3, ChipClass::M2, &options);
+        assert!(reason.starts_with("the routing entry of ministral-3:14b on chip class m2"), "{reason}");
+        assert!(reason.ends_with(&text("mistral3", "llamacpp", "L22")), "{reason}");
+        // By override, the M2 class runs the M3 class's MLX route in the
+        // family's own weights, the member's entry naming another backend.
         let mlx = LoadOptions { backend: Some(Backend::Mlx), ..LoadOptions::default() };
-        assert_eq!(not_yet(MISTRAL3, ChipClass::M2, &mlx), text("mistral3", "mlx", "L21"));
-        assert_eq!(not_yet(QWEN3_5, ChipClass::M3, &mlx), text("qwen3_5", "mlx", "L21"));
-        // A backend the pending list names nothing for keeps the predicate's refusal.
+        let route = routed(MISTRAL3, ChipClass::M2, &mlx);
+        assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Override, "q8_g64"));
+        // A weights name is its family's own.
+        let foreign = LoadOptions { weights: Some("nvfp4mo_mxfp8".to_string()), ..mlx.clone() };
+        let error = pending_fixture()
+            .choose(ChipClass::M2, &config(MISTRAL3), &crate::sha256::hex(MISTRAL3.as_bytes()), &foreign)
+            .expect_err("not the family's weights");
+        assert_eq!(error.code(), Code::Argument);
+        assert!(error.reason().contains("offers q8_g64 for model_type mistral3"), "{error}");
         let llama = LoadOptions { backend: Some(Backend::LlamaCpp), ..LoadOptions::default() };
+        assert_eq!(not_yet(MISTRAL3, ChipClass::M3, &llama), text("mistral3", "llamacpp", "L22"));
+        // A backend the pending list names nothing for keeps the predicate's refusal.
         let reason = not_yet(QWEN3_5, ChipClass::M2, &llama);
         assert!(reason.contains("the backend llamacpp has no model code for model_type qwen3_5"), "{reason}");
-        // Outside the set, the family rule: the first pending backend of the order.
+        // Outside the set, the family rule: the first backend of the order
+        // with model code, MLX on both classes.
         let modified =
             MISTRAL3.replace("\"hidden_act\": \"silu\"", "\"hidden_act\": \"silu\", \"note\": \"fine-tuned\"");
-        assert_eq!(not_yet(&modified, ChipClass::M2, &routed), text("mistral3", "llamacpp", "L22"));
-        assert_eq!(not_yet(&modified, ChipClass::M3, &routed), text("mistral3", "mlx", "L21"));
+        for class in [ChipClass::M2, ChipClass::M3] {
+            let route = routed(&modified, class, &options);
+            assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Family, "q8_g64"));
+        }
+        // An encoder is no model of the generative families' weights.
+        assert_eq!(Backend::Mlx.weights_of("bert"), ["f16"]);
+    }
+
+    #[test]
+    fn each_backends_lists_are_the_unions_of_its_families() {
+        for backend in Backend::ALL {
+            let mut kinds: Vec<&str> = Vec::new();
+            let mut weights: Vec<&str> = Vec::new();
+            for family in backend.model_types() {
+                kinds.extend(backend.kinds_of(family).iter().filter(|kind| !kinds.contains(kind)).collect::<Vec<_>>());
+                weights.extend(
+                    backend.weights_of(family).iter().filter(|name| !weights.contains(name)).collect::<Vec<_>>(),
+                );
+            }
+            assert_eq!(kinds, backend.kinds(), "{}: kinds", backend.name());
+            assert_eq!(weights, backend.weights(), "{}: weights", backend.name());
+        }
     }
 
     #[test]
@@ -705,7 +749,10 @@ mod tests {
         let other = LoadOptions { weights: Some("q4_0".to_string()), ..LoadOptions::default() };
         let error = choose(ChipClass::M2, BERT, &other).expect_err("not offered");
         assert_eq!(error.code(), Code::Argument);
-        assert!(error.reason().contains("\"q4_0\"") && error.reason().contains("offers f16"), "{error}");
+        assert!(
+            error.reason().contains("\"q4_0\"") && error.reason().contains("offers f16 for model_type bert"),
+            "{error}"
+        );
     }
 
     #[test]

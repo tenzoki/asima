@@ -2,9 +2,9 @@
 //! `261116-1028-plan-asirl-quantisation-cache-and-caller-gguf-v1.md`, step
 //! 25): the recipe, the build loop and the streaming writer, reached through
 //! `asirl::model::mlx_cached_file`, the entry the MLX model code of the
-//! layer plan's step 21 will load from. A load of either generative family
-//! is still refused as not yet supported (layer plan step 39), so these
-//! tests call that function below the router.
+//! layer plan's step 21 loads from. These tests call that function below
+//! the router, so that the file is held on its own; the load over it is
+//! `runtime/tests/next_token.rs`'s.
 //!
 //! The tests that run by default build synthetic models written here, a
 //! `qwen3_5` of two layers (one linear-attention, one full-attention) and a

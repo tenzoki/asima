@@ -3,8 +3,9 @@
 //! declared in a header under `bench/vendor/mlx-c/mlx/c/` with the same name,
 //! the same parameters (count, names and type spelling) and the same return
 //! type; every `#[repr(C)]` handle struct is a header typedef around one
-//! `void* ctx`, and the one value struct, `mlx_optional_int`, carries the
-//! header's fields in the header's order; and every enumerator constant
+//! `void* ctx`, and the value structs, `mlx_optional_int`,
+//! `mlx_optional_float` and `mlx_optional_dtype`, carry the header's fields
+//! in the header's order; and every enumerator constant
 //! carries the position the
 //! header's enum gives it. The headers are read from the mlx-c checkout
 //! `runtime/foreign-libraries.json` names, the one the archives were built
@@ -487,6 +488,40 @@ fn every_handle_struct_of_ffi_is_one_opaque_pointer_in_the_headers() {
         Some(&[("value".to_string(), "int".to_string()), ("has_value".to_string(), "bool".to_string())][..]),
         "mlx_optional_int is an int and a flag, in that order"
     );
+    // The decoders' two (layer plan step 21): `mlx_fast_rope`'s base and
+    // `mlx_dequantize`'s output type.
+    assert_eq!(
+        rust.structs.get("mlx_optional_float").map(Vec::as_slice),
+        Some(&[("value".to_string(), "float".to_string()), ("has_value".to_string(), "bool".to_string())][..]),
+        "mlx_optional_float is a float and a flag, in that order"
+    );
+    assert_eq!(
+        rust.structs.get("mlx_optional_dtype").map(Vec::as_slice),
+        Some(&[("value".to_string(), "mlx_dtype".to_string()), ("has_value".to_string(), "bool".to_string())][..]),
+        "mlx_optional_dtype is a type and a flag, in that order"
+    );
+}
+
+#[test]
+fn the_decoders_functions_are_declared() {
+    // Layer plan step 21: what the two MLX decoders call, each held to its
+    // header by the test above.
+    let rust = rust_side();
+    for name in [
+        "mlx_quantized_matmul",
+        "mlx_dequantize",
+        "mlx_fast_rms_norm",
+        "mlx_fast_rope",
+        "mlx_fast_gated_delta_update",
+        "mlx_conv1d",
+        "mlx_sigmoid",
+        "mlx_exp",
+        "mlx_logaddexp",
+        "mlx_negative",
+        "mlx_argmax_axis",
+    ] {
+        assert!(rust.functions.contains_key(name), "ffi.rs declares {name}");
+    }
 }
 
 #[test]

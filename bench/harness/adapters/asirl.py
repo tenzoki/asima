@@ -526,10 +526,12 @@ def create(context: AdapterContext) -> Adapter:
         configuration = routed_configuration(model, chip_class)
     backend, weights = backend_and_weights(configuration)
     capability = manifest.BACKEND_CAPABILITIES[backend]
-    if model_type not in capability["model_types"] or kind not in capability["kinds"]:
+    group = manifest.model_code(backend, model_type)
+    if group is None or kind not in group["kinds"] or weights not in group["weights"]:
         raise CannotRun(
-            f"the backend {backend} of {configuration} has no model code for model_type {model_type} of kind {kind}; "
-            f"it serves model_type {', '.join(capability['model_types'])} of kind {', '.join(capability['kinds'])}"
+            f"the backend {backend} of {configuration} has no model code for model_type {model_type} of kind {kind} "
+            f"with weights {weights}; it serves model_type {', '.join(capability['model_types'])} of kind "
+            f"{', '.join(capability['kinds'])}"
         )
     cache_limit = expected_cache_limit(configuration, model_dir) if backend == BACKEND_MLX else None
     cache_dir = root / CACHE_DIR if builds_cached_file(configuration) else None

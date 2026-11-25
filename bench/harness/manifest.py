@@ -109,7 +109,12 @@ entry passes when one of them admits its family, its kind and its weights:
                            backend has model code for, the kinds it answers,
                            the weights it offers; equal to the runtime's
                            predicates (`Backend::model_types`, `kinds`,
-                           `weights` in runtime/src/model/mod.rs)
+                           `weights` in runtime/src/model/mod.rs). It is
+                           the union of BACKEND_MODEL_CODE, the same list
+                           cut into groups of families that answer the
+                           same kinds with the same weights; an entry
+                           passes it when the group of its family admits
+                           its kind and its weights
     BACKEND_PENDING        what the manifest admits ahead of the model code,
                            per backend and family: one kind, the weights, and
                            `lifted_by`, the plan step that brings the model
@@ -119,14 +124,15 @@ entry passes when one of them admits its family, its kind and its weights:
 
 The runtime refuses a load the second list names with `Code::Unsupported`,
 "not yet supported by this build", naming `lifted_by`
-(runtime/src/route.rs). Keyed by family, the second list admits a weights
-name for that family alone: `nvfp4mo_mxfp8` on `mlx` is no weights of `bert`.
+(runtime/src/route.rs). Both lists are keyed by family, so a weights name
+is admitted for its own family alone: `nvfp4mo_mxfp8` on `mlx` is the
+weights of `qwen3_5` and no weights of `bert`.
 
-A model without any routing entry is admitted. In `bench/models.toml` the
-nine encoders carry their entries (layer step 13) and the generative models
-have none until the generation part is routed (layer step 20); the
-release check of `bench/harness/routing.py` (`--release`) is the one that
-refuses a model of the set without both entries.
+A model without any routing entry is admitted. In `bench/models.toml` every
+model of the set carries both entries: the nine encoders since layer step 13,
+the two generative models since layer step 20. The release check of
+`bench/harness/routing.py` (`--release`) is the one that refuses a model of
+the set without both entries.
 
 Hashes of the files to fetch. Each entry of `files` carries `sha256`, `git_oid`
 or both. `git_oid` is the 40-digit git blob identifier, for a file whose
@@ -226,35 +232,67 @@ CLASS_MACHINES = {chip_class: machine for machine, chip_class in MEASUREMENT_MAC
 # it into runtime/routing.json, and runtime/src/route.rs holds the runtime's
 # predicates to that copy, so the list and the predicates cannot drift apart.
 BACKENDS = ("own", "mlx", "llamacpp")
-BACKEND_CAPABILITIES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
-    "own": {
-        "model_types": ("bert", "xlm-roberta", "xlm-token", "gte"),
-        "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
-        "weights": ("f16",),
-    },
-    "mlx": {
-        "model_types": ("bert", "xlm-roberta", "xlm-token"),
-        "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
-        "weights": ("f16",),
-    },
-    "llamacpp": {
-        "model_types": ("qwen3",),
-        "kinds": (KIND_EMBED,),
-        "weights": ("f16",),
-    },
+# The model code of each backend in groups (module header, "The two lists of
+# a backend"): the families of one group answer the same kinds with the same
+# weights, and a family stands in one group of a backend at most. The two
+# generative families of the MLX path are the layer plan's step 21: each
+# answers `generate` in the one quantised configuration its cached file is
+# built in (runtime/src/mlx/recipe.rs).
+BACKEND_MODEL_CODE: Mapping[str, tuple[Mapping[str, tuple[str, ...]], ...]] = {
+    "own": (
+        {
+            "model_types": ("bert", "xlm-roberta", "xlm-token", "gte"),
+            "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
+            "weights": ("f16",),
+        },
+    ),
+    "mlx": (
+        {
+            "model_types": ("bert", "xlm-roberta", "xlm-token"),
+            "kinds": (KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS),
+            "weights": ("f16",),
+        },
+        {"model_types": ("qwen3_5",), "kinds": (KIND_GENERATE,), "weights": ("nvfp4mo_mxfp8",)},
+        {"model_types": ("mistral3",), "kinds": (KIND_GENERATE,), "weights": ("q8_g64",)},
+    ),
+    "llamacpp": (
+        {
+            "model_types": ("qwen3",),
+            "kinds": (KIND_EMBED,),
+            "weights": ("f16",),
+        },
+    ),
 }
+
+
+def _union(groups: Sequence[Mapping[str, tuple[str, ...]]]) -> dict[str, tuple[str, ...]]:
+    """The capability list of a backend: per key, every value of its groups
+    in the order the groups name them, each once."""
+    return {
+        key: tuple(dict.fromkeys(value for group in groups for value in group[key]))
+        for key in ("model_types", "kinds", "weights")
+    }
+
+
+BACKEND_CAPABILITIES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
+    backend: _union(groups) for backend, groups in BACKEND_MODEL_CODE.items()
+}
+
+
+def model_code(backend: str, family: str) -> Mapping[str, tuple[str, ...]] | None:
+    """The group of BACKEND_MODEL_CODE that names `family` on `backend`: the
+    kinds it answers the family as and the weights it offers it in; None
+    where the backend has no model code for the family."""
+    return next((group for group in BACKEND_MODEL_CODE.get(backend, ()) if family in group["model_types"]), None)
 # What the manifest admits ahead of the model code (module header, "The two
 # lists of a backend"): backend, then family, then the one kind, the weights
-# and the plan step that lifts the entry into BACKEND_CAPABILITIES and the
+# and the plan step that lifts the entry into BACKEND_MODEL_CODE and the
 # predicates. The generator writes it into runtime/routing.json beside the
 # capability list, and runtime/src/route.rs holds it disjoint from the
 # predicates. Steps L21 (mlx) and L22 (llamacpp) of the layer plan each move
-# their own entries out; after L22 the table is empty.
+# their own entries out: L21 has moved the two of mlx, and after L22 the
+# table is empty.
 BACKEND_PENDING: Mapping[str, Mapping[str, Mapping[str, Any]]] = {
-    "mlx": {
-        "qwen3_5": {"kind": KIND_GENERATE, "weights": ("nvfp4mo_mxfp8",), "lifted_by": "L21"},
-        "mistral3": {"kind": KIND_GENERATE, "weights": ("q8_g64",), "lifted_by": "L21"},
-    },
     "llamacpp": {
         "mistral3": {"kind": KIND_GENERATE, "weights": ("q8_0",), "lifted_by": "L22"},
     },
@@ -732,8 +770,18 @@ def _check_admitted(
     found: list[str],
 ) -> None:
     """Whether the backend's loadable list or its pending entry for the
-    family admits the entry (module header, "The two lists of a backend")."""
-    if weights in capability["weights"] and kind in capability["kinds"] and family in capability["model_types"]:
+    family admits the entry (module header, "The two lists of a backend").
+    A family the loadable list names is held to its own group."""
+    group = model_code(backend, family)
+    if group is not None:
+        if weights not in group["weights"]:
+            found.append(
+                f"{here}: weights must be one the backend {backend} offers for model_type {family}: {', '.join(group['weights'])}"
+            )
+        if kind not in group["kinds"]:
+            found.append(
+                f"{here}: the backend {backend} cannot answer model_type {family} as kind {kind}; it answers it as {', '.join(group['kinds'])}"
+            )
         return
     pending_families = BACKEND_PENDING.get(backend, {})
     pending = pending_families.get(family) if isinstance(family, str) else None

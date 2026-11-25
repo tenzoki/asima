@@ -107,6 +107,28 @@ pub struct mlx_optional_int {
     pub has_value: bool,
 }
 
+/// `mlx_optional_float` of `optional.h`: a `float` that may be absent, as
+/// `mlx_fast_rope`'s base.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct mlx_optional_float {
+    /// The value, read where `has_value` is set.
+    pub value: f32,
+    /// Whether `value` is given.
+    pub has_value: bool,
+}
+
+/// `mlx_optional_dtype` of `optional.h`: a type that may be absent, as
+/// `mlx_dequantize`'s output type.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct mlx_optional_dtype {
+    /// The value, read where `has_value` is set.
+    pub value: mlx_dtype,
+    /// Whether `value` is given.
+    pub has_value: bool,
+}
+
 /// `mlx_device_type` of `device.h`, a C enum.
 pub type mlx_device_type = c_int;
 /// `MLX_CPU`.
@@ -398,4 +420,88 @@ unsafe extern "C" {
         dtype: mlx_dtype,
         s: mlx_stream,
     ) -> c_int;
+
+    // The decoders of the generative models (layer plan step 21).
+
+    /// `x @ dequantize(w)ᵀ` with `transpose` set: the quantised layer
+    /// (`crate::mlx::quantized_linear`), in `mode` with its group size and
+    /// bits; `biases` is null outside the mode `affine`.
+    pub fn mlx_quantized_matmul(
+        res: *mut mlx_array,
+        x: mlx_array,
+        w: mlx_array,
+        scales: mlx_array,
+        biases: mlx_array,
+        transpose: bool,
+        group_size: mlx_optional_int,
+        bits: mlx_optional_int,
+        mode: *const c_char,
+        s: mlx_stream,
+    ) -> c_int;
+    /// The float values of packed codes: the rows of a quantised embedding
+    /// table a gather took. `biases` and `global_scale` may be null; an
+    /// absent `dtype` is the scales' type.
+    pub fn mlx_dequantize(
+        res: *mut mlx_array,
+        w: mlx_array,
+        scales: mlx_array,
+        biases: mlx_array,
+        group_size: mlx_optional_int,
+        bits: mlx_optional_int,
+        mode: *const c_char,
+        global_scale: mlx_array,
+        dtype: mlx_optional_dtype,
+        s: mlx_stream,
+    ) -> c_int;
+    /// RMS normalisation over the last axis, times `weight` where not null.
+    pub fn mlx_fast_rms_norm(res: *mut mlx_array, x: mlx_array, weight: mlx_array, eps: f32, s: mlx_stream) -> c_int;
+    /// Rotary positions over the first `dims` features of the last axis,
+    /// starting at position `offset`; `freqs` (the periods), where not null,
+    /// in place of `base`.
+    pub fn mlx_fast_rope(
+        res: *mut mlx_array,
+        x: mlx_array,
+        dims: c_int,
+        traditional: bool,
+        base: mlx_optional_float,
+        scale: f32,
+        offset: c_int,
+        freqs: mlx_array,
+        s: mlx_stream,
+    ) -> c_int;
+    /// The gated delta rule over a sequence: the output and the final
+    /// state, in that order. `initial_state` and `mask` may be null.
+    pub fn mlx_fast_gated_delta_update(
+        res: *mut mlx_vector_array,
+        queries: mlx_array,
+        keys: mlx_array,
+        values: mlx_array,
+        gates: mlx_array,
+        beta_: mlx_array,
+        initial_state: mlx_array,
+        mask: mlx_array,
+        s: mlx_stream,
+    ) -> c_int;
+    /// A one-dimensional convolution over `[batch, length, channels]`, the
+    /// weight `[out, kernel, in / groups]`.
+    pub fn mlx_conv1d(
+        res: *mut mlx_array,
+        input: mlx_array,
+        weight: mlx_array,
+        stride: c_int,
+        padding: c_int,
+        dilation: c_int,
+        groups: c_int,
+        s: mlx_stream,
+    ) -> c_int;
+    /// `1 / (1 + exp(-a))`.
+    pub fn mlx_sigmoid(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
+    /// `exp(a)`.
+    pub fn mlx_exp(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
+    /// `log(exp(a) + exp(b))`, stable; with `b` zero the softplus.
+    pub fn mlx_logaddexp(res: *mut mlx_array, a: mlx_array, b: mlx_array, s: mlx_stream) -> c_int;
+    /// `-a`.
+    pub fn mlx_negative(res: *mut mlx_array, a: mlx_array, s: mlx_stream) -> c_int;
+    /// The index of the largest element along `axis`, the first on a tie.
+    pub fn mlx_argmax_axis(res: *mut mlx_array, a: mlx_array, axis: c_int, keepdims: bool, s: mlx_stream) -> c_int;
 }

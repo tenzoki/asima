@@ -93,10 +93,20 @@
 //! tensor becomes, and the build writes it tensor by tensor, through
 //! [`quantize`] for the mxfp8 and affine tensors and through the own nvfp4
 //! kernel (`crate::gpu::routines::nvfp4`) for the nvfp4 ones.
+//!
+//! `decoder_qwen35` and `decoder_mistral` (layer plan step 21) are the text
+//! models of the two generative models over these wrappers, loaded from that
+//! file: `quantized_linear` is their quantised layer over
+//! [`quantized_matmul`], and `decoder` what they share, the file's tensors
+//! read into arrays, the key-value cache and the path's two calls.
 
 pub mod cache_build;
+pub mod decoder;
+pub mod decoder_mistral;
+pub mod decoder_qwen35;
 pub mod encoder_bert_mlx;
 pub mod ffi;
+pub mod quantized_linear;
 pub mod recipe;
 
 use std::cell::RefCell;
@@ -281,6 +291,16 @@ pub enum Dtype {
 }
 
 impl Dtype {
+    /// The bytes of one element.
+    #[must_use]
+    pub fn size(self) -> usize {
+        match self {
+            Dtype::Bool | Dtype::Uint8 => 1,
+            Dtype::Float16 | Dtype::Bfloat16 => 2,
+            Dtype::Uint32 | Dtype::Int32 | Dtype::Float32 => 4,
+        }
+    }
+
     fn to_c(self) -> ffi::mlx_dtype {
         match self {
             Dtype::Bool => ffi::MLX_BOOL,
@@ -479,6 +499,21 @@ impl Array {
             return Err(Error::new(Code::Argument, format!("mlx: {} bytes are no whole bf16 elements", bytes.len())));
         }
         Array::from_data(bytes.as_ptr().cast(), bytes.len() / 2, shape, Dtype::Bfloat16)
+    }
+
+    /// An array of `dtype` and `shape` copied from `bytes`, the elements
+    /// little-endian as they lie in a mapped weight file: the tensors of
+    /// the cached quantised file a decoder loads (`decoder`). MLX copies the
+    /// bytes before returning; arm64 reads an element at any alignment.
+    pub fn from_bytes(bytes: &[u8], shape: &[usize], dtype: Dtype) -> Result<Self, Error> {
+        let size = dtype.size();
+        if !bytes.len().is_multiple_of(size) {
+            return Err(Error::new(
+                Code::Argument,
+                format!("mlx: {} bytes are no whole {dtype:?} elements", bytes.len()),
+            ));
+        }
+        Array::from_data(bytes.as_ptr().cast(), bytes.len() / size, shape, dtype)
     }
 
     /// The elements of the array as bytes in their own type, evaluated
@@ -889,10 +924,7 @@ pub fn zeros(shape: &[usize], dtype: Dtype, s: &Stream) -> Result<Array, Error> 
 /// is MLX's, in its order: the packed codes and the scales, and in the
 /// mode `affine` the biases.
 pub fn quantize(w: &Array, group: u32, bits: u32, mode: &CStr, s: &Stream) -> Result<Vec<Array>, Error> {
-    let optional = |value: u32, what: &str| -> Result<ffi::mlx_optional_int, Error> {
-        Ok(ffi::mlx_optional_int { value: c_count(value as usize, what)?, has_value: true })
-    };
-    let (group, bits) = (optional(group, "a group size")?, optional(bits, "a bit width")?);
+    let (group, bits) = (optional_int(group, "a group size")?, optional_int(bits, "a bit width")?);
     let mut result = ffi::mlx_vector_array { ctx: ptr::null_mut() };
     // SAFETY: every handle is live for the call; the mode string is
     // NUL-terminated and outlives it; the null global scale is `may be
@@ -937,11 +969,209 @@ pub enum Mask<'a> {
     None,
     /// A boolean or additive mask array broadcast to `[batch, heads, queries, keys]`.
     Array(&'a Array),
+    /// The causal mask MLX forms itself, aligned to the last key: query `i`
+    /// of `q` attends to the keys up to `i + (k - q)`, which is what a
+    /// decoder's queries over a key-value cache want.
+    Causal,
+}
+
+/// The `mlx_optional_int` of a value.
+fn optional_int(value: u32, what: &str) -> Result<ffi::mlx_optional_int, Error> {
+    Ok(ffi::mlx_optional_int { value: c_count(value as usize, what)?, has_value: true })
+}
+
+/// `mlx_quantized_matmul` with the weight transposed: `x @ wᵀ` for `w`
+/// quantised in `mode` (`"nvfp4"`, `"mxfp8"`, `"affine"`) in groups of
+/// `group` at `bits` bits; `biases` is the mode `affine`'s alone.
+#[allow(clippy::too_many_arguments)]
+pub fn quantized_matmul(
+    x: &Array,
+    w: &Array,
+    scales: &Array,
+    biases: Option<&Array>,
+    group: u32,
+    bits: u32,
+    mode: &CStr,
+    s: &Stream,
+) -> Result<Array, Error> {
+    let (group, bits) = (optional_int(group, "a group size")?, optional_int(bits, "a bit width")?);
+    // SAFETY: every handle is live for the call; the mode string is
+    // NUL-terminated and outlives it; a null `biases` is `may be null`.
+    op("mlx_quantized_matmul", |res| unsafe {
+        ffi::mlx_quantized_matmul(res, x.0, w.0, scales.0, Array::raw(biases), true, group, bits, mode.as_ptr(), s.0)
+    })
+}
+
+/// `mlx_dequantize` without a global scale, into `dtype`: the float values
+/// of packed codes.
+#[allow(clippy::too_many_arguments)]
+pub fn dequantize(
+    w: &Array,
+    scales: &Array,
+    biases: Option<&Array>,
+    group: u32,
+    bits: u32,
+    mode: &CStr,
+    dtype: Dtype,
+    s: &Stream,
+) -> Result<Array, Error> {
+    let (group, bits) = (optional_int(group, "a group size")?, optional_int(bits, "a bit width")?);
+    let dtype = ffi::mlx_optional_dtype { value: dtype.to_c(), has_value: true };
+    // SAFETY: every handle is live for the call; the mode string is
+    // NUL-terminated and outlives it; null handles are `may be null`.
+    op("mlx_dequantize", |res| unsafe {
+        ffi::mlx_dequantize(
+            res,
+            w.0,
+            scales.0,
+            Array::raw(biases),
+            group,
+            bits,
+            mode.as_ptr(),
+            Array::raw(None),
+            dtype,
+            s.0,
+        )
+    })
+}
+
+/// `mlx_fast_rms_norm` over the last axis; `weight` may be absent.
+pub fn fast_rms_norm(x: &Array, weight: Option<&Array>, eps: f32, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call; a null handle is `may be null`.
+    op("mlx_fast_rms_norm", |res| unsafe { ffi::mlx_fast_rms_norm(res, x.0, Array::raw(weight), eps, s.0) })
+}
+
+/// The frequencies of [`fast_rope`]: a base, or the periods per pair of
+/// features.
+#[derive(Clone, Copy)]
+pub enum RopeFrequencies<'a> {
+    /// `base^(-2i/dims)`, MLX's own.
+    Base(f32),
+    /// The period of each pair, `dims / 2` of them.
+    Periods(&'a Array),
+}
+
+/// `mlx_fast_rope` over the first `dims` features of the last axis of
+/// `[batch, heads, tokens, head width]`, the tokens at positions `offset`
+/// on; `traditional` pairs neighbours, else the two halves.
+pub fn fast_rope(
+    x: &Array,
+    dims: usize,
+    traditional: bool,
+    frequencies: RopeFrequencies<'_>,
+    offset: usize,
+    s: &Stream,
+) -> Result<Array, Error> {
+    let dims = c_count(dims, "a rotary width")?;
+    let offset = c_count(offset, "a position")?;
+    let (base, freqs) = match frequencies {
+        RopeFrequencies::Base(base) => (ffi::mlx_optional_float { value: base, has_value: true }, None),
+        RopeFrequencies::Periods(periods) => (ffi::mlx_optional_float { value: 0.0, has_value: false }, Some(periods)),
+    };
+    // SAFETY: every handle is live for the call; a null handle is `may be null`.
+    op("mlx_fast_rope", |res| unsafe {
+        ffi::mlx_fast_rope(res, x.0, dims, traditional, base, 1.0, offset, Array::raw(freqs), s.0)
+    })
+}
+
+/// `mlx_fast_gated_delta_update` without a mask: the output
+/// `[batch, tokens, value heads, value width]` and the final state
+/// `[batch, value heads, value width, key width]`, from `state` where given,
+/// else from zero.
+#[allow(clippy::too_many_arguments)]
+pub fn fast_gated_delta_update(
+    queries: &Array,
+    keys: &Array,
+    values: &Array,
+    gates: &Array,
+    beta: &Array,
+    state: Option<&Array>,
+    s: &Stream,
+) -> Result<(Array, Array), Error> {
+    let mut result = ffi::mlx_vector_array { ctx: ptr::null_mut() };
+    // SAFETY: every handle is live for the call; null handles are `may be
+    // null`; the result vector with a null `ctx` is allocated by the call.
+    let code = unsafe {
+        ffi::mlx_fast_gated_delta_update(
+            &raw mut result,
+            queries.0,
+            keys.0,
+            values.0,
+            gates.0,
+            beta.0,
+            Array::raw(state),
+            Array::raw(None),
+            s.0,
+        )
+    };
+    if code != 0 || result.ctx.is_null() {
+        if !result.ctx.is_null() {
+            // SAFETY: a vector the call allocated, freed once.
+            unsafe { ffi::mlx_vector_array_free(result) };
+        }
+        return Err(take_error("mlx_fast_gated_delta_update"));
+    }
+    let vector = VectorArray(result);
+    // SAFETY: the vector is live while `vector` is.
+    let count = unsafe { ffi::mlx_vector_array_size(vector.0) };
+    if count != 2 {
+        return Err(Error::new(Code::Gpu, format!("mlx_fast_gated_delta_update gave {count} arrays, not 2")));
+    }
+    // SAFETY: the vector is live for the call and the index is below its
+    // size; the result handle with a null `ctx` is allocated by the call.
+    let get = |index| op("mlx_vector_array_get", |res| unsafe { ffi::mlx_vector_array_get(res, vector.0, index) });
+    Ok((get(0)?, get(1)?))
+}
+
+/// `mlx_conv1d` with stride 1, no padding and dilation 1, in `groups`
+/// groups: `input` `[batch, length, channels]`, `weight` `[out, kernel, in /
+/// groups]`.
+pub fn conv1d(input: &Array, weight: &Array, groups: usize, s: &Stream) -> Result<Array, Error> {
+    let groups = c_count(groups, "a group count")?;
+    // SAFETY: every handle is live for the call.
+    op("mlx_conv1d", |res| unsafe { ffi::mlx_conv1d(res, input.0, weight.0, 1, 0, 1, groups, s.0) })
+}
+
+/// `mlx_sigmoid`.
+pub fn sigmoid(a: &Array, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call.
+    op("mlx_sigmoid", |res| unsafe { ffi::mlx_sigmoid(res, a.0, s.0) })
+}
+
+/// `mlx_exp`.
+pub fn exp(a: &Array, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call.
+    op("mlx_exp", |res| unsafe { ffi::mlx_exp(res, a.0, s.0) })
+}
+
+/// `mlx_logaddexp`: `log(exp(a) + exp(b))`.
+pub fn logaddexp(a: &Array, b: &Array, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call.
+    op("mlx_logaddexp", |res| unsafe { ffi::mlx_logaddexp(res, a.0, b.0, s.0) })
+}
+
+/// `mlx_negative`.
+pub fn negative(a: &Array, s: &Stream) -> Result<Array, Error> {
+    // SAFETY: every handle is live for the call.
+    op("mlx_negative", |res| unsafe { ffi::mlx_negative(res, a.0, s.0) })
+}
+
+/// `mlx_argmax_axis`: the index of the largest element along `axis`, the
+/// lowest on a tie, as uint32.
+pub fn argmax_axis(a: &Array, axis: usize, keepdims: bool, s: &Stream) -> Result<Array, Error> {
+    let axis = c_count(axis, "an axis")?;
+    // SAFETY: every handle is live for the call.
+    op("mlx_argmax_axis", |res| unsafe { ffi::mlx_argmax_axis(res, a.0, axis, keepdims, s.0) })
+}
+
+/// `x · sigmoid(x)`.
+pub fn silu(x: &Array, s: &Stream) -> Result<Array, Error> {
+    multiply(x, &sigmoid(x, s)?, s)
 }
 
 /// `mlx_fast_scaled_dot_product_attention` over `[batch, heads, tokens, head
-/// width]`, with the mask mode the header spells (`""` or `"array"`), no
-/// sinks, and the fused kernel left to MLX's choice.
+/// width]`, with the mask mode the header spells (`""`, `"array"` or
+/// `"causal"`), no sinks, and the fused kernel left to MLX's choice.
 pub fn fast_scaled_dot_product_attention(
     queries: &Array,
     keys: &Array,
@@ -953,6 +1183,7 @@ pub fn fast_scaled_dot_product_attention(
     let (mode, mask_array): (&CStr, Option<&Array>) = match mask {
         Mask::None => (c"", None),
         Mask::Array(array) => (c"array", Some(array)),
+        Mask::Causal => (c"causal", None),
     };
     // SAFETY: every handle is live for the call; the mode string is
     // NUL-terminated and outlives it; null handles are `may be null`.

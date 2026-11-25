@@ -276,6 +276,32 @@
 //! plus that file term (`runtime/tests/mlx_cache.rs`, the ignored test,
 //! reports both against 12 GiB).
 //!
+//! # The generative MLX path
+//!
+//! A generative model over MLX (layer plan step 21, `crate::mlx::decoder`)
+//! copies the cached quantised file's tensors into MLX arrays one at a time
+//! and runs a prompt in chunks of [`PREFILL_CHUNK`] rows over a state sized
+//! for `context` positions. [`Need::estimate_mlx_generate`] is checked
+//! before the cache is touched, with the file's length the cache computes
+//! from the recipe ([`crate::cache::Cache::expected_len`]); a miss then runs
+//! the build term of `# The build` before it builds:
+//!
+//! - **weights**: 0, as on the encoder path: the file is read once into the
+//!   copies and released;
+//! - **copies**: the cached file's tensor bytes, every one copied as it lies;
+//! - **staging**: the largest tensor, the one copy in flight;
+//! - **tables** as the encoders', over the vocabulary;
+//! - **activations**: the key-value cache of every full-attention layer at
+//!   `context` positions in bfloat16, and one layer's once more for the
+//!   concatenation that grows it; the recurrent state of every
+//!   linear-attention layer in float32 and its convolution inputs in
+//!   bfloat16; the working rows of one prompt chunk, [`ACTIVATION_BYTES`]
+//!   per column over six residual widths, three intermediate widths and two
+//!   of the widest projection; and two float32 blocks of the head's scores
+//!   over [`HEAD_ROWS`] rows;
+//! - **the runtime** of MLX, and the cache term by the rule of `# The MLX
+//!   path` over those activations.
+//!
 //! # What the machine provides
 //!
 //! [`machine_memory`] reads `hw.memsize` through `sysctlbyname`, the
@@ -290,8 +316,9 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
-use crate::config::{Architecture, DecoderConfig, EncoderConfig, Head, ModelConfig};
+use crate::config::{Architecture, DecoderConfig, EncoderConfig, Head, LayerType, ModelConfig};
 use crate::error::Error;
+use crate::mlx::decoder::{HEAD_ROWS, PREFILL_CHUNK};
 use crate::model::Backend;
 use crate::pipeline::{BATCH_SEQUENCES, BATCH_TOKENS};
 
@@ -583,6 +610,83 @@ impl Need {
             max_length,
             sequences: BATCH_SEQUENCES,
             batch_tokens: rows as usize,
+        };
+        let cache = match rule {
+            CacheRule::Multiple(multiple) => multiple.saturating_mul(activations),
+            CacheRule::Unlimited => available.saturating_sub(need.total()),
+        };
+        need.cache = cache;
+        let limits = MlxLimits {
+            memory: available,
+            cache: match rule {
+                CacheRule::Multiple(_) => cache,
+                CacheRule::Unlimited => available,
+            },
+            rule,
+        };
+        Ok((need, limits))
+    }
+
+    /// The estimate of a generative model over MLX (module header, `# The
+    /// generative MLX path`): `file_bytes` the cached file's length,
+    /// `largest_tensor` its largest tensor, `context` the positions the
+    /// state is sized for; with MLX's two limits as [`Need::estimate_mlx`]
+    /// gives them.
+    pub fn estimate_mlx_generate(
+        config: &ModelConfig,
+        file_bytes: u64,
+        largest_tensor: u64,
+        context: usize,
+        rule: CacheRule,
+        available: u64,
+    ) -> Result<(Need, MlxLimits), Error> {
+        let rows = context as u64;
+        let (decoder, full_layers, recurrent, widest) = match &config.architecture {
+            Architecture::Qwen3_5(qwen) => {
+                let full = qwen.layer_types.iter().filter(|kind| **kind == LayerType::FullAttention).count();
+                let linear = qwen.layer_types.len() - full;
+                let key_width = (qwen.linear_num_key_heads * qwen.linear_key_head_dim) as u64;
+                let value_heads = qwen.linear_num_value_heads as u64;
+                let value_width = value_heads * qwen.linear_value_head_dim as u64;
+                let conv_width = 2 * key_width + value_width;
+                let state = value_heads
+                    * qwen.linear_value_head_dim as u64
+                    * qwen.linear_key_head_dim as u64
+                    * ACTIVATION_BYTES
+                    + qwen.linear_conv_kernel_dim.saturating_sub(1) as u64 * conv_width * MLX_ACTIVATION_BYTES;
+                let query = 2 * (qwen.decoder.num_attention_heads * qwen.decoder.head_dim) as u64;
+                (&qwen.decoder, full as u64, linear as u64 * state, conv_width.max(query))
+            }
+            Architecture::Mistral3(mistral) => {
+                let decoder = &mistral.decoder;
+                (decoder, decoder.num_hidden_layers as u64, 0, (decoder.num_attention_heads * decoder.head_dim) as u64)
+            }
+            _ => {
+                return Err(Error::unsupported(format!(
+                    "the budget has no generative MLX terms for model_type {}; the MLX path generates with qwen3_5 and mistral3",
+                    config.model_type
+                )));
+            }
+        };
+        let layer_kv = 2 * rows * (decoder.num_key_value_heads * decoder.head_dim) as u64 * MLX_ACTIVATION_BYTES;
+        let chunk = PREFILL_CHUNK.min(context) as u64;
+        let working = chunk
+            * ACTIVATION_BYTES
+            * (6 * decoder.hidden_size as u64 + 3 * decoder.intermediate_size as u64 + 2 * widest);
+        let head = 2 * HEAD_ROWS as u64 * decoder.vocab_size as u64 * ACTIVATION_BYTES;
+        let activations = (full_layers + 1) * layer_kv + recurrent + working + head;
+        let mut need = Need {
+            backend: Backend::Mlx,
+            weights: 0,
+            copies: file_bytes,
+            staging: largest_tensor,
+            tables: decoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations,
+            runtime: MLX_RUNTIME_BYTES,
+            cache: 0,
+            max_length: context,
+            sequences: 1,
+            batch_tokens: chunk as usize,
         };
         let cache = match rule {
             CacheRule::Multiple(multiple) => multiple.saturating_mul(activations),

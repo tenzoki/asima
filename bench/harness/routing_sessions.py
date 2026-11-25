@@ -17,9 +17,10 @@ What it does, per encoder
 1. It refuses to run unless the runner reports the chip class `m3`: the
    sessions measure the M3 class's routing, on its machine.
 2. The configurations: one per backend with model code for the model's
-   family and kind and per weights the backend offers, read from the
-   capability list the routing table carries (`manifest.BACKEND_CAPABILITIES`,
-   layer plan step 12), each named `<backend>-<weights>`. The own path's
+   family and kind and per weights the backend offers that family, read
+   from the capability list the routing table carries
+   (`manifest.BACKEND_CAPABILITIES`, layer plan step 12) through the group
+   of `manifest.BACKEND_MODEL_CODE` that names the family, each named `<backend>-<weights>`. The own path's
    configuration runs the set the newest variant-selection record of the
    model on this machine ships (`bench/harness/variant_selection.py`):
    `own-f16`, or `own-f16-a9.<k>.<k>`. An own-capable model without such a
@@ -84,8 +85,8 @@ def configurations_of(model: Mapping[str, Any], own_set: Sequence[str] | None) -
     family = manifest.family_of(model)
     names = []
     for backend in manifest.BACKENDS:
-        capability = manifest.BACKEND_CAPABILITIES[backend]
-        if family not in capability["model_types"] or model["kind"] not in capability["kinds"]:
+        capability = manifest.model_code(backend, family)
+        if capability is None or model["kind"] not in capability["kinds"]:
             continue
         for weights in capability["weights"]:
             if backend == asirl_adapter.BACKEND_OWN:

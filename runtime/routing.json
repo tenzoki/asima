@@ -15,15 +15,20 @@
       "kinds": [
         "embed",
         "label_tokens",
-        "label_pairs"
+        "label_pairs",
+        "generate"
       ],
       "model_types": [
         "bert",
         "xlm-roberta",
-        "xlm-token"
+        "xlm-token",
+        "qwen3_5",
+        "mistral3"
       ],
       "weights": [
-        "f16"
+        "f16",
+        "nvfp4mo_mxfp8",
+        "q8_g64"
       ]
     },
     "own": {
@@ -273,22 +278,7 @@
         ]
       }
     },
-    "mlx": {
-      "mistral3": {
-        "kind": "generate",
-        "lifted_by": "L21",
-        "weights": [
-          "q8_g64"
-        ]
-      },
-      "qwen3_5": {
-        "kind": "generate",
-        "lifted_by": "L21",
-        "weights": [
-          "nvfp4mo_mxfp8"
-        ]
-      }
-    },
+    "mlx": {},
     "own": {}
   },
   "schema": 1,

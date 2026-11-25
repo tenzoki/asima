@@ -261,7 +261,29 @@ nvfp4-check:
 # fail, 2 when it cannot compare; bench/tools/nvfp4_check.py's header has
 # the record's fields. The runtime reads none of this.
 .PHONY: nvfp4-check
-## next-token-check: Compare the most likely next token with the uncompressed original's (MODEL)
+## next-token-check: Hold the most likely next token to mlx_lm's run of the same configuration and to the original (MODEL)
+next-token-check:
+	@test -n "$(MODEL)" || { echo "MODEL is required: a generative model directory under models/ the routing sends to mlx, for example qwen3.5-9b" >&2; exit 2; }
+	$(call LINK_METALLIB,target/release/deps)
+	ASIRL_MODELS=models ASIRL_MODEL=$(MODEL) ASIRL_CACHE_DIR=build/asirl-cache ASIRL_NEXT_TOKEN_PICKS=build/next-token/$(MODEL).json cargo test --offline --release --test next_token -- --ignored --nocapture
+	python3 -B -m bench.harness.next_token build/next-token/$(MODEL).json
+# Layer plan step 21's engineering check, not the C7 criterion (revision of
+# 2026-11-25): runtime/tests/next_token.rs loads models/<MODEL> over the MLX
+# path from its cached quantised file in build/asirl-cache (built on a miss,
+# the build's seconds and bytes printed), feeds every prompt of
+# bench/reference/<MODEL>/generation.json with its reference continuation
+# (teacher forcing) through the decoder's prompt call and writes the most
+# likely tokens to build/next-token/<MODEL>.json. bench/harness/next_token.py
+# then holds them to two bars and fails where either fails: (a) mlx_lm's
+# tokens over the same quantised configuration, from the raw results of the
+# newest closeness record of mlx <configuration> measured on this machine,
+# at 99 percent of the continuation positions or more; (b) the original's at
+# no fewer positions than the model's P54 bar of closeness_generation.py.
+# The reference's bf16 tie positions are counted apart under both. The
+# configuration is the routing entry of the device's chip class where it
+# names mlx, else the other class's mlx entry by the load option backend
+# (the 14B on an M2-class machine); the test prints which.
+.PHONY: next-token-check
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:
 	@test -n "$(CLOSENESS_MODELS)" || { echo "MODEL=<name> or PART=encoders is required: a model directory under models/, for example all-MiniLM-L6-v2, or the encoder models brought up so far" >&2; exit 2; }

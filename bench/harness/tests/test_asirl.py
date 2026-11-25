@@ -350,7 +350,7 @@ class CandidateTest(FakeRootTest):
         self.assertFalse(set(asirl.MEASUREMENT_CONFIGURATIONS) & set(asirl.ROUTING_CONFIGURATIONS))
 
     def test_the_routing_configurations_are_backend_and_weights(self):
-        self.assertEqual(sorted(asirl.ROUTING_CONFIGURATIONS), ["llamacpp-f16", "mlx-f16", "own-f16"])
+        self.assertEqual(sorted(asirl.ROUTING_CONFIGURATIONS), ["llamacpp-f16", "mlx-f16", "mlx-nvfp4mo_mxfp8", "mlx-q8_g64", "own-f16"])
         self.assertEqual(asirl.backend_and_weights("own-f16"), ("own", "f16"))
         self.assertEqual(asirl.backend_and_weights("mlx-f16-cache0x"), ("mlx", "f16"))
         for retired in ("default", "mlx-f16-cache"):
