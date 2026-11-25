@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "model": "qwen3.5:9b",
+  "project": "asirl",
+  "configuration": "mlx-nvfp4mo_mxfp8",
+  "project_version": "0.1.0+086953ac7723",
+  "date": "2026-11-25T14:34:04Z",
+  "session": {
+    "id": "20261125T143404Z"
+  },
+  "request_set": {
+    "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+    "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7",
+    "kind": "generate",
+    "requests": 4
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.556640625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.189756292151287,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.556640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.556640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.556640625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "build": "commit 086953ac772346436db052b7cd1e31da4747c085; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Generate call per request, GenerateStream for the first piece, Score for the most likely tokens",
+    "kind": "generate",
+    "loop": "the runtime's own over the backend's decode seam: one prompt pass, then one step per generated token (runtime/src/pipeline/generate.rs)",
+    "memory_limit": "the machine's own figure",
+    "sampling": {
+      "seed": 0,
+      "temperature": "the request's; 0 is greedy, the token with the highest score, the lowest id on an exact tie (runtime/src/pipeline/sampler.rs)"
+    },
+    "scores": "the most likely next token after every position of a sequence from one prompt pass (Score)",
+    "template": "the model's chat_template.jinja rendered by the runtime's own template interpreter, the assistant's turn opened, the special tokens of tokenizer_config.json and the request's template_vars as variables",
+    "token_rule": "the option to continue past the end token set: every request generates exactly max_tokens tokens and stops on the limit",
+    "tokenizer": "the model's tokenizer.json, read by the runtime; the rendered prompt tokenised without special tokens added",
+    "configuration": "mlx-nvfp4mo_mxfp8",
+    "chip_class": "m2",
+    "backend": "mlx",
+    "weights": "nvfp4mo_mxfp8",
+    "kernel_variants": "",
+    "memory_limit_bytes": 68719476736,
+    "cache_limit_bytes": 1801584640,
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/model.safetensors-00001-of-00004.safetensors",
+      "sha256": "db6f444b43d318c92f360a13a25561a6a65b10c0631b8ed305a426dbaa6c380e"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/model.safetensors-00002-of-00004.safetensors",
+      "sha256": "31c7d7e2dd5d207840b31cc59083c8f4c4718959149e0358c0364052bb9a0330"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/model.safetensors-00003-of-00004.safetensors",
+      "sha256": "7ec36ba3a4176a44c3c0876ad80c56a2f70c84bf008d82e9501df642f17dadec"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/model.safetensors-00004-of-00004.safetensors",
+      "sha256": "b62b0c4cd7e44edee103ee8f4fe225f246d5e768e07bfd5f25b63a8aa1fdd0c6"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/model.safetensors.index.json",
+      "sha256": "26d3539b516be613f39563617cb9d33b3f83d401298125be392c80cefb8f7fe5"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/config.json",
+      "sha256": "d0883072e01861ed0b2d47be3c16c36a8e81c224c7ffaa310c6558fb3f932b05"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/tokenizer.json",
+      "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/tokenizer_config.json",
+      "sha256": "316230d6a809701f4db5ea8f8fc862bc3a6f3229c937c174e674ff3ca0a64ac8"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/qwen3.5-9b/chat_template.jinja",
+      "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    }
+  ],
+  "run": {
+    "loading_seconds": 12.313322917,
+    "warmup_seconds": 209.205013291,
+    "timed_seconds": 187.000864458
+  },
+  "readings": {
+    "peak_footprint_bytes": 10431469616,
+    "peak_resident_bytes": 12569772032,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "zero: this configuration copies every weight into MLX's buffers, which the footprint counts, and wraps no mapped file as a GPU buffer (ruling 4.6: the bytes move into the footprint and the file term drops)",
+    "files": [],
+    "bytes": 0
+  },
+  "reading": {
+    "rule": "the peak footprint of the asirl process alone, the file term being zero for a configuration that copies its weights (ruling 4.6 of 2026-11-12)",
+    "bytes": 10431469616
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "within"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "over"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate_mlx_generate over the cached quantised file at the positions of crate::model::generate_context, under the cache rule CacheRule::RULE",
+    "backend": "mlx",
+    "cache_rule": "1x",
+    "max_length": 16384,
+    "sequences": 1,
+    "batch_tokens": 2048,
+    "weight_bytes": 0,
+    "copy_bytes": 6220939944,
+    "staging_bytes": 1017118720,
+    "table_bytes": 287834112,
+    "activation_bytes": 1801584640,
+    "runtime_bytes": 1610612736,
+    "cache_bytes": 1801584640,
+    "bytes": 12739674792,
+    "difference_bytes": 2308205176,
+    "above_reading": true
+  },
+  "build": {
+    "cache_state": "built",
+    "build_seconds": 16.236605333,
+    "loading_seconds": 28.488696834,
+    "readings": {
+      "peak_footprint_bytes": 10022416768
+    },
+    "hit_load_footprint_bytes": 6343157552,
+    "file_term": {
+      "rule": "the largest range the build wrapped at once as a GPU buffer: the pages of the largest nvfp4 tensor, which the own kernel reads from the source's mapping (runtime/src/weights/budget.rs, # The build, the weights term of Need::estimate_mlx_build)",
+      "tensor": "model.language_model.layers.0.mlp.down_proj.weight",
+      "files": [],
+      "bytes": 100696064
+    },
+    "reading": {
+      "rule": "the peak footprint of a load that built the cached file into an empty cache directory, which bounds the build's own peak from above, plus the build's file term (ruling 4.6 of 2026-11-12)",
+      "bytes": 10123112832
+    },
+    "budgets": [
+      {
+        "tier": "16 GB",
+        "budget_bytes": 12884901888,
+        "verdict": "within"
+      },
+      {
+        "tier": "8 GB",
+        "budget_bytes": 5368709120,
+        "verdict": "over"
+      }
+    ],
+    "estimate": {
+      "source": "runtime/src/weights/budget.rs: the generative load's estimate over the cached file (load_bytes) plus the build term of its path (# The build), the two figures a load that builds is admitted under; the build reading is the peak of that whole load",
+      "load_bytes": 12739674792,
+      "weight_bytes": 100696064,
+      "copy_bytes": 3083141120,
+      "staging_bytes": 262144,
+      "table_bytes": 287834112,
+      "activation_bytes": 8650752,
+      "runtime_bytes": 1610612736,
+      "bytes": 17830871720,
+      "difference_bytes": 7707758888,
+      "above_reading": true
+    }
+  }
+}

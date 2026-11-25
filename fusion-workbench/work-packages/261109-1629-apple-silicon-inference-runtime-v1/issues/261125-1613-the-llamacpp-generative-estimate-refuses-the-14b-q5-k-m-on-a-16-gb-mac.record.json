@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "4019483d-f951-4799-ae25-c49598c356e7",
+  "workbench_id": "0b0019a6-6823-4902-88b1-1cf4d20f86bd",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261109-1629-apple-silicon-inference-runtime-v1/issues/261125-1613-the-llamacpp-generative-estimate-refuses-the-14b-q5-k-m-on-a-16-gb-mac.md"
+  },
+  "filed_by": {
+    "actor": "orchestrator",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

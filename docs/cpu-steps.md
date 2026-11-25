@@ -1,4 +1,4 @@
-# The CPU steps and the GPU use of the encoder part
+# The CPU steps and the GPU use of the encoder and generation parts
 
 What C2.5 asks for: which steps of an encoder call stay on the CPU and what share of the wall time they take, and the evidence that the work runs on the GPU. The figures are the stage timers of the runtime (`runtime/src/pipeline/timers.rs`, `ASIRL_TIMERS=1`) over one pass of each model's frozen request set, and the GPU ratio of the newest interim session per model (`bench/results/interim/<model directory>/<session>-asima.json`, `gpu.ratio`). Plan step 43 wrote this page on 2026-11-13 at the library build `0.1.0+5dfacc628ae6.dirty`; no stage was moved for it, and the throughput work of step 44 is where a figure here changes.
 
@@ -49,6 +49,23 @@ The GPU stages of the same timed pass, as shares of the GPU total: the four `lin
 The two Qwen3-Embedding-0.6B rows were measured on the own Qwen3 decoder path, which layer plan step 15 removed together with its `q/k head norm` stage timer; the model is served by the llama.cpp path since, and the rows stand as the record of 2026-11-13.
 
 For the three label models the kernel bound's stage split over the same request sets (an fp32 pass with random weights, `bench/results/kernel-bounds/encoders.json`) puts the products at 73 percent and the attention at 24 to 25 percent on the two token-label models with their 512-token windows, and the products at 92 percent on the zero-shot classifier.
+
+## The stages a generation call runs on the CPU
+
+Plan step 55 adds the generation part. A generation call (`asirl_generate`, and `asirl_generate_start` with `asirl_generate_next` for a stream, in C; `Generate` and `GenerateStream` in Go; `runtime/src/pipeline/generate.rs`) runs these stages, the same on the MLX path and on the llama.cpp path, because the loop is asirl's and the backend gives only the decode seam (`prompt` and `step`, layer plan steps 21 and 22):
+
+| Stage | What it does | Where |
+|---|---|---|
+| render | a chat conversation turned into the prompt text by asirl's template interpreter from the model's published `chat_template.jinja`, the assistant's turn opened (`runtime/src/template/`, plan steps 47 and 48); a plain text skips it | CPU, once per call |
+| tokenise | the prompt text through asirl's byte-level BPE tokenizer (`runtime/src/tokenizer/`, plan step 46); no backend's tokenizer is called | CPU, once per call |
+| prompt pass | every id but the last run as one pass that fills the backend's key-value cache, on the MLX path in chunks of 2 048 rows | CPU encodes, GPU computes |
+| step | one id in, the float32 scores of the whole vocabulary back on the host | CPU encodes, GPU computes, once per generated token |
+| choose | the next token from those scores by asirl's sampler: greedy at temperature 0, otherwise repetition penalty, temperature, top-k and top-p, then a draw (`runtime/src/pipeline/sampler.rs`); the figures follow below | CPU, once per generated token |
+| stop | the end tokens of the model checked, unless the caller set the option to continue past them; the stop sequences matched over the text so far, the end of the text held back while a stop sequence could still be completed in it and passed on as soon as none can (`runtime/src/pipeline/stop.rs`); the maximum length counted | CPU, once per generated token |
+| decode | the chosen id turned into text by the tokenizer's streaming decoder, the bytes of a character not yet complete kept for the piece that completes it, special tokens left out, so that the pieces joined are the text of all the ids (`runtime/src/tokenizer/decode.rs`) | CPU, once per generated token |
+| stream | in the streaming form the piece is handed to the caller when it pulls (`asirl_generate_next`, `Stream.Next`), and the call ends with the number of generated tokens and the stop cause readable; the complete form joins the pieces | CPU, once per piece |
+
+Per generated token the CPU's own work is the choice, the stop check and the decoding of one id. The choice is the one of these whose cost grows with the vocabulary (below); the stop check works on the few characters held back and the decoding on the bytes of one token, both independent of the vocabulary and of the model's size. The GPU use of the generation part is read from the result records of the part comparison (plan step 56), as C2.5's is for the encoder part.
 
 ## The choice of the next token in generation
 

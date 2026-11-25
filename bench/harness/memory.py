@@ -93,7 +93,8 @@ a defect of the estimate. The runtime publishes no accessor for its figure,
 so `estimate` transcribes the formula of `budget.rs` `# The formula` for the
 encoder families the part holds (BERT, XLM-RoBERTa, GTE, the Qwen3 embedder)
 from the same fields of `config.json`, and refuses any other `model_type`
-(step 55 extends it for the generative models). `test_memory.py` pins the
+(the generative models have their own transcription since plan step 55,
+"The generative configurations" below). `test_memory.py` pins the
 transcription to the figures of `budget.rs`'s own tests, and
 `runtime/tests/budget_harness.rs` (`make test`) holds it equal to the
 runtime's own estimates, term by term, on every fetched model; a change to
@@ -202,7 +203,55 @@ no difference, and `--check` reads it as written. The ordinary run is
 then the run of every configuration, its load a hit; the run refuses a first
 load that did not build or a second that did not hit. The temporary
 directory and the file in it are removed afterwards; `models/` and
-`build/asirl-cache/` are not touched.
+`build/asirl-cache/` are not touched. The directory lies under the
+system's temporary directory, `TMPDIR` where set, so a run on a full disk
+names another place for it there; a build needs room for its one file.
+
+The generative configurations
+-----------------------------
+
+Plan step 55 measures the two generative models of the generation part
+in the configurations the adapter names for them: the routed one of the
+device's chip class and, where the adapter names it apart, the 16 GB
+evidence configuration (`mlx-nvfp4mo_mxfp8` for the 9B, its own evidence;
+`llamacpp-q8_0` and the evidence `llamacpp-q5_k_m` for the 14B on the M2
+class). Every one of them runs from a quantised file the runtime builds
+into the cache directory, so every record carries the build reading
+above, the build made from the published weights into the run's empty
+directory, and the ordinary run over the frozen request set of the
+generation kind loads the file that build wrote.
+
+**The readings, per path** (spec C8, the reading ruled per path). The
+llama.cpp path maps the cached GGUF whole and wraps it, so its file term
+is the cached file as on the embedder (`FILE_TERM_RULE_CACHED`). The MLX
+path copies the cached file's tensors into MLX arrays one at a time and
+wraps no part of it (`crate::mlx::decoder`), so its file term is the zero
+term of a copying configuration and its reading the footprint alone
+(`FILE_TERM_RULE_COPIED`; layer plan, `### The quantisation ruling and
+the cache`). The build's file term is the largest range it wrapped at
+once as a GPU buffer: on the MLX build the pages of the largest nvfp4
+tensor, which the own kernel reads from the source's mapping
+(`BUILD_FILE_TERM_RULE_WRAPPED`, the tensor named), and zero on the
+quantised GGUF, whose rows the quantiser widens on the CPU
+(`BUILD_FILE_TERM_RULE_QUANTISED`).
+
+**The estimates** transcribe `budget.rs`: `Need::estimate_mlx_generate`
+(`mlx_generate_estimate`) and `Need::estimate_llama_generate`
+(`llama_generate_estimate`) for the load, at the positions
+`generate_context` gives, over the cached file's length and, on the MLX
+path, its largest tensor, both read from the file the build wrote; and
+`Need::estimate_mlx_build` over `Recipe::build_terms` (`mlx_build_terms`,
+read back from that file's header and the published headers) and
+`Need::estimate_quantise_build` (`quantise_build_estimate`) for the build
+term. The build block's estimate is again the load's beside the build
+term, under `BUILDING_LOAD_ESTIMATE_SOURCE_GENERATE`; the MLX build's
+carries the six terms of its build term, its weight term the build's file
+term. The run holds the MLX load's cache term to the cache limit the
+runtime reports having applied (`settings.cache_limit_bytes`, the rule
+`CacheRule::RULE` of one activation term), and refuses the record where
+the two differ, and `runtime/tests/budget_harness.rs` holds every one of
+these transcriptions equal to the runtime's estimates on the fetched
+models.
 """
 
 from __future__ import annotations
@@ -307,6 +356,38 @@ ESTIMATE_SOURCE_MLX = (
     "runtime/src/weights/budget.rs, Need::estimate_mlx at the model's configured length (Model::load), "
     "with the cache rule the configuration names"
 )
+# The generative configurations (module header, "The generative
+# configurations").
+ESTIMATE_SOURCE_MLX_GENERATE = (
+    "runtime/src/weights/budget.rs, Need::estimate_mlx_generate over the cached quantised file at the positions of "
+    "crate::model::generate_context, under the cache rule CacheRule::RULE"
+)
+ESTIMATE_SOURCE_LLAMA_GENERATE = (
+    "runtime/src/weights/budget.rs, Need::estimate_llama_generate over the cached quantised GGUF at the positions of "
+    "crate::model::generate_context, with the physical batch crate::llama::decoder::BATCH"
+)
+BUILD_ESTIMATE_SOURCE_QUANTISE = (
+    "runtime/src/weights/budget.rs, Need::estimate_quantise_build with crate::gguf::quantise::buffer_bytes (# The build)"
+)
+BUILD_ESTIMATE_SOURCE_MLX = (
+    "runtime/src/weights/budget.rs, Need::estimate_mlx_build over Recipe::build_terms, read back from the cached file "
+    "and the published weights (# The build)"
+)
+BUILDING_LOAD_ESTIMATE_SOURCE_GENERATE = (
+    "runtime/src/weights/budget.rs: the generative load's estimate over the cached file (load_bytes) plus the build "
+    "term of its path (# The build), the two figures a load that builds is admitted under; the build reading is the "
+    "peak of that whole load"
+)
+BUILD_FILE_TERM_RULE_QUANTISED = (
+    "the largest range the build wrapped at once as a GPU buffer: zero, the quantiser widens every tensor's rows on "
+    "the CPU through the source's mapping and wraps none of it (runtime/src/weights/budget.rs, # The build)"
+)
+BUILD_FILE_TERM_RULE_WRAPPED = (
+    "the largest range the build wrapped at once as a GPU buffer: the pages of the largest nvfp4 tensor, which the "
+    "own kernel reads from the source's mapping (runtime/src/weights/budget.rs, # The build, the weights term of "
+    "Need::estimate_mlx_build)"
+)
+BUILD_FILE_TERM_RULES_ZERO = (BUILD_FILE_TERM_RULE, BUILD_FILE_TERM_RULE_QUANTISED)
 
 # The weight files as `Weights::open` looks for them, in its order.
 SINGLE_FILE = "model.safetensors"
@@ -368,13 +449,17 @@ def file_term(files: Sequence[Mapping[str, Any]], wraps_weight_files: bool) -> d
     return {"rule": FILE_TERM_RULE_COPIED, "files": [], "bytes": 0}
 
 
+CACHED_SUFFIXES = (".gguf", ".safetensors")
+
+
 def cached_files(cache_dir: Path) -> list[dict]:
-    """The cached GGUF file in `cache_dir` with its size on disk, the file
-    term's file of a configuration that runs from a cached file (module
-    header); none, or more than one, is an error."""
-    files = sorted(path for path in cache_dir.glob("*.gguf") if path.is_file())
+    """The cached file in `cache_dir` with its size on disk, a GGUF file or
+    a quantised safetensors file: the file term's file of a llama.cpp
+    configuration, and the file the estimate of a generative one is read
+    over (module header); none, or more than one, is an error."""
+    files = sorted(path for path in cache_dir.iterdir() if path.is_file() and path.suffix in CACHED_SUFFIXES)
     if len(files) != 1:
-        raise MemoryRunError(f"{cache_dir} holds {len(files)} cached GGUF files after the load; the run expects one")
+        raise MemoryRunError(f"{cache_dir} holds {len(files)} cached files after the load; the run expects one")
     return [{"path": str(path), "bytes": os.stat(path).st_size} for path in files]
 
 
@@ -434,6 +519,26 @@ BERT_TYPES = ("bert", "xlm-roberta", "xlm-token")
 GTE_TYPE = "gte"
 QWEN3_TYPE = "qwen3"
 ENCODER_TYPES = BERT_TYPES + (GTE_TYPE,)
+
+# The generative paths' constants (module header, "The generative
+# configurations"), by their names in the runtime: the positions a
+# generative load is sized for (`crate::mlx::decoder::GENERATE_CONTEXT`,
+# taken by `crate::model::generate_context` on both paths), the rows of one
+# prompt chunk and of one block of head scores on the MLX path
+# (`PREFILL_CHUNK`, `HEAD_ROWS`), the physical batch of the llama.cpp
+# decoder (`crate::llama::decoder::BATCH`), and the quantising writer's
+# elements per task and its most tasks per round
+# (`crate::gguf::quantise::TASK_ELEMENTS`, `threads`).
+QWEN3_5_TYPE = "qwen3_5"
+MISTRAL3_TYPE = "mistral3"
+GENERATIVE_TYPES = (QWEN3_5_TYPE, MISTRAL3_TYPE)
+FULL_ATTENTION = "full_attention"
+GENERATE_CONTEXT = 16384
+PREFILL_CHUNK = 2048
+HEAD_ROWS = 256
+LLAMA_DECODER_BATCH = 2048
+QUANTISE_TASK_ELEMENTS = 1 << 20
+QUANTISE_THREADS_MAX = 16
 
 
 def read_config(model_dir: Path) -> dict:
@@ -506,7 +611,8 @@ def estimate(config: Mapping[str, Any], weight_bytes: int) -> dict:
     else:
         raise MemoryRunError(
             f"no transcription of the budget estimate for the model_type {model_type!r}; "
-            f"the encoder families are {', '.join(ENCODER_TYPES)} and {QWEN3_TYPE}, the generative ones come with step 55"
+            f"the encoder families are {', '.join(ENCODER_TYPES)} and {QWEN3_TYPE}; the generative families "
+            f"{', '.join(GENERATIVE_TYPES)} are estimated over their cached file (generative_estimates)"
         )
     tables = vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES
     return {
@@ -667,27 +773,326 @@ def build_estimate(config: Mapping[str, Any]) -> dict:
     return {"source": BUILD_ESTIMATE_SOURCE, **terms, "bytes": sum(terms.values())}
 
 
-def building_load_estimate(config: Mapping[str, Any], gguf_bytes: int, reading_bytes: int) -> dict:
+def building_load_estimate(
+    load_bytes: int,
+    build: Mapping[str, Any],
+    reading_bytes: int,
+    source: str = BUILDING_LOAD_ESTIMATE_SOURCE,
+) -> dict:
     """The estimate of what the build reading measures, the load that built
     (module header, "The build reading"): the load's estimate over the
-    cached file of `gguf_bytes` (`llama_estimate`) as `load_bytes`, plus the
-    build term of `build_estimate`, with its difference to the build reading
-    `reading_bytes`."""
-    build = build_estimate(config)
-    terms = {
-        "load_bytes": llama_estimate(config, gguf_bytes)["bytes"],
-        "table_bytes": build["table_bytes"],
-        "activation_bytes": build["activation_bytes"],
-    }
+    cached file, `load_bytes`, plus every term of the build term `build`
+    (`build_estimate`, `quantise_build_estimate` or `mlx_build_estimate`),
+    with its difference to the build reading `reading_bytes`."""
+    terms = {"load_bytes": load_bytes, **{key: build[key] for key in build_term_keys(build)}}
     total = sum(terms.values())
     difference = total - reading_bytes
     return {
-        "source": BUILDING_LOAD_ESTIMATE_SOURCE,
+        "source": source,
         **terms,
         "bytes": total,
         "difference_bytes": difference,
         "above_reading": difference >= 0,
     }
+
+
+def build_term_keys(build: Mapping[str, Any]) -> tuple[str, ...]:
+    """The terms a build term carries: the MLX build's six where it names a
+    weight term, else the two of the GGUF builds."""
+    return BUILD_ESTIMATE_TERMS_MLX if "weight_bytes" in build else BUILD_ESTIMATE_TERMS
+
+
+# --- The generative configurations ---------------------------------------------------
+
+
+def _text_config(config: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The decoder's fields of a generative model, under `text_config` as
+    `crate::config` reads them for `qwen3_5` and `mistral3`."""
+    text = config.get("text_config")
+    if not isinstance(text, Mapping):
+        raise MemoryRunError(f"config.json of model_type {config.get('model_type')!r} has no text_config object")
+    return text
+
+
+def _decoder(config: Mapping[str, Any]) -> dict:
+    """The decoder dimensions `crate::config::DecoderConfig` holds, with its
+    defaults: the key-value heads are the query heads, the head width the
+    hidden width over the heads, where absent."""
+    text = _text_config(config)
+    hidden = _field(text, "hidden_size")
+    heads = _field(text, "num_attention_heads")
+    return {
+        "hidden": hidden,
+        "layers": _field(text, "num_hidden_layers"),
+        "heads": heads,
+        "kv_heads": _field(text, "num_key_value_heads", heads),
+        "head_dim": _field(text, "head_dim", hidden // max(heads, 1)),
+        "intermediate": _field(text, "intermediate_size"),
+        "vocab": _field(text, "vocab_size"),
+        "positions": _field(text, "max_position_embeddings"),
+    }
+
+
+def generate_context(config: Mapping[str, Any]) -> int:
+    """The positions a generative load is sized for, `generate_context` of
+    `crate::model`: `GENERATE_CONTEXT`, or fewer where the model was trained
+    for fewer."""
+    return max(min(GENERATE_CONTEXT, _decoder(config)["positions"]), 1)
+
+
+def _generative_family(config: Mapping[str, Any], served: Sequence[str], path: str) -> str:
+    model_type = config.get("model_type")
+    if model_type not in served:
+        raise MemoryRunError(
+            f"no transcription of the generative {path} estimate for the model_type {model_type!r}; "
+            f"the {path} path generates with {', '.join(served)}"
+        )
+    return str(model_type)
+
+
+def mlx_generate_activation_bytes(config: Mapping[str, Any]) -> int:
+    """The activation term of `Need::estimate_mlx_generate` (`budget.rs`, `#
+    The generative MLX path`): the key-value cache of every full-attention
+    layer at the context's positions in bf16 and one layer's once more, the
+    recurrent state of every linear-attention layer with its convolution
+    inputs, the working rows of one prompt chunk, and two float32 blocks of
+    the head's scores."""
+    model_type = _generative_family(config, GENERATIVE_TYPES, "MLX")
+    decoder = _decoder(config)
+    rows = generate_context(config)
+    if model_type == QWEN3_5_TYPE:
+        text = _text_config(config)
+        layer_types = text.get("layer_types")
+        if not isinstance(layer_types, list) or len(layer_types) != decoder["layers"]:
+            raise MemoryRunError(f"config.json: text_config.layer_types is not a list of {decoder['layers']} layer kinds")
+        full = sum(1 for kind in layer_types if kind == FULL_ATTENTION)
+        linear = len(layer_types) - full
+        key_width = _field(text, "linear_num_key_heads") * _field(text, "linear_key_head_dim")
+        value_heads = _field(text, "linear_num_value_heads")
+        value_dim = _field(text, "linear_value_head_dim")
+        conv_width = 2 * key_width + value_heads * value_dim
+        state = value_heads * value_dim * _field(text, "linear_key_head_dim") * ACTIVATION_BYTES
+        state += max(_field(text, "linear_conv_kernel_dim") - 1, 0) * conv_width * MLX_ACTIVATION_BYTES
+        recurrent = linear * state
+        widest = max(conv_width, 2 * decoder["heads"] * decoder["head_dim"])
+    else:
+        full, recurrent = decoder["layers"], 0
+        widest = decoder["heads"] * decoder["head_dim"]
+    layer_kv = 2 * rows * decoder["kv_heads"] * decoder["head_dim"] * MLX_ACTIVATION_BYTES
+    chunk = min(PREFILL_CHUNK, rows)
+    working = chunk * ACTIVATION_BYTES * (6 * decoder["hidden"] + 3 * decoder["intermediate"] + 2 * widest)
+    head = 2 * HEAD_ROWS * decoder["vocab"] * ACTIVATION_BYTES
+    return (full + 1) * layer_kv + recurrent + working + head
+
+
+def mlx_generate_estimate(
+    config: Mapping[str, Any], file_bytes: int, largest_tensor: int, cache_multiple: int = MLX_CACHE_RULE
+) -> dict:
+    """`Need::estimate_mlx_generate` of `budget.rs` for the generative model
+    of `config` over its cached quantised file of `file_bytes`, whose
+    largest tensor is `largest_tensor` bytes, under the cache rule
+    `cache_multiple` (module header, "The generative configurations"): no
+    weight term, the file's tensors copied, the largest of them staged, the
+    tables, the activations, MLX's runtime and the cache."""
+    decoder = _decoder(config)
+    rows = generate_context(config)
+    activations = mlx_generate_activation_bytes(config)
+    terms = {
+        "weight_bytes": 0,
+        "copy_bytes": file_bytes,
+        "staging_bytes": largest_tensor,
+        "table_bytes": decoder["vocab"] * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+        "activation_bytes": activations,
+        "runtime_bytes": MLX_RUNTIME_BYTES,
+        "cache_bytes": cache_multiple * activations,
+    }
+    return {
+        "source": ESTIMATE_SOURCE_MLX_GENERATE,
+        "backend": BACKEND_MLX,
+        "cache_rule": cache_rule_name(cache_multiple),
+        "max_length": rows,
+        "sequences": 1,
+        "batch_tokens": min(PREFILL_CHUNK, rows),
+        **terms,
+        "bytes": sum(terms.values()),
+    }
+
+
+def _llama_activations(decoder: Mapping[str, int], rows: int, batch: int) -> int:
+    """The key-value cache of `rows` cells and the compute bound at a
+    physical batch of `batch` rows (`budget.rs`, `llama_kv_bytes` and
+    `llama_compute_bytes`)."""
+    hidden, heads, head_dim = decoder["hidden"], decoder["heads"], decoder["head_dim"]
+    columns = 4 * hidden + heads * head_dim + 2 * decoder["kv_heads"] * head_dim + heads * head_dim + decoder["intermediate"]
+    kv = decoder["layers"] * 2 * rows * decoder["kv_heads"] * head_dim * LLAMA_KV_BYTES
+    compute = (
+        batch * (columns + 4 * hidden) * ACTIVATION_BYTES
+        + batch * rows * 2 * LLAMA_KV_BYTES
+        + rows * LLAMA_CELL_COLUMNS * hidden * ACTIVATION_BYTES
+        + LLAMA_COMPUTE_BYTES
+    )
+    return kv + compute
+
+
+def llama_generate_estimate(config: Mapping[str, Any], gguf_bytes: int, ubatch: int = LLAMA_DECODER_BATCH) -> dict:
+    """`Need::estimate_llama_generate` of `budget.rs` for the Ministral 3
+    decoder of `config` over its cached quantised GGUF of `gguf_bytes`
+    (module header, "The generative configurations"): the file, the
+    key-value cache and the compute bound of the context, the output rows of
+    one batch, the tables and llama.cpp's runtime."""
+    _generative_family(config, (MISTRAL3_TYPE,), "llama.cpp")
+    decoder = _decoder(config)
+    rows = generate_context(config)
+    batch = min(ubatch, rows)
+    output = batch * decoder["vocab"] * ACTIVATION_BYTES
+    terms = {
+        "weight_bytes": gguf_bytes,
+        "copy_bytes": 0,
+        "table_bytes": decoder["vocab"] * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+        "activation_bytes": _llama_activations(decoder, rows, batch) + output,
+        "runtime_bytes": LLAMA_RUNTIME_BYTES,
+    }
+    return {
+        "source": ESTIMATE_SOURCE_LLAMA_GENERATE,
+        "backend": BACKEND_LLAMACPP,
+        "max_length": rows,
+        "sequences": 1,
+        "batch_tokens": rows,
+        **terms,
+        "bytes": sum(terms.values()),
+    }
+
+
+def quantise_threads() -> int:
+    """The quantising writer's tasks per round, `threads` of
+    `crate::gguf::quantise`: the machine's parallelism, at most 16."""
+    return min(os.cpu_count() or 1, QUANTISE_THREADS_MAX)
+
+
+def quantise_build_estimate(config: Mapping[str, Any], threads: int | None = None) -> dict:
+    """`Need::estimate_quantise_build` of `budget.rs` for the quantised GGUF
+    of the Ministral 3 decoder of `config`: the converter's vocabulary
+    beside the runtime's tables, the write buffer and the quantiser's
+    `threads` tasks of float32 rows with their output (`buffer_bytes`)."""
+    _generative_family(config, (MISTRAL3_TYPE,), "quantised GGUF build")
+    vocab = _decoder(config)["vocab"]
+    tasks = quantise_threads() if threads is None else threads
+    terms = {
+        "table_bytes": 2 * vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+        "activation_bytes": BUILD_BUFFER_BYTES + tasks * QUANTISE_TASK_ELEMENTS * (4 + 2),
+    }
+    return {"source": BUILD_ESTIMATE_SOURCE_QUANTISE, **terms, "bytes": sum(terms.values())}
+
+
+def safetensors_tensors(path: Path) -> dict[str, dict]:
+    """The tensors a safetensors file's header names, each with its type and
+    its bytes (the span of its data offsets)."""
+    try:
+        with open(path, "rb") as file:
+            length = int.from_bytes(file.read(8), "little")
+            header = json.loads(file.read(length))
+    except (OSError, ValueError) as error:
+        raise MemoryRunError(f"{path} cannot be read as a safetensors header: {error}") from error
+    tensors = {}
+    for name, entry in header.items():
+        if name == "__metadata__":
+            continue
+        try:
+            start, end = entry["data_offsets"]
+            tensors[name] = {"dtype": entry["dtype"], "bytes": int(end) - int(start)}
+        except (KeyError, TypeError, ValueError) as error:
+            raise MemoryRunError(f"{path}: the header entry {name} has no data offsets: {error}") from error
+    return tensors
+
+
+def mlx_build_terms(cached: Mapping[str, Mapping[str, Any]], sources: Mapping[str, Mapping[str, Any]], page: int, vocab: int) -> dict:
+    """`Recipe::build_terms` of `crate::mlx::recipe`, read back from the file
+    the build wrote (`cached`, its tensors) and the published tensors it read
+    (`sources`): a stem written with a `global_scale` is an nvfp4 tensor, one
+    with `scales` an mxfp8 or affine tensor, every other tensor a bf16 or
+    kept one. Per kind the largest: the nvfp4 source with the two pages
+    around its range (`wrapped`, with the tensor's name) and its output; the
+    quantised source and output of `mlx_quantize`; the bf16 output."""
+    quantised = {name[: -len(".scales")] for name in cached if name.endswith(".scales")}
+    terms = {"wrapped": 0, "wrapped_tensor": None, "nvfp4_output": 0, "mlx_input": 0, "mlx_output": 0, "converted": 0, "vocab": vocab}
+    for stem in sorted(quantised):
+        parts = [name for name in cached if name.rpartition(".")[0] == stem]
+        output = sum(cached[name]["bytes"] for name in parts)
+        source_name = f"{stem}.weight"
+        if source_name not in sources:
+            raise MemoryRunError(f"the cached file holds the quantised {stem} and the published weights no {source_name}")
+        source = sources[source_name]["bytes"]
+        if f"{stem}.global_scale" in cached:
+            if source + 2 * page > terms["wrapped"]:
+                terms["wrapped"], terms["wrapped_tensor"] = source + 2 * page, source_name
+            terms["nvfp4_output"] = max(terms["nvfp4_output"], output)
+        else:
+            terms["mlx_input"] = max(terms["mlx_input"], source)
+            terms["mlx_output"] = max(terms["mlx_output"], output)
+    for name, entry in cached.items():
+        if name.rpartition(".")[0] not in quantised:
+            terms["converted"] = max(terms["converted"], entry["bytes"])
+    return terms
+
+
+def mlx_build_estimate(terms: Mapping[str, Any]) -> dict:
+    """`Need::estimate_mlx_build` of `budget.rs` over the build terms of
+    `mlx_build_terms`: the largest wrapped range, the larger of an nvfp4
+    tensor's output twice and `mlx_quantize`'s input and output, the
+    largest bf16 output staged, the tables, the write buffer and MLX's
+    runtime."""
+    estimate_ = {
+        "weight_bytes": terms["wrapped"],
+        "copy_bytes": max(2 * terms["nvfp4_output"], terms["mlx_input"] + terms["mlx_output"]),
+        "staging_bytes": terms["converted"],
+        "table_bytes": terms["vocab"] * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+        "activation_bytes": BUILD_BUFFER_BYTES,
+        "runtime_bytes": MLX_RUNTIME_BYTES,
+    }
+    return {"source": BUILD_ESTIMATE_SOURCE_MLX, **estimate_, "bytes": sum(estimate_.values())}
+
+
+def source_tensors(model_dir: Path) -> dict[str, dict]:
+    """The published tensors of every weight file of `model_dir` with their
+    bytes, from the safetensors headers (`weight_files`' rule)."""
+    tensors: dict[str, dict] = {}
+    for path in weight_files(model_dir):
+        tensors.update(safetensors_tensors(path))
+    return tensors
+
+
+def page_bytes() -> int:
+    """The bytes of a page, `crate::gpu::page_size` (16 384 on Apple Silicon)."""
+    return os.sysconf("SC_PAGE_SIZE")
+
+
+def generative_estimates(
+    config: Mapping[str, Any], settings: Mapping[str, Any], cached: Path, model_dir: Path
+) -> tuple[dict, dict, dict]:
+    """The estimates of a generative configuration over its cached file
+    `cached` (module header, "The generative configurations"): the load's,
+    the build term, and the build's file term. On the MLX path the cache
+    limit the runtime reports in `settings` must equal the cache term of the
+    transcription, the check that the two did not drift apart."""
+    file_bytes = os.stat(cached).st_size
+    backend = settings.get("backend")
+    if backend == BACKEND_MLX:
+        tensors = safetensors_tensors(cached)
+        load = mlx_generate_estimate(config, file_bytes, max(entry["bytes"] for entry in tensors.values()))
+        if settings.get("cache_limit_bytes") != load["cache_bytes"]:
+            raise MemoryRunError(
+                f"the runtime applied the MLX cache limit {settings.get('cache_limit_bytes')!r} and the transcription of "
+                f"Need::estimate_mlx_generate gives the cache term {load['cache_bytes']}; runtime/src/weights/budget.rs "
+                "and bench/harness/memory.py disagree"
+            )
+        terms = mlx_build_terms(tensors, source_tensors(model_dir), page_bytes(), _decoder(config)["vocab"])
+        build = mlx_build_estimate(terms)
+        term = {"rule": BUILD_FILE_TERM_RULE_WRAPPED, "tensor": terms["wrapped_tensor"], "files": [], "bytes": terms["wrapped"]}
+        return load, build, term
+    if backend == BACKEND_LLAMACPP:
+        load = llama_generate_estimate(config, file_bytes)
+        return load, quantise_build_estimate(config), {"rule": BUILD_FILE_TERM_RULE_QUANTISED, "files": [], "bytes": 0}
+    raise MemoryRunError(f"a generative configuration's settings name the backend {backend!r}; the paths are mlx and llamacpp")
 
 
 def configuration_estimate(config: Mapping[str, Any], weight_bytes: int, settings: Mapping[str, Any]) -> dict:
@@ -860,6 +1265,7 @@ def run_configuration(
             f"{PROJECT}: the configuration {adapter.configuration} loads a cached file, and the adapter has no "
             "use_cache_dir(path), which the build reading needs"
         )
+    config = read_config(model_dir)
     with tempfile.TemporaryDirectory(prefix="asirl-memory-cache-") as scratch:
         cache_dir = Path(scratch)
         use_cache_dir(cache_dir)
@@ -869,11 +1275,25 @@ def run_configuration(
         if state != "hit":
             raise MemoryRunError(f"{PROJECT}: the load after the build reports the cache state {state!r}, not 'hit'")
         build["hit_load_footprint_bytes"] = measured.load_footprint
-        term = {"rule": FILE_TERM_RULE_CACHED, "files": cached_files(cache_dir), "bytes": 0}
-        term["bytes"] = sum(entry["bytes"] for entry in term["files"])
-        build["estimate"] = building_load_estimate(read_config(model_dir), term["bytes"], build["reading"]["bytes"])
+        cached = cached_files(cache_dir)
+        if wraps_weight_files:
+            term = {"rule": FILE_TERM_RULE_CACHED, "files": cached, "bytes": sum(entry["bytes"] for entry in cached)}
+        else:
+            # A cached MLX configuration is read as the MLX path is: the
+            # path copies the cached file's tensors (module header, "The
+            # generative configurations").
+            term = file_term([], wraps_weight_files=False)
+        if config.get("model_type") in GENERATIVE_TYPES:
+            load, build_term, build_file_term = generative_estimates(config, measured.info.settings, Path(cached[0]["path"]), model_dir)
+            source = BUILDING_LOAD_ESTIMATE_SOURCE_GENERATE
+        else:
+            load = configuration_estimate(config, term["bytes"], measured.info.settings)
+            build_term, build_file_term = build_estimate(config), {"rule": BUILD_FILE_TERM_RULE, "files": [], "bytes": 0}
+            source = BUILDING_LOAD_ESTIMATE_SOURCE
+        _complete_build(build, build_file_term)
+        build["estimate"] = building_load_estimate(load["bytes"], build_term, build["reading"]["bytes"], source)
         return _write_record(
-            model, adapter, measured, request_set, started, report, term, term["bytes"], model_dir, out, build=build
+            model, adapter, measured, request_set, started, report, term, term["bytes"], model_dir, out, build=build, estimate_=load
         )
 
 
@@ -960,10 +1380,17 @@ def _build_reading(adapter: Adapter, readers: protocol.Readers) -> dict:
         "build_seconds": seconds,
         "loading_seconds": loading_seconds,
         "readings": {"peak_footprint_bytes": footprint},
-        "file_term": {"rule": BUILD_FILE_TERM_RULE, "files": [], "bytes": 0},
-        "reading": {"rule": BUILD_READING_RULE, "bytes": footprint},
-        "budgets": budget_verdicts(footprint),
     }
+
+
+def _complete_build(build: dict, file_term_: Mapping[str, Any]) -> None:
+    """The build block's file term `file_term_`, its ruled reading (the
+    build's peak footprint plus that term) and the verdicts of the reading
+    (module header, "The build reading")."""
+    reading = build["readings"]["peak_footprint_bytes"] + int(file_term_["bytes"])
+    build["file_term"] = dict(file_term_)
+    build["reading"] = {"rule": BUILD_READING_RULE, "bytes": reading}
+    build["budgets"] = budget_verdicts(reading)
 
 
 def _write_record(
@@ -979,10 +1406,14 @@ def _write_record(
     out: Path,
     *,
     build: Mapping[str, Any] | None,
+    estimate_: Mapping[str, Any] | None = None,
 ) -> Path:
     """The record of one measured run, with the build block where the run
-    made one; the estimate's weight term is `weight_bytes`."""
+    made one; the estimate is `estimate_` where the caller computed it, else
+    the configuration's with the weight term `weight_bytes`."""
     info = measured.info
+    if estimate_ is None:
+        estimate_ = configuration_estimate(read_config(model_dir), weight_bytes, info.settings)
     record = memory_record(
         model=model["name"],
         configuration=adapter.configuration,
@@ -997,7 +1428,7 @@ def _write_record(
         },
         readings=measured.readings,
         file_term_=term,
-        estimate_=configuration_estimate(read_config(model_dir), weight_bytes, info.settings),
+        estimate_=estimate_,
     )
     if build is not None:
         record["build"] = dict(build)
@@ -1201,10 +1632,17 @@ def build_problems(build: Any) -> list[str]:
     term = check.mapping("file_term")
     if term is not None:
         inner = records._Check(term, found, "build.file_term.")
-        inner.equal("rule", BUILD_FILE_TERM_RULE)
-        inner.equal("bytes", 0)
+        # Zero where the build reads its source on the CPU (the f16 cast, the
+        # quantised GGUF), the largest wrapped nvfp4 range on the MLX build.
+        if term.get("rule") == BUILD_FILE_TERM_RULE_WRAPPED:
+            inner.count("bytes", minimum=1)
+            inner.text("tensor")
+        elif term.get("rule") in BUILD_FILE_TERM_RULES_ZERO:
+            inner.equal("bytes", 0)
+        else:
+            found.append("build.file_term.rule is none of the build's rules")
         if term.get("files") != []:
-            found.append("build.file_term.files is not empty under the rule of the f16 cast")
+            found.append("build.file_term.files is not empty under the rule of the build")
     reading = check.mapping("reading")
     reading_bytes = None
     if reading is not None:
@@ -1227,7 +1665,15 @@ def build_problems(build: Any) -> list[str]:
         # reading; a record written before carries the build term alone and
         # no difference, and is read as written.
         whole = "load_bytes" in estimate_
-        terms = BUILDING_LOAD_ESTIMATE_TERMS if whole else BUILD_ESTIMATE_TERMS
+        if not whole:
+            terms = BUILD_ESTIMATE_TERMS
+        elif "weight_bytes" in estimate_:
+            terms = BUILDING_LOAD_ESTIMATE_TERMS_MLX
+            # The MLX build's weight term is its file term, the wrapped range.
+            if term is not None and type(term.get("bytes")) is int and estimate_.get("weight_bytes") != term["bytes"]:
+                found.append("build.estimate.weight_bytes is not the build's file term")
+        else:
+            terms = BUILDING_LOAD_ESTIMATE_TERMS
         for key in terms:
             inner.count(key, minimum=1)
         inner.count("bytes", minimum=1)
@@ -1250,7 +1696,9 @@ ESTIMATE_TERMS_MLX = ESTIMATE_TERMS + ("runtime_bytes", "cache_bytes")
 ESTIMATE_TERMS_MLX_STAGED = ESTIMATE_TERMS_MLX + ("staging_bytes",)
 ESTIMATE_TERMS_LLAMA = ESTIMATE_TERMS + ("runtime_bytes",)
 BUILD_ESTIMATE_TERMS = ("table_bytes", "activation_bytes")
+BUILD_ESTIMATE_TERMS_MLX = ("weight_bytes", "copy_bytes", "staging_bytes", "table_bytes", "activation_bytes", "runtime_bytes")
 BUILDING_LOAD_ESTIMATE_TERMS = ("load_bytes",) + BUILD_ESTIMATE_TERMS
+BUILDING_LOAD_ESTIMATE_TERMS_MLX = ("load_bytes",) + BUILD_ESTIMATE_TERMS_MLX
 TERM_COUNT_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven"}
 
 

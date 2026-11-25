@@ -16,7 +16,15 @@
 //! - the llama.cpp path's, `Need::estimate_llama` with the physical batch of
 //!   a load, and the build term, `Need::estimate_build`, for Qwen3.
 //!
-//! Each at the length the load estimates at (`asirl::model::positions_of`).
+//! - for the two generative models (plan step 55), the MLX path's load,
+//!   `Need::estimate_mlx_generate`, the llama.cpp path's load and build,
+//!   `Need::estimate_llama_generate` and `Need::estimate_quantise_build`,
+//!   for Ministral 3, and, where `build/asirl-cache/` holds the model's
+//!   quantised MLX file, `Need::estimate_mlx_build` over the recipe's build
+//!   terms against the transcription's reading of that file.
+//!
+//! Each at the length the load estimates at (`asirl::model::positions_of`,
+//! and `generate_context` for a generative load).
 //! The file bytes are a stand-in both sides take as given. The test reads
 //! `config.json` alone, needs no GPU and runs in `make test`.
 
@@ -24,9 +32,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use asirl::config::{Architecture, ModelConfig};
+use asirl::gguf::quantise::buffer_bytes;
 use asirl::json::Value;
+use asirl::llama::decoder::BATCH as DECODER_BATCH;
 use asirl::llama::embedder::{ContextSettings, UBATCH};
-use asirl::model::positions_of;
+use asirl::mlx::recipe::Recipe;
+use asirl::model::{generate_context, positions_of};
+use asirl::weights::Weights;
 use asirl::weights::budget::{CacheRule, Need};
 
 /// A stand-in for the bytes of the weight files or the cached GGUF.
@@ -78,15 +90,29 @@ if model_type in memory.BERT_TYPES:
 if model_type == memory.QWEN3_TYPE:
     out["llama"] = memory.llama_estimate(config, file_bytes)
     out["build"] = memory.build_estimate(config)
+if model_type in memory.GENERATIVE_TYPES:
+    out["mlx-generate"] = memory.mlx_generate_estimate(config, file_bytes, int(sys.argv[4]))
+if model_type == memory.MISTRAL3_TYPE:
+    out["llama-generate"] = memory.llama_generate_estimate(config, file_bytes)
+    out["quantise-build"] = memory.quantise_build_estimate(config)
+if len(sys.argv) > 5:
+    cached = memory.safetensors_tensors(Path(sys.argv[5]))
+    vocab = memory._decoder(config)["vocab"]
+    terms = memory.mlx_build_terms(cached, memory.source_tensors(directory), int(sys.argv[6]), vocab)
+    out["mlx-build"] = memory.mlx_build_estimate(terms)
 print(json.dumps(out))
 "#;
 
-fn transcription(dir: &Path) -> Value {
+/// The transcription's estimates for the model in `dir`; `extra` are the
+/// generative arguments: the largest tensor's stand-in, then, where a
+/// cached MLX file is held against the recipe, its path and the page size.
+fn transcription(dir: &Path, extra: &[String]) -> Value {
     let output = Command::new("python3")
         .args(["-B", "-c", TRANSCRIPTION])
         .arg(dir)
         .arg(FILE_BYTES.to_string())
         .arg(MEMORY_LIMIT.to_string())
+        .args(extra)
         .current_dir(workspace())
         .output()
         .unwrap_or_else(|error| panic!("python3 could not be started: {error}"));
@@ -143,7 +169,7 @@ fn the_harness_transcription_equals_the_runtime_estimates_on_every_fetched_model
         }
         let config = ModelConfig::read(&dir).unwrap_or_else(|error| panic!("{model}: {error}"));
         let (length, _) = positions_of(&config).unwrap_or_else(|error| panic!("{model}: {error}"));
-        let estimates = transcription(&dir);
+        let estimates = transcription(&dir, &[]);
         let mut names = Vec::new();
         if matches!(config.architecture, Architecture::Bert(_) | Architecture::XlmRoberta(_) | Architecture::Gte(_)) {
             let need = Need::estimate(&config, FILE_BYTES, length).unwrap_or_else(|error| panic!("{model}: {error}"));
@@ -194,4 +220,112 @@ fn the_harness_transcription_equals_the_runtime_estimates_on_every_fetched_model
         held += 1;
     }
     println!("{held} models held");
+}
+
+/// The generative models of the set (plan step 55), each held where it is
+/// fetched; a model not fetched is skipped by name.
+const GENERATIVE_MODELS: [&str; 2] = ["qwen3.5-9b", "ministral-3-14b"];
+
+/// A stand-in for the largest tensor of the cached file.
+const LARGEST_TENSOR: u64 = 987_654_321;
+
+/// The quantised MLX file of `model` in the harness's cache directory
+/// `build/asirl-cache/` with the weights it was built for, where one was
+/// built: `<model>-<weights>-<hash>.safetensors`.
+fn cached_mlx_file(model: &str) -> Option<(PathBuf, String)> {
+    let dir = workspace().join("build/asirl-cache");
+    let prefix = format!("{model}-");
+    let entries = std::fs::read_dir(&dir).ok()?;
+    entries.filter_map(Result::ok).map(|entry| entry.path()).find_map(|path| {
+        let name = path.file_name()?.to_str()?.strip_suffix(".safetensors")?.strip_prefix(&prefix)?.to_owned();
+        let (weights, _) = name.rsplit_once('-')?;
+        Some((path.clone(), weights.to_owned()))
+    })
+}
+
+/// The generative estimates (module header of `budget.rs`, `# The
+/// generative MLX path`, `# The llama.cpp path`, `# The build`): the MLX
+/// load's of both families at the context a load makes, the llama.cpp
+/// load's and the quantised GGUF's build term of Ministral 3, and, where
+/// the harness's cache holds a quantised MLX file of the model, the MLX
+/// build term of the recipe against the transcription's reading of that
+/// file and the published headers, the reading `bench/harness/memory.py`
+/// makes for its record.
+#[test]
+fn the_harness_transcription_equals_the_runtime_generative_estimates_on_every_fetched_model() {
+    let root = models_root();
+    for model in GENERATIVE_MODELS {
+        let dir = root.join(model);
+        if !dir.join("config.json").is_file() {
+            println!("{model}: skipped, {} is not fetched (no config.json)", dir.display());
+            continue;
+        }
+        let config = ModelConfig::read(&dir).unwrap_or_else(|error| panic!("{model}: {error}"));
+        let (positions, _) = positions_of(&config).unwrap_or_else(|error| panic!("{model}: {error}"));
+        let context = generate_context(positions);
+        let page = asirl::gpu::page_size() as u64;
+        let mut extra = vec![LARGEST_TENSOR.to_string()];
+        let cached = cached_mlx_file(model);
+        if let Some((path, _)) = &cached {
+            extra.extend([path.display().to_string(), page.to_string()]);
+        }
+        let estimates = transcription(&dir, &extra);
+        let mut names = vec!["mlx-generate"];
+
+        let (need, limits) =
+            Need::estimate_mlx_generate(&config, FILE_BYTES, LARGEST_TENSOR, context, CacheRule::RULE, MEMORY_LIMIT)
+                .unwrap_or_else(|error| panic!("{model}: {error}"));
+        assert_eq!(limits.cache, need.cache, "{model}: the cache limit a load applies is the cache term");
+        let mut terms = load_terms(&need);
+        terms.extend([("staging_bytes", need.staging), ("runtime_bytes", need.runtime), ("cache_bytes", need.cache)]);
+        hold(model, &estimates, "mlx-generate", &need, &terms);
+
+        if matches!(config.architecture, Architecture::Mistral3(_)) {
+            let need = Need::estimate_llama_generate(&config, FILE_BYTES, context, u64::from(DECODER_BATCH))
+                .unwrap_or_else(|error| panic!("{model}: {error}"));
+            let mut terms = load_terms(&need);
+            terms.push(("runtime_bytes", need.runtime));
+            hold(model, &estimates, "llama-generate", &need, &terms);
+            let build = Need::estimate_quantise_build(&config, buffer_bytes())
+                .unwrap_or_else(|error| panic!("{model}: {error}"));
+            hold(
+                model,
+                &estimates,
+                "quantise-build",
+                &build,
+                &[("table_bytes", build.tables), ("activation_bytes", build.activations)],
+            );
+            names.extend(["llama-generate", "quantise-build"]);
+        }
+        if let Some((path, weights_name)) = &cached {
+            let weights = Weights::open(&dir).unwrap_or_else(|error| panic!("{model}: {error}"));
+            let recipe = Recipe::for_model(&config, weights_name, &weights)
+                .unwrap_or_else(|error| panic!("{model}: {weights_name}: {error}"));
+            let vocab = match &config.architecture {
+                Architecture::Qwen3_5(qwen) => qwen.decoder.vocab_size,
+                Architecture::Mistral3(mistral) => mistral.decoder.vocab_size,
+                _ => unreachable!("a generative model"),
+            };
+            let build = Need::estimate_mlx_build(&recipe.build_terms(page, vocab as u64));
+            hold(
+                model,
+                &estimates,
+                "mlx-build",
+                &build,
+                &[
+                    ("weight_bytes", build.weights),
+                    ("copy_bytes", build.copies),
+                    ("staging_bytes", build.staging),
+                    ("table_bytes", build.tables),
+                    ("activation_bytes", build.activations),
+                    ("runtime_bytes", build.runtime),
+                ],
+            );
+            println!("{model}: the MLX build term held against {}", path.display());
+            names.push("mlx-build");
+        }
+        let transcribed = estimates.as_object().map_or(0, <[(String, Value)]>::len);
+        assert_eq!(transcribed, names.len(), "{model}: the transcription and the runtime estimate the same paths");
+        println!("{model}: the transcription equals the runtime's {}", names.join(", "));
+    }
 }

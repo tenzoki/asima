@@ -328,6 +328,34 @@
 //! - **the runtime** of MLX, and the cache term by the rule of `# The MLX
 //!   path` over those activations.
 //!
+//! # The generative terms against the readings
+//!
+//! Plan step 55 held every generative estimate to the ruled reading of a run
+//! of the model's frozen request set, each configuration built first from
+//! the published weights into an empty cache directory (`make mem
+//! PART=generation`, 2026-11-25, M2 Max with 64 GB; the records under
+//! `bench/results/memory/qwen3.5-9b/` and `ministral-3-14b/`, session
+//! `20261125T143404Z` and `20261125T144143Z`). Every estimate lies above its
+//! reading, so no term changed:
+//!
+//! | Configuration | Reading | Estimate | Build reading | Build and load estimate |
+//! |---|---|---|---|---|
+//! | 9B, MLX `nvfp4mo_mxfp8` | 9.72 GiB (footprint alone) | 11.87 GiB | 9.43 GiB | 16.61 GiB |
+//! | 14B, llama.cpp `q8_0` | 16.36 GiB (2.99 footprint + 13.37 GGUF) | 23.95 GiB | 2.80 GiB | 24.31 GiB |
+//! | 14B, llama.cpp `q5_k_m` | 11.95 GiB (2.99 footprint + 8.96 GGUF) | 19.54 GiB | 2.76 GiB | 19.90 GiB |
+//!
+//! On the MLX path the estimate stands 2.15 GiB above the reading. On the
+//! llama.cpp path it stands 7.59 GiB above in both configurations, almost
+//! all of it in the compute bound, whose `R · 18 H` cell term was fitted on
+//! the embedder and gives 5.63 GiB at the 14B's 16 384 cells; the footprint
+//! of the whole load read 2.99 GiB. `inference:` the third check, which
+//! replaces the estimated buffers by the library's report once the context
+//! exists, admits what the first check estimated too high only where the
+//! first check let it through: on a machine of 16 GB the first check
+//! refuses the `q5_k_m` configuration (19.54 GiB against 16), although its
+//! reading lies within the 12 GiB of that tier. Fitting the bound to the
+//! decoder is not part of step 55, which fixes an estimate below a reading.
+//!
 //! # What the machine provides
 //!
 //! [`machine_memory`] reads `hw.memsize` through `sysctlbyname`, the

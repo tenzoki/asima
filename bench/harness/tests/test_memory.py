@@ -55,6 +55,49 @@ QWEN3 = {
 
 WEIGHT_BYTES = 1000
 
+# The Ministral 3 configuration of `budget.rs`'s test
+# `the_generative_llama_estimate_holds_the_file_its_context_and_the_output_rows`.
+MISTRAL = {
+    "model_type": "mistral3",
+    "text_config": {"hidden_size": 5120, "num_hidden_layers": 40, "num_attention_heads": 32, "num_key_value_heads": 8,
+                    "head_dim": 128, "intermediate_size": 16384, "vocab_size": 131072, "max_position_embeddings": 262144},
+}
+# A small qwen3_5 model: three linear-attention layers and one full one.
+QWEN35 = {
+    "model_type": "qwen3_5",
+    "text_config": {"hidden_size": 64, "num_hidden_layers": 4, "num_attention_heads": 4, "num_key_value_heads": 2,
+                    "head_dim": 16, "intermediate_size": 128, "vocab_size": 1000, "max_position_embeddings": 4096,
+                    "layer_types": ["linear_attention"] * 3 + ["full_attention"], "linear_conv_kernel_dim": 4,
+                    "linear_key_head_dim": 8, "linear_num_key_heads": 2, "linear_num_value_heads": 4,
+                    "linear_value_head_dim": 8},
+}
+# Its activation term by the formula of `budget.rs`, `# The generative MLX
+# path`: the key-value cache of its one full layer and one more at 4 096
+# positions, the recurrent state of three linear layers, one chunk of 2 048
+# working rows over 6 H + 3 I + 2 * 128 columns, two blocks of head scores.
+QWEN35_ACTIVATIONS = 2 * (2 * 4096 * 2 * 16 * 2) + 3 * (4 * 8 * 8 * 4 + 3 * 64 * 2) + 2048 * 4 * (6 * 64 + 3 * 128 + 2 * 128) + 2 * 256 * 1000 * 4
+
+
+def safetensors_bytes(tensors: dict[str, tuple[str, int]]) -> bytes:
+    """A safetensors file of `tensors`, each a type and a byte length."""
+    header, offset = {}, 0
+    for name, (dtype, length) in tensors.items():
+        header[name] = {"dtype": dtype, "shape": [length], "data_offsets": [offset, offset + length]}
+        offset += length
+    text = json.dumps(header).encode("utf-8")
+    text += b" " * (-len(text) % 8)
+    return len(text).to_bytes(8, "little") + text + b"\0" * offset
+
+
+# The quantised MLX file of the small model and the published tensors its
+# build read: an nvfp4 tensor, an mxfp8 one and a bf16 one.
+NVFP4 = "model.language_model.layers.0.mlp.down_proj"
+CACHED_TENSORS = {
+    f"{NVFP4}.weight": ("U32", 64), f"{NVFP4}.global_scale": ("F32", 4), f"{NVFP4}.scales": ("U8", 16),
+    "lm_head.weight": ("U32", 128), "lm_head.scales": ("U8", 32), "model.language_model.norm.weight": ("BF16", 96),
+}
+SOURCE_TENSORS = {f"{NVFP4}.weight": ("BF16", 512), "lm_head.weight": ("BF16", 1024), "model.language_model.norm.weight": ("BF16", 96)}
+
 
 class MemoryFakeAdapter(FakeAdapter):
     """The fake adapter with the model files of the temporary tree, as
@@ -76,6 +119,7 @@ class CachingFakeAdapter(MemoryFakeAdapter):
     them under `details.cache`."""
 
     GGUF_BYTES = 4096
+    CACHED_NAME = "tiny-embedder-f16-0123456789ab.gguf"
 
     def __init__(self, *arguments, build_footprint=2 * GIB, **options):
         super().__init__(*arguments, **options)
@@ -88,11 +132,14 @@ class CachingFakeAdapter(MemoryFakeAdapter):
 
     def load(self) -> float:
         seconds = super().load()
-        file = self.cache_dir / "tiny-embedder-f16-0123456789ab.gguf"
+        file = self.cache_dir / self.CACHED_NAME
         self.state = "hit" if file.is_file() else "built"
         if self.state == "built":
-            file.write_bytes(b"g" * self.GGUF_BYTES)
+            file.write_bytes(self.cached_bytes())
         return seconds
+
+    def cached_bytes(self) -> bytes:
+        return b"g" * self.GGUF_BYTES
 
     def info(self) -> ProjectInfo:
         info = super().info()
@@ -100,7 +147,64 @@ class CachingFakeAdapter(MemoryFakeAdapter):
         return ProjectInfo(version=info.version, settings=info.settings, model_files=self.files, details={**info.details, "cache": cache})
 
 
+class GenerativeCachingFakeAdapter(CachingFakeAdapter):
+    """The caching fake of the 9B's configuration: the build writes the
+    small model's quantised safetensors file."""
+
+    CACHED_NAME = "tiny-embedder-nvfp4mo_mxfp8-0123456789ab.safetensors"
+
+    def cached_bytes(self) -> bytes:
+        return safetensors_bytes(CACHED_TENSORS)
+
+
 class EstimateTest(unittest.TestCase):
+    def test_the_generative_transcriptions_give_the_figures_of_the_budget_tests(self):
+        # `budget.rs`'s test
+        # `the_generative_llama_estimate_holds_the_file_its_context_and_the_output_rows`.
+        need = memory.llama_generate_estimate(MISTRAL, 14_359_314_944)
+        kv = 40 * 2 * 16_384 * 8 * 128 * 2
+        output = 2048 * 131_072 * 4
+        columns = 4 * 5120 + 32 * 128 + 2 * 8 * 128 + 32 * 128 + 16384
+        compute = 2048 * (columns + 4 * 5120) * 4 + 2048 * 16_384 * 4 + 16_384 * 18 * 5120 * 4 + (160 << 20)
+        self.assertEqual((need["backend"], need["weight_bytes"], need["copy_bytes"]), ("llamacpp", 14_359_314_944, 0))
+        self.assertEqual(need["activation_bytes"], kv + compute + output)
+        self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (16_384, 1, 16_384))
+        self.assertEqual(need["bytes"], sum(need[key] for key in memory.ESTIMATE_TERMS_LLAMA))
+        build = memory.quantise_build_estimate(MISTRAL, threads=16)
+        self.assertEqual(build["activation_bytes"], (8 << 20) + (1 << 16) * 4 + (96 << 20))
+        self.assertEqual(build["table_bytes"], 2 * 131_072 * 1024 + (32 << 20))
+        self.assertEqual(memory.generate_context({**MISTRAL, "text_config": {**MISTRAL["text_config"], "max_position_embeddings": 4000}}), 4000)
+        with self.assertRaises(memory.MemoryRunError) as caught:
+            memory.llama_generate_estimate(QWEN35, 1)
+        self.assertIn("qwen3_5", str(caught.exception))
+
+        need = memory.mlx_generate_estimate(QWEN35, 5000, 128)
+        self.assertEqual((need["backend"], need["cache_rule"], need["weight_bytes"]), ("mlx", "1x", 0))
+        self.assertEqual((need["copy_bytes"], need["staging_bytes"]), (5000, 128))
+        self.assertEqual(need["activation_bytes"], QWEN35_ACTIVATIONS)
+        self.assertEqual(need["cache_bytes"], QWEN35_ACTIVATIONS)
+        self.assertEqual(need["table_bytes"], 1000 * 1024 + (32 << 20))
+        self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (4096, 1, 2048))
+        self.assertEqual(need["bytes"], sum(need[key] for key in memory.ESTIMATE_TERMS_MLX_STAGED))
+        with self.assertRaises(memory.MemoryRunError):
+            memory.mlx_generate_estimate({**QWEN35, "text_config": {**QWEN35["text_config"], "layer_types": ["full_attention"]}}, 1, 1)
+
+    def test_the_mlx_build_terms_are_read_back_from_the_file_and_the_published_headers(self):
+        cached = {name: {"dtype": dtype, "bytes": length} for name, (dtype, length) in CACHED_TENSORS.items()}
+        sources = {name: {"dtype": dtype, "bytes": length} for name, (dtype, length) in SOURCE_TENSORS.items()}
+        terms = memory.mlx_build_terms(cached, sources, 16384, 1000)
+        self.assertEqual((terms["wrapped"], terms["wrapped_tensor"]), (512 + 2 * 16384, f"{NVFP4}.weight"))
+        self.assertEqual((terms["nvfp4_output"], terms["mlx_input"], terms["mlx_output"], terms["converted"]), (84, 1024, 160, 96))
+        build = memory.mlx_build_estimate(terms)
+        self.assertEqual(build["weight_bytes"], 512 + 2 * 16384)
+        self.assertEqual(build["copy_bytes"], max(2 * 84, 1024 + 160))
+        self.assertEqual((build["staging_bytes"], build["runtime_bytes"]), (96, memory.MLX_RUNTIME_BYTES))
+        self.assertEqual(build["bytes"], sum(build[key] for key in memory.BUILD_ESTIMATE_TERMS_MLX))
+        del sources["lm_head.weight"]
+        with self.assertRaises(memory.MemoryRunError) as caught:
+            memory.mlx_build_terms(cached, sources, 16384, 1000)
+        self.assertIn("lm_head.weight", str(caught.exception))
+
     def test_the_llama_transcription_gives_the_figures_of_the_budget_tests(self):
         # `budget.rs`'s test
         # `the_llama_estimate_holds_the_file_the_cache_and_the_compute_buffers_pinned_to_the_harness`.
@@ -281,7 +385,7 @@ class CommandTest(unittest.TestCase):
         self.output = ""
         self.errors = ""
 
-    def module(self, memory_bytes=GIB, refuse=None, candidates=None, wraps=lambda configuration: True, settings=None, caching=False):
+    def module(self, memory_bytes=GIB, refuse=None, candidates=None, wraps=lambda configuration: True, settings=None, caching=False, caching_class=None):
         """The fake asirl module: without `candidates` the single
         configuration `default`; with them, one adapter per name, each
         reporting `settings`. `wraps` answers `wraps_weight_files`; with
@@ -295,7 +399,7 @@ class CommandTest(unittest.TestCase):
                 self.assertIsNone(context.configuration)
             else:
                 self.assertIn(context.configuration, candidates)
-            adapter = (CachingFakeAdapter if caching else MemoryFakeAdapter)(
+            adapter = ((caching_class or CachingFakeAdapter) if caching else MemoryFakeAdapter)(
                 "asirl",
                 self.log,
                 memory_bytes=memory_bytes,
@@ -565,6 +669,71 @@ class CommandTest(unittest.TestCase):
         wrapping = json.loads(json.dumps(record))
         wrapping["file_term"]["rule"] = memory.FILE_TERM_RULE
         self.assertIn("estimate.backend names the llama.cpp path, and the file term is not the cached file's", memory.problems(wrapping))
+
+    def test_a_generative_mlx_configuration_reads_the_footprint_and_its_build_the_wrapped_range(self):
+        # The 9B's configuration (plan step 55): the build into the run's
+        # empty directory writes the quantised safetensors file; the ordinary
+        # run copies it, so its reading is the footprint alone; the build's
+        # file term is the largest nvfp4 range it wrapped.
+        (self.model_dir / "config.json").write_text(json.dumps(QWEN35), encoding="utf-8")
+        self.weights.write_bytes(safetensors_bytes(SOURCE_TENSORS))
+        settings = {"backend": "mlx", "memory_limit_bytes": 64 * GIB, "cache_limit_bytes": QWEN35_ACTIVATIONS}
+        module = self.module(
+            candidates=["mlx-nvfp4mo_mxfp8"], wraps=lambda configuration: False, settings=settings, caching=True,
+            caching_class=GenerativeCachingFakeAdapter,
+        )
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-mlx-nvfp4mo_mxfp8.json")
+        self.assertEqual([event for _, event, _ in self.log], ["load", "unload", "load", "run", "run", "unload"])
+        self.assertEqual((record["file_term"]["rule"], record["file_term"]["bytes"]), (memory.FILE_TERM_RULE_COPIED, 0))
+        self.assertEqual(record["reading"], {"rule": memory.READING_RULE_COPIED, "bytes": GIB})
+        file_bytes = len(safetensors_bytes(CACHED_TENSORS))
+        self.assertEqual(record["estimate"]["bytes"], memory.mlx_generate_estimate(QWEN35, file_bytes, 128)["bytes"])
+        self.assertEqual(record["estimate"]["source"], memory.ESTIMATE_SOURCE_MLX_GENERATE)
+        build = record["build"]
+        wrapped = 512 + 2 * memory.page_bytes()
+        self.assertEqual(build["file_term"], {"rule": memory.BUILD_FILE_TERM_RULE_WRAPPED, "tensor": f"{NVFP4}.weight", "files": [], "bytes": wrapped})
+        self.assertEqual(build["reading"], {"rule": memory.BUILD_READING_RULE, "bytes": GIB + wrapped})
+        self.assertEqual(build["estimate"]["load_bytes"], record["estimate"]["bytes"])
+        self.assertEqual(build["estimate"]["weight_bytes"], wrapped)
+        self.assertEqual(build["estimate"]["source"], memory.BUILDING_LOAD_ESTIMATE_SOURCE_GENERATE)
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+        changed = json.loads(json.dumps(record))
+        changed["build"]["estimate"]["weight_bytes"] += 1
+        self.assertIn("build.estimate.weight_bytes is not the build's file term", memory.problems(changed))
+        changed = json.loads(json.dumps(record))
+        changed["build"]["file_term"]["rule"] = "a rule of its own"
+        self.assertIn("build.file_term.rule is none of the build's rules", memory.problems(changed))
+
+    def test_a_generative_mlx_record_is_refused_where_the_runtime_applied_another_cache_limit(self):
+        (self.model_dir / "config.json").write_text(json.dumps(QWEN35), encoding="utf-8")
+        self.weights.write_bytes(safetensors_bytes(SOURCE_TENSORS))
+        settings = {"backend": "mlx", "memory_limit_bytes": 64 * GIB, "cache_limit_bytes": QWEN35_ACTIVATIONS + 1}
+        module = self.module(
+            candidates=["mlx-nvfp4mo_mxfp8"], wraps=lambda configuration: False, settings=settings, caching=True,
+            caching_class=GenerativeCachingFakeAdapter,
+        )
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 1)
+        self.assertIn("disagree", self.errors)
+        self.assertFalse((self.out / "tiny-embedder").exists())
+
+    def test_a_generative_llamacpp_configuration_reads_the_cached_gguf_and_the_quantising_build(self):
+        # The 14B's configurations: the cached GGUF is the file term, the
+        # quantised build wraps nothing.
+        (self.model_dir / "config.json").write_text(json.dumps(MISTRAL), encoding="utf-8")
+        module = self.module(candidates=["llamacpp-q8_0", "llamacpp-q5_k_m"], settings={"backend": "llamacpp"}, caching=True)
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        gguf = CachingFakeAdapter.GGUF_BYTES
+        for configuration in ("llamacpp-q8_0", "llamacpp-q5_k_m"):
+            record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-{configuration}.json")
+            self.assertEqual((record["file_term"]["rule"], record["file_term"]["bytes"]), (memory.FILE_TERM_RULE_CACHED, gguf))
+            self.assertEqual(record["reading"]["bytes"], GIB + gguf)
+            self.assertEqual(record["estimate"], {**memory.llama_generate_estimate(MISTRAL, gguf), "difference_bytes": record["estimate"]["bytes"] - GIB - gguf, "above_reading": True})
+            build = record["build"]
+            self.assertEqual(build["file_term"], {"rule": memory.BUILD_FILE_TERM_RULE_QUANTISED, "files": [], "bytes": 0})
+            term = memory.quantise_build_estimate(MISTRAL)
+            self.assertEqual(build["estimate"]["bytes"], record["estimate"]["bytes"] + term["bytes"])
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
 
     def test_a_cached_configuration_whose_first_load_does_not_build_is_refused(self):
         (self.model_dir / "config.json").write_text(json.dumps(QWEN3), encoding="utf-8")
