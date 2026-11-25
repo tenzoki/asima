@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "ministral-3:14b",
+  "project": "asirl",
+  "configuration": "llamacpp-q5_k_m",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "llamacpp-q5_k_m"
+  },
+  "kind": "generate",
+  "date": "2026-11-25T13:00:48Z",
+  "session": {
+    "id": "20261125T130048Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/generation/ministral-3-14b.jsonl",
+    "sha256": "7db22d0f120883a8081ae9e01cc9e1cfdd02a87894235fe3607bdae3394b1a26"
+  },
+  "reason": null,
+  "project_version": "0.1.0+77319e06cb5b",
+  "settings": {
+    "build": "commit 77319e06cb5bc947e3bf262cecd360c94dcccaf4; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Generate call per request, GenerateStream for the first piece, Score for the most likely tokens",
+    "kind": "generate",
+    "loop": "the runtime's own over the backend's decode seam: one prompt pass, then one step per generated token (runtime/src/pipeline/generate.rs)",
+    "memory_limit": "the machine's own figure",
+    "sampling": {
+      "seed": 0,
+      "temperature": "the request's; 0 is greedy, the token with the highest score, the lowest id on an exact tie (runtime/src/pipeline/sampler.rs)"
+    },
+    "scores": "the most likely next token after every position of a sequence from one prompt pass (Score)",
+    "template": "the model's chat_template.jinja rendered by the runtime's own template interpreter, the assistant's turn opened, the special tokens of tokenizer_config.json and the request's template_vars as variables",
+    "token_rule": "the option to continue past the end token set: every request generates exactly max_tokens tokens and stops on the limit",
+    "tokenizer": "the model's tokenizer.json, read by the runtime; the rendered prompt tokenised without special tokens added",
+    "configuration": "llamacpp-q5_k_m",
+    "chip_class": "m2",
+    "backend": "llamacpp",
+    "weights": "q5_k_m",
+    "kernel_variants": "",
+    "llama_cpp_version": "v0.9.0",
+    "llama_cpp_commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00001-of-00006.safetensors",
+      "sha256": "a381935aa826a6960e752ab889f51b26870fa4ae34580dc5d33bba3b616a1e3b"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00002-of-00006.safetensors",
+      "sha256": "f71f44e7d6408e2933ecf1fe007be40993c1ce2f5a6dec4a73ac85d8d6d4de0b"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00003-of-00006.safetensors",
+      "sha256": "4d680c111fee9689b2c170ef058ead26887b88816f05b7701363754e23caa771"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00004-of-00006.safetensors",
+      "sha256": "e7d394bc2e748439194f5ccbea3900e31987f5e740cfdef24c94a3ada1097290"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00005-of-00006.safetensors",
+      "sha256": "727054c31319d016cce95822b67d0dfee7b67793f59c9d1fd171931692bee12c"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00006-of-00006.safetensors",
+      "sha256": "56eb280079466b136fd33638f1b3095cfa9fdb84006a23b36c8944dc7156fdb7"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model.safetensors.index.json",
+      "sha256": "50d07948f11d89b5eddc5fb21485484555376c0627a9537b37f3f17cc9f5a103"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/config.json",
+      "sha256": "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/generation_config.json",
+      "sha256": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tokenizer.json",
+      "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tokenizer_config.json",
+      "sha256": "f59f7294e4f26383d0ea93840fe21cf197784be0842a8301a0343e8c34ed0d6d"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/special_tokens_map.json",
+      "sha256": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/chat_template.jinja",
+      "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tekken.json",
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/ministral-3-14b/generation.json",
+    "sha256": "9de704ed90b913ccf84afe564a6643ad0ff411da7f77aca2346e5514b225581b"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/ministral-3-14b/20261125T130048Z-asirl-llamacpp-q5_k_m.json",
+    "sha256": "e01ee75f9fed0d5a0d1c4281f965b9aca3d538b974a977355fffa54777d42f45"
+  },
+  "figures": {
+    "positions": 4096,
+    "most_likely_equal_share": 0.969970703125,
+    "most_likely_in_top_five_share": 0.999755859375,
+    "prompts": [
+      {
+        "id": "g-001",
+        "positions": 256,
+        "first_differing_position": 15,
+        "tie_positions": 5,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-002",
+        "positions": 256,
+        "first_differing_position": 4,
+        "tie_positions": 5,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-003",
+        "positions": 256,
+        "first_differing_position": 21,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-004",
+        "positions": 256,
+        "first_differing_position": 76,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-005",
+        "positions": 256,
+        "first_differing_position": 3,
+        "tie_positions": 3,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-006",
+        "positions": 256,
+        "first_differing_position": 6,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-007",
+        "positions": 256,
+        "first_differing_position": 19,
+        "tie_positions": 5,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-008",
+        "positions": 256,
+        "first_differing_position": 0,
+        "tie_positions": 4,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-009",
+        "positions": 256,
+        "first_differing_position": 40,
+        "tie_positions": 1,
+        "tie_positions_differing": 0
+      },
+      {
+        "id": "g-010",
+        "positions": 256,
+        "first_differing_position": 25,
+        "tie_positions": 2,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-011",
+        "positions": 256,
+        "first_differing_position": 3,
+        "tie_positions": 4,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-012",
+        "positions": 256,
+        "first_differing_position": 1,
+        "tie_positions": 2,
+        "tie_positions_differing": 2
+      },
+      {
+        "id": "g-013",
+        "positions": 256,
+        "first_differing_position": 49,
+        "tie_positions": 9,
+        "tie_positions_differing": 4
+      },
+      {
+        "id": "g-014",
+        "positions": 256,
+        "first_differing_position": 43,
+        "tie_positions": 6,
+        "tie_positions_differing": 3
+      },
+      {
+        "id": "g-015",
+        "positions": 256,
+        "first_differing_position": 94,
+        "tie_positions": 3,
+        "tie_positions_differing": 1
+      },
+      {
+        "id": "g-016",
+        "positions": 256,
+        "first_differing_position": 102,
+        "tie_positions": 1,
+        "tie_positions_differing": 0
+      }
+    ],
+    "tie_positions": 59,
+    "tie_positions_differing": 27,
+    "most_likely_equal_share_outside_ties": 0.9762199653207828,
+    "tie_treatment": "a position where the reference's two highest scores round to the same bfloat16 value (bf16_tie_positions) counts like every other position: the configuration's token is compared with the token the reference resolved in float32; the counts of such positions and of those where the configuration differs stand beside the shares, with the equal share outside them"
+  },
+  "excluded": [],
+  "unanswered": [],
+  "thresholds": {
+    "most_likely_equal_share_minimum": 0.943603515625
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "chip_class": "m2"
+  }
+}
