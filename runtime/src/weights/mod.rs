@@ -229,6 +229,15 @@ impl Weights {
         Weights::over(path, files)
     }
 
+    /// No weight file: the weights of a model whose one file a backend
+    /// reads itself, a GGUF file a caller brings, which llama.cpp maps
+    /// (`crate::model`, `# A GGUF file a caller brings`). Every lookup is
+    /// attributed to `origin`, the file.
+    #[must_use]
+    pub fn none(origin: &Path) -> Weights {
+        Weights { origin: origin.to_path_buf(), files: Vec::new(), table: Vec::new() }
+    }
+
     fn over(origin: &Path, files: Vec<WeightFile>) -> Result<Weights, Error> {
         let mut weights = Weights { origin: origin.to_path_buf(), files, table: Vec::new() };
         weights.build_table()?;

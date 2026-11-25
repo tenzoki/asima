@@ -63,6 +63,17 @@
 //! every backend, which the unit test holds; the mechanism stays for an
 //! entry filed later.
 //!
+//! # A GGUF file a caller brings
+//!
+//! A load whose path ends in `.gguf` ([`is_caller_gguf`]) names a GGUF file
+//! a caller brings for a model outside the set (spec C5, C9; companion plan
+//! `261116-1028-…`, step 27). It has no `config.json`, so the table does not
+//! route it: it goes to llama.cpp, the one backend that reads the form
+//! ([`caller_gguf`]), reported as [`Reason::File`], or as
+//! [`Reason::Override`] where the caller named llama.cpp. An override naming
+//! another backend is refused, naming it, and the file's weights are the
+//! ones it holds ([`GGUF_WEIGHTS`]).
+//!
 //! `runtime/routing.json` is the table of the routing entries of
 //! `bench/models.toml`, which carry the nine encoders (layer plan step 13).
 //! `crate::model::Model::load` asks the router on every load, with the
@@ -96,6 +107,9 @@ pub enum Reason {
     Family = 2,
     /// The caller named the backend.
     Override = 3,
+    /// The input is a GGUF file a caller brings, which llama.cpp alone
+    /// reads (module header, `# A GGUF file a caller brings`).
+    File = 4,
 }
 
 impl Reason {
@@ -105,15 +119,59 @@ impl Reason {
         self as i32
     }
 
-    /// The reason in records: `member`, `family` or `override`.
+    /// The reason in records: `member`, `family`, `override` or `file`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Reason::Member => "member",
             Reason::Family => "family",
             Reason::Override => "override",
+            Reason::File => "file",
         }
     }
+}
+
+/// The extension of a GGUF file a caller brings (module header, `# A GGUF
+/// file a caller brings`).
+pub const GGUF_EXTENSION: &str = "gguf";
+
+/// The weights a load of a GGUF file a caller brings runs: the file's own,
+/// as it holds them.
+pub const GGUF_WEIGHTS: &str = "gguf";
+
+/// Whether `path` names a GGUF file a caller brings: it ends in `.gguf`, in
+/// any case (module header, `# A GGUF file a caller brings`).
+#[must_use]
+pub fn is_caller_gguf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(GGUF_EXTENSION))
+}
+
+/// The route of a GGUF file a caller brings under `options` (module header,
+/// `# A GGUF file a caller brings`): llama.cpp, as [`Reason::File`], or as
+/// [`Reason::Override`] where the load option names llama.cpp. An override
+/// naming another backend is refused as
+/// [`Code::Unsupported`](crate::error::Code::Unsupported) naming it, and a
+/// `weights` option as [`Code::Argument`](crate::error::Code::Argument):
+/// the file's weights are what it holds.
+pub fn caller_gguf(options: &LoadOptions) -> Result<Route, Error> {
+    let reason = match options.backend {
+        None => Reason::File,
+        Some(Backend::LlamaCpp) => Reason::Override,
+        Some(other) => {
+            return Err(Error::unsupported(format!(
+                "the load option backend names {}, and a GGUF file a caller brings loads over llamacpp alone, the one backend that reads the form",
+                other.name()
+            )));
+        }
+    };
+    if let Some(weights) = &options.weights {
+        return Err(Error::argument(format!(
+            "the load option weights names \"{weights}\", and a GGUF file a caller brings runs the weights it holds; leave weights unset"
+        )));
+    }
+    Ok(Route { backend: Backend::LlamaCpp, weights: GGUF_WEIGHTS, reason, member: None, apple9_kernels: Vec::new() })
 }
 
 /// The router's answer for one load.
@@ -454,6 +512,27 @@ fn class_table(value: &Value, name: &str) -> Result<ClassTable, Error> {
 mod tests {
     use super::*;
     use crate::error::Code;
+
+    #[test]
+    fn a_gguf_path_routes_to_llamacpp_alone() {
+        assert!(is_caller_gguf(Path::new("/m/model.gguf")));
+        assert!(is_caller_gguf(Path::new("model.GGUF")));
+        assert!(!is_caller_gguf(Path::new("/m/model")));
+        assert!(!is_caller_gguf(Path::new("/m/model.gguf.partial")));
+        let routed = caller_gguf(&LoadOptions::default()).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((routed.backend, routed.reason, routed.weights), (Backend::LlamaCpp, Reason::File, GGUF_WEIGHTS));
+        assert_eq!((routed.member, routed.apple9_kernels.len()), (None, 0));
+        let named = LoadOptions { backend: Some(Backend::LlamaCpp), ..LoadOptions::default() };
+        assert_eq!(caller_gguf(&named).unwrap_or_else(|error| panic!("{error}")).reason, Reason::Override);
+        for other in [Backend::Mlx, Backend::Own] {
+            let error = caller_gguf(&LoadOptions { backend: Some(other), ..LoadOptions::default() }).unwrap_err();
+            assert_eq!(error.code(), Code::Unsupported);
+            assert!(error.reason().contains(other.name()) && error.reason().contains("llamacpp alone"), "{error}");
+        }
+        let weights = LoadOptions { weights: Some("q8_0".to_string()), ..LoadOptions::default() };
+        assert_eq!(caller_gguf(&weights).unwrap_err().code(), Code::Argument);
+        assert_eq!((Reason::File.number(), Reason::File.name()), (4, "file"));
+    }
 
     const BERT: &str = r#"{"architectures": ["BertModel"], "model_type": "bert", "hidden_size": 384,
         "num_hidden_layers": 6, "num_attention_heads": 12, "intermediate_size": 1536, "vocab_size": 30522,

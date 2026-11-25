@@ -70,6 +70,11 @@ pub enum Architecture {
     /// The hybrid decoder of the 9B model: linear-attention layers with a
     /// recurrent state beside full-attention layers.
     Qwen3_5(Qwen3_5Config),
+    /// A GGUF file a caller brings, which has no `config.json`: its model
+    /// as its own header states it, an embedder where it names a pooling
+    /// and a generative model otherwise (`crate::gguf::read::ModelHeader`;
+    /// `crate::model`, `# A GGUF file a caller brings`).
+    Gguf(crate::gguf::read::ModelHeader),
 }
 
 /// What the model computes on top of its encoder.

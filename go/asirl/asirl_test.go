@@ -55,7 +55,7 @@ func TestTheBackendsAndRoutesCarryTheirNamesAndAClosedModelHasNone(t *testing.T)
 	if BackendOwn.String() != "own" || BackendMLX.String() != "mlx" || BackendLlamaCpp.String() != "llamacpp" || BackendRouted.String() != "routed" || Backend(9).String() != "backend 9" {
 		t.Fatalf("Backend.String: %q %q %q %q %q", BackendOwn.String(), BackendMLX.String(), BackendLlamaCpp.String(), BackendRouted.String(), Backend(9).String())
 	}
-	if RouteNone.String() != "none" || RouteMember.String() != "member" || RouteFamily.String() != "family" || RouteOverride.String() != "override" || Route(9).String() != "route 9" {
+	if RouteNone.String() != "none" || RouteMember.String() != "member" || RouteFamily.String() != "family" || RouteOverride.String() != "override" || RouteFile.String() != "file" || Route(9).String() != "route 9" {
 		t.Fatalf("Route.String: %q %q %q %q %q", RouteNone.String(), RouteMember.String(), RouteFamily.String(), RouteOverride.String(), Route(9).String())
 	}
 	if (&Model{}).KernelVariants() != "" {

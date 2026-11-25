@@ -88,9 +88,10 @@ pub struct Chat {
 }
 
 impl Chat {
-    /// Reads `chat_template.jinja`, `tokenizer_config.json`, `config.json`
-    /// and, where it lies there, `generation_config.json` of `dir`. A
-    /// missing template is [`Code::Missing`] naming it.
+    /// Reads `chat_template.jinja` and, where they lie there,
+    /// `tokenizer_config.json`, `config.json` and `generation_config.json`
+    /// of `dir`. A missing template is [`Code::Missing`] naming it and the
+    /// directory, and so is a model none of the three names an end token for.
     pub fn read(dir: &Path, tokenizer: &Tokenizer) -> Result<Chat, Error> {
         let template_path = dir.join("chat_template.jinja");
         if !template_path.is_file() {
@@ -119,10 +120,15 @@ impl Chat {
             }
             variables.push((name.to_owned(), content.to_owned()));
         }
+        // A model of the set ships config.json; a GGUF file a caller brings
+        // has none (`crate::model`, `# A GGUF file a caller brings`), and
+        // its end token is read from the files beside it alone.
         let config_path = dir.join("config.json");
-        let config = Json::read_file(&config_path)?;
-        end_ids.extend(eos_ids(Some(&config)));
-        end_ids.extend(eos_ids(config.get("text_config")));
+        if config_path.is_file() {
+            let config = Json::read_file(&config_path)?;
+            end_ids.extend(eos_ids(Some(&config)));
+            end_ids.extend(eos_ids(config.get("text_config")));
+        }
         let generation_path = dir.join("generation_config.json");
         if generation_path.is_file() {
             end_ids.extend(eos_ids(Some(&Json::read_file(&generation_path)?)));
@@ -130,9 +136,11 @@ impl Chat {
         end_ids.sort_unstable();
         end_ids.dedup();
         if end_ids.is_empty() {
-            return Err(
-                Error::missing("the model names no end token: no eos_token_id and no eos_token").in_file(&config_path)
-            );
+            return Err(Error::missing(format!(
+                "the model names no end token: no eos_token in tokenizer_config.json and no eos_token_id in config.json or generation_config.json in {}",
+                dir.display()
+            ))
+            .in_file(dir));
         }
         Ok(Chat { source, path: template_path, variables, end_ids })
     }

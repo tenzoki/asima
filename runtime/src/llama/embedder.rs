@@ -11,7 +11,9 @@
 //! (from 0 in every sequence), marks every token for output, decodes the
 //! batch as one multi-sequence batch, reads the pooled vector of each
 //! sequence with `llama_get_embeddings_seq` under the pooling `LAST` the
-//! model's sentence-transformers files prescribe, keeps the first `dimension`
+//! model's sentence-transformers files prescribe (for a GGUF file a caller
+//! brings, the pooling its header names: `crate::model`, `# A GGUF file a
+//! caller brings`), keeps the first `dimension`
 //! values and scales them to unit length in Rust where a `Normalize` module
 //! follows the pooling (the comparison runner `bench/llamacpp/runner.cpp`,
 //! read and not linked, normalises the same way, accumulating in double).
@@ -71,6 +73,7 @@ use super::ffi;
 use super::{BufferSizes, Capture, error, init};
 use crate::error::{Code, Error};
 use crate::gpu::routines::Extent;
+use crate::gpu::routines::pool::Pooling;
 use crate::model::encoder_bert::{BertShape, PathOptions};
 use crate::pipeline::BATCH_SEQUENCES;
 
@@ -192,18 +195,24 @@ impl std::fmt::Debug for EmbedderLlama {
 
 impl EmbedderLlama {
     /// Loads the GGUF at `path` for a model of `shape` into a context of
-    /// `settings` (module header, `# The context`); `normalise` where a
-    /// `Normalize` module follows the pooling.
+    /// `settings` (module header, `# The context`), pooled by `pooling`;
+    /// `normalise` where a `Normalize` module follows the pooling.
     pub fn load(
         path: &Path,
         shape: BertShape,
         settings: ContextSettings,
+        pooling: Pooling,
         normalise: bool,
     ) -> Result<EmbedderLlama, Error> {
         init();
-        let text = path.to_str().ok_or_else(|| Error::argument("the cached file's path is not UTF-8").in_file(path))?;
+        let text = path.to_str().ok_or_else(|| Error::argument("the GGUF file's path is not UTF-8").in_file(path))?;
         let c_path =
-            CString::new(text).map_err(|_| Error::argument("the cached file's path holds a NUL").in_file(path))?;
+            CString::new(text).map_err(|_| Error::argument("the GGUF file's path holds a NUL").in_file(path))?;
+        let pooling_type = match pooling {
+            Pooling::Mean => ffi::LLAMA_POOLING_TYPE_MEAN,
+            Pooling::First => ffi::LLAMA_POOLING_TYPE_CLS,
+            Pooling::Last => ffi::LLAMA_POOLING_TYPE_LAST,
+        };
         let capture = Capture::start();
         let mut handles = Handles { model: std::ptr::null_mut(), context: std::ptr::null_mut(), batch: None };
         // SAFETY: the default parameters are plain values; the path is
@@ -215,8 +224,9 @@ impl EmbedderLlama {
             handles.model = ffi::llama_model_load_from_file(c_path.as_ptr(), model_params);
         }
         if handles.model.is_null() {
-            return Err(error(Code::Format, "llama_model_load_from_file", "it loaded no model from the cached file")
-                .in_file(path));
+            return Err(
+                error(Code::Format, "llama_model_load_from_file", "it loaded no model from the file").in_file(path)
+            );
         }
         // SAFETY: a live model.
         let width = unsafe { ffi::llama_model_n_embd_out(handles.model) };
@@ -224,7 +234,7 @@ impl EmbedderLlama {
             return Err(error(
                 Code::Format,
                 "llama_model_n_embd_out",
-                &format!("the file yields {width} dimensions, and config.json's hidden_size is {}", shape.width),
+                &format!("the file yields {width} dimensions, and the model's hidden_size is {}", shape.width),
             )
             .in_file(path));
         }
@@ -237,7 +247,7 @@ impl EmbedderLlama {
             params.n_seq_max = settings.sequences;
             params.embeddings = true;
             params.kv_unified = true;
-            params.pooling_type = ffi::LLAMA_POOLING_TYPE_LAST;
+            params.pooling_type = pooling_type;
             params.flash_attn_type = ffi::LLAMA_FLASH_ATTN_TYPE_AUTO;
             handles.context = ffi::llama_init_from_model(handles.model, params);
         }

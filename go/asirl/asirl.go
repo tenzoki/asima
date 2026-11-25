@@ -223,7 +223,7 @@ type Route int32
 // The routes of the C interface, by number.
 const (
 	// RouteNone: no route chose the backend: a closed model. Every load is
-	// routed, so a loaded model answers one of the three below.
+	// routed, so a loaded model answers one of the four below.
 	RouteNone Route = 0
 	// RouteMember: the model is one of the set, routed by its entry for the
 	// device's chip class.
@@ -233,6 +233,9 @@ const (
 	RouteFamily Route = 2
 	// RouteOverride: the caller named the backend in LoadOptions.Backend.
 	RouteOverride Route = 3
+	// RouteFile: the path names a GGUF file a caller brings, which
+	// llama.cpp alone reads.
+	RouteFile Route = 4
 )
 
 var routeNames = map[Route]string{
@@ -240,9 +243,10 @@ var routeNames = map[Route]string{
 	RouteMember:   "member",
 	RouteFamily:   "family",
 	RouteOverride: "override",
+	RouteFile:     "file",
 }
 
-// String names the route (none, member, family, override); an unknown
+// String names the route (none, member, family, override, file); an unknown
 // number is printed as such.
 func (r Route) String() string {
 	if name, ok := routeNames[r]; ok {
@@ -370,7 +374,10 @@ type Model struct {
 
 // Load loads the model of the directory dir (config.json, tokenizer.json,
 // the sentence-transformers files of an embedder and the weight files, as
-// the publisher ships them) on the default GPU. options may be nil.
+// the publisher ships them) on the default GPU. A dir ending in .gguf names
+// a GGUF file a caller brings instead, loaded over llama.cpp as it is, with
+// the model's tokenizer.json and, for a generative file, its
+// chat_template.jinja in the same directory. options may be nil.
 func Load(dir string, options *LoadOptions) (*Model, error) {
 	if strings.ContainsRune(dir, 0) {
 		return nil, &Error{Code: CodeArgument, Message: "dir holds a NUL character"}

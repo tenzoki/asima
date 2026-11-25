@@ -8,10 +8,16 @@
 //! `runtime/foreign-libraries.json` lists for llama.cpp, built at the M2
 //! baseline under `bench/vendor/llama.cpp/install-lib/` (`runtime/build.rs`).
 //! asirl hands it a GGUF file its own converter wrote into the cache
-//! directory the caller named (`crate::cache`, `crate::gguf::qwen3`) and
-//! asirl's own token ids; it takes back one pooled vector per sequence. The
-//! library's tokenizer, its template function and its whole-file quantiser
-//! are neither declared nor called ([`ffi`], module header).
+//! directory the caller named (`crate::cache`, `crate::gguf::qwen3`,
+//! `crate::gguf::mistral3`), or a GGUF file a caller brings for a model
+//! outside the set, as it is (`crate::model`, `# A GGUF file a caller
+//! brings`), and asirl's own token ids; it takes back one pooled vector per
+//! sequence ([`embedder`]) or the scores over the vocabulary ([`decoder`]).
+//! The library reads a caller's file itself, its vocabulary included, and
+//! asirl reads only the file's header, before the library sees it
+//! (`crate::gguf::read::ModelHeader`). The library's tokenizer, its
+//! template function and its whole-file quantiser are neither declared nor
+//! called ([`ffi`], module header).
 //!
 //! # The backend and the log
 //!

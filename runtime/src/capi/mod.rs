@@ -91,6 +91,9 @@ pub const ASIRL_ROUTE_MEMBER: i32 = Reason::Member as i32;
 pub const ASIRL_ROUTE_FAMILY: i32 = Reason::Family as i32;
 /// `ASIRL_ROUTE_OVERRIDE` of the header: the caller's load option `backend`.
 pub const ASIRL_ROUTE_OVERRIDE: i32 = Reason::Override as i32;
+/// `ASIRL_ROUTE_FILE` of the header: a GGUF file a caller brings, which
+/// llama.cpp alone reads.
+pub const ASIRL_ROUTE_FILE: i32 = Reason::File as i32;
 
 /// The number of `ASIRL_BACKEND_*` a backend has.
 fn backend_number(backend: Backend) -> i32 {
@@ -362,8 +365,8 @@ pub extern "C" fn asirl_build() -> *const c_char {
     BUILD_C.as_ptr().cast::<c_char>()
 }
 
-/// Loads the model of directory `dir` on the default GPU (header:
-/// `asirl_model_load`).
+/// Loads the model of directory `dir`, or the GGUF file a caller brings
+/// that `dir` names, on the default GPU (header: `asirl_model_load`).
 ///
 /// # Safety
 ///

@@ -149,6 +149,40 @@
 //! (`Need::estimate_quantise_build`), and the decoder
 //! (`crate::llama::decoder`) answers the same two calls through
 //! [`Model::decoder`] as the MLX decoder.
+//!
+//! # A GGUF file a caller brings
+//!
+//! A path ending in `.gguf` names a GGUF file a caller brings for a model
+//! outside the set (spec C5.6, C5.7, C9; companion plan `261116-1028-…`,
+//! step 27). It has no `config.json`, so the router's table does not route
+//! it: it loads over llama.cpp alone, and a `backend` option naming another
+//! backend is refused (`crate::route`, `# A GGUF file a caller brings`).
+//! Before libllama sees the file, asirl's own header reader reads its model
+//! (`crate::gguf::read::ModelHeader`): the architecture, its dimensions,
+//! its context length, and its pooling type, which decides the kind: an
+//! embedder where it names mean, cls or last-token pooling, served by the
+//! embedder path (`crate::llama::embedder`) with that pooling and the pooled
+//! vector scaled to unit length, and otherwise a generative model, served by
+//! the decoder path (`crate::llama::decoder`) and the generation loop. The
+//! configuration the model reports is [`Architecture::Gguf`], its
+//! `model_type` the file's architecture and its class the file's name.
+//!
+//! Beside the file, in its directory, `tokenizer.json` must lie, and for a
+//! generative file `chat_template.jinja`, the template the set's generative
+//! models are read with (`crate::pipeline::generate::Chat`), with its end
+//! token from `tokenizer_config.json`, `generation_config.json` or
+//! `config.json` beside it. asirl's own tokenizer and template interpreter
+//! read them; the file's own vocabulary and template are never read, and
+//! llama.cpp is fed asirl's ids (spec C4). A missing file is refused as
+//! [`Code::Missing`](crate::error::Code::Missing) naming the file and the
+//! directory it was looked for in, before the budget and before any GPU
+//! memory exists. The budget estimates the need from the header's
+//! dimensions and the file's length with the llama.cpp terms
+//! (`crate::weights::budget`, `# The llama.cpp path`) and refuses a file that
+//! does not fit before libllama is called (C5.5), then holds the buffers the
+//! library reported to it. Nothing is converted and nothing is written to
+//! the cache: [`Model::cache_state`] is [`CacheState::Unused`], and the
+//! weights are the file's own, reported as `gguf`.
 
 pub mod encoder_bert;
 pub mod encoder_gte;
@@ -163,6 +197,7 @@ use crate::device::ChipClass;
 use crate::error::Error;
 use crate::gguf::mistral3::Mistral3Gguf;
 use crate::gguf::qwen3::Qwen3Gguf;
+use crate::gguf::read::{GgufFile, ModelHeader};
 use crate::gguf::recipe::FileType;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::variants::{self, Kernel, VariantSet};
@@ -350,6 +385,10 @@ impl Backend {
     }
 }
 
+/// The tokenizer file of a model directory, and beside a GGUF file a caller
+/// brings.
+pub const TOKENIZER_FILE: &str = "tokenizer.json";
+
 /// The request sets' name of a model's kind (`bench/harness/requests.py`).
 pub const KIND_EMBED: &str = "embed";
 /// A token classifier.
@@ -378,10 +417,16 @@ pub fn kind_name(head: &Head) -> &'static str {
     }
 }
 
-/// Whether `config` is a generative model: Qwen3.5 or Ministral 3.
+/// Whether `config` is a generative model: Qwen3.5, Ministral 3, or a GGUF
+/// file a caller brings whose header names no pooling (module header, `# A
+/// GGUF file a caller brings`).
 #[must_use]
 pub fn is_generative(config: &ModelConfig) -> bool {
-    matches!(config.architecture, Architecture::Qwen3_5(_) | Architecture::Mistral3(_))
+    match &config.architecture {
+        Architecture::Qwen3_5(_) | Architecture::Mistral3(_) => true,
+        Architecture::Gguf(header) => header.is_generative(),
+        Architecture::Bert(_) | Architecture::XlmRoberta(_) | Architecture::Gte(_) | Architecture::Qwen3(_) => false,
+    }
 }
 
 /// The kind `config` answers: `generate` for a generative model, else the
@@ -815,8 +860,11 @@ impl Model {
         // The GPU floor first, before any file is read and before the router,
         // the budget or any foreign call (module header).
         let chip_class = crate::device::chip_class()?;
+        if crate::route::is_caller_gguf(dir) {
+            return Model::load_caller_gguf(dir, device, options, chip_class, started);
+        }
         let config = ModelConfig::read(dir)?;
-        let tokenizer = Tokenizer::load(&dir.join("tokenizer.json"))?;
+        let tokenizer = Tokenizer::load(&dir.join(TOKENIZER_FILE))?;
         let weights = Weights::open(dir)?;
 
         let (positions, position_offset) = positions_of(&config)?;
@@ -880,6 +928,78 @@ impl Model {
             reason,
             cache_state,
             cache_build_seconds,
+            workspace: Mutex::new(None),
+            chat,
+            lease: Lease::default(),
+        })
+    }
+
+    /// Loads the GGUF file a caller brings at `path` (module header, `# A
+    /// GGUF file a caller brings`): the route, the header, the tokenizer and
+    /// the template beside it, the budget, and only then libllama.
+    fn load_caller_gguf(
+        path: &Path,
+        device: Device,
+        options: &LoadOptions,
+        chip_class: ChipClass,
+        started: std::time::Instant,
+    ) -> Result<Model, Error> {
+        let route = crate::route::caller_gguf(options).map_err(|error| error.in_file(path))?;
+        let variants = select_variants(&route, chip_class, options)?;
+        let header = ModelHeader::of(&GgufFile::read(path)?).map_err(|error| error.in_file(path))?;
+        let dir = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let tokenizer_path = dir.join(TOKENIZER_FILE);
+        if !tokenizer_path.is_file() {
+            return Err(Error::missing(format!(
+                "a GGUF file a caller brings loads only with the model's {TOKENIZER_FILE} beside it, and there is no {TOKENIZER_FILE} in {}",
+                dir.display()
+            ))
+            .in_file(&tokenizer_path));
+        }
+        let tokenizer = Tokenizer::load(&tokenizer_path)?;
+        let generative = header.is_generative();
+        // The template is read before any GPU memory exists, so that a
+        // generative file without it is refused naming it.
+        let chat = if generative { Some(Chat::read(dir, &tokenizer)?) } else { None };
+        let positions = header.decoder.max_position_embeddings.max(1);
+        let token_limit = if generative { generate_context(positions) } else { positions };
+        // llama.cpp's own embedding tool scales a pooled vector to unit
+        // length by default (`common_params::embd_normalize`, euclidean).
+        let modules = header.pooling.map(|pooling| SentenceModules { pooling, normalise: true, max_seq_length: None });
+        let config = ModelConfig {
+            model_type: header.architecture.clone(),
+            class: path
+                .file_name()
+                .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned()),
+            architecture: Architecture::Gguf(header),
+            head: Head::None,
+        };
+        let (model_path, libraries) =
+            load_caller_gguf_path(path, &config, modules.as_ref(), options, &device, variants)
+                .map_err(|error| routed_failure(&error, &route, chip_class))?;
+        let kernel_variants = libraries.variants.text(&[]);
+        let Route { backend, weights: weights_name, reason, .. } = route;
+        Ok(Model {
+            dir: path.to_path_buf(),
+            config,
+            tokenizer,
+            modules,
+            weights: Weights::none(path),
+            device,
+            libraries,
+            path: model_path,
+            token_limit,
+            load_seconds: started.elapsed().as_secs_f64(),
+            chip_class,
+            kernel_variants,
+            backend,
+            weights_name,
+            reason: Some(reason),
+            cache_state: CacheState::Unused,
+            cache_build_seconds: None,
             workspace: Mutex::new(None),
             chat,
             lease: Lease::default(),
@@ -1189,6 +1309,8 @@ pub fn positions_of(config: &ModelConfig) -> Result<(usize, u32), Error> {
         // path is layer plan step 21's, Ministral's llama.cpp path L22's.
         Architecture::Mistral3(mistral) => (mistral.decoder.max_position_embeddings, 0),
         Architecture::Qwen3_5(qwen) => (qwen.decoder.max_position_embeddings, 0),
+        // A caller's GGUF: the context length its header states.
+        Architecture::Gguf(header) => (header.decoder.max_position_embeddings, 0),
     })
 }
 
@@ -1220,6 +1342,9 @@ pub fn route_load(
 /// `config.json`, the answer [`Model::load`] acts on, without loading.
 pub fn route_of(dir: &Path, options: &LoadOptions) -> Result<Route, Error> {
     let class = crate::device::chip_class()?;
+    if crate::route::is_caller_gguf(dir) {
+        return crate::route::caller_gguf(options).map_err(|error| error.in_file(dir));
+    }
     let config = ModelConfig::read(dir)?;
     route_load(crate::route::embedded()?, class, dir, &config, options).map_err(|error| error.in_file(dir))
 }
@@ -1234,6 +1359,7 @@ pub fn routed_failure(error: &Error, route: &Route, class: ChipClass) -> Error {
         (Reason::Member, Some(member)) => format!("the routing entry of {member} for chip class {}", class.name()),
         (Reason::Member, None) => format!("a routing entry for chip class {}", class.name()),
         (Reason::Family, _) => format!("the family rule of chip class {}", class.name()),
+        (Reason::File, _) => "the one backend that reads a GGUF file a caller brings".to_string(),
     };
     let reason = format!(
         "the load over the backend {} ({why}, route {}) failed, and no other backend is tried: {}",
@@ -1402,8 +1528,9 @@ fn load_own_path(
                 options.path,
             )?)
         }
-        // The router admits no qwen3 to the own path (`Backend::serves`).
-        Architecture::Qwen3(_) => {
+        // The router admits no qwen3 to the own path (`Backend::serves`),
+        // and a caller's GGUF never reaches the router.
+        Architecture::Qwen3(_) | Architecture::Gguf(_) => {
             return Err(Backend::Own.serves(config).err().unwrap_or_else(|| Error::internal("served and refused")));
         }
         Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => {
@@ -1445,14 +1572,7 @@ impl LlamaLoad {
         let name = cache_name(dir)?;
         let converter = Qwen3Gguf::open(dir)?;
         let sources: Vec<PathBuf> = converter.weights().files().map(Path::to_path_buf).collect();
-        let ubatch = match std::env::var(Ubatch::VARIABLE) {
-            Ok(word) => Ubatch::parse(&word)?,
-            Err(std::env::VarError::NotPresent) => UBATCH,
-            Err(std::env::VarError::NotUnicode(_)) => {
-                return Err(Error::argument(format!("{} is not UTF-8", Ubatch::VARIABLE)));
-            }
-        };
-        let settings = ContextSettings::for_length(positions, ubatch)?;
+        let settings = ContextSettings::for_length(positions, llama_ubatch()?)?;
         let request = Request { model_name: &name, weights: LLAMA_WEIGHTS, source_files: &sources };
         let gguf_bytes = Cache::expected_len(&request, &converter)?;
         let need = Need::estimate_llama(config, gguf_bytes, positions, u64::from(settings.ubatch))?;
@@ -1499,18 +1619,30 @@ impl LlamaLoad {
         let cached = self.cache.open_or_build_within(&request, &self.converter, &admit_build)?;
         drop(self.converter);
         let shape = decoder_shape(&qwen.decoder, crate::gpu::routines::linear::WeightDtype::F16)?;
-        let embedder = EmbedderLlama::load(&cached.path, shape, self.settings, modules.normalise)?;
-        let reported = embedder.buffers();
-        budget.admit(&self.need.with_reported_buffers(reported.kv, reported.compute, reported.output)).map_err(
-            |error| {
-                Error::new(
-                    error.code(),
-                    format!("with the buffers llama.cpp reported for the context: {}", error.reason()),
-                )
-            },
-        )?;
+        let embedder = EmbedderLlama::load(&cached.path, shape, self.settings, Pooling::Last, modules.normalise)?;
+        admit_reported(budget, &self.need, embedder.buffers())?;
         Ok((ModelPath::EmbedderLlama(embedder), cached.state, cached.build_seconds))
     }
+}
+
+/// The physical batch of a llama.cpp embedder's context:
+/// `ASIRL_LLAMACPP_UBATCH`'s where set, else the measured [`UBATCH`] (module
+/// header, `# The llama.cpp path and the cache`).
+fn llama_ubatch() -> Result<Ubatch, Error> {
+    match std::env::var(Ubatch::VARIABLE) {
+        Ok(word) => Ubatch::parse(&word),
+        Err(std::env::VarError::NotPresent) => Ok(UBATCH),
+        Err(std::env::VarError::NotUnicode(_)) => Err(Error::argument(format!("{} is not UTF-8", Ubatch::VARIABLE))),
+    }
+}
+
+/// The third check of a load over llama.cpp (module header, `# The
+/// llama.cpp path and the cache`): `need` with the buffers the library
+/// reported once the context exists in place of the estimated ones.
+fn admit_reported(budget: &Budget, need: &Need, reported: crate::llama::BufferSizes) -> Result<(), Error> {
+    budget.admit(&need.with_reported_buffers(reported.kv, reported.compute, reported.output)).map_err(|error| {
+        Error::new(error.code(), format!("with the buffers llama.cpp reported for the context: {}", error.reason()))
+    })
 }
 
 /// A decoder's dimensions in the form the model reports them: no token
@@ -1701,10 +1833,7 @@ fn load_llama_generate(
     drop(converter);
     let shape = decoder_shape(&mistral.decoder, crate::gpu::routines::linear::WeightDtype::F16)?;
     let decoder = DecoderLlama::load(&cached.path, shape, context)?;
-    let reported = decoder.buffers();
-    budget.admit(&need.with_reported_buffers(reported.kv, reported.compute, reported.output)).map_err(|error| {
-        Error::new(error.code(), format!("with the buffers llama.cpp reported for the context: {}", error.reason()))
-    })?;
+    admit_reported(&budget, &need, decoder.buffers())?;
     Ok(Loaded {
         path: ModelPath::DecoderLlama(Box::new(decoder)),
         weights,
@@ -1713,6 +1842,58 @@ fn load_llama_generate(
         cache_state: cached.state,
         cache_build_seconds: cached.build_seconds,
     })
+}
+
+/// The llama.cpp path of a GGUF file a caller brings (module header, `# A
+/// GGUF file a caller brings`): the budget checked with the llama.cpp terms
+/// over the header's dimensions and the file's length before libllama sees
+/// the file, the file loaded as it is over the embedder or the decoder, and
+/// the buffers the library reported held to the budget. Nothing is built.
+fn load_caller_gguf_path(
+    path: &Path,
+    config: &ModelConfig,
+    modules: Option<&SentenceModules>,
+    options: &LoadOptions,
+    device: &Device,
+    variants: VariantSet,
+) -> Result<(ModelPath, Libraries), Error> {
+    let Architecture::Gguf(header) = &config.architecture else {
+        return Err(Error::internal("the load of a caller's GGUF reached another configuration"));
+    };
+    if options.path.is_some() {
+        return Err(Error::argument(
+            "a GGUF file a caller brings runs over llama.cpp; the path options (ASIRL_PATH) do not apply to it",
+        ));
+    }
+    let file_bytes = std::fs::metadata(path).map_err(|error| Error::io(error.to_string()).in_file(path))?.len();
+    let shape = decoder_shape(&header.decoder, crate::gpu::routines::linear::WeightDtype::F16)
+        .map_err(|error| error.in_file(path))?;
+    let positions = header.decoder.max_position_embeddings.max(1);
+    let mut budget = Budget::of_machine()?;
+    if let Some(limit) = options.memory_limit {
+        budget = budget.cap(limit);
+    }
+    match (header.pooling, modules) {
+        (None, _) => {
+            let context = generate_context(positions);
+            let need = Need::estimate_llama_generate(config, file_bytes, context, u64::from(LLAMA_BATCH))?;
+            budget.admit(&need)?;
+            let libraries = Libraries::compile(device, variants)?;
+            let decoder = DecoderLlama::load(path, shape, context)?;
+            admit_reported(&budget, &need, decoder.buffers())?;
+            Ok((ModelPath::DecoderLlama(Box::new(decoder)), libraries))
+        }
+        (Some(pooling), Some(modules)) => {
+            let settings = ContextSettings::for_length(positions, llama_ubatch()?)?;
+            let need = Need::estimate_llama(config, file_bytes, positions, u64::from(settings.ubatch))?;
+            budget.admit(&need)?;
+            let libraries = Libraries::compile(device, variants)?;
+            let embedder = EmbedderLlama::load(path, shape, settings, pooling, modules.normalise)?;
+            admit_reported(&budget, &need, embedder.buffers())?;
+            Ok((ModelPath::EmbedderLlama(embedder), libraries))
+        }
+        (Some(_), None) => Err(Error::internal("a caller's GGUF embedder without its pooling")),
+    }
 }
 
 /// What binds a family's stack over the cached file's tensors, on the

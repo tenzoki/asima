@@ -47,14 +47,20 @@ fn max_length(config: &ModelConfig) -> usize {
     match &config.architecture {
         Architecture::Bert(encoder) | Architecture::XlmRoberta(encoder) => encoder.max_position_embeddings,
         Architecture::Gte(gte) => gte.encoder.max_position_embeddings,
-        Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => GENERATIVE_MAX_LENGTH,
+        // A caller's GGUF is no model of the set and never listed here.
+        Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_) | Architecture::Gguf(_) => {
+            GENERATIVE_MAX_LENGTH
+        }
     }
 }
 
 /// Whether the own path's budget refuses the model: the Qwen3 embedder and
 /// the generative models, since layer plan step 15.
 fn off_the_own_path(config: &ModelConfig) -> bool {
-    matches!(config.architecture, Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_))
+    matches!(
+        config.architecture,
+        Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_) | Architecture::Gguf(_)
+    )
 }
 
 /// The bytes of every weight file on disk: the single file, or the shards

@@ -119,6 +119,10 @@ pub type llama_context_type = c_int;
 pub type llama_rope_scaling_type = c_int;
 /// `enum llama_pooling_type` of `llama.h`.
 pub type llama_pooling_type = c_int;
+/// `LLAMA_POOLING_TYPE_MEAN`: the mean over each sequence.
+pub const LLAMA_POOLING_TYPE_MEAN: llama_pooling_type = 1;
+/// `LLAMA_POOLING_TYPE_CLS`: the first token of each sequence.
+pub const LLAMA_POOLING_TYPE_CLS: llama_pooling_type = 2;
 /// `LLAMA_POOLING_TYPE_LAST`: the last token of each sequence.
 pub const LLAMA_POOLING_TYPE_LAST: llama_pooling_type = 3;
 /// `enum llama_attention_type` of `llama.h`.

@@ -107,9 +107,9 @@ impl DecoderLlama {
     /// `context` positions (module header, `# The context`).
     pub fn load(path: &Path, shape: BertShape, context: usize) -> Result<DecoderLlama, Error> {
         init();
-        let text = path.to_str().ok_or_else(|| Error::argument("the cached file's path is not UTF-8").in_file(path))?;
+        let text = path.to_str().ok_or_else(|| Error::argument("the GGUF file's path is not UTF-8").in_file(path))?;
         let c_path =
-            CString::new(text).map_err(|_| Error::argument("the cached file's path holds a NUL").in_file(path))?;
+            CString::new(text).map_err(|_| Error::argument("the GGUF file's path holds a NUL").in_file(path))?;
         let n_ctx = u32::try_from(context).map_err(|_| Error::argument("a context of more than 2^32 positions"))?;
         let capture = Capture::start();
         let mut handles =
@@ -123,8 +123,9 @@ impl DecoderLlama {
             handles.model = ffi::llama_model_load_from_file(c_path.as_ptr(), model_params);
         }
         if handles.model.is_null() {
-            return Err(error(Code::Format, "llama_model_load_from_file", "it loaded no model from the cached file")
-                .in_file(path));
+            return Err(
+                error(Code::Format, "llama_model_load_from_file", "it loaded no model from the file").in_file(path)
+            );
         }
         // SAFETY: a live model; its vocabulary lives as long as it.
         let vocab = unsafe { ffi::llama_vocab_n_tokens(ffi::llama_model_get_vocab(handles.model)) };
@@ -132,7 +133,7 @@ impl DecoderLlama {
             return Err(error(
                 Code::Format,
                 "llama_vocab_n_tokens",
-                &format!("the file yields {vocab} tokens, and config.json's vocab_size is {}", shape.vocab),
+                &format!("the file yields {vocab} tokens, and the model's vocab_size is {}", shape.vocab),
             )
             .in_file(path));
         }
@@ -210,7 +211,7 @@ impl DecoderLlama {
     fn admit(&self, from: usize, ids: &[u32]) -> Result<(), Error> {
         if from + ids.len() > self.context {
             return Err(Error::argument(format!(
-                "the call reaches position {}, past the {} positions the load of this mistral3 model is sized for",
+                "the call reaches position {}, past the {} positions the load of this model is sized for",
                 from + ids.len(),
                 self.context
             )));

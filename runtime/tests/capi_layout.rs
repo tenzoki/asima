@@ -319,6 +319,7 @@ fn the_constants_of_the_header_are_the_numbers_of_code_and_the_kinds() {
     expected.insert("ASIRL_ROUTE_MEMBER".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_MEMBER));
     expected.insert("ASIRL_ROUTE_FAMILY".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_FAMILY));
     expected.insert("ASIRL_ROUTE_OVERRIDE".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_OVERRIDE));
+    expected.insert("ASIRL_ROUTE_FILE".to_string(), i64::from(asirl::capi::ASIRL_ROUTE_FILE));
     // The cache states `asirl_model_cache_state` answers (layer plan step 11).
     expected.insert("ASIRL_CACHE_UNUSED".to_string(), i64::from(asirl::capi::ASIRL_CACHE_UNUSED));
     expected.insert("ASIRL_CACHE_HIT".to_string(), i64::from(asirl::capi::ASIRL_CACHE_HIT));

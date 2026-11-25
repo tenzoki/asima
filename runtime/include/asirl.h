@@ -205,7 +205,7 @@ extern "C" {
 /* --- Routes, why the backend `asirl_model_backend` answers was taken -------- */
 
 /* No route chose it: the model is NULL. Every load is routed, so a loaded
- * model answers one of the three below. */
+ * model answers one of the four below. */
 #define ASIRL_ROUTE_NONE 0
 /* The model is one of the set: its routing entry for the device's chip
  * class, recognised by the SHA-256 of its config.json. */
@@ -215,6 +215,9 @@ extern "C" {
 #define ASIRL_ROUTE_FAMILY 2
 /* The caller named the backend in the load option `backend`. */
 #define ASIRL_ROUTE_OVERRIDE 3
+/* The path names a GGUF file a caller brings (it ends in `.gguf`), which
+ * llama.cpp alone reads. */
+#define ASIRL_ROUTE_FILE 4
 
 /* --- Cache states, what `asirl_model_cache_state` answers ------------------ */
 
@@ -451,8 +454,11 @@ int32_t asirl_device_chip_class(asirl_error **error);
 
 /* Loads the model of the directory `dir` (config.json, tokenizer.json, the
  * sentence-transformers files of an embedder, and the weight files, as the
- * publisher ships them) on the default GPU. `options` may be NULL. On
- * success `*out` is the model the caller owns. */
+ * publisher ships them) on the default GPU. A `dir` ending in `.gguf` names
+ * a GGUF file a caller brings instead, loaded over llama.cpp as it is, with
+ * the model's tokenizer.json and, for a generative file, its
+ * chat_template.jinja in the same directory (docs/interface.md). `options`
+ * may be NULL. On success `*out` is the model the caller owns. */
 int32_t asirl_model_load(const char *dir, const asirl_load_options *options, asirl_model **out, asirl_error **error);
 /* Releases a model and every GPU resource it holds. NULL does nothing. */
 void asirl_model_release(asirl_model *model);

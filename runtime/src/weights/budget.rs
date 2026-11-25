@@ -245,6 +245,15 @@
 //! the library's report; and the output buffer of the scores, one float32
 //! row over the vocabulary per row of a batch. The same three checks run.
 //!
+//! **A GGUF file a caller brings** (`crate::model`, `# A GGUF file a caller
+//! brings`; companion plan `261116-1028-…`, step 27) takes the same terms,
+//! over the dimensions its own header states
+//! (`crate::gguf::read::ModelHeader`) and its length on disk as the file
+//! term: [`Need::estimate_llama`] for an embedder, at the header's context
+//! length, and [`Need::estimate_llama_generate`] for a generative file.
+//! Nothing is built for it, so no build term applies; the first check runs
+//! before libllama sees the file, and the third once the context exists.
+//!
 //! # The build
 //!
 //! A load that misses the cache builds the GGUF before llama.cpp loads it
@@ -572,7 +581,7 @@ impl Need {
                 rows as usize,
                 gte.encoder.vocab_size,
             ),
-            Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_) => {
+            Architecture::Qwen3(_) | Architecture::Mistral3(_) | Architecture::Qwen3_5(_) | Architecture::Gguf(_) => {
                 return Err(Error::unsupported(format!(
                     "the budget has no own-path terms for model_type {}; the own path serves the encoders",
                     config.model_type
@@ -732,13 +741,16 @@ impl Need {
         max_length: usize,
         ubatch: u64,
     ) -> Result<Need, Error> {
-        let Architecture::Qwen3(qwen) = &config.architecture else {
-            return Err(Error::unsupported(format!(
-                "the budget has no llama.cpp terms for model_type {}; the llama.cpp path serves the qwen3 embedder",
-                config.model_type
-            )));
+        let decoder = match &config.architecture {
+            Architecture::Qwen3(qwen) => &qwen.decoder,
+            Architecture::Gguf(header) if !header.is_generative() => &header.decoder,
+            _ => {
+                return Err(Error::unsupported(format!(
+                    "the budget has no llama.cpp embedder terms for model_type {}; the llama.cpp path embeds with the qwen3 embedder and a caller's GGUF embedder",
+                    config.model_type
+                )));
+            }
         };
-        let decoder = &qwen.decoder;
         let rows = BATCH_TOKENS.max(max_length) as u64;
         Ok(Need {
             backend: Backend::LlamaCpp,
@@ -800,13 +812,16 @@ impl Need {
         context: usize,
         ubatch: u64,
     ) -> Result<Need, Error> {
-        let Architecture::Mistral3(mistral) = &config.architecture else {
-            return Err(Error::unsupported(format!(
-                "the budget has no generative llama.cpp terms for model_type {}; the llama.cpp path generates with mistral3",
-                config.model_type
-            )));
+        let decoder = match &config.architecture {
+            Architecture::Mistral3(mistral) => &mistral.decoder,
+            Architecture::Gguf(header) if header.is_generative() => &header.decoder,
+            _ => {
+                return Err(Error::unsupported(format!(
+                    "the budget has no generative llama.cpp terms for model_type {}; the llama.cpp path generates with mistral3 and a caller's generative GGUF",
+                    config.model_type
+                )));
+            }
         };
-        let decoder = &mistral.decoder;
         let rows = context as u64;
         let ubatch = ubatch.min(rows);
         let output = ubatch * decoder.vocab_size as u64 * ACTIVATION_BYTES;
