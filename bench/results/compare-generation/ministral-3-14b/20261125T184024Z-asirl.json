@@ -1,0 +1,600 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "ministral-3:14b",
+  "project": "asirl",
+  "configuration": "llamacpp-q8_0",
+  "date": "2026-11-25T18:40:24Z",
+  "session": {
+    "id": "20261125T184024Z",
+    "mode": "load_per_round",
+    "projects": [
+      "asirl",
+      "ollama",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 17402658816,
+    "warmup_memory_sum_bytes": 62758334800
+  },
+  "request_set": {
+    "path": "bench/requests/ministral-3-14b/requests.jsonl",
+    "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb",
+    "kind": "generate",
+    "requests": 2
+  },
+  "machine": {
+    "id": "apple-m2-max-64gb",
+    "chip": "Apple M2 Max",
+    "memory_bytes": 68719476736,
+    "os_version": "27.2",
+    "power_source": "AC Power",
+    "load_average_1m": 2.3818359375,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m2",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.2062294168863446,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.50244140625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.3818359375,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.3818359375,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.1.0+e0b04b68c89d",
+  "settings": {
+    "build": "commit e0b04b68c89d055451dad85bdf0f9f831d6de1f8; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Generate call per request, GenerateStream for the first piece, Score for the most likely tokens",
+    "kind": "generate",
+    "loop": "the runtime's own over the backend's decode seam: one prompt pass, then one step per generated token (runtime/src/pipeline/generate.rs)",
+    "memory_limit": "the machine's own figure",
+    "sampling": {
+      "seed": 0,
+      "temperature": "the request's; 0 is greedy, the token with the highest score, the lowest id on an exact tie (runtime/src/pipeline/sampler.rs)"
+    },
+    "scores": "the most likely next token after every position of a sequence from one prompt pass (Score)",
+    "template": "the model's chat_template.jinja rendered by the runtime's own template interpreter, the assistant's turn opened, the special tokens of tokenizer_config.json and the request's template_vars as variables",
+    "token_rule": "the option to continue past the end token set: every request generates exactly max_tokens tokens and stops on the limit",
+    "tokenizer": "the model's tokenizer.json, read by the runtime; the rendered prompt tokenised without special tokens added",
+    "configuration": "llamacpp-q8_0",
+    "chip_class": "m2",
+    "backend": "llamacpp",
+    "weights": "q8_0",
+    "kernel_variants": "",
+    "llama_cpp_version": "v0.9.0",
+    "llama_cpp_commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+  },
+  "model_files": [
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00001-of-00006.safetensors",
+      "sha256": "a381935aa826a6960e752ab889f51b26870fa4ae34580dc5d33bba3b616a1e3b"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00002-of-00006.safetensors",
+      "sha256": "f71f44e7d6408e2933ecf1fe007be40993c1ce2f5a6dec4a73ac85d8d6d4de0b"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00003-of-00006.safetensors",
+      "sha256": "4d680c111fee9689b2c170ef058ead26887b88816f05b7701363754e23caa771"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00004-of-00006.safetensors",
+      "sha256": "e7d394bc2e748439194f5ccbea3900e31987f5e740cfdef24c94a3ada1097290"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00005-of-00006.safetensors",
+      "sha256": "727054c31319d016cce95822b67d0dfee7b67793f59c9d1fd171931692bee12c"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model-00006-of-00006.safetensors",
+      "sha256": "56eb280079466b136fd33638f1b3095cfa9fdb84006a23b36c8944dc7156fdb7"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/model.safetensors.index.json",
+      "sha256": "50d07948f11d89b5eddc5fb21485484555376c0627a9537b37f3f17cc9f5a103"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/config.json",
+      "sha256": "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/generation_config.json",
+      "sha256": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tokenizer.json",
+      "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tokenizer_config.json",
+      "sha256": "f59f7294e4f26383d0ea93840fe21cf197784be0842a8301a0343e8c34ed0d6d"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/special_tokens_map.json",
+      "sha256": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/chat_template.jinja",
+      "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+    },
+    {
+      "path": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b/tekken.json",
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843"
+    }
+  ],
+  "project_details": {
+    "backend": {
+      "backend": "llamacpp",
+      "cache_limit_bytes": null,
+      "cache_multiple": null,
+      "kernel_variants": "",
+      "mask_form": null,
+      "memory_limit_bytes": null,
+      "route": "override",
+      "weights": "q8_0"
+    },
+    "build": "commit e0b04b68c89d055451dad85bdf0f9f831d6de1f8; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "cache": {
+      "build_seconds": null,
+      "dir": "/System/Volumes/Data/Projects/productive/F11-asima/asima/build/asirl-cache",
+      "state": "hit"
+    },
+    "go_version": "go1.26.0",
+    "model_dir": "/System/Volumes/Data/Projects/productive/F11-asima/asima/models/ministral-3-14b",
+    "program": "bench/asirl-go",
+    "version": "0.1.0+e0b04b68c89d"
+  },
+  "loading_seconds": 23.723343375,
+  "warmup": {
+    "seconds": 216.50850625,
+    "token_rule_met": true,
+    "requests": [
+      {
+        "id": "g-001",
+        "max_tokens": 857,
+        "prompt_tokens": 11457,
+        "reference_prompt_tokens": 11456,
+        "prompt_token_difference": 1,
+        "generated_tokens": 857,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "generated_bytes": 4127
+        }
+      },
+      {
+        "id": "g-002",
+        "max_tokens": 857,
+        "prompt_tokens": 11432,
+        "reference_prompt_tokens": 11431,
+        "prompt_token_difference": 1,
+        "generated_tokens": 857,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "generated_bytes": 3304
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "repeat": false,
+      "seconds": 244.720714958,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "position": 4,
+      "repeat": false,
+      "seconds": 209.855044291,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "position": 3,
+      "repeat": false,
+      "seconds": 210.104242,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "position": 2,
+      "repeat": false,
+      "seconds": 210.419291,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "position": 1,
+      "repeat": false,
+      "seconds": 210.393160333,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "position": 4,
+      "repeat": false,
+      "seconds": 210.05798675,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 7,
+      "position": 3,
+      "repeat": false,
+      "seconds": 244.161204334,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 8,
+      "position": 2,
+      "repeat": false,
+      "seconds": 243.5400665,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 9,
+      "position": 1,
+      "repeat": false,
+      "seconds": 249.784458583,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    },
+    {
+      "round": 10,
+      "position": 4,
+      "repeat": false,
+      "seconds": 210.753751375,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 857,
+          "prompt_tokens": 11457,
+          "reference_prompt_tokens": 11456,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 4127
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 857,
+          "prompt_tokens": 11432,
+          "reference_prompt_tokens": 11431,
+          "prompt_token_difference": 1,
+          "generated_tokens": 857,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 3304
+          }
+        }
+      ]
+    }
+  ],
+  "run_seconds": [
+    244.720714958,
+    209.855044291,
+    210.104242,
+    210.419291,
+    210.393160333,
+    210.05798675,
+    244.161204334,
+    243.5400665,
+    249.784458583,
+    210.753751375
+  ],
+  "median_seconds": 210.5865211875,
+  "spread_seconds": 39.92941429199999,
+  "single_text_seconds": null,
+  "first_piece_seconds": {
+    "median": 48.6197879795,
+    "per_request": [
+      48.614223959,
+      48.625352
+    ]
+  },
+  "gpu": {
+    "process_time_ns": 1836194061666,
+    "wall_seconds": 2243.7899201239998,
+    "ratio": 0.818344910634292,
+    "system_utilisation_mean_percent": 96.33980582524272,
+    "system_utilisation_max_percent": 100.0,
+    "system_samples": 206
+  },
+  "memory": {
+    "peak_footprint_bytes": 3242505920,
+    "peak_resident_bytes": 17642356736,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": true,
+    "met": true,
+    "misses": 0
+  }
+}
