@@ -239,11 +239,13 @@
 //! [`Need::estimate_llama_generate`] with the same terms over its own
 //! context: the cached quantised GGUF's length as the file term; the
 //! key-value cache of `context` cells (`crate::model::generate_context`,
-//! one sequence); the compute bound above at those cells and the physical
-//! batch the decoder makes (`crate::llama::decoder::BATCH`), a bound fitted
-//! on the embedder and not on this model, which the third check replaces by
-//! the library's report; and the output buffer of the scores, one float32
-//! row over the vocabulary per row of a batch. The same three checks run.
+//! one sequence); the compute bound at those cells and the physical batch
+//! the decoder makes (`crate::llama::decoder::BATCH`), derived from the
+//! library's report for the decoder (`# The generative terms against the
+//! readings`): the batch's terms of the bound above with the graph's scores
+//! over the vocabulary, `u V · 4`, in place of the embedder's cell term `R ·
+//! 18 H · 4`; and the output buffer of the scores, one float32 row over the
+//! vocabulary per row of a batch. The same three checks run.
 //!
 //! **A GGUF file a caller brings** (`crate::model`, `# A GGUF file a caller
 //! brings`; companion plan `261116-1028-…`, step 27) takes the same terms,
@@ -336,25 +338,61 @@
 //! PART=generation`, 2026-11-25, M2 Max with 64 GB; the records under
 //! `bench/results/memory/qwen3.5-9b/` and `ministral-3-14b/`, session
 //! `20261125T143404Z` and `20261125T144143Z`). Every estimate lies above its
-//! reading, so no term changed:
+//! reading. The records carry the estimate of their commit; the llama.cpp
+//! rows' compute bound has changed since (below), and the last column gives
+//! the load's estimate under it:
 //!
-//! | Configuration | Reading | Estimate | Build reading | Build and load estimate |
-//! |---|---|---|---|---|
-//! | 9B, MLX `nvfp4mo_mxfp8` | 9.72 GiB (footprint alone) | 11.87 GiB | 9.43 GiB | 16.61 GiB |
-//! | 14B, llama.cpp `q8_0` | 16.36 GiB (2.99 footprint + 13.37 GGUF) | 23.95 GiB | 2.80 GiB | 24.31 GiB |
-//! | 14B, llama.cpp `q5_k_m` | 11.95 GiB (2.99 footprint + 8.96 GGUF) | 19.54 GiB | 2.76 GiB | 19.90 GiB |
+//! | Configuration | Reading | Estimate (record) | Build reading | Build and load estimate (record) | Estimate now |
+//! |---|---|---|---|---|---|
+//! | 9B, MLX `nvfp4mo_mxfp8` | 9.72 GiB (footprint alone) | 11.87 GiB | 9.43 GiB | 16.61 GiB | 11.87 GiB |
+//! | 14B, llama.cpp `q8_0` | 16.36 GiB (2.99 footprint + 13.37 GGUF) | 23.95 GiB | 2.80 GiB | 24.31 GiB | 19.33 GiB |
+//! | 14B, llama.cpp `q5_k_m` | 11.95 GiB (2.99 footprint + 8.96 GGUF) | 19.54 GiB | 2.76 GiB | 19.90 GiB | 14.91 GiB |
 //!
 //! On the MLX path the estimate stands 2.15 GiB above the reading. On the
-//! llama.cpp path it stands 7.59 GiB above in both configurations, almost
-//! all of it in the compute bound, whose `R · 18 H` cell term was fitted on
-//! the embedder and gives 5.63 GiB at the 14B's 16 384 cells; the footprint
-//! of the whole load read 2.99 GiB. `inference:` the third check, which
-//! replaces the estimated buffers by the library's report once the context
-//! exists, admits what the first check estimated too high only where the
-//! first check let it through: on a machine of 16 GB the first check
-//! refuses the `q5_k_m` configuration (19.54 GiB against 16), although its
-//! reading lies within the 12 GiB of that tier. Fitting the bound to the
-//! decoder is not part of step 55, which fixes an estimate below a reading.
+//! llama.cpp path the records' estimate stood 7.59 GiB above in both
+//! configurations, almost all of it in the compute bound, whose `R · 18 H`
+//! cell term was fitted on the embedder and gave 5.63 GiB at the 14B's
+//! 16 384 cells, so that on a machine of 16 GB the first check refused the
+//! `q5_k_m` configuration (19.54 GiB against 16) although its reading lies
+//! within the 12 GiB of that tier (issue `261125-1613-…`).
+//!
+//! **The decoder's compute bound** is derived from the library's report
+//! (`sched_reserve`'s `compute buffer size`, summed over the GPU and the
+//! CPU, each rounded up to the whole MiB, as the third check takes it),
+//! read on 2026-11-26 on the M2 Max for the 14B's cached `q5_k_m` GGUF
+//! through `crate::llama::decoder::DecoderLlama::load` at contexts of `R`
+//! cells, the physical batch `u = min(R, 2048)`:
+//!
+//! | `R` | `u` | Reported compute | Bound `u (C + 4 H) 4 + u R 4 + u V 4 + 160 MiB` |
+//! |---|---|---|---|
+//! | 512 | 512 | 354 418 688 | 575 668 224 |
+//! | 1 024 | 1 024 | 710 934 528 | 985 661 440 |
+//! | 2 048 | 2 048 | 1 428 160 512 | 1 811 939 328 |
+//! | 4 096 | 2 048 | 1 444 937 728 | 1 828 716 544 |
+//! | 8 192 | 2 048 | 1 478 492 160 | 1 862 270 976 |
+//! | 16 384 | 2 048 | 1 545 601 024 | 1 929 379 840 |
+//! | 32 768 | 2 048 | 1 679 818 752 | 2 063 597 568 |
+//!
+//! The `q8_0` file reports the same 1 545 601 024 bytes at 16 384 cells. At
+//! a batch of 2 048 rows the report grows by exactly 8 192 bytes per cell,
+//! `u · 4`, the attention mask's two f16 copies the shared term already
+//! holds, and by nothing per cell of the hidden width: the decoder's graph
+//! keeps no `R · 18 H` term (`inference:` its context runs flash attention,
+//! which the library's automatic choice enables on Metal, and reads the cache
+//! in place). What does not grow with the cells, 1 411 383 296 bytes at that
+//! batch, holds the graph's scores over the vocabulary, `u V · 4` (1 GiB at
+//! 2 048 rows of 131 072), which the embedder, pooling its rows, never makes.
+//! The bound [`Need::estimate_llama_generate`] takes is therefore the shared
+//! batch terms with `u V · 4` in place of the embedder's cell term; it lies
+//! 366 MiB above the report at the decoder's 16 384 cells and above it at
+//! every context read. The output buffer stays as it was, a batch of float32
+//! rows over the vocabulary, above the 1 MiB the library reports at creation
+//! and the 256 MiB a scoring chunk of `crate::llama::decoder::SCORE_CHUNK`
+//! rows grows it to. The embedder's bound is unchanged. With it the `q5_k_m`
+//! load's estimate is 14.91 GiB, 2.97 GiB above its reading, and a load that
+//! builds is admitted under 15.27 GiB with the build term, both within a
+//! 16 GB machine's memory; `q8_0`'s is 19.33 GiB, 2.96 GiB above its
+//! reading.
 //!
 //! # What the machine provides
 //!
@@ -859,7 +897,7 @@ impl Need {
             copies: 0,
             staging: 0,
             tables: decoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
-            activations: llama_kv_bytes(decoder, rows) + llama_compute_bytes(decoder, rows, ubatch) + output,
+            activations: llama_kv_bytes(decoder, rows) + llama_generate_compute_bytes(decoder, rows, ubatch) + output,
             runtime: LLAMA_RUNTIME_BYTES,
             cache: 0,
             max_length: context,
@@ -934,15 +972,32 @@ fn llama_kv_bytes(decoder: &DecoderConfig, rows: u64) -> u64 {
         * LLAMA_KV_BYTES
 }
 
-/// The compute buffers of the llama.cpp context for a context of `rows`
-/// cells and a physical batch of `ubatch` rows, the GPU's and the CPU's
-/// together (module header, `# The llama.cpp path`):
+/// The compute buffers of the llama.cpp embedder's context for a context of
+/// `rows` cells and a physical batch of `ubatch` rows, the GPU's and the
+/// CPU's together (module header, `# The llama.cpp path`):
 /// `u (C + 4 H) 4 + u R 4 + R · 18 H · 4 + LLAMA_COMPUTE_BYTES`.
 fn llama_compute_bytes(decoder: &DecoderConfig, rows: u64, ubatch: u64) -> u64 {
+    llama_batch_compute_bytes(decoder, rows, ubatch)
+        + rows * LLAMA_CELL_COLUMNS * decoder.hidden_size as u64 * ACTIVATION_BYTES
+}
+
+/// The compute buffers of the llama.cpp decoder's context for a context of
+/// `rows` cells and a physical batch of `ubatch` rows (module header, `# The
+/// generative terms against the readings`): the batch's terms of the
+/// embedder's bound and the graph's scores over the vocabulary, one float32
+/// row per batch row, in place of the embedder's cell term,
+/// `u (C + 4 H) 4 + u R 4 + u V 4 + LLAMA_COMPUTE_BYTES`.
+fn llama_generate_compute_bytes(decoder: &DecoderConfig, rows: u64, ubatch: u64) -> u64 {
+    llama_batch_compute_bytes(decoder, rows, ubatch) + ubatch * decoder.vocab_size as u64 * ACTIVATION_BYTES
+}
+
+/// The part of the llama.cpp compute bound both paths share: the batch rows'
+/// columns, the attention mask over the batch's rows and the context's
+/// cells, and the constant, `u (C + 4 H) 4 + u R 4 + LLAMA_COMPUTE_BYTES`.
+fn llama_batch_compute_bytes(decoder: &DecoderConfig, rows: u64, ubatch: u64) -> u64 {
     let hidden = decoder.hidden_size as u64;
     ubatch * (llama_batch_columns(decoder) + 4 * hidden) * ACTIVATION_BYTES
         + ubatch * rows * 2 * LLAMA_KV_BYTES
-        + rows * LLAMA_CELL_COLUMNS * hidden * ACTIVATION_BYTES
         + LLAMA_COMPUTE_BYTES
 }
 
@@ -1295,7 +1350,33 @@ mod tests {
             Architecture::Mistral3(mistral) => mistral.decoder.clone(),
             _ => unreachable!(),
         };
-        assert_eq!(need.activations, kv + llama_compute_bytes(&decoder, 16_384, 2048) + output);
+        // The decoder's compute bound: the batch's terms and the graph's
+        // scores over the vocabulary, no cell term of the hidden width.
+        let columns = 4 * 5120 + 32 * 128 + 2 * 8 * 128 + 32 * 128 + 16_384;
+        let compute = 2048 * (columns + 4 * 5120) * 4 + 2048 * 16_384 * 4 + 2048 * 131_072 * 4 + (160 << 20);
+        assert_eq!(llama_generate_compute_bytes(&decoder, 16_384, 2048), compute);
+        assert_eq!(compute, 1_929_379_840);
+        assert_eq!(need.activations, kv + compute + output);
+        // The bound against the compute buffers llama.cpp reported for the
+        // 14B's context (module header, `# The generative terms against the
+        // readings`): (cells, batch, reported bytes).
+        for (cells, batch, reported) in [
+            (512, 512, 354_418_688),
+            (1024, 1024, 710_934_528),
+            (2048, 2048, 1_428_160_512),
+            (4096, 2048, 1_444_937_728),
+            (8192, 2048, 1_478_492_160),
+            (16_384, 2048, 1_545_601_024),
+            (32_768, 2048, 1_679_818_752),
+        ] {
+            let bound = llama_generate_compute_bytes(&decoder, cells, batch);
+            assert!(bound >= reported, "{cells} cells: bound {bound} under the reported {reported}");
+        }
+        // The 16 GB evidence configuration fits a 16 GB machine: the
+        // `q5_k_m` GGUF of the memory record of 2026-11-25.
+        let q5 = Need::estimate_llama_generate(&mistral, 9_620_571_072, 16_384, 2048).expect("the 14B");
+        assert_eq!(q5.total(), 16_012_690_368);
+        Budget::over(16 * GIB).admit(&q5).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(Need::estimate_llama_generate(&config(QWEN3), 1, 16, 16).unwrap_err().code(), Code::Unsupported);
         let build = Need::estimate_quantise_build(&mistral, 96 << 20).expect("the 14B");
         assert_eq!(build.activations, BUILD_BUFFER_BYTES + (96 << 20));

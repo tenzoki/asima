@@ -503,10 +503,12 @@ CACHE_RULE_UNLIMITED = "none"
 
 # The llama.cpp path's constants of `budget.rs` (`# The llama.cpp path`, `#
 # The build`): one key or value element in f16, the library's runtime state,
-# the measured columns of the hidden width per context cell and the measured
-# constant of the compute buffers, the converter's two write buffers, and the
-# physical batch `UBATCH` of `runtime/src/llama/embedder.rs` (`None`: the
-# context's rows). The backend's name in the records.
+# the measured columns of the hidden width per context cell of the
+# embedder's compute buffers (the decoder's bound has no such term), the
+# measured constant of the compute buffers of both, the converter's two
+# write buffers, and the physical batch `UBATCH` of
+# `runtime/src/llama/embedder.rs` (`None`: the context's rows). The
+# backend's name in the records.
 LLAMA_KV_BYTES = 2
 LLAMA_RUNTIME_BYTES = 1 << 29
 LLAMA_CELL_COLUMNS = 18
@@ -919,16 +921,19 @@ def mlx_generate_estimate(
 
 
 def _llama_activations(decoder: Mapping[str, int], rows: int, batch: int) -> int:
-    """The key-value cache of `rows` cells and the compute bound at a
-    physical batch of `batch` rows (`budget.rs`, `llama_kv_bytes` and
-    `llama_compute_bytes`)."""
+    """The key-value cache of `rows` cells and the decoder's compute bound
+    at a physical batch of `batch` rows (`budget.rs`, `llama_kv_bytes` and
+    `llama_generate_compute_bytes`): the batch's terms of the embedder's
+    bound and the graph's scores over the vocabulary, one float32 row per
+    batch row, in place of the embedder's cell term (`# The generative terms
+    against the readings`, derived from llama.cpp's reported buffers)."""
     hidden, heads, head_dim = decoder["hidden"], decoder["heads"], decoder["head_dim"]
     columns = 4 * hidden + heads * head_dim + 2 * decoder["kv_heads"] * head_dim + heads * head_dim + decoder["intermediate"]
     kv = decoder["layers"] * 2 * rows * decoder["kv_heads"] * head_dim * LLAMA_KV_BYTES
     compute = (
         batch * (columns + 4 * hidden) * ACTIVATION_BYTES
         + batch * rows * 2 * LLAMA_KV_BYTES
-        + rows * LLAMA_CELL_COLUMNS * hidden * ACTIVATION_BYTES
+        + batch * decoder["vocab"] * ACTIVATION_BYTES
         + LLAMA_COMPUTE_BYTES
     )
     return kv + compute

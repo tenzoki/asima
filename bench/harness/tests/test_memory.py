@@ -165,7 +165,10 @@ class EstimateTest(unittest.TestCase):
         kv = 40 * 2 * 16_384 * 8 * 128 * 2
         output = 2048 * 131_072 * 4
         columns = 4 * 5120 + 32 * 128 + 2 * 8 * 128 + 32 * 128 + 16384
-        compute = 2048 * (columns + 4 * 5120) * 4 + 2048 * 16_384 * 4 + 16_384 * 18 * 5120 * 4 + (160 << 20)
+        # The decoder's compute bound: the graph's scores over the
+        # vocabulary in place of the embedder's cell term.
+        compute = 2048 * (columns + 4 * 5120) * 4 + 2048 * 16_384 * 4 + 2048 * 131_072 * 4 + (160 << 20)
+        self.assertEqual(compute, 1_929_379_840)
         self.assertEqual((need["backend"], need["weight_bytes"], need["copy_bytes"]), ("llamacpp", 14_359_314_944, 0))
         self.assertEqual(need["activation_bytes"], kv + compute + output)
         self.assertEqual((need["max_length"], need["sequences"], need["batch_tokens"]), (16_384, 1, 16_384))
