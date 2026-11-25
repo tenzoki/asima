@@ -1,8 +1,9 @@
-"""The verdict of the next-token check of layer plan step 21, an engineering
-check and not the C7 criterion: `make next-token-check MODEL=<m>`.
+"""The verdict of the next-token check of layer plan steps 21 and 22, an
+engineering check and not the C7 criterion: `make next-token-check MODEL=<m>`.
 
-`runtime/tests/next_token.rs` loads the model over asirl's MLX path from its
-cached quantised file, feeds every prompt of the model's generation reference
+`runtime/tests/next_token.rs` loads the model over the backend its routing
+entry names, asirl's MLX path (step 21) or its llama.cpp path (step 22),
+from its cached quantised file, feeds every prompt of the model's generation reference
 (`bench/reference/<model directory>/generation.json`, plan step 11) with the
 reference continuation (teacher forcing), and writes asirl's most likely
 token after every fed position to a picks file. This module holds those
@@ -10,17 +11,21 @@ picks to the two bars of the step (revision of 2026-11-25, the user's ruling
 "1"), and a quantised configuration passes only where it meets both:
 
 (a) Against the harness's own run of the same configuration: asirl's most
-    likely token equals mlx_lm's at `MLX_LM_SHARE` of the continuation
-    positions or more (at least 4 056 of 4 096). mlx_lm's tokens are the raw
-    results the harness stored for its closeness record of that configuration
+    likely token equals the harness's at `HARNESS_SHARE` of the continuation
+    positions or more (at least 4 056 of 4 096). The harness's run is that of
+    the project the picks' backend names (`RUNNERS`): mlx_lm's for `mlx`,
+    the llama.cpp comparison runner's (`bench/llamacpp/runner.cpp`) for
+    `llamacpp`. Its tokens are the raw results the harness stored for its
+    closeness record of that configuration
     (`closeness.write_generation_tokens`, under `build/closeness-raw/`); the
     record is the newest committed one under
-    `bench/results/closeness/<model directory>/` of project `mlx`, measured
-    through `mlx` and the same configuration, on this machine (each machine
+    `bench/results/closeness/<model directory>/` of that project, measured
+    through it and the same configuration, on this machine (each machine
     has its own closeness records, spec C7.1), whose raw results lie at the
     path the record names with the hash it names. mlx_lm runs only inside
-    `bench/.venv`, as the harness's adapter; this module imports neither it
-    nor the runtime, it reads the file.
+    `bench/.venv` and the runner only from `bench/vendor/`, as the harness's
+    adapters; this module imports neither them nor the runtime, it reads
+    the file.
 
 (b) Against the uncompressed original: asirl's most likely token equals the
     reference's at no fewer positions than the model's P54 generative
@@ -32,8 +37,8 @@ picks to the two bars of the step (revision of 2026-11-25, the user's ruling
 Both counts compare every continuation position, the reference's bf16 tie
 positions (`bf16_tie_positions`) included, as the closeness records count
 them; the report states, under both bars, how many of the tie positions are
-equal and the count over the others apart. It also states mlx_lm's own count
-against the original, which decides nothing.
+equal and the count over the others apart. It also states the harness's own
+count against the original, which decides nothing.
 
 The picks file, written by the Rust test and read here: one JSON object with
 `schema` 1, `model` (the model directory), `backend`, `weights` (the
@@ -62,12 +67,13 @@ from bench.harness.requests import KIND_GENERATE
 
 PICKS_SCHEMA = 1
 
-# Bar (a): the share of positions where asirl's most likely token is mlx_lm's
-# over the same quantised configuration (layer plan step 21).
-MLX_LM_SHARE = 0.99
+# Bar (a): the share of positions where asirl's most likely token is the
+# harness's over the same quantised configuration (layer plan step 21).
+HARNESS_SHARE = 0.99
 
-# The project whose closeness record carries the harness's run.
-PROJECT = "mlx"
+# Per backend of the picks, the project whose closeness record carries the
+# harness's run of the same configuration, and the name of what ran it.
+RUNNERS = {"mlx": "mlx_lm", "llamacpp": "llama.cpp"}
 
 RESULTS = Path("bench/results/closeness")
 REFERENCE = Path("bench/reference")
@@ -189,12 +195,13 @@ def compare(
     return Count(positions, equal, ties, ties_equal)
 
 
-def mlx_lm_record(results: Path, model_dir: str, weights: str, machine_id: str) -> tuple[Path, dict]:
-    """The closeness record of the harness's run of `weights` on this machine
-    (module header, bar (a)): the newest by file name, which begins with the
-    session id, whose raw results are present with the hash the record names."""
+def harness_record(results: Path, model_dir: str, project: str, weights: str, machine_id: str) -> tuple[Path, dict]:
+    """The closeness record of the harness's run of `project` in `weights` on
+    this machine (module header, bar (a)): the newest by file name, which
+    begins with the session id, whose raw results are present with the hash
+    the record names."""
     directory = results / model_dir
-    candidates = sorted(directory.glob(f"*-{PROJECT}-{weights}.json"), reverse=True)
+    candidates = sorted(directory.glob(f"*-{project}-{weights}.json"), reverse=True)
     passed_over: list[str] = []
     for path in candidates:
         try:
@@ -204,9 +211,9 @@ def mlx_lm_record(results: Path, model_dir: str, weights: str, machine_id: str) 
         if (
             record.get("status") != closeness.STATUS_MEASURED
             or record.get("kind") != KIND_GENERATE
-            or record.get("project") != PROJECT
+            or record.get("project") != project
             or record.get("configuration") != weights
-            or record.get("measured_through") != {"project": PROJECT, "candidate": weights}
+            or record.get("measured_through") != {"project": project, "candidate": weights}
         ):
             continue
         measured_on = records.machine_of(record)
@@ -223,15 +230,15 @@ def mlx_lm_record(results: Path, model_dir: str, weights: str, machine_id: str) 
         return path, record
     detail = "; passed over: " + ", ".join(passed_over) if passed_over else ""
     raise NextTokenError(
-        f"no closeness record of {PROJECT} {weights} measured on {machine_id} with its raw results "
+        f"no closeness record of {project} {weights} measured on {machine_id} with its raw results "
         f"under {directory}{detail}; `make configurations` writes one"
     )
 
 
-def read_mlx_lm(
+def read_harness_run(
     record: Mapping[str, Any], reference_path: Path, reference: Sequence[closeness.GenerationReference]
 ) -> dict[str, list[int]]:
-    """mlx_lm's continuation tokens per prompt id from the record's raw
+    """The harness's continuation tokens per prompt id from the record's raw
     results, which must have been measured against this reference."""
     raw_path = Path(record["raw_results"]["path"])
     raw = _read_json(raw_path)
@@ -274,9 +281,13 @@ def check(
     """Apply both bars to the picks and report; True where both pass.
     Raises `NextTokenError` where an input is missing or breaks its layout."""
     picks = read_picks(picks_path)
-    model_dir, weights = picks["model"], picks["weights"]
-    if picks["backend"] != PROJECT:
-        raise NextTokenError(f"{picks_path}: the picks come from backend {picks['backend']}, not {PROJECT}")
+    model_dir, weights, project = picks["model"], picks["weights"], picks["backend"]
+    runner = RUNNERS.get(project)
+    if runner is None:
+        raise NextTokenError(
+            f"{picks_path}: the picks come from backend {project}, which has no harness run to hold them to; "
+            f"the check takes {', '.join(RUNNERS)}"
+        )
     reference_path = reference_root / model_dir / "generation.json"
     try:
         reference = closeness.read_generation_reference(reference_path)
@@ -291,19 +302,19 @@ def check(
     asirl = _aligned(_sequences(picks, str(picks_path)), reference, str(picks_path))
     original = {prompt.prompt_id: list(prompt.continuation_ids) for prompt in reference}
     machine_id = identify().id
-    record_path, record = mlx_lm_record(results, model_dir, weights, machine_id)
-    mlx_lm = read_mlx_lm(record, reference_path, reference)
+    record_path, record = harness_record(results, model_dir, project, weights, machine_id)
+    harness = read_harness_run(record, reference_path, reference)
 
-    a = Verdict(compare(reference, asirl, mlx_lm), MLX_LM_SHARE)
+    a = Verdict(compare(reference, asirl, harness), HARNESS_SHARE)
     b = Verdict(compare(reference, asirl, original), bar_b)
-    own = compare(reference, mlx_lm, original)
+    own = compare(reference, harness, original)
     out(
-        f"next-token {model_dir}: asirl {picks['backend']} {weights} on {machine_id}; mlx_lm's run "
-        f"{record_path} (mlx {record.get('project_version')}), raw results {record['raw_results']['path']}"
+        f"next-token {model_dir}: asirl {project} {weights} on {machine_id}; {runner}'s run "
+        f"{record_path} ({project} {record.get('project_version')}), raw results {record['raw_results']['path']}"
     )
-    out(f"next-token {model_dir}: (a) against mlx_lm's run of {weights}: {_count_words(a.count)}; {_verdict_words(a)}")
+    out(f"next-token {model_dir}: (a) against {runner}'s run of {weights}: {_count_words(a.count)}; {_verdict_words(a)}")
     out(f"next-token {model_dir}: (b) against the original: {_count_words(b.count)}; P54 {_verdict_words(b)}")
-    out(f"next-token {model_dir}: mlx_lm's run against the original, deciding nothing: {_count_words(own)}")
+    out(f"next-token {model_dir}: {runner}'s run against the original, deciding nothing: {_count_words(own)}")
     passed = a.passed and b.passed
     out(f"next-token {model_dir}: {'pass' if passed else 'fail'} (a {'pass' if a.passed else 'fail'}, b {'pass' if b.passed else 'fail'})")
     return passed
@@ -312,7 +323,7 @@ def check(
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m bench.harness.next_token",
-        description="Hold asirl's most likely tokens to mlx_lm's run of the same configuration and to the original.",
+        description="Hold asirl's most likely tokens to the harness's run of the same configuration and to the original.",
     )
     parser.add_argument("picks", help="the picks file runtime/tests/next_token.rs wrote")
     parser.add_argument("--results", default=str(RESULTS), help="the closeness records")

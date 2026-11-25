@@ -8,6 +8,7 @@ import io
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from bench.harness import manifest
@@ -314,10 +315,9 @@ class RoutingEntryTest(unittest.TestCase):
             self.entry(data, "tiny-sat", "m2").update(backend="llamacpp", versions={"project": "llama.cpp", "version": "0.9.0", "commit": "b" * 40})
 
         found = self.changed(labels_on_llamacpp)
-        self.assertIn('model "tiny-sat": routing.m2: the backend llamacpp cannot answer a model of kind label_tokens; it answers embed', found)
+        self.assertIn('model "tiny-sat": routing.m2: the backend llamacpp cannot answer a model of kind label_tokens; it answers embed, generate', found)
         self.assertIn(
-            'model "tiny-sat": routing.m2: the backend llamacpp has no model code for model_type xlm-token; it has for qwen3; '
-            "ahead of its model code it admits model_type mistral3",
+            'model "tiny-sat": routing.m2: the backend llamacpp has no model code for model_type xlm-token; it has for qwen3, mistral3',
             found,
         )
         message = self.one(lambda data: self.entry(data, "tiny-gte", "m2").update(backend="mlx", versions={"project": "mlx-c", "version": "0.8.0", "commit": "a" * 40}))
@@ -383,13 +383,30 @@ class RoutingEntryTest(unittest.TestCase):
 
         return change
 
-    def test_the_pending_list_holds_the_entry_step_21_left(self):
+    def test_the_pending_list_is_empty_once_layer_step_22_lifted_its_last_entry(self):
         # Step 39 filed three entries; layer step 21 moved the two of mlx into
-        # the loadable list, and L22 lifts the last.
+        # the loadable list, and L22 the last, Ministral on llama.cpp.
+        self.assertEqual(dict(manifest.BACKEND_PENDING), {})
         self.assertEqual(
-            {backend: {family: dict(entry) for family, entry in families.items()} for backend, families in manifest.BACKEND_PENDING.items()},
-            {"llamacpp": {"mistral3": {"kind": "generate", "weights": ("q8_0",), "lifted_by": "L22"}}},
+            dict(manifest.model_code("llamacpp", "mistral3")),
+            {"model_types": ("mistral3",), "kinds": ("generate",), "weights": ("q8_0", "q5_k_m")},
         )
+
+    def test_an_entry_a_pending_list_names_passes_and_its_other_weights_are_refused(self):
+        # The list is empty after L22; an entry filed later is admitted ahead
+        # of its model code as one kind with its weights only.
+        pending = {"llamacpp": {"qwen3_5": {"kind": "generate", "weights": ("q4_k_m",), "lifted_by": "L99"}}}
+        with mock.patch.object(manifest, "BACKEND_PENDING", pending):
+            self.assertEqual(self.changed(self.routed_generative("qwen3_5", "llamacpp", "q4_k_m")), [])
+            found = self.changed(self.routed_generative("qwen3_5", "llamacpp", "q8_0"))
+            self.assertIn(
+                'model "tiny-1b": routing.m2: the backend llamacpp admits model_type qwen3_5 ahead of its model code '
+                "(until plan step L99) as kind generate with weights q4_k_m only, not kind generate with weights 'q8_0'; "
+                "its model code serves model_type qwen3, mistral3 with weights f16, q8_0, q5_k_m",
+                found,
+            )
+            found = self.changed(self.routed_generative("gte", "llamacpp", "f16"))
+            self.assertTrue(any("ahead of its model code it admits model_type qwen3_5" in problem for problem in found), found)
 
     def test_the_pending_list_is_disjoint_from_the_loadable_list(self):
         for backend, families in manifest.BACKEND_PENDING.items():
@@ -416,6 +433,7 @@ class RoutingEntryTest(unittest.TestCase):
         self.assertEqual(self.changed(self.routed_generative("qwen3_5", "mlx", "nvfp4mo_mxfp8")), [])
         self.assertEqual(self.changed(self.routed_generative("mistral3", "mlx", "q8_g64")), [])
         self.assertEqual(self.changed(self.routed_generative("mistral3", "llamacpp", "q8_0")), [])
+        self.assertEqual(self.changed(self.routed_generative("mistral3", "llamacpp", "q5_k_m")), [])
 
     def test_weights_a_family_is_not_offered_in_are_refused(self):
         found = self.changed(self.routed_generative("qwen3_5", "mlx", "f16"))
@@ -437,14 +455,14 @@ class RoutingEntryTest(unittest.TestCase):
         )
         found = self.changed(self.routed_generative("mistral3", "mlx", "nvfp4mo_mxfp8"))
         self.assertTrue(found and all("offers for model_type mistral3: q8_g64" in problem for problem in found), found)
-        # The pending entry's weights, likewise for its family alone.
+        # The llama.cpp path's weights of the family, likewise for it alone.
         found = self.changed(self.routed_generative("mistral3", "llamacpp", "q8_g64"))
-        self.assertEqual(len(found), 2, found)
-        self.assertIn(
-            'model "tiny-1b": routing.m2: the backend llamacpp admits model_type mistral3 ahead of its model code '
-            "(until plan step L22) as kind generate with weights q8_0 only, not kind generate with weights 'q8_g64'; "
-            "its model code serves model_type qwen3 with weights f16",
+        self.assertEqual(
             found,
+            [
+                f'model "tiny-1b": routing.{chip_class}: weights must be one the backend llamacpp offers for model_type mistral3: q8_0, q5_k_m'
+                for chip_class in manifest.ROUTING_CLASSES
+            ],
         )
 
     def test_a_kind_a_family_does_not_answer_is_refused(self):
@@ -460,12 +478,10 @@ class RoutingEntryTest(unittest.TestCase):
         )
 
     def test_a_family_the_backend_admits_under_neither_list_is_refused(self):
-        found = self.changed(self.routed_generative("qwen3_5", "llamacpp", "q8_0"))
-        self.assertIn('model "tiny-1b": routing.m2: weights must be one the backend llamacpp offers: f16', found)
-        self.assertIn('model "tiny-1b": routing.m2: the backend llamacpp cannot answer a model of kind generate; it answers embed', found)
+        found = self.changed(self.routed_generative("qwen3_5", "llamacpp", "q8_g64"))
+        self.assertIn('model "tiny-1b": routing.m2: weights must be one the backend llamacpp offers: f16, q8_0, q5_k_m', found)
         self.assertIn(
-            'model "tiny-1b": routing.m2: the backend llamacpp has no model code for model_type qwen3_5; it has for qwen3; '
-            "ahead of its model code it admits model_type mistral3",
+            'model "tiny-1b": routing.m2: the backend llamacpp has no model code for model_type qwen3_5; it has for qwen3, mistral3',
             found,
         )
         found = self.changed(self.routed_generative("qwen3_5", "own", "nvfp4mo_mxfp8"))

@@ -38,6 +38,7 @@
 //! before it calls `llama_decode`, which itself reports an invalid batch as a
 //! status and not an abort.
 
+pub mod decoder;
 pub mod embedder;
 pub(crate) mod ffi;
 

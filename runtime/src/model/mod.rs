@@ -65,11 +65,12 @@
 //! path was removed by layer plan step 15), the MLX path `model_type` `bert`, `xlm-roberta` and
 //! `xlm-token` with any of the three head kinds, and
 //! the llama.cpp path `model_type` `qwen3` as an embedder (layer plan step
-//! 11, below). The router asks the same predicate, and holds it to the
+//! 11, below) and `mistral3` as a generative model (layer plan step 22,
+//! `# The quantised GGUF`). The router asks the same predicate, and holds it to the
 //! capability list of the generated routing table. The load option
 //! [`LoadOptions::weights`] names the weights in place of the routed ones
 //! where the backend offers them ([`Backend::weights_for`]; `f16` on every
-//! encoder backend). [`Model::chip_class`], [`Model::backend`],
+//! encoder backend, `q8_0` and `q5_k_m` for `mistral3` on llama.cpp). [`Model::chip_class`], [`Model::backend`],
 //! [`Model::weights_name`] and [`Model::reason`] report what the load took
 //! and why (spec C9). Nothing falls back: a load whose chosen backend then
 //! fails returns that failure with the backend, the chip class and the
@@ -133,8 +134,21 @@
 //! [`generate_context`] positions, then the file is opened or built, its
 //! tensors copied into MLX arrays, and the family's decoder bound over them
 //! (`crate::mlx::decoder`); [`Model::decoder`] gives its two calls, and the
-//! encoders' calls are refused on it. Ministral's llama.cpp path is still
-//! refused by the route as not yet supported (layer plan step 22).
+//! encoders' calls are refused on it.
+//!
+//! # The quantised GGUF
+//!
+//! Ministral 3 routed to the llama.cpp path (the M2 class's `q8_0`, and
+//! `q5_k_m` by the load option `weights`) is loaded from a quantised GGUF
+//! the cache holds, written by asirl's own converter and recipe
+//! (`crate::gguf::mistral3`, `crate::gguf::recipe`; layer plan step 22) in
+//! the file type the weights name (`load_llama_generate`). The three checks
+//! of `# The llama.cpp path and the cache` run with the generative terms
+//! (`crate::weights::budget`, `Need::estimate_llama_generate`, at
+//! [`generate_context`] cells) and the quantising build term
+//! (`Need::estimate_quantise_build`), and the decoder
+//! (`crate::llama::decoder`) answers the same two calls through
+//! [`Model::decoder`] as the MLX decoder.
 
 pub mod encoder_bert;
 pub mod encoder_gte;
@@ -147,11 +161,14 @@ use crate::cache::{Cache, CacheState, Request};
 use crate::config::{Architecture, Head, ModelConfig};
 use crate::device::ChipClass;
 use crate::error::Error;
+use crate::gguf::mistral3::Mistral3Gguf;
 use crate::gguf::qwen3::Qwen3Gguf;
+use crate::gguf::recipe::FileType;
 use crate::gpu::routines::pool::{PoolOptions, Pooling};
 use crate::gpu::variants::{self, Kernel, VariantSet};
 use crate::gpu::{Buffer, Device, Library};
 use crate::json::Value;
+use crate::llama::decoder::{BATCH as LLAMA_BATCH, DecoderLlama};
 use crate::llama::embedder::{ContextSettings, EmbedderLlama, UBATCH, Ubatch};
 use crate::mlx::cache_build::{BuildReport, MlxQuantisedFile};
 use crate::mlx::decoder::{Bound, DecoderMlx, GENERATE_CONTEXT, TensorFile};
@@ -178,7 +195,8 @@ pub enum Backend {
     Own,
     /// MLX's kernels through mlx-c.
     Mlx,
-    /// llama.cpp as a linked library: the Qwen3 embedder.
+    /// llama.cpp as a linked library: the Qwen3 embedder and the Ministral
+    /// decoder.
     LlamaCpp,
 }
 
@@ -214,14 +232,14 @@ impl Backend {
     /// table carries from the generator. `xlm-token` is wtpsplit's name for
     /// the XLM-RoBERTa encoder (`crate::config`). `qwen3` is the llama.cpp
     /// path's alone; the two generative families are the MLX path's (layer
-    /// plan step 21), and Ministral's llama.cpp path is admitted ahead of
-    /// its code by the routing table's pending list (`crate::route`).
+    /// plan step 21), and `mistral3` is the llama.cpp path's as well (layer
+    /// plan step 22).
     #[must_use]
     pub fn model_types(self) -> &'static [&'static str] {
         match self {
             Backend::Own => &["bert", "xlm-roberta", "xlm-token", "gte"],
             Backend::Mlx => &["bert", "xlm-roberta", "xlm-token", "qwen3_5", "mistral3"],
-            Backend::LlamaCpp => &["qwen3"],
+            Backend::LlamaCpp => &["qwen3", "mistral3"],
         }
     }
 
@@ -234,31 +252,33 @@ impl Backend {
         match self {
             Backend::Own => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS],
             Backend::Mlx => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS, KIND_GENERATE],
-            Backend::LlamaCpp => &[KIND_EMBED],
+            Backend::LlamaCpp => &[KIND_EMBED, KIND_GENERATE],
         }
     }
 
     /// The weights the backend offers, the union of [`Backend::weights_of`]
     /// over its families: `f16`, the one configuration every encoder path
     /// runs (the own path's measured options, the MLX path's fp16 copy, the
-    /// llama.cpp path's f16 GGUF), and on the MLX path the one quantised
-    /// configuration of each generative family.
+    /// llama.cpp path's f16 GGUF), on the MLX path the one quantised
+    /// configuration of each generative family, and on the llama.cpp path
+    /// the two file types of Ministral's quantised GGUF.
     #[must_use]
     pub fn weights(self) -> &'static [&'static str] {
         match self {
-            Backend::Own | Backend::LlamaCpp => &["f16"],
+            Backend::Own => &["f16"],
             Backend::Mlx => &["f16", NVFP4MO_MXFP8, MISTRAL_MLX_WEIGHTS],
+            Backend::LlamaCpp => &["f16", MISTRAL_LLAMA_WEIGHTS[0], MISTRAL_LLAMA_WEIGHTS[1]],
         }
     }
 
     /// The kinds the backend answers `model_type` as: `generate` for the
-    /// generative families on the MLX path, else the backend's encoder
-    /// kinds. Keyed by family as the generator's groups are
+    /// generative families on the MLX path and for `mistral3` on the
+    /// llama.cpp path, else the backend's encoder kinds. Keyed by family as the generator's groups are
     /// (`bench/harness/manifest.py`, `BACKEND_MODEL_CODE`).
     #[must_use]
     pub fn kinds_of(self, model_type: &str) -> &'static [&'static str] {
         match (self, model_type) {
-            (Backend::Mlx, "qwen3_5" | "mistral3") => &[KIND_GENERATE],
+            (Backend::Mlx, "qwen3_5" | "mistral3") | (Backend::LlamaCpp, "mistral3") => &[KIND_GENERATE],
             (Backend::Own | Backend::Mlx, _) => &[KIND_EMBED, KIND_LABEL_TOKENS, KIND_LABEL_PAIRS],
             (Backend::LlamaCpp, _) => &[KIND_EMBED],
         }
@@ -267,13 +287,16 @@ impl Backend {
     /// The weights the backend offers `model_type` in, the first its
     /// default: on the MLX path `nvfp4mo_mxfp8` for `qwen3_5` and `q8_g64`
     /// for `mistral3`, the configurations their cached files are built in
-    /// (`crate::mlx::recipe`), else `f16`. A weights name is a family's
+    /// (`crate::mlx::recipe`); on the llama.cpp path `q8_0` and `q5_k_m`
+    /// for `mistral3`, the file types of its quantised GGUF
+    /// (`crate::gguf::recipe`); else `f16`. A weights name is a family's
     /// own: `nvfp4mo_mxfp8` is no weights of `bert`.
     #[must_use]
     pub fn weights_of(self, model_type: &str) -> &'static [&'static str] {
         match (self, model_type) {
             (Backend::Mlx, "qwen3_5") => &[NVFP4MO_MXFP8],
             (Backend::Mlx, "mistral3") => &[MISTRAL_MLX_WEIGHTS],
+            (Backend::LlamaCpp, "mistral3") => &MISTRAL_LLAMA_WEIGHTS,
             _ => &["f16"],
         }
     }
@@ -338,6 +361,11 @@ pub const KIND_GENERATE: &str = "generate";
 /// The configuration of the 14B's MLX path, `q8_g64`
 /// (`crate::mlx::recipe`, `AFFINE`).
 const MISTRAL_MLX_WEIGHTS: &str = "q8_g64";
+
+/// The configurations of the 14B's llama.cpp path, the file types of
+/// `crate::gguf::recipe::FileType` by name: `q8_0`, the M2 class's routed
+/// one, then `q5_k_m`, the 16 GB evidence's.
+const MISTRAL_LLAMA_WEIGHTS: [&str; 2] = ["q8_0", "q5_k_m"];
 
 /// The kind a model of this head answers, for an encoder.
 #[must_use]
@@ -536,6 +564,10 @@ pub enum ModelPath {
     /// No pipeline of the encoders runs it; [`Model::decoder`] gives its two
     /// calls.
     DecoderMlx(Box<DecoderMlx>),
+    /// Ministral 3 over llama.cpp, loaded from the cached quantised GGUF
+    /// (layer plan step 22, `crate::llama::decoder`); [`Model::decoder`]
+    /// gives its two calls.
+    DecoderLlama(Box<DecoderLlama>),
 }
 
 impl ModelPath {
@@ -548,6 +580,7 @@ impl ModelPath {
             ModelPath::EncoderBertMlx(path) => path.shape(),
             ModelPath::EmbedderLlama(path) => path.shape(),
             ModelPath::DecoderMlx(path) => path.shape(),
+            ModelPath::DecoderLlama(path) => path.shape(),
         }
     }
 
@@ -560,6 +593,7 @@ impl ModelPath {
             ModelPath::EncoderBertMlx(path) => path.options(),
             ModelPath::EmbedderLlama(path) => path.options(),
             ModelPath::DecoderMlx(path) => path.options(),
+            ModelPath::DecoderLlama(path) => path.options(),
         }
     }
 
@@ -574,7 +608,8 @@ impl ModelPath {
             ModelPath::EncoderGte(_)
             | ModelPath::EncoderBertMlx(_)
             | ModelPath::EmbedderLlama(_)
-            | ModelPath::DecoderMlx(_) => None,
+            | ModelPath::DecoderMlx(_)
+            | ModelPath::DecoderLlama(_) => None,
         }
     }
 
@@ -587,7 +622,7 @@ impl ModelPath {
             ModelPath::EncoderGte(path) => path.own_weight_bytes(),
             ModelPath::EncoderBertMlx(path) => path.own_weight_bytes(),
             ModelPath::DecoderMlx(path) => path.own_weight_bytes(),
-            ModelPath::EmbedderLlama(_) => 0,
+            ModelPath::EmbedderLlama(_) | ModelPath::DecoderLlama(_) => 0,
         }
     }
 
@@ -632,6 +667,10 @@ impl ModelPath {
                 let shape = path.shape();
                 WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
             }
+            ModelPath::DecoderLlama(path) => {
+                let shape = path.shape();
+                WorkspaceColumns { qkv: 3 * shape.width, attention: shape.width, ffn: 2 * shape.intermediate }
+            }
         }
     }
 
@@ -642,7 +681,10 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.buffers(files),
             ModelPath::EncoderGte(path) => path.buffers(files),
-            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) | ModelPath::DecoderMlx(_) => files,
+            ModelPath::EncoderBertMlx(_)
+            | ModelPath::EmbedderLlama(_)
+            | ModelPath::DecoderMlx(_)
+            | ModelPath::DecoderLlama(_) => files,
         }
     }
 
@@ -655,9 +697,10 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.pipelines(libraries, pooling),
             ModelPath::EncoderGte(path) => path.pipelines(libraries, pooling),
-            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) | ModelPath::DecoderMlx(_) => {
-                Err(Self::no_metal_pipelines())
-            }
+            ModelPath::EncoderBertMlx(_)
+            | ModelPath::EmbedderLlama(_)
+            | ModelPath::DecoderMlx(_)
+            | ModelPath::DecoderLlama(_) => Err(Self::no_metal_pipelines()),
         }
     }
 
@@ -666,10 +709,57 @@ impl ModelPath {
         match self {
             ModelPath::EncoderBert(path) => path.encode(run, batch, sink),
             ModelPath::EncoderGte(path) => path.encode(run, batch, sink),
-            ModelPath::EncoderBertMlx(_) | ModelPath::EmbedderLlama(_) | ModelPath::DecoderMlx(_) => {
-                Err(Self::no_metal_pipelines())
-            }
+            ModelPath::EncoderBertMlx(_)
+            | ModelPath::EmbedderLlama(_)
+            | ModelPath::DecoderMlx(_)
+            | ModelPath::DecoderLlama(_) => Err(Self::no_metal_pipelines()),
         }
+    }
+}
+
+/// The calls of a generative model, whatever its backend: the MLX decoder
+/// (`crate::mlx::decoder`, `# The two calls`) and the llama.cpp decoder
+/// (`crate::llama::decoder`) answer them alike.
+pub trait Decoder: Send + Sync + std::fmt::Debug {
+    /// The most likely next token at every position of `ids`, run from
+    /// position 0; the lowest id on an exact tie. The state then holds
+    /// `ids`.
+    fn prompt(&self, ids: &[u32]) -> Result<Vec<u32>, Error>;
+    /// The float32 scores of the token after `id`, appended to the state.
+    fn step(&self, id: u32) -> Result<Vec<f32>, Error>;
+    /// Empties the state.
+    fn reset(&self) -> Result<(), Error>;
+    /// The positions a call may reach, prompt and steps together.
+    fn context(&self) -> usize;
+}
+
+impl Decoder for DecoderMlx {
+    fn prompt(&self, ids: &[u32]) -> Result<Vec<u32>, Error> {
+        DecoderMlx::prompt(self, ids)
+    }
+    fn step(&self, id: u32) -> Result<Vec<f32>, Error> {
+        DecoderMlx::step(self, id)
+    }
+    fn reset(&self) -> Result<(), Error> {
+        DecoderMlx::reset(self)
+    }
+    fn context(&self) -> usize {
+        DecoderMlx::context(self)
+    }
+}
+
+impl Decoder for DecoderLlama {
+    fn prompt(&self, ids: &[u32]) -> Result<Vec<u32>, Error> {
+        DecoderLlama::prompt(self, ids)
+    }
+    fn step(&self, id: u32) -> Result<Vec<f32>, Error> {
+        DecoderLlama::step(self, id)
+    }
+    fn reset(&self) -> Result<(), Error> {
+        DecoderLlama::reset(self)
+    }
+    fn context(&self) -> usize {
+        DecoderLlama::context(self)
     }
 }
 
@@ -828,7 +918,10 @@ impl Model {
         match &self.path {
             ModelPath::EncoderBertMlx(path) => Some(path.limits()),
             ModelPath::DecoderMlx(path) => Some(path.limits()),
-            ModelPath::EncoderBert(_) | ModelPath::EncoderGte(_) | ModelPath::EmbedderLlama(_) => None,
+            ModelPath::EncoderBert(_)
+            | ModelPath::EncoderGte(_)
+            | ModelPath::EmbedderLlama(_)
+            | ModelPath::DecoderLlama(_) => None,
         }
     }
 
@@ -939,11 +1032,13 @@ impl Model {
     }
 
     /// The two calls of a generative model, `prompt` and `step`
-    /// (`crate::mlx::decoder`, `# The two calls`); `None` on an encoder.
+    /// ([`Decoder`]), over whichever backend the load took; `None` on an
+    /// encoder.
     #[must_use]
-    pub fn decoder(&self) -> Option<&DecoderMlx> {
+    pub fn decoder(&self) -> Option<&dyn Decoder> {
         match &self.path {
-            ModelPath::DecoderMlx(decoder) => Some(decoder),
+            ModelPath::DecoderMlx(decoder) => Some(decoder.as_ref()),
+            ModelPath::DecoderLlama(decoder) => Some(decoder.as_ref()),
             _ => None,
         }
     }
@@ -1043,9 +1138,8 @@ pub fn positions_of(config: &ModelConfig) -> Result<(usize, u32), Error> {
         // graph for Qwen3); no table, no offset.
         Architecture::Gte(gte) => (gte.encoder.max_position_embeddings, 0),
         Architecture::Qwen3(qwen) => (qwen.decoder.max_position_embeddings, 0),
-        // The generative models' positions are rotations too. Their MLX path
-        // is layer plan step 21's; Ministral's llama.cpp path, L22's, is
-        // refused by the route as not yet supported (`crate::route`).
+        // The generative models' positions are rotations too: their MLX
+        // path is layer plan step 21's, Ministral's llama.cpp path L22's.
         Architecture::Mistral3(mistral) => (mistral.decoder.max_position_embeddings, 0),
         Architecture::Qwen3_5(qwen) => (qwen.decoder.max_position_embeddings, 0),
     })
@@ -1147,6 +1241,9 @@ fn load_over(
         crate::mlx::set_shader_library(options.shader_library.as_deref())?;
     }
     if is_generative(config) {
+        if backend == Backend::LlamaCpp {
+            return load_llama_generate(parts, weights, device, variants);
+        }
         return load_mlx_generate(backend, parts, weights, device, variants);
     }
 
@@ -1225,8 +1322,8 @@ fn select_variants(route: &Route, chip_class: ChipClass, options: &LoadOptions) 
     )
 }
 
-/// The configuration of the cached file of the llama.cpp path: f16, the
-/// cast of the published weights (`crate::gguf::qwen3`).
+/// The configuration of the cached file of the llama.cpp embedder: f16,
+/// the cast of the published weights (`crate::gguf::qwen3`).
 const LLAMA_WEIGHTS: &str = "f16";
 
 /// A load over the llama.cpp path between its estimate and its context
@@ -1499,6 +1596,76 @@ fn load_mlx_path(
     let dtype = weights.tensor(&format!("{prefix}{}", EncoderBertMlx::WORD_TABLE))?.weight_dtype();
     let shape = BertShape::of(encoder, position_offset, dtype)?;
     Ok(ModelPath::EncoderBertMlx(EncoderBertMlx::new(shape, prefix, &config.head, weights, mask_form, limits)?))
+}
+
+/// The llama.cpp path of Ministral 3 (layer plan step 22; module header,
+/// `# The quantised GGUF`): the budget checked with the generative terms
+/// and the cached file's length before the cache is touched, the cached
+/// quantised GGUF opened or built under the quantising build term, the
+/// decoder's context made, and the buffers the library reported held to the
+/// budget.
+fn load_llama_generate(
+    parts: &Parts<'_>,
+    weights: Weights,
+    device: &Device,
+    variants: VariantSet,
+) -> Result<Loaded, Error> {
+    let Parts { dir, config, positions, options, weights_name, .. } = *parts;
+    let Architecture::Mistral3(mistral) = &config.architecture else {
+        return Err(Backend::LlamaCpp.serves(config).err().unwrap_or_else(|| {
+            Error::internal("a generative model other than mistral3 reached the load over llamacpp")
+        }));
+    };
+    if options.path.is_some() {
+        return Err(Error::argument(
+            "the llama.cpp decoder runs the cached quantised GGUF; the path options (ASIRL_PATH) do not apply to it",
+        ));
+    }
+    let cache_dir = options.cache_dir.as_deref().ok_or_else(|| {
+        Error::argument(format!(
+            "the llama.cpp path loads the weights {weights_name} from a GGUF file it builds into the cache directory, and no cache directory is named (asirl_load_options.cache_dir)"
+        ))
+    })?;
+    let file_type = FileType::parse(weights_name)?;
+    let context = generate_context(positions);
+    let converter = Mistral3Gguf::open(dir, file_type).map_err(|error| error.in_file(dir))?;
+    let name = cache_name(dir)?;
+    let sources: Vec<PathBuf> = converter.weights().files().map(Path::to_path_buf).collect();
+    let request = Request { model_name: &name, weights: weights_name, source_files: &sources };
+    let gguf_bytes = Cache::expected_len(&request, &converter)?;
+    let mut budget = Budget::of_machine()?;
+    if let Some(limit) = options.memory_limit {
+        budget = budget.cap(limit);
+    }
+    let need = Need::estimate_llama_generate(config, gguf_bytes, context, u64::from(LLAMA_BATCH))?;
+    budget.admit(&need)?;
+
+    let libraries = Libraries::compile(device, variants)?;
+    let build = Need::estimate_quantise_build(config, crate::gguf::quantise::buffer_bytes())?;
+    let admit_build = || {
+        budget.admit(&build).map_err(|error| {
+            Error::new(
+                error.code(),
+                format!("the build of the cached quantised GGUF file does not fit the budget: {}", error.reason()),
+            )
+        })
+    };
+    let cached = Cache::new(cache_dir).open_or_build_within(&request, &converter, &admit_build)?;
+    drop(converter);
+    let shape = decoder_shape(&mistral.decoder, crate::gpu::routines::linear::WeightDtype::F16)?;
+    let decoder = DecoderLlama::load(&cached.path, shape, context)?;
+    let reported = decoder.buffers();
+    budget.admit(&need.with_reported_buffers(reported.kv, reported.compute, reported.output)).map_err(|error| {
+        Error::new(error.code(), format!("with the buffers llama.cpp reported for the context: {}", error.reason()))
+    })?;
+    Ok(Loaded {
+        path: ModelPath::DecoderLlama(Box::new(decoder)),
+        weights,
+        libraries,
+        kernels: Vec::new(),
+        cache_state: cached.state,
+        cache_build_seconds: cached.build_seconds,
+    })
 }
 
 /// What binds a family's stack over the cached file's tensors, on the

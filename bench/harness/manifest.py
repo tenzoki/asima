@@ -237,7 +237,10 @@ BACKENDS = ("own", "mlx", "llamacpp")
 # weights, and a family stands in one group of a backend at most. The two
 # generative families of the MLX path are the layer plan's step 21: each
 # answers `generate` in the one quantised configuration its cached file is
-# built in (runtime/src/mlx/recipe.rs).
+# built in (runtime/src/mlx/recipe.rs). Ministral's llama.cpp path is step
+# 22: `generate` in the two file types of its quantised GGUF
+# (runtime/src/gguf/recipe.rs), q8_0 for the M2 class and q5_k_m for the
+# 16 GB evidence.
 BACKEND_MODEL_CODE: Mapping[str, tuple[Mapping[str, tuple[str, ...]], ...]] = {
     "own": (
         {
@@ -261,6 +264,7 @@ BACKEND_MODEL_CODE: Mapping[str, tuple[Mapping[str, tuple[str, ...]], ...]] = {
             "kinds": (KIND_EMBED,),
             "weights": ("f16",),
         },
+        {"model_types": ("mistral3",), "kinds": (KIND_GENERATE,), "weights": ("q8_0", "q5_k_m")},
     ),
 }
 
@@ -289,14 +293,10 @@ def model_code(backend: str, family: str) -> Mapping[str, tuple[str, ...]] | Non
 # and the plan step that lifts the entry into BACKEND_MODEL_CODE and the
 # predicates. The generator writes it into runtime/routing.json beside the
 # capability list, and runtime/src/route.rs holds it disjoint from the
-# predicates. Steps L21 (mlx) and L22 (llamacpp) of the layer plan each move
-# their own entries out: L21 has moved the two of mlx, and after L22 the
-# table is empty.
-BACKEND_PENDING: Mapping[str, Mapping[str, Mapping[str, Any]]] = {
-    "llamacpp": {
-        "mistral3": {"kind": KIND_GENERATE, "weights": ("q8_0",), "lifted_by": "L22"},
-    },
-}
+# predicates. Steps L21 (mlx) and L22 (llamacpp) of the layer plan each moved
+# their own entries out, and the table is empty; an entry filed later stands
+# here with the step that lifts it.
+BACKEND_PENDING: Mapping[str, Mapping[str, Mapping[str, Any]]] = {}
 # The project of runtime/foreign-libraries.json each foreign backend links.
 FOREIGN_PROJECTS = {"mlx": "mlx-c", "llamacpp": "llama.cpp"}
 FOREIGN_LIBRARIES = Path(__file__).resolve().parents[2] / "runtime" / "foreign-libraries.json"

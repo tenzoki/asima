@@ -8,13 +8,18 @@
 //! field, since no compiler checks the two against each other. No binding
 //! generator stands between the header and this file.
 //!
-//! **The set is what the embedder needs and nothing more** (layer plan
-//! `261115-1524-…`, step 11): the backend's initialisation, the model's load
-//! and release with their default parameters, the context's creation and
-//! release with theirs, the batch's allocation and release, the decode, the
-//! pooled embedding of a sequence, the context's memory and its clearing, the
-//! log callback, and three accessors the load checks its settings with (the
-//! width of the output, the context, the micro-batch). None of the symbols
+//! **The set is what the two model paths and the converter need and nothing
+//! more**: for the embedder (layer plan `261115-1524-…`, step 11) the
+//! backend's initialisation, the model's load and release with their default
+//! parameters, the context's creation and release with theirs, the batch's
+//! allocation and release, the decode, the pooled embedding of a sequence,
+//! the context's memory and its clearing, the log callback, and three
+//! accessors the load checks its settings with (the width of the output, the
+//! context, the micro-batch); for the decoder (step 22) the scores of one
+//! output row and the vocabulary's size, which the load holds to
+//! `config.json`; and for the quantising converter (step 22) `ggml.h`'s
+//! per-tensor quantiser `ggml_quantize_chunk`, whether a type needs an
+//! importance matrix, and a row's size in a type. None of the symbols
 //! `runtime/foreign-libraries.json` forbids is declared: not the whole-file
 //! quantiser `llama_model_quantize`, not the tokenizer functions
 //! `llama_tokenize`, `llama_detokenize` and `llama_token_to_piece`, not the
@@ -42,6 +47,12 @@ pub struct llama_model {
 /// `struct llama_context` of `llama.h`: opaque.
 #[repr(C)]
 pub struct llama_context {
+    _opaque: [u8; 0],
+}
+
+/// `struct llama_vocab` of `llama.h`: opaque; read for its size alone.
+#[repr(C)]
+pub struct llama_vocab {
     _opaque: [u8; 0],
 }
 
@@ -237,5 +248,19 @@ unsafe extern "C" {
     pub fn llama_batch_free(batch: llama_batch);
     pub fn llama_decode(ctx: *mut llama_context, batch: llama_batch) -> i32;
     pub fn llama_get_embeddings_seq(ctx: *mut llama_context, seq_id: llama_seq_id) -> *mut f32;
+    pub fn llama_get_logits_ith(ctx: *mut llama_context, i: i32) -> *mut f32;
+    pub fn llama_model_get_vocab(model: *const llama_model) -> *const llama_vocab;
+    pub fn llama_vocab_n_tokens(vocab: *const llama_vocab) -> i32;
     pub fn llama_log_set(log_callback: ggml_log_callback, user_data: *mut c_void);
+    pub fn ggml_quantize_requires_imatrix(r#type: ggml_type) -> bool;
+    pub fn ggml_quantize_chunk(
+        r#type: ggml_type,
+        src: *const f32,
+        dst: *mut c_void,
+        start: i64,
+        nrows: i64,
+        n_per_row: i64,
+        imatrix: *const f32,
+    ) -> usize;
+    pub fn ggml_row_size(r#type: ggml_type, ne: i64) -> usize;
 }

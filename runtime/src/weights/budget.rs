@@ -234,6 +234,17 @@
 //! buffers, each rounded up to the whole MiB it printed), which frees the
 //! model and refuses where it does not fit.
 //!
+//! **The generative model over llama.cpp** (`crate::llama::decoder`,
+//! Ministral 3, layer plan step 22) is estimated by
+//! [`Need::estimate_llama_generate`] with the same terms over its own
+//! context: the cached quantised GGUF's length as the file term; the
+//! key-value cache of `context` cells (`crate::model::generate_context`,
+//! one sequence); the compute bound above at those cells and the physical
+//! batch the decoder makes (`crate::llama::decoder::BATCH`), a bound fitted
+//! on the embedder and not on this model, which the third check replaces by
+//! the library's report; and the output buffer of the scores, one float32
+//! row over the vocabulary per row of a batch. The same three checks run.
+//!
 //! # The build
 //!
 //! A load that misses the cache builds the GGUF before llama.cpp loads it
@@ -249,6 +260,12 @@
 //! since the cast reads the source through the mapping and wraps none of
 //! it. The memory run records the build's reading beside the load's
 //! (`bench/harness/memory.py`, "The build reading").
+//!
+//! **The quantised GGUF** of Ministral 3 (`crate::gguf::mistral3`, layer
+//! plan step 22) is built the same way, its rows widened and quantised in
+//! tasks that hold at most `crate::gguf::quantise::buffer_bytes` at once
+//! beside the write buffer; [`Need::estimate_quantise_build`] holds those
+//! with the converter's vocabulary and the runtime's own tables.
 //!
 //! **The quantised MLX file** of a generative model (`crate::mlx::cache_build`,
 //! companion plan `261116-1028-…`, step 25) is built tensor by tensor, and
@@ -773,6 +790,68 @@ impl Need {
         })
     }
 
+    /// The estimate of the llama.cpp path for the Ministral 3 decoder of
+    /// `config`, its cached quantised GGUF `gguf_bytes` long, in a context
+    /// of `context` cells with a physical batch of `ubatch` rows (module
+    /// header, `# The llama.cpp path`), before the context exists.
+    pub fn estimate_llama_generate(
+        config: &ModelConfig,
+        gguf_bytes: u64,
+        context: usize,
+        ubatch: u64,
+    ) -> Result<Need, Error> {
+        let Architecture::Mistral3(mistral) = &config.architecture else {
+            return Err(Error::unsupported(format!(
+                "the budget has no generative llama.cpp terms for model_type {}; the llama.cpp path generates with mistral3",
+                config.model_type
+            )));
+        };
+        let decoder = &mistral.decoder;
+        let rows = context as u64;
+        let ubatch = ubatch.min(rows);
+        let output = ubatch * decoder.vocab_size as u64 * ACTIVATION_BYTES;
+        Ok(Need {
+            backend: Backend::LlamaCpp,
+            weights: gguf_bytes,
+            copies: 0,
+            staging: 0,
+            tables: decoder.vocab_size as u64 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations: llama_kv_bytes(decoder, rows) + llama_compute_bytes(decoder, rows, ubatch) + output,
+            runtime: LLAMA_RUNTIME_BYTES,
+            cache: 0,
+            max_length: context,
+            sequences: 1,
+            batch_tokens: context,
+        })
+    }
+
+    /// The build term of the quantised GGUF of the Ministral 3 decoder of
+    /// `config` (module header, `# The build`): the converter's vocabulary
+    /// beside the runtime's own tables, the write buffer and the
+    /// quantiser's tasks, `quantise_bytes` of them at once.
+    pub fn estimate_quantise_build(config: &ModelConfig, quantise_bytes: u64) -> Result<Need, Error> {
+        let Architecture::Mistral3(mistral) = &config.architecture else {
+            return Err(Error::unsupported(format!(
+                "the budget has no quantised GGUF build term for model_type {}; it is written for mistral3",
+                config.model_type
+            )));
+        };
+        let vocab = mistral.decoder.vocab_size as u64;
+        Ok(Need {
+            backend: Backend::LlamaCpp,
+            weights: 0,
+            copies: 0,
+            staging: 0,
+            tables: 2 * vocab * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES,
+            activations: BUILD_BUFFER_BYTES + quantise_bytes,
+            runtime: 0,
+            cache: 0,
+            max_length: 0,
+            sequences: 0,
+            batch_tokens: 0,
+        })
+    }
+
     /// The build term of the quantised MLX file of a generative model
     /// (module header, `# The build`): what the build holds at once while it
     /// writes, from the recipe's [`BuildTerms`].
@@ -1158,6 +1237,26 @@ mod tests {
         assert!(error.reason().contains("0.00 GiB of weight files"), "{error}");
         assert!(error.reason().contains("0.52 GiB of the copies' host staging"), "{error}");
         assert!(error.reason().contains("of MLX's runtime state and 0.56 GiB of its buffer cache"), "{error}");
+    }
+
+    #[test]
+    fn the_generative_llama_estimate_holds_the_file_its_context_and_the_output_rows() {
+        let mistral = config(MISTRAL);
+        let need = Need::estimate_llama_generate(&mistral, 14_359_314_944, 16_384, 2048).expect("the 14B");
+        // 40 layers, keys and values, 16 384 cells, 8 heads of 128, f16.
+        let kv = 40 * 2 * 16_384 * 8 * 128 * 2;
+        let output = 2048 * 131_072 * 4;
+        assert_eq!(need.weights, 14_359_314_944);
+        assert_eq!((need.batch_tokens, need.sequences, need.copies), (16_384, 1, 0));
+        let decoder = match &mistral.architecture {
+            Architecture::Mistral3(mistral) => mistral.decoder.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(need.activations, kv + llama_compute_bytes(&decoder, 16_384, 2048) + output);
+        assert_eq!(Need::estimate_llama_generate(&config(QWEN3), 1, 16, 16).unwrap_err().code(), Code::Unsupported);
+        let build = Need::estimate_quantise_build(&mistral, 96 << 20).expect("the 14B");
+        assert_eq!(build.activations, BUILD_BUFFER_BYTES + (96 << 20));
+        assert_eq!(build.tables, 2 * 131_072 * TABLE_BYTES_PER_ENTRY + RUNTIME_BYTES);
     }
 
     #[test]

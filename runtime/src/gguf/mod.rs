@@ -1,6 +1,8 @@
 //! GGUF, the file format llama.cpp loads: the runtime's own streaming
-//! writer, the header reader ([`read`]), and the `qwen3` converter
-//! ([`qwen3`]) that writes a model's GGUF from its published safetensors.
+//! writer, the header reader ([`read`]), the `qwen3` converter ([`qwen3`])
+//! that writes a model's GGUF from its published safetensors, and the
+//! `mistral3` converter ([`mistral3`]) that writes a quantised one, its
+//! types chosen by [`recipe`] and its rows quantised by [`quantise`].
 //!
 //! **The format, version 3** (`gguf-py/gguf/gguf_writer.py` and
 //! `ggml/include/gguf.h` at the pinned llama.cpp commit), every number
@@ -29,8 +31,11 @@
 //! them, because the Python converter casts through numpy: bf16 is widened
 //! to f32 exactly and then rounded once.
 
+pub mod mistral3;
+pub mod quantise;
 pub mod qwen3;
 pub mod read;
+pub mod recipe;
 
 use std::io::Write;
 use std::path::Path;

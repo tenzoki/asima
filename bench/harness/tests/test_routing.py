@@ -85,7 +85,10 @@ class TableTest(unittest.TestCase):
     def test_the_capability_list_travels_in_the_table(self):
         capabilities = self.generate()["capabilities"]
         self.assertEqual(sorted(capabilities), sorted(manifest.BACKENDS))
-        self.assertEqual(capabilities["llamacpp"], {"model_types": ["qwen3"], "kinds": ["embed"], "weights": ["f16"]})
+        self.assertEqual(
+            capabilities["llamacpp"],
+            {"model_types": ["qwen3", "mistral3"], "kinds": ["embed", "generate"], "weights": ["f16", "q8_0", "q5_k_m"]},
+        )
         self.assertEqual(capabilities["mlx"]["model_types"], ["bert", "xlm-roberta", "xlm-token", "qwen3_5", "mistral3"])
         self.assertEqual(capabilities["mlx"]["weights"], ["f16", "nvfp4mo_mxfp8", "q8_g64"])
 
@@ -93,9 +96,9 @@ class TableTest(unittest.TestCase):
         pending = self.generate()["pending"]
         self.assertEqual(sorted(pending), sorted(manifest.BACKENDS))
         self.assertEqual(pending["own"], {})
-        # Layer step 21 moved the entries of mlx into the capability list.
+        # Layer steps 21 and 22 moved every entry into the capability list.
         self.assertEqual(pending["mlx"], {})
-        self.assertEqual(pending["llamacpp"], {"mistral3": {"kind": "generate", "weights": ["q8_0"], "lifted_by": "L22"}})
+        self.assertEqual(pending["llamacpp"], {})
 
     def test_a_pending_familys_order_names_its_backends(self):
         def generative(family, backends):

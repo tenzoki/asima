@@ -218,7 +218,7 @@ tok-check:
 # first differing text. The rule knows no model: steps 34, 40 and 46 run
 # it for theirs as it stands.
 .PHONY: tok-check
-## gguf-check: Convert Qwen3-Embedding-0.6B to GGUF through the cache and compare it with the Python converter's file, key for key and tensor for tensor
+## gguf-check: Convert Qwen3-Embedding-0.6B and Ministral 3 14B to GGUF and compare them with the Python converter's and llama-quantize's files, key for key and tensor for tensor
 gguf-check:
 	cargo test --offline --release --test gguf -- --ignored --nocapture
 # The ignored part of runtime/tests/gguf.rs (plan step 10) needs
@@ -232,7 +232,15 @@ gguf-check:
 # model's weight file and the projection to the 9B's 17 GB. The writer's
 # unit tests (runtime/src/gguf/mod.rs, a synthetic file read back) and
 # runtime/tests/cache.rs (the cache's properties, over a synthetic format in
-# scratch directories) need no model and run under `make test`.
+# scratch directories) need no model and run under `make test`. The two
+# tests of mistral3 (layer plan step 22) need models/ministral-3-14b and
+# bench/vendor/gguf/ministral-3-14b-{q8_0,q5_k_m}.gguf, the files
+# llama-quantize wrote from the Python converter's bf16 file: q8_0 is built
+# through the load into build/asirl-cache (14 GB on a miss, the file the
+# next-token check hits) and scores a short prompt over the decoder path,
+# q5_k_m is converted tensor by tensor in memory; each prints every type's
+# equality with llama-quantize's (all must hold) and the share of
+# byte-equal tensors, each differing tensor listed.
 .PHONY: gguf-check
 ## template-check: Compare rendered chat prompts with the reference's, character for character (MODEL)
 template-check:
@@ -261,28 +269,31 @@ nvfp4-check:
 # fail, 2 when it cannot compare; bench/tools/nvfp4_check.py's header has
 # the record's fields. The runtime reads none of this.
 .PHONY: nvfp4-check
-## next-token-check: Hold the most likely next token to mlx_lm's run of the same configuration and to the original (MODEL)
+## next-token-check: Hold the most likely next token to the harness's run of the same configuration and to the original (MODEL, optional BACKEND)
 next-token-check:
-	@test -n "$(MODEL)" || { echo "MODEL is required: a generative model directory under models/ the routing sends to mlx, for example qwen3.5-9b" >&2; exit 2; }
+	@test -n "$(MODEL)" || { echo "MODEL is required: a generative model directory under models/, for example qwen3.5-9b" >&2; exit 2; }
 	$(call LINK_METALLIB,target/release/deps)
-	ASIRL_MODELS=models ASIRL_MODEL=$(MODEL) ASIRL_CACHE_DIR=build/asirl-cache ASIRL_NEXT_TOKEN_PICKS=build/next-token/$(MODEL).json cargo test --offline --release --test next_token -- --ignored --nocapture
+	ASIRL_MODELS=models ASIRL_MODEL=$(MODEL) ASIRL_CACHE_DIR=build/asirl-cache ASIRL_NEXT_TOKEN_PICKS=build/next-token/$(MODEL).json ASIRL_NEXT_TOKEN_BACKEND=$(BACKEND) cargo test --offline --release --test next_token -- --ignored --nocapture
 	python3 -B -m bench.harness.next_token build/next-token/$(MODEL).json
-# Layer plan step 21's engineering check, not the C7 criterion (revision of
-# 2026-11-25): runtime/tests/next_token.rs loads models/<MODEL> over the MLX
-# path from its cached quantised file in build/asirl-cache (built on a miss,
+# Layer plan steps 21's and 22's engineering check, not the C7 criterion
+# (revision of 2026-11-25): runtime/tests/next_token.rs loads models/<MODEL>
+# over the backend of its routing entry, MLX or llama.cpp, from its cached
+# quantised file in build/asirl-cache (built on a miss,
 # the build's seconds and bytes printed), feeds every prompt of
 # bench/reference/<MODEL>/generation.json with its reference continuation
 # (teacher forcing) through the decoder's prompt call and writes the most
 # likely tokens to build/next-token/<MODEL>.json. bench/harness/next_token.py
-# then holds them to two bars and fails where either fails: (a) mlx_lm's
-# tokens over the same quantised configuration, from the raw results of the
-# newest closeness record of mlx <configuration> measured on this machine,
+# then holds them to two bars and fails where either fails: (a) the
+# harness's tokens over the same quantised configuration (mlx_lm's for mlx,
+# the llama.cpp comparison runner's for llamacpp), from the raw results of
+# the newest closeness record of <backend> <configuration> measured on this machine,
 # at 99 percent of the continuation positions or more; (b) the original's at
 # no fewer positions than the model's P54 bar of closeness_generation.py.
 # The reference's bf16 tie positions are counted apart under both. The
-# configuration is the routing entry of the device's chip class where it
-# names mlx, else the other class's mlx entry by the load option backend
-# (the 14B on an M2-class machine); the test prints which.
+# configuration is the routing entry of the device's chip class; BACKEND=<b>
+# takes the first entry of this class, then of the other, that names <b>,
+# the other class's by the load option backend (the 14B's mlx entry on an
+# M2-class machine, BACKEND=mlx); the test prints which.
 .PHONY: next-token-check
 ## closeness: Run the closeness test against the uncompressed original (MODEL or PART)
 closeness:

@@ -1,8 +1,9 @@
-"""The verdict of the next-token check of layer plan step 21: both bars met at
-their exact counts pass and one position fewer on either fails, the P54 bar
-read from `closeness_generation`, the tie positions counted apart, and the
+"""The verdict of the next-token check of layer plan steps 21 and 22: both bars
+met at their exact counts pass and one position fewer on either fails, the P54
+bar read from `closeness_generation`, the tie positions counted apart, the
 harness's run found as the newest record of the configuration on this
-machine whose raw results are present with their hash."""
+machine whose raw results are present with their hash, and that run the one
+of the project the picks' backend names, mlx_lm's or llama.cpp's."""
 
 from __future__ import annotations
 
@@ -70,16 +71,26 @@ class Fixture:
         }
         self.reference_path.write_text(json.dumps(reference), encoding="utf-8")
 
-    def picks(self, tokens: list[int], backend: str = "mlx") -> Path:
+    def picks(self, tokens: list[int], backend: str = "mlx", weights: str = WEIGHTS) -> Path:
         # The prompt's one id, then the continuation less its last: as many
         # picks as continuation positions, the first after the prompt.
         path = self.root / "picks.json"
-        data = {"schema": 1, "model": MODEL_DIR, "backend": backend, "weights": WEIGHTS, "prompts": [{"id": "g-001", "most_likely": tokens}]}
+        data = {"schema": 1, "model": MODEL_DIR, "backend": backend, "weights": weights, "prompts": [{"id": "g-001", "most_likely": tokens}]}
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
 
-    def mlx_lm_run(self, tokens: list[int], session: str, identity: machine.Identity = THIS, reference_sha: str | None = None) -> Path:
-        raw_path = self.root / "raw" / f"{session}-mlx-{WEIGHTS}.json"
+    def mlx_lm_run(
+        self,
+        tokens: list[int],
+        session: str,
+        identity: machine.Identity = THIS,
+        reference_sha: str | None = None,
+        project: str = "mlx",
+        weights: str = WEIGHTS,
+    ) -> Path:
+        """The harness's run of `project` (mlx_lm's by default) with its
+        raw results and its closeness record."""
+        raw_path = self.root / "raw" / f"{session}-{project}-{weights}.json"
         raw_path.parent.mkdir(exist_ok=True)
         raw = {
             "schema": 1,
@@ -87,7 +98,7 @@ class Fixture:
             "model": MODEL,
             "check_set": {"path": "x", "sha256": "ab" * 32},
             "reference": {"path": str(self.reference_path), "sha256": reference_sha or sha256_of(self.reference_path)},
-            "producer": {"project": "mlx", "configuration": WEIGHTS},
+            "producer": {"project": project, "configuration": weights},
             # The token after every id of the prompt and the whole continuation.
             "prompts": [{"id": "g-001", "prompt_tokens": 1, "continuation_tokens": POSITIONS, "most_likely": tokens + [0]}],
         }
@@ -96,10 +107,10 @@ class Fixture:
         measurement = closeness.generation_measurement(reference, [tokens + [0]], model=MODEL)
         record = closeness.closeness_record(
             model=MODEL,
-            project="mlx",
-            configuration=WEIGHTS,
-            measured_through_project="mlx",
-            measured_through_candidate=WEIGHTS,
+            project=project,
+            configuration=weights,
+            measured_through_project=project,
+            measured_through_candidate=weights,
             kind="generate",
             session_id=session,
             date="2026-11-22T12:00:00Z",
@@ -192,11 +203,26 @@ class NextTokenTest(unittest.TestCase):
         with self.assertRaisesRegex(next_token.NextTokenError, "another state of"):
             self.fixture.check(self.fixture.picks(asirl))
 
+    def test_the_picks_of_llama_cpp_are_held_to_llama_cpps_run_and_not_to_mlx_lms(self):
+        # Layer step 22: the 14B on the M2 class, q8_0 over llama.cpp.
+        asirl, harness = self.asirl_and_mlx_lm(3886, 4056)
+        self.fixture.mlx_lm_run(harness, "20261122T155551Z", project="llamacpp", weights="q8_0")
+        # mlx_lm's run of the same name would fail bar (a); it is not read.
+        self.fixture.mlx_lm_run(differing(harness, 0, 1), "20261123T090000Z", weights="q8_0")
+        passed, lines = self.fixture.check(self.fixture.picks(asirl, backend="llamacpp", weights="q8_0"))
+        self.assertTrue(passed, lines)
+        self.assertIn("asirl llamacpp q8_0 on apple-m2-max-64gb; llama.cpp's run", lines[0])
+        self.assertIn("20261122T155551Z-llamacpp-q8_0.json", lines[0])
+        self.assertIn("(a) against llama.cpp's run of q8_0: 4056 of 4096 equal", lines[1])
+        self.assertIn("llama.cpp's run against the original, deciding nothing", lines[3])
+        with self.assertRaisesRegex(next_token.NextTokenError, "no closeness record of llamacpp q5_k_m"):
+            self.fixture.check(self.fixture.picks(asirl, backend="llamacpp", weights="q5_k_m"))
+
     def test_picks_of_another_backend_or_too_short_are_refused(self):
         asirl, mlx_lm = self.asirl_and_mlx_lm(4096, 4096)
         self.fixture.mlx_lm_run(mlx_lm, "20261122T170315Z")
-        with self.assertRaisesRegex(next_token.NextTokenError, "backend llamacpp"):
-            self.fixture.check(self.fixture.picks(asirl, backend="llamacpp"))
+        with self.assertRaisesRegex(next_token.NextTokenError, "backend own, which has no harness run"):
+            self.fixture.check(self.fixture.picks(asirl, backend="own"))
         with self.assertRaisesRegex(next_token.NextTokenError, "cannot cover"):
             self.fixture.check(self.fixture.picks(asirl[:-1]))
 

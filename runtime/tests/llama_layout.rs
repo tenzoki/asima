@@ -17,7 +17,8 @@
 //!
 //! - A header is read with its `/* */` and `//` comments and its preprocessor
 //!   lines removed, its blanks collapsed, and cut into statements at `;`
-//!   outside braces. A statement that starts with `LLAMA_API` and holds a
+//!   outside braces. A statement that starts with `LLAMA_API` or, in
+//!   `ggml.h`, `GGML_API` (the converter's quantiser, layer step 22) and holds a
 //!   parameter list is a function, `<return type> <name>(<parameters>)`, the
 //!   parameters split at commas outside parentheses, `(void)` none. A struct
 //!   body is the text between `struct <name> {` and its closing brace, its
@@ -30,14 +31,14 @@
 //!   spellings are compared with every blank removed.
 //! - In `ffi.rs`, comment lines are dropped; a function is `pub fn
 //!   <name>(<parameters>) [-> <type>];` inside the `unsafe extern "C"` block,
-//!   joined up to its `;`; a struct is `pub struct <name> {` up to its `}`,
+//!   joined up to its `;`, a raw parameter name `r#type` read as `type`; a struct is `pub struct <name> {` up to its `}`,
 //!   with `pub <field>: <type>,` lines, or `_opaque` for an opaque one, which
 //!   the headers need only name after `struct`; an
 //!   alias is `pub type <name> = <type>;` and a constant `pub const <NAME>:
 //!   <alias> = <n>;`.
 //!
 //! A Rust type is spelled in C through one table ([`c_spelling`]): `i32` as
-//! `int32_t`, `u32` as `uint32_t`, `i8` as `int8_t`, `f32` as `float`, `usize`
+//! `int32_t`, `i64` as `int64_t`, `u32` as `uint32_t`, `i8` as `int8_t`, `f32` as `float`, `usize`
 //! as `size_t`, `bool` as `bool`, `c_int` as `int`, `c_char` as `char`,
 //! `c_void` as `void`, every other name as itself, `*mut T` as `T*` and
 //! `*const T` as `const T*`.
@@ -262,7 +263,7 @@ fn parse_statement(statement: &str, headers: &mut Headers) {
         headers.structs.entry(name.to_string()).or_default();
         return;
     }
-    let Some(rest) = statement.strip_prefix("LLAMA_API ") else {
+    let Some(rest) = statement.strip_prefix("LLAMA_API ").or_else(|| statement.strip_prefix("GGML_API ")) else {
         return;
     };
     let Some(open) = rest.find('(') else {
@@ -286,6 +287,7 @@ fn c_spelling(rust: &str) -> String {
     }
     match rust {
         "i32" => "int32_t",
+        "i64" => "int64_t",
         "u32" => "uint32_t",
         "i8" => "int8_t",
         "f32" => "float",
@@ -316,7 +318,9 @@ fn rust_parameters(text: &str) -> Vec<(String, String)> {
         .iter()
         .map(|parameter| {
             let (name, rust) = parameter.split_once(':').unwrap_or_else(|| panic!("a parameter {parameter:?}"));
-            (name.trim().to_string(), squeeze(&c_spelling(rust)))
+            // A raw identifier (`r#type`) is the C name it spells.
+            let name = name.trim();
+            (name.strip_prefix("r#").unwrap_or(name).to_string(), squeeze(&c_spelling(rust)))
         })
         .collect()
 }

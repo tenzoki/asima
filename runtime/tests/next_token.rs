@@ -1,14 +1,16 @@
-//! The next-token check of layer plan step 21, an engineering check and not
-//! the C7 criterion: a generative model the routing sends to MLX, loaded
-//! from its cached quantised file, scores every prompt of its generation
+//! The next-token check of layer plan steps 21 and 22, an engineering check
+//! and not the C7 criterion: a generative model over the backend its routing
+//! entry names (MLX, step 21, or llama.cpp, step 22), loaded from its cached
+//! quantised file, scores every prompt of its generation
 //! reference (`bench/reference/<model>/generation.json`, plan step 11) with
 //! the reference continuation fed in (teacher forcing), and its most likely
 //! token after every fed position is written to the picks file
 //! `ASIRL_NEXT_TOKEN_PICKS` names.
 //!
 //! The verdict is not this test's: `bench/harness/next_token.py` holds the
-//! picks to the step's two bars (revision of 2026-11-25), (a) `mlx_lm`'s most
-//! likely token over the same quantised configuration at 99 percent of the
+//! picks to the step's two bars (revision of 2026-11-25), (a) the harness's
+//! most likely token over the same quantised configuration (`mlx_lm`'s on
+//! MLX, the llama.cpp comparison runner's on llama.cpp) at 99 percent of the
 //! continuation positions or more, read from the raw results of the
 //! harness's closeness record of that configuration, and (b) the
 //! original's at no fewer positions than the model's P54 generative
@@ -24,17 +26,19 @@
 //! (the model's directory name), `ASIRL_CACHE_DIR` (the cache) and
 //! `ASIRL_NEXT_TOKEN_PICKS` (the picks file), each relative to the workspace
 //! unless absolute; `make next-token-check MODEL=<m>` sets them. The
-//! configuration is the routing entry of the device's chip class where it
-//! names `mlx`; where it names another backend, the other class's `mlx`
-//! entry is run through the load options `backend` and `weights` (the 14B,
-//! whose M2-class entry names llama.cpp, on an M2-class machine). The test
+//! configuration is the routing entry of the device's chip class. Where
+//! `ASIRL_NEXT_TOKEN_BACKEND` names a backend (`make next-token-check
+//! MODEL=<m> BACKEND=<b>`), it is the first entry of the device's class and
+//! then of the other class that names that backend, run through the load
+//! options `backend` and `weights` where it is the other class's (the 14B's
+//! M3-class `mlx` entry on an M2-class machine, step 21's check). The test
 //! prints the configuration, how the load used the cache (with the build's
 //! seconds and the file's bytes where it built), the load's seconds and the
 //! load average at the start.
 //!
 //! The test that runs by default holds the embedded routing table to the
-//! predicates for the generative members: every `mlx` entry names the one
-//! configuration the MLX path offers its family in.
+//! predicates for the generative members: every `mlx` and every `llamacpp`
+//! entry names a configuration its backend offers the family in.
 
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
@@ -45,7 +49,7 @@ use asirl::config::ModelConfig;
 use asirl::device::{ChipClass, chip_class};
 use asirl::gpu::Device;
 use asirl::json::Value;
-use asirl::model::{Backend, LoadOptions, Model, is_generative};
+use asirl::model::{Backend, Decoder, LoadOptions, Model, is_generative};
 use asirl::route::{config_key, embedded};
 
 unsafe extern "C" {
@@ -81,30 +85,36 @@ fn ids(value: &Value, key: &str) -> Vec<u32> {
 }
 
 #[test]
-fn the_generative_mlx_entries_of_the_embedded_table_name_their_familys_weights() {
+fn the_generative_entries_of_the_embedded_table_name_their_familys_weights() {
     let table = embedded().unwrap_or_else(|error| panic!("{error}"));
-    let mut seen = 0;
+    let (mut mlx, mut llama) = (0, 0);
     for class in [ChipClass::M2, ChipClass::M3] {
         for member in table.class(class).members.values() {
-            if member.backend == Backend::Mlx && matches!(member.model_type.as_str(), "qwen3_5" | "mistral3") {
-                assert_eq!(
-                    Backend::Mlx.weights_of(&member.model_type),
-                    [member.weights.as_str()],
-                    "{} on {}",
-                    member.name,
-                    class.name()
-                );
-                seen += 1;
+            if !matches!(member.model_type.as_str(), "qwen3_5" | "mistral3") {
+                continue;
+            }
+            let offered = member.backend.weights_of(&member.model_type);
+            match member.backend {
+                Backend::Mlx => {
+                    assert_eq!(offered, [member.weights.as_str()], "{} on {}", member.name, class.name());
+                    mlx += 1;
+                }
+                Backend::LlamaCpp => {
+                    assert!(offered.contains(&member.weights.as_str()), "{} on {}", member.name, class.name());
+                    llama += 1;
+                }
+                Backend::Own => panic!("{} on {} names the own backend", member.name, class.name()),
             }
         }
     }
-    // The 9B on both classes, the 14B on the M3 class (layer step 20).
-    assert_eq!(seen, 3, "the generative entries that name mlx");
+    // The 9B on both classes and the 14B on the M3 class over MLX, the 14B
+    // on the M2 class over llama.cpp (layer step 20).
+    assert_eq!((mlx, llama), (3, 1), "the generative entries that name mlx and llamacpp");
 }
 
-/// The load options of the check and the words that say which entry they
-/// follow (module header).
-fn configuration(dir: &Path, config: &ModelConfig, cache_dir: PathBuf) -> (LoadOptions, String) {
+/// The load options of the check, the backend they run, and the words that
+/// say which entry they follow (module header).
+fn configuration(dir: &Path, config: &ModelConfig, cache_dir: PathBuf) -> (LoadOptions, Backend, String) {
     let class = chip_class().unwrap_or_else(|error| panic!("{error}"));
     let other = match class {
         ChipClass::M2 => ChipClass::M3,
@@ -114,25 +124,40 @@ fn configuration(dir: &Path, config: &ModelConfig, cache_dir: PathBuf) -> (LoadO
     let key = config_key(dir).unwrap_or_else(|error| panic!("{error}"));
     let entry = |class: ChipClass| table.class(class).members.get(&key);
     let base = LoadOptions { cache_dir: Some(cache_dir), ..LoadOptions::default() };
+    let wanted = std::env::var("ASIRL_NEXT_TOKEN_BACKEND")
+        .ok()
+        .filter(|word| !word.is_empty())
+        .map(|word| Backend::parse(&word).unwrap_or_else(|error| panic!("ASIRL_NEXT_TOKEN_BACKEND: {error}")));
+    let fits = |backend: Backend| wanted.is_none_or(|wanted| wanted == backend);
     match (entry(class), entry(other)) {
-        (Some(own), _) if own.backend == Backend::Mlx => {
-            let words =
-                format!("{} on chip class {}: the class's own entry, mlx {}", own.name, class.name(), own.weights);
-            (base, words)
-        }
-        (own, Some(theirs)) if theirs.backend == Backend::Mlx => {
+        (Some(own), _) if fits(own.backend) => {
             let words = format!(
-                "{} on chip class {}: the {} class's entry, mlx {}, by the load option backend (this class's entry names {})",
+                "{} on chip class {}: the class's own entry, {} {}",
+                own.name,
+                class.name(),
+                own.backend.name(),
+                own.weights
+            );
+            (base, own.backend, words)
+        }
+        (own, Some(theirs)) if wanted == Some(theirs.backend) => {
+            let words = format!(
+                "{} on chip class {}: the {} class's entry, {} {}, by the load option backend (this class's entry names {})",
                 theirs.name,
                 class.name(),
                 other.name(),
+                theirs.backend.name(),
                 theirs.weights,
                 own.map_or("nothing", |own| own.backend.name())
             );
-            let options = LoadOptions { backend: Some(Backend::Mlx), weights: Some(theirs.weights.clone()), ..base };
-            (options, words)
+            let options = LoadOptions { backend: Some(theirs.backend), weights: Some(theirs.weights.clone()), ..base };
+            (options, theirs.backend, words)
         }
-        _ => panic!("{}: no routing entry of either class names mlx", config.model_type),
+        _ => panic!(
+            "{}: no routing entry of either class names {}",
+            config.model_type,
+            wanted.map_or("anything", Backend::name)
+        ),
     }
 }
 
@@ -145,7 +170,8 @@ fn cached_bytes(cache_dir: &Path, model: &str, weights: &str) -> Option<u64> {
         .filter_map(Result::ok)
         .find(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with(&prefix) && name.ends_with(".safetensors")
+            let extension = Path::new(&name).extension().and_then(|extension| extension.to_str());
+            name.starts_with(&prefix) && matches!(extension, Some("safetensors" | "gguf"))
         })
         .and_then(|entry| entry.metadata().ok())
         .map(|metadata| metadata.len())
@@ -177,7 +203,7 @@ fn write_picks(path: &Path, model: &str, backend: &str, weights: &str, picks: &[
 /// the prompt less its last token: every score must be finite, and the
 /// count of steps whose most likely token is the reference's is returned
 /// with the count of steps.
-fn step_agreement(decoder: &asirl::mlx::decoder::DecoderMlx, prompt: &Value) -> (usize, usize) {
+fn step_agreement(decoder: &dyn Decoder, prompt: &Value) -> (usize, usize) {
     let prompt_ids = ids(prompt, "prompt_ids");
     let continuation = ids(prompt, "continuation_ids");
     let steps = 16.min(continuation.len());
@@ -203,7 +229,7 @@ fn step_agreement(decoder: &asirl::mlx::decoder::DecoderMlx, prompt: &Value) -> 
 
 #[test]
 #[ignore = "needs the model under ASIRL_MODELS and its generation reference; make next-token-check MODEL=<m>"]
-fn the_mlx_path_writes_its_most_likely_tokens_over_the_generation_reference() {
+fn the_routed_path_writes_its_most_likely_tokens_over_the_generation_reference() {
     let models = variable_path("ASIRL_MODELS").expect("ASIRL_MODELS names the models directory");
     let model = std::env::var("ASIRL_MODEL").expect("ASIRL_MODEL names the model's directory");
     let cache_dir = variable_path("ASIRL_CACHE_DIR").unwrap_or_else(|| workspace().join("build/asirl-cache"));
@@ -215,7 +241,7 @@ fn the_mlx_path_writes_its_most_likely_tokens_over_the_generation_reference() {
     let reference = Value::read_file(&reference_path).unwrap_or_else(|error| panic!("{error}"));
     let prompts = reference.get("prompts").and_then(Value::as_array).expect("the reference's prompts");
 
-    let (options, words) = configuration(&dir, &config, cache_dir.clone());
+    let (options, backend, words) = configuration(&dir, &config, cache_dir.clone());
     println!("next-token {model}: {words}");
     println!("next-token {model}: load average at the start {:.2}", load_average());
     let started = Instant::now();
@@ -238,7 +264,7 @@ fn the_mlx_path_writes_its_most_likely_tokens_over_the_generation_reference() {
         loaded.reason().map_or("none", |reason| reason.name()),
         cached_bytes(&cache_dir, &model, loaded.weights_name()).map_or("?".to_string(), |bytes| bytes.to_string()),
     );
-    assert_eq!(loaded.backend(), Backend::Mlx, "the check runs the MLX path");
+    assert_eq!(loaded.backend(), backend, "the check runs the entry's backend");
     let decoder = loaded.decoder().expect("a generative model has the decoder's calls");
 
     let (mut total, mut agree) = (0usize, 0usize);

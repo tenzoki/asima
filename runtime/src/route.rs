@@ -58,7 +58,10 @@
 //! configuration's family for it, the load is refused with
 //! [`Code::Unsupported`](crate::error::Code::Unsupported) as not yet
 //! supported, naming the step ([`Table::not_yet_supported`]); otherwise the
-//! predicate's refusal stands.
+//! predicate's refusal stands. Layer step 22 lifted the list's last entry
+//! (Ministral on llama.cpp), so the committed table's list is empty on
+//! every backend, which the unit test holds; the mechanism stays for an
+//! entry filed later.
 //!
 //! `runtime/routing.json` is the table of the routing entries of
 //! `bench/models.toml`, which carry the nine encoders (layer plan step 13).
@@ -531,6 +534,9 @@ mod tests {
                 assert!(!entry.lifted_by.is_empty(), "{}: {family} names no step", backend.name());
             }
         }
+        // Layer step 22 lifted the last entry step 39 filed: the committed
+        // list is empty on every backend.
+        assert!(table.pending.values().all(HashMap::is_empty), "the pending list holds {:?}", table.pending);
         // Every family order the generator wrote is admitted by the capability
         // list or the pending list, so no order names a backend that has
         // neither model code for the family nor an entry admitting it.
@@ -566,11 +572,12 @@ mod tests {
         "beta_slow": 1.0, "original_max_position_embeddings": 16384, "mscale": 1.0, "mscale_all_dim": 1.0,
         "llama_4_scaling_beta": 0.1}}, "vision_config": {"hidden_size": 1024}}"#;
 
-    /// A table in the generator's shape with the pending list layer step 21
-    /// left of step 39's (Ministral on llama.cpp, L22) and the four approved
-    /// generative entries of layer step 20: the Qwen3.5 model on MLX on both
-    /// classes, the Ministral model on llama.cpp on the M2 class and on MLX
-    /// on the M3 class.
+    /// A table in the generator's shape with the four approved generative
+    /// entries of layer step 20 (the Qwen3.5 model on MLX on both classes,
+    /// the Ministral model on llama.cpp on the M2 class and on MLX on the M3
+    /// class) and a pending list of one hypothetical entry, Qwen3.5 on
+    /// llama.cpp lifted by a step `L99`: the committed list is empty since
+    /// layer step 22, and the refusal it drives is held here.
     fn pending_fixture() -> Table {
         let qwen = crate::sha256::hex(QWEN3_5.as_bytes());
         let mistral = crate::sha256::hex(MISTRAL3.as_bytes());
@@ -582,14 +589,14 @@ mod tests {
         let text = format!(
             r#"{{"schema": 1, "source": "a fixture", "capabilities": {{}},
               "pending": {{"own": {{}}, "mlx": {{}},
-                "llamacpp": {{"mistral3": {{"kind": "generate", "weights": ["q8_0"], "lifted_by": "L22"}}}}}},
+                "llamacpp": {{"qwen3_5": {{"kind": "generate", "weights": ["q4_k_m"], "lifted_by": "L99"}}}}}},
               "classes": {{
                 "m2": {{"machine": "apple-m2-max-64gb",
                         "members": {{"{qwen}": {}, "{mistral}": {}}},
-                        "families": {{"qwen3_5": ["mlx"], "mistral3": ["llamacpp", "mlx"]}}}},
+                        "families": {{"qwen3_5": ["mlx", "llamacpp"], "mistral3": ["llamacpp", "mlx"]}}}},
                 "m3": {{"machine": "apple-m3-max-128gb",
                         "members": {{"{qwen}": {}, "{mistral}": {}}},
-                        "families": {{"qwen3_5": ["mlx"], "mistral3": ["mlx", "llamacpp"]}}}}}}}}"#,
+                        "families": {{"qwen3_5": ["mlx", "llamacpp"], "mistral3": ["mlx", "llamacpp"]}}}}}}}}"#,
             member("qwen3.5:9b", "qwen3_5", "mlx", "nvfp4mo_mxfp8"),
             member("ministral-3:14b", "mistral3", "llamacpp", "q8_0"),
             member("qwen3.5:9b", "qwen3_5", "mlx", "nvfp4mo_mxfp8"),
@@ -613,7 +620,8 @@ mod tests {
     }
 
     #[test]
-    fn a_generative_member_routed_to_mlx_loads_and_one_the_pending_list_names_is_refused_as_not_yet_supported() {
+    fn a_generative_member_routes_by_its_entry_on_either_backend_and_one_the_pending_list_names_is_refused_as_not_yet_supported()
+     {
         let options = LoadOptions::default();
         let text = |family: &str, backend: &str, step: &str| {
             format!(
@@ -628,10 +636,10 @@ mod tests {
         }
         let route = routed(MISTRAL3, ChipClass::M3, &options);
         assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Member, "q8_g64"));
-        // Ministral on llama.cpp is still pending (L22).
-        let reason = not_yet(MISTRAL3, ChipClass::M2, &options);
-        assert!(reason.starts_with("the routing entry of ministral-3:14b on chip class m2"), "{reason}");
-        assert!(reason.ends_with(&text("mistral3", "llamacpp", "L22")), "{reason}");
+        // Layer step 22 lifted the last: Ministral's M2-class entry routes
+        // to llama.cpp in q8_0.
+        let route = routed(MISTRAL3, ChipClass::M2, &options);
+        assert_eq!((route.backend, route.reason, route.weights), (Backend::LlamaCpp, Reason::Member, "q8_0"));
         // By override, the M2 class runs the M3 class's MLX route in the
         // family's own weights, the member's entry naming another backend.
         let mlx = LoadOptions { backend: Some(Backend::Mlx), ..LoadOptions::default() };
@@ -644,19 +652,29 @@ mod tests {
             .expect_err("not the family's weights");
         assert_eq!(error.code(), Code::Argument);
         assert!(error.reason().contains("offers q8_g64 for model_type mistral3"), "{error}");
+        // By override, the M3 class runs llama.cpp in its first weights, or
+        // in the 16 GB evidence's q5_k_m by the load option.
         let llama = LoadOptions { backend: Some(Backend::LlamaCpp), ..LoadOptions::default() };
-        assert_eq!(not_yet(MISTRAL3, ChipClass::M3, &llama), text("mistral3", "llamacpp", "L22"));
+        let route = routed(MISTRAL3, ChipClass::M3, &llama);
+        assert_eq!((route.backend, route.reason, route.weights), (Backend::LlamaCpp, Reason::Override, "q8_0"));
+        let q5 = LoadOptions { weights: Some("q5_k_m".to_string()), ..llama.clone() };
+        assert_eq!(routed(MISTRAL3, ChipClass::M3, &q5).weights, "q5_k_m");
+        // An entry the pending list names is refused as not yet supported,
+        // naming its step.
+        assert_eq!(not_yet(QWEN3_5, ChipClass::M2, &llama), text("qwen3_5", "llamacpp", "L99"));
         // A backend the pending list names nothing for keeps the predicate's refusal.
-        let reason = not_yet(QWEN3_5, ChipClass::M2, &llama);
-        assert!(reason.contains("the backend llamacpp has no model code for model_type qwen3_5"), "{reason}");
+        let own = LoadOptions { backend: Some(Backend::Own), ..LoadOptions::default() };
+        let reason = not_yet(QWEN3_5, ChipClass::M2, &own);
+        assert!(reason.contains("the backend own has no model code for model_type qwen3_5"), "{reason}");
         // Outside the set, the family rule: the first backend of the order
-        // with model code, MLX on both classes.
+        // with model code, llama.cpp on the M2 class since layer step 22 and
+        // MLX on the M3 class, each in its first weights for the family.
         let modified =
             MISTRAL3.replace("\"hidden_act\": \"silu\"", "\"hidden_act\": \"silu\", \"note\": \"fine-tuned\"");
-        for class in [ChipClass::M2, ChipClass::M3] {
-            let route = routed(&modified, class, &options);
-            assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Family, "q8_g64"));
-        }
+        let route = routed(&modified, ChipClass::M2, &options);
+        assert_eq!((route.backend, route.reason, route.weights), (Backend::LlamaCpp, Reason::Family, "q8_0"));
+        let route = routed(&modified, ChipClass::M3, &options);
+        assert_eq!((route.backend, route.reason, route.weights), (Backend::Mlx, Reason::Family, "q8_g64"));
         // An encoder is no model of the generative families' weights.
         assert_eq!(Backend::Mlx.weights_of("bert"), ["f16"]);
     }

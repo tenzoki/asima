@@ -2,13 +2,17 @@
   "capabilities": {
     "llamacpp": {
       "kinds": [
-        "embed"
+        "embed",
+        "generate"
       ],
       "model_types": [
-        "qwen3"
+        "qwen3",
+        "mistral3"
       ],
       "weights": [
-        "f16"
+        "f16",
+        "q8_0",
+        "q5_k_m"
       ]
     },
     "mlx": {
@@ -269,15 +273,7 @@
     }
   },
   "pending": {
-    "llamacpp": {
-      "mistral3": {
-        "kind": "generate",
-        "lifted_by": "L22",
-        "weights": [
-          "q8_0"
-        ]
-      }
-    },
+    "llamacpp": {},
     "mlx": {},
     "own": {}
   },

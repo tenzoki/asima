@@ -81,13 +81,17 @@ pub const LAYER_NAMES: [(&str, &str); 11] = [
 /// pre-tokeniser.
 pub const CHECK_TEXT: &str = "\n \n\n \n\n\n \t \t\t \t\n  \n   \n    \n     \n\u{1f680} (normal) \u{1f636}\u{200d}\u{1f32b}\u{fe0f} (multiple emojis concatenated) \u{2705} \u{1f999}\u{1f999} 3 33 333 3333 33333 333333 3333333 33333333 3.3 3..3 3...3 \u{1780}\u{17b6}\u{1793}\u{17cb}\u{178f}\u{17c2}\u{1796}\u{17b7}\u{179f}\u{17c1}\u{179f}\u{17a2}\u{17b6}\u{1785}\u{1f601} ?\u{6211}\u{60f3}\u{5728}apple\u{5de5}\u{4f5c}1314151\u{5929}\u{ff5e} ------======= \u{43d}\u{435}\u{449}\u{43e} \u{43d}\u{430} \u{411}\u{44a}\u{43b}\u{433}\u{430}\u{440}\u{441}\u{43a}\u{438} ''''''```````\"\"\"\"......!!!!!!?????? I've been 'told he's there, 'RE you sure? 'M not sure I'll make it, 'D you like some tea? We'Ve a'lL";
 
-/// The hashes of `get_vocab_base_pre` this converter names, each with the
-/// model its table cites: the three the pinned table maps to `qwen2`. A
-/// tokenizer of another hash is refused naming the hash.
-pub const PRE_HASHES: [(&str, &str); 3] = [
+/// The hashes of `get_vocab_base_pre` the converters name, each with the
+/// model its table cites (`conversion/base.py` at the pinned commit): the
+/// three the pinned table maps to `qwen2`, for this converter, and the one it
+/// maps to `tekken`, for the `mistral3` converter (`crate::gguf::mistral3`),
+/// which writes its vocabulary through [`tokenizer_metadata`]. A tokenizer of
+/// another hash is refused naming the hash.
+pub const PRE_HASHES: [(&str, &str); 4] = [
     ("d4540891389ea895b53b399da6ac824becc30f2fba0e9ddbb98f92e55ca0e97c", "qwen2"), // Qwen/Qwen3-Embedding-0.6B
     ("e636dc30a262dcc0d8c323492e32ae2b70728f4df7dfe9737d9f920a282b8aea", "qwen2"), // Qwen/Qwen1.5-7B
     ("6e040dfe72e4b85855588c53acf4909ac4e98e55bc3a33cd7db499180dc42a78", "qwen2"), // Aleph-Alpha/Kolibri-1
+    ("63b97e4253352e6f357cc59ea5b583e3a680eaeaf2632188c2b952de2588485e", "tekken"), // mistralai/Mistral-Nemo-Base-2407
 ];
 
 /// `gguf.TokenType`.
@@ -310,16 +314,24 @@ fn looks_special(token: &str) -> bool {
         || (token.starts_with("<unused") && token.ends_with('>'))
 }
 
-/// The tokenizer's keys, appended to `metadata` in the Python converter's
-/// order (`_set_vocab_gpt2`, then `SpecialVocab.add_to_gguf`).
-fn tokenizer_metadata(dir: &Path, vocab_size: usize, metadata: &mut Vec<(String, Value)>) -> Result<(), Error> {
+/// The tokenizer's keys of a byte-level BPE vocabulary, appended to
+/// `metadata` in the Python converter's order (`_set_vocab_gpt2`, then
+/// `SpecialVocab.add_to_gguf`); the `mistral3` converter writes its
+/// vocabulary through it as well (`LlamaModel.set_vocab` falls through to
+/// `_set_vocab_gpt2` for a directory with a `tokenizer.json`).
+pub(crate) fn tokenizer_metadata(
+    dir: &Path,
+    vocab_size: usize,
+    metadata: &mut Vec<(String, Value)>,
+) -> Result<(), Error> {
     let tokenizer_path = dir.join("tokenizer.json");
     let file = TokenizerFile::read(&tokenizer_path)?;
     let added_tokens = file.added_tokens.clone();
     let tokenizer = Tokenizer::from_file(file).map_err(|error| error.in_file(&tokenizer_path))?;
     let Model::Bpe(bpe) = tokenizer.model() else {
-        return Err(Error::unsupported("the tokenizer is not a BPE model; the qwen3 converter writes gpt2")
-            .in_file(&tokenizer_path));
+        return Err(
+            Error::unsupported("the tokenizer is not a BPE model; the converter writes gpt2").in_file(&tokenizer_path)
+        );
     };
     let pre = pre_tokenizer_name(&tokenizer).map_err(|error| error.in_file(&tokenizer_path))?;
 
@@ -419,9 +431,7 @@ fn pre_tokenizer_name(tokenizer: &Tokenizer) -> Result<&'static str, Error> {
     let listed: Vec<String> = ids.iter().map(u32::to_string).collect();
     let hash = sha256::hex(format!("[{}]", listed.join(", ")).as_bytes());
     PRE_HASHES.iter().find(|(known, _)| *known == hash).map(|(_, name)| *name).ok_or_else(|| {
-        Error::unsupported(format!(
-            "the check text's ids hash to {hash}, a pre-tokeniser the qwen3 converter does not name"
-        ))
+        Error::unsupported(format!("the check text's ids hash to {hash}, a pre-tokeniser the converters do not name"))
     })
 }
 
