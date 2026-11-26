@@ -215,7 +215,7 @@ in the configurations the adapter names for them: the routed one of the
 device's chip class and, where the adapter names it apart, the 16 GB
 evidence configuration (`mlx-nvfp4mo_mxfp8` for the 9B, its own evidence;
 `llamacpp-q8_0` and the evidence `llamacpp-q5_k_m` for the 14B on the M2
-class). Every one of them runs from a quantised file the runtime builds
+class, `mlx-q8_g64` and the same evidence on the M3 class). Every one of them runs from a quantised file the runtime builds
 into the cache directory, so every record carries the build reading
 above, the build made from the published weights into the run's empty
 directory, and the ordinary run over the frozen request set of the
@@ -231,7 +231,10 @@ term of a copying configuration and its reading the footprint alone
 the cache`). The build's file term is the largest range it wrapped at
 once as a GPU buffer: on the MLX build the pages of the largest nvfp4
 tensor, which the own kernel reads from the source's mapping
-(`BUILD_FILE_TERM_RULE_WRAPPED`, the tensor named), and zero on the
+(`BUILD_FILE_TERM_RULE_WRAPPED`, the tensor named), zero on an MLX build
+whose file holds no nvfp4 tensor, the affine `mlx-q8_g64`, which wraps
+nothing and whose build estimate's weight term is zero with it
+(`BUILD_FILE_TERM_RULE_UNWRAPPED`, issue 261126-1634), and zero on the
 quantised GGUF, whose rows the quantiser widens on the CPU
 (`BUILD_FILE_TERM_RULE_QUANTISED`).
 
@@ -387,7 +390,15 @@ BUILD_FILE_TERM_RULE_WRAPPED = (
     "own kernel reads from the source's mapping (runtime/src/weights/budget.rs, # The build, the weights term of "
     "Need::estimate_mlx_build)"
 )
-BUILD_FILE_TERM_RULES_ZERO = (BUILD_FILE_TERM_RULE, BUILD_FILE_TERM_RULE_QUANTISED)
+# An MLX build whose file holds no nvfp4 tensor, the 14B's affine
+# `mlx-q8_g64` of the M3 class: `Recipe::build_terms` leaves `wrapped` at
+# zero, and `Need::estimate_mlx_build` its weight term with it.
+BUILD_FILE_TERM_RULE_UNWRAPPED = (
+    "the largest range the build wrapped at once as a GPU buffer: zero, the cached file holds no nvfp4 tensor, "
+    "mlx_quantize reads every source tensor as an MLX array and the build wraps none of the source's mapping "
+    "(runtime/src/weights/budget.rs, # The build, the weights term of Need::estimate_mlx_build)"
+)
+BUILD_FILE_TERM_RULES_ZERO = (BUILD_FILE_TERM_RULE, BUILD_FILE_TERM_RULE_QUANTISED, BUILD_FILE_TERM_RULE_UNWRAPPED)
 
 # The weight files as `Weights::open` looks for them, in its order.
 SINGLE_FILE = "model.safetensors"
@@ -1092,7 +1103,10 @@ def generative_estimates(
             )
         terms = mlx_build_terms(tensors, source_tensors(model_dir), page_bytes(), _decoder(config)["vocab"])
         build = mlx_build_estimate(terms)
-        term = {"rule": BUILD_FILE_TERM_RULE_WRAPPED, "tensor": terms["wrapped_tensor"], "files": [], "bytes": terms["wrapped"]}
+        if terms["wrapped_tensor"] is None:
+            term = {"rule": BUILD_FILE_TERM_RULE_UNWRAPPED, "files": [], "bytes": 0}
+        else:
+            term = {"rule": BUILD_FILE_TERM_RULE_WRAPPED, "tensor": terms["wrapped_tensor"], "files": [], "bytes": terms["wrapped"]}
         return load, build, term
     if backend == BACKEND_LLAMACPP:
         load = llama_generate_estimate(config, file_bytes)
@@ -1677,10 +1691,17 @@ def build_problems(build: Any) -> list[str]:
             # The MLX build's weight term is its file term, the wrapped range.
             if term is not None and type(term.get("bytes")) is int and estimate_.get("weight_bytes") != term["bytes"]:
                 found.append("build.estimate.weight_bytes is not the build's file term")
+            if term is not None and term.get("rule") not in (BUILD_FILE_TERM_RULE_WRAPPED, BUILD_FILE_TERM_RULE_UNWRAPPED):
+                found.append("build.file_term.rule is not a rule of the MLX build")
         else:
             terms = BUILDING_LOAD_ESTIMATE_TERMS
+            if term is not None and term.get("rule") in (BUILD_FILE_TERM_RULE_WRAPPED, BUILD_FILE_TERM_RULE_UNWRAPPED):
+                found.append("build.file_term.rule is a rule of the MLX build, and the estimate is not the MLX build's")
+        # Zero only where the MLX build wrapped nothing: its weight term is
+        # the zero file term then.
+        unwrapped = term is not None and term.get("rule") == BUILD_FILE_TERM_RULE_UNWRAPPED
         for key in terms:
-            inner.count(key, minimum=1)
+            inner.count(key, minimum=0 if unwrapped and key == "weight_bytes" else 1)
         inner.count("bytes", minimum=1)
         if whole:
             inner.integer("difference_bytes")

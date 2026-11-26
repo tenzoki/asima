@@ -1,0 +1,13 @@
+The generative memory record fails on a machine whose asirl cache is empty
+---
+On the M3 Max (k3, commit c6e4790, main plan companion 2 step 37), `make mem PART=generation` measured the 9B's load (reading 10548566136 bytes, estimate 12739674792) and then refused its own record: "build.file_term.bytes is not an integer of at least 1; build.file_term.tensor is null; build.estimate.weight_bytes is not an integer of at least 1". `bench/harness/memory.py` (step 55, e0b04b6) takes the build reading into an empty temporary cache directory but reads the build terms back from the cached file under `build/asirl-cache/`, which on a fresh machine does not exist; on the M2 Max the file was already there, so step 55 never met the case. Because the line stopped, `compare PART=generation` never ran on k3, no 9B cache file was written and `make nvfp4-check MODEL=qwen3.5-9b` failed for the missing file.
+---
+**Filed by:** orchestrator, Kai Stalmann <ks@qantr.com>
+
+Evidence: the user's terminal output from k3, 2026-11-26.
+
+Acceptance: `make mem PART=generation` writes valid records for both generative models when `build/asirl-cache/` holds no file for them, shown by a test (and, on the M2 Max, by a run against an empty cache directory that leaves the real cache untouched); `python3 -B -m bench.harness.memory --check bench/results/memory`, `make bench-selftest`, `make test` and `make lint` exit 0.
+
+Cause corrected: the stated cause is wrong; memory.py reads the build terms from the empty temporary cache directory it builds into, never from build/asirl-cache/. The 9B record on k3 was written and is valid. The refusal was the 14B's: bench/models.toml [models.routing.m3] routes it to mlx q8_g64, an MLX build that wraps no nvfp4 tensor, so its file term and build weight bytes are 0, which the runtime agrees with but step 55's checker did not admit (step 55 only ever met the M2 class, where the 14B is llama.cpp). The missing 9B cache file on k3 follows from the line stopping before compare, which fills the cache.
+
+Resolved: 2026-11-26 by orchestrator. bench/harness/memory.py gains BUILD_FILE_TERM_RULE_UNWRAPPED (an MLX build wrapping nothing, bytes 0, no tensor; weight_bytes 0 admitted only under it and equal to the file term), with guards that an MLX build estimate carries an MLX rule and a non-MLX one carries neither; test_memory.py adds the affine-only MLX case and a refused record leaving no file (write() checks before open). Empty-cache reproductions on the M2 Max for the 9B and the 14B q5_k_m exit 0 with build/asirl-cache/ unchanged; memory --check, bench-selftest, make test, make lint exit 0.

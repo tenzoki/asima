@@ -97,6 +97,15 @@ CACHED_TENSORS = {
     "lm_head.weight": ("U32", 128), "lm_head.scales": ("U8", 32), "model.language_model.norm.weight": ("BF16", 96),
 }
 SOURCE_TENSORS = {f"{NVFP4}.weight": ("BF16", 512), "lm_head.weight": ("BF16", 1024), "model.language_model.norm.weight": ("BF16", 96)}
+# The 14B's affine `mlx-q8_g64` file of the M3 class and its published
+# tensors: affine tensors with scales and biases and a kept one, no nvfp4
+# tensor, so the build wraps nothing (issue 261126-1634).
+AFFINE = "language_model.model.layers.0.mlp.down_proj"
+AFFINE_CACHED_TENSORS = {
+    f"{AFFINE}.weight": ("U32", 256), f"{AFFINE}.scales": ("BF16", 32), f"{AFFINE}.biases": ("BF16", 32),
+    "language_model.model.norm.weight": ("BF16", 96),
+}
+AFFINE_SOURCE_TENSORS = {f"{AFFINE}.weight": ("BF16", 1024), "language_model.model.norm.weight": ("BF16", 96)}
 
 
 class MemoryFakeAdapter(FakeAdapter):
@@ -155,6 +164,17 @@ class GenerativeCachingFakeAdapter(CachingFakeAdapter):
 
     def cached_bytes(self) -> bytes:
         return safetensors_bytes(CACHED_TENSORS)
+
+
+class AffineCachingFakeAdapter(CachingFakeAdapter):
+    """The caching fake of the 14B's MLX configuration of the M3 class: the
+    build writes an affine quantised safetensors file without an nvfp4
+    tensor."""
+
+    CACHED_NAME = "tiny-embedder-q8_g64-0123456789ab.safetensors"
+
+    def cached_bytes(self) -> bytes:
+        return safetensors_bytes(AFFINE_CACHED_TENSORS)
 
 
 class EstimateTest(unittest.TestCase):
@@ -708,6 +728,58 @@ class CommandTest(unittest.TestCase):
         changed["build"]["file_term"]["rule"] = "a rule of its own"
         self.assertIn("build.file_term.rule is none of the build's rules", memory.problems(changed))
 
+    def test_a_generative_mlx_build_without_an_nvfp4_tensor_has_the_zero_build_file_term(self):
+        # Issue 261126-1634: on the M3 class the 14B routes to `mlx-q8_g64`,
+        # whose build wraps nothing; the run into the empty cache directory
+        # writes a valid record with the zero build file term and the build
+        # estimate's weight term zero, as `Need::estimate_mlx_build` gives.
+        (self.model_dir / "config.json").write_text(json.dumps(MISTRAL), encoding="utf-8")
+        self.weights.write_bytes(safetensors_bytes(AFFINE_SOURCE_TENSORS))
+        file_bytes = len(safetensors_bytes(AFFINE_CACHED_TENSORS))
+        load = memory.mlx_generate_estimate(MISTRAL, file_bytes, 256)
+        settings = {"backend": "mlx", "memory_limit_bytes": 128 * GIB, "cache_limit_bytes": load["cache_bytes"]}
+        module = self.module(
+            candidates=["mlx-q8_g64"], wraps=lambda configuration: False, settings=settings, caching=True,
+            caching_class=AffineCachingFakeAdapter,
+        )
+        self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 0, self.errors)
+        record = memory.read(self.out / "tiny-embedder" / f"{SESSION}-asirl-mlx-q8_g64.json")
+        self.assertEqual((record["file_term"]["rule"], record["file_term"]["bytes"]), (memory.FILE_TERM_RULE_COPIED, 0))
+        self.assertEqual(record["estimate"]["bytes"], load["bytes"])
+        build = record["build"]
+        self.assertEqual(build["file_term"], {"rule": memory.BUILD_FILE_TERM_RULE_UNWRAPPED, "files": [], "bytes": 0})
+        self.assertEqual(build["reading"], {"rule": memory.BUILD_READING_RULE, "bytes": GIB})
+        self.assertEqual(build["estimate"]["weight_bytes"], 0)
+        self.assertEqual(build["estimate"]["copy_bytes"], 1024 + 256 + 32 + 32)
+        self.assertEqual(build["estimate"]["staging_bytes"], 96)
+        self.assertEqual(build["estimate"]["load_bytes"], load["bytes"])
+        self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+        # The zero rule takes no wrapped range and no other build's estimate.
+        changed = json.loads(json.dumps(record))
+        changed["build"]["file_term"]["bytes"] = 7
+        self.assertIn("build.file_term.bytes is not 0", memory.problems(changed))
+        changed = json.loads(json.dumps(record))
+        changed["build"]["estimate"]["weight_bytes"] = -1
+        self.assertIn("build.estimate.weight_bytes is not an integer of at least 0", memory.problems(changed))
+        changed = json.loads(json.dumps(record))
+        changed["build"]["file_term"]["rule"] = memory.BUILD_FILE_TERM_RULE_QUANTISED
+        self.assertIn("build.file_term.rule is not a rule of the MLX build", memory.problems(changed))
+
+    def test_a_refused_record_leaves_no_file_behind(self):
+        # The record is checked before its file is opened (`write`): a run
+        # that refuses its own record writes nothing.
+        (self.model_dir / "config.json").write_text(json.dumps(QWEN35), encoding="utf-8")
+        self.weights.write_bytes(safetensors_bytes(SOURCE_TENSORS))
+        settings = {"backend": "mlx", "memory_limit_bytes": 64 * GIB, "cache_limit_bytes": QWEN35_ACTIVATIONS}
+        module = self.module(
+            candidates=["mlx-nvfp4mo_mxfp8"], wraps=lambda configuration: False, settings=settings, caching=True,
+            caching_class=GenerativeCachingFakeAdapter,
+        )
+        with mock.patch.object(memory, "build_problems", return_value=["build.refused for the test"]):
+            self.assertEqual(self.run_cli(module, "--model", "tiny-embedder"), 1)
+        self.assertIn("build.refused for the test", self.errors)
+        self.assertEqual(list((self.out / "tiny-embedder").glob("*.json")) if (self.out / "tiny-embedder").exists() else [], [])
+
     def test_a_generative_mlx_record_is_refused_where_the_runtime_applied_another_cache_limit(self):
         (self.model_dir / "config.json").write_text(json.dumps(QWEN35), encoding="utf-8")
         self.weights.write_bytes(safetensors_bytes(SOURCE_TENSORS))
@@ -737,6 +809,8 @@ class CommandTest(unittest.TestCase):
             term = memory.quantise_build_estimate(MISTRAL)
             self.assertEqual(build["estimate"]["bytes"], record["estimate"]["bytes"] + term["bytes"])
         self.assertEqual(self.check_cli(str(self.out)), 0, self.errors)
+        record["build"]["file_term"]["rule"] = memory.BUILD_FILE_TERM_RULE_UNWRAPPED
+        self.assertIn("build.file_term.rule is a rule of the MLX build, and the estimate is not the MLX build's", memory.problems(record))
 
     def test_a_cached_configuration_whose_first_load_does_not_build_is_refused(self):
         (self.model_dir / "config.json").write_text(json.dumps(QWEN3), encoding="utf-8")
