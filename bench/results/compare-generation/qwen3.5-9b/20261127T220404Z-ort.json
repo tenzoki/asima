@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "qwen3.5:9b",
+  "project": "ort",
+  "date": "2026-11-27T22:04:04Z",
+  "session": {
+    "id": "20261127T220404Z"
+  },
+  "request_set": {
+    "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+    "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7",
+    "kind": "generate",
+    "requests": 4
+  },
+  "reason": "ax-k2-1 configures no ONNX file for qwen3.5:9b",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

@@ -1,0 +1,290 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "sat-3l-sm",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "date": "2026-11-26T20:35:45Z",
+  "session": {
+    "id": "20261126T203545Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asirl",
+      "ort",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 1806911816,
+    "warmup_memory_sum_bytes": 22429848064
+  },
+  "request_set": {
+    "path": "bench/requests/sat-3l-sm/requests.jsonl",
+    "sha256": "96b3f9639521e8c6dbd7349febd11cdb13991bc5bf455e38e069dd2a7affac67",
+    "kind": "label_tokens",
+    "requests": 24
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.7578125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.1597337919520214,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.73681640625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.7578125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.7578125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.1.0+f7b80abd7e52",
+  "settings": {
+    "batching": "the windows of a request's texts tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit f7b80abd7e52da7dc4c625be45a0775526d36e0b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one LabelTokens call per request",
+    "kind": "label_tokens",
+    "label_rule": "argmax over the averaged scores; with one score per token, sigmoid(averaged score) > threshold labels 1",
+    "last_window": "full",
+    "memory_limit": "the machine's own figure",
+    "over_window": "windows advanced by the stride, scores averaged where they overlap",
+    "special_positions": "drop",
+    "stride": 256,
+    "threshold": 0.25,
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "window": 512,
+    "configuration": "mlx-f16",
+    "chip_class": "m3",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "pooling": null,
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 151027712,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 137438953472,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/model.safetensors",
+      "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/config.json",
+      "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm/tokenizer.json",
+      "sha256": "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c"
+    }
+  ],
+  "project_details": {
+    "backend": {
+      "backend": "mlx",
+      "cache_limit_bytes": 151027712,
+      "cache_multiple": null,
+      "kernel_variants": "",
+      "mask_form": "per-sequence",
+      "mask_form_source": "the environment; the default is MaskForm::DEFAULT of runtime/src/mlx/encoder_bert_mlx.rs",
+      "memory_limit_bytes": 137438953472,
+      "route": "override",
+      "weights": "f16"
+    },
+    "build": "commit f7b80abd7e52da7dc4c625be45a0775526d36e0b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "cache": {
+      "build_seconds": null,
+      "dir": null,
+      "state": "unused"
+    },
+    "go_version": "go1.27.4",
+    "model_dir": "/Users/kai/Probing/asirl/asima/models/sat-3l-sm",
+    "program": "bench/asirl-go",
+    "version": "0.1.0+f7b80abd7e52"
+  },
+  "loading_seconds": 0.1738515,
+  "warmup": {
+    "seconds": 1.163060792,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "repeat": false,
+      "seconds": 1.159435584,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 3,
+      "repeat": false,
+      "seconds": 1.151244709,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 2,
+      "repeat": false,
+      "seconds": 1.151136584,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 1,
+      "repeat": false,
+      "seconds": 1.16404,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 3,
+      "repeat": false,
+      "seconds": 1.153298667,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 2,
+      "repeat": false,
+      "seconds": 1.138478,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 1,
+      "repeat": false,
+      "seconds": 1.147599792,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 3,
+      "repeat": false,
+      "seconds": 1.14459,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 2,
+      "repeat": false,
+      "seconds": 1.143544292,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 1,
+      "repeat": false,
+      "seconds": 1.15580375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    1.159435584,
+    1.151244709,
+    1.151136584,
+    1.16404,
+    1.153298667,
+    1.138478,
+    1.147599792,
+    1.14459,
+    1.143544292,
+    1.15580375
+  ],
+  "median_seconds": 1.1511906465,
+  "spread_seconds": 0.025561999999999863,
+  "single_text_seconds": {
+    "median": 0.006641271000000001,
+    "per_request": [
+      0.014725667,
+      0.007873708,
+      0.007795167,
+      0.008324125,
+      0.007833792,
+      0.00667325,
+      0.006918791,
+      0.007599792,
+      0.007485792,
+      0.007043334,
+      0.007525334,
+      0.006609292,
+      0.0064815,
+      0.005884583,
+      0.006511375,
+      0.006737125,
+      0.00171775,
+      0.001597625,
+      0.00214325,
+      0.002218125,
+      0.001759083,
+      0.002237459,
+      0.001708666,
+      0.001676584
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 9134475042,
+    "wall_seconds": 11.509171378,
+    "ratio": 0.7936692175303535,
+    "system_utilisation_mean_percent": 86.0,
+    "system_utilisation_max_percent": 86.0,
+    "system_samples": 1
+  },
+  "memory": {
+    "peak_footprint_bytes": 2094516600,
+    "peak_resident_bytes": 1748025344,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

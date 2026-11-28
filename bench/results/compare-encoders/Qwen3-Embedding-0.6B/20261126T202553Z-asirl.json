@@ -1,0 +1,313 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "asirl",
+  "configuration": "llamacpp-f16",
+  "date": "2026-11-26T20:25:53Z",
+  "session": {
+    "id": "20261126T202553Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asirl",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 5249105920,
+    "warmup_memory_sum_bytes": 38741461296
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 2.87841796875,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.169913209043443,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.955078125,
+          "gpu_utilisation_percent": 1.0
+        },
+        {
+          "load_average_1m": 2.87841796875,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.87841796875,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.1.0+f7b80abd7e52",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit f7b80abd7e52da7dc4c625be45a0775526d36e0b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 32768,
+    "memory_limit": "the machine's own figure",
+    "normalise": "L2, in the runtime's llama.cpp path over the pooled float32 vector, accumulated in float64",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "last_token",
+    "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "llamacpp-f16",
+    "chip_class": "m3",
+    "backend": "llamacpp",
+    "weights": "f16",
+    "kernel_variants": "",
+    "load": "the published weights cast to f16 by the runtime's own converter into a GGUF file in the cache directory, mapped by llama.cpp with every layer on the GPU",
+    "n_ubatch": 2048,
+    "llama_cpp_version": "v0.9.0",
+    "llama_cpp_commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/model.safetensors",
+      "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/config.json",
+      "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer.json",
+      "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/tokenizer_config.json",
+      "sha256": "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/1_Pooling/config.json",
+      "sha256": "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B/config_sentence_transformers.json",
+      "sha256": "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"
+    }
+  ],
+  "project_details": {
+    "backend": {
+      "backend": "llamacpp",
+      "cache_limit_bytes": null,
+      "cache_multiple": null,
+      "kernel_variants": "",
+      "mask_form": null,
+      "memory_limit_bytes": null,
+      "route": "override",
+      "weights": "f16"
+    },
+    "build": "commit f7b80abd7e52da7dc4c625be45a0775526d36e0b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "cache": {
+      "build_seconds": null,
+      "dir": "/Users/kai/Probing/asirl/asima/build/asirl-cache",
+      "state": "hit"
+    },
+    "go_version": "go1.27.4",
+    "model_dir": "/Users/kai/Probing/asirl/asima/models/Qwen3-Embedding-0.6B",
+    "program": "bench/asirl-go",
+    "version": "0.1.0+f7b80abd7e52"
+  },
+  "loading_seconds": 1.140787875,
+  "warmup": {
+    "seconds": 16.832388792,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "repeat": false,
+      "seconds": 16.826384041,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 3,
+      "repeat": false,
+      "seconds": 16.804596166,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 2,
+      "repeat": false,
+      "seconds": 16.908295375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 1,
+      "repeat": false,
+      "seconds": 17.390937083,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 3,
+      "repeat": false,
+      "seconds": 17.659190625,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 2,
+      "repeat": false,
+      "seconds": 17.781721375,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 1,
+      "repeat": false,
+      "seconds": 17.916755459,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 3,
+      "repeat": false,
+      "seconds": 18.076757542,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 2,
+      "repeat": false,
+      "seconds": 18.070701083,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 1,
+      "repeat": false,
+      "seconds": 18.062142459,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    16.826384041,
+    16.804596166,
+    16.908295375,
+    17.390937083,
+    17.659190625,
+    17.781721375,
+    17.916755459,
+    18.076757542,
+    18.070701083,
+    18.062142459
+  ],
+  "median_seconds": 17.720456,
+  "spread_seconds": 1.2721613759999997,
+  "single_text_seconds": {
+    "median": 0.0128291665,
+    "per_request": [
+      0.032659375,
+      0.022849334,
+      0.020344333,
+      0.020350667,
+      0.020589666,
+      0.022658708,
+      0.0204475,
+      0.022889584,
+      0.02263525,
+      0.020361792,
+      0.022697084,
+      0.026649958,
+      0.028849042,
+      0.026395833,
+      0.026747458,
+      0.028780708,
+      0.01168775,
+      0.011806166,
+      0.012854333,
+      0.012908709,
+      0.011749833,
+      0.013089375,
+      0.0113665,
+      0.013214459,
+      0.011730333,
+      0.011772125,
+      0.011777709,
+      0.012804,
+      0.0116905,
+      0.012791125,
+      0.011706084,
+      0.011657416,
+      0.011678083,
+      0.011692541,
+      0.011796542,
+      0.0114655,
+      0.011569708,
+      0.011826041,
+      0.011615958,
+      0.01174775
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 171960898250,
+    "wall_seconds": 175.497481208,
+    "ratio": 0.9798482409339628,
+    "system_utilisation_mean_percent": 97.875,
+    "system_utilisation_max_percent": 99.0,
+    "system_samples": 16
+  },
+  "memory": {
+    "peak_footprint_bytes": 4182627272,
+    "peak_resident_bytes": 5251940352,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

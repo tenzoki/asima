@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "status": "measured",
+  "model": "bge-m3",
+  "project": "asirl",
+  "configuration": "mlx-f16",
+  "measured_through": {
+    "project": "asirl",
+    "candidate": "mlx-f16"
+  },
+  "kind": "embed",
+  "date": "2026-11-26T20:11:29Z",
+  "session": {
+    "id": "20261126T201129Z"
+  },
+  "check_set": {
+    "path": "bench/checksets/closeness/bge-m3.jsonl",
+    "sha256": "142241489b37796efc5a010f7d765de528fcf0a59374d5fa1563b346433dd93c"
+  },
+  "reason": null,
+  "project_version": "0.1.0+f7b80abd7e52",
+  "settings": {
+    "batching": "the texts of a request tokenised in parallel, sorted by length and packed into batches of 16 sequences, one command buffer each (runtime/src/pipeline)",
+    "build": "commit f7b80abd7e52da7dc4c625be45a0775526d36e0b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "dimension": 1024,
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Embed call per request",
+    "kind": "embed",
+    "limit": 8192,
+    "memory_limit": "the machine's own figure",
+    "normalise": "L2, in the runtime's MLX path; the last hidden state is cast to float32 before pooling and normalisation",
+    "over_limit": "shortened to the first limit tokens, special tokens kept",
+    "passage_prefix": "",
+    "pooling": "cls",
+    "query_prefix": "",
+    "tokenizer": "the model's tokenizer.json, read by the runtime",
+    "configuration": "mlx-f16",
+    "chip_class": "m3",
+    "backend": "mlx",
+    "weights": "f16",
+    "kernel_variants": "",
+    "mask_form": "per-sequence",
+    "load": "every floating-point parameter copied into MLX arrays as fp16; the three projections fused",
+    "cache_rule": "1x",
+    "cache_multiple": 1,
+    "cache_limit_bytes": 201408520,
+    "cache_limit_source": "the rule CacheRule::RULE of runtime/src/weights/budget.rs: the multiple times the model's MLX activation term, as the runtime reports it (asirl_model_backend_limits)",
+    "memory_limit_bytes": 137438953472,
+    "memory_limit_source": "the budget's available amount: the machine's memory, the runner setting no memory_limit",
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/pytorch_model.bin",
+      "sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config.json",
+      "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer.json",
+      "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/tokenizer_config.json",
+      "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/special_tokens_map.json",
+      "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/modules.json",
+      "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/1_Pooling/config.json",
+      "sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/sentence_bert_config.json",
+      "sha256": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/bge-m3/config_sentence_transformers.json",
+      "sha256": "1eef72430e7194a1e59680e635aed81ffa083f05668dbc5bb1c56c04c0999c38"
+    }
+  ],
+  "reference": {
+    "path": "bench/reference/bge-m3/closeness.json",
+    "sha256": "af16f14a2473fe2fdf827b3b3763bf5e55dd61e1d2d36cc7eb744bf69edc182a"
+  },
+  "raw_results": {
+    "path": "build/closeness-raw/bge-m3/20261126T201129Z-asirl-mlx-f16.json",
+    "sha256": "3b2ae8eb71e9f9d45af5500d25792f6a7a4cbdadae4ed62e6a8da47a4a776aec"
+  },
+  "figures": {
+    "texts_compared": 254,
+    "texts_unanswered": 0,
+    "cosine_minimum": 0.999592558805041,
+    "cosine_first_percentile": 0.9999304715643366,
+    "cosine_mean": 0.999993176200107,
+    "texts_below_threshold": 0,
+    "every_text_reaches_threshold": true
+  },
+  "excluded": [
+    {
+      "request": "e-046",
+      "index": 0,
+      "reference_state": "shortened",
+      "reference_note": "8702 tokens, over the limit of 8192; the tokenizer cut the input to the first 8192 tokens, special tokens kept",
+      "configuration_state": "shortened",
+      "configuration_note": "over the limit of 8192; asirl shortened the text to its first 8192 tokens, special tokens kept"
+    }
+  ],
+  "unanswered": [],
+  "thresholds": {
+    "cosine_minimum": 0.999
+  },
+  "verdict": "pass",
+  "verdict_does_not_decide_participation": false,
+  "note": null,
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

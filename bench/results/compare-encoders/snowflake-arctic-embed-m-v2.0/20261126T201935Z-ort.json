@@ -1,0 +1,285 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "snowflake-arctic-embed-m-v2.0",
+  "project": "ort",
+  "configuration": "default",
+  "date": "2026-11-26T20:19:35Z",
+  "session": {
+    "id": "20261126T201935Z",
+    "mode": "all_loaded",
+    "projects": [
+      "asirl",
+      "ort"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 1276919808,
+    "warmup_memory_sum_bytes": 1847068256
+  },
+  "request_set": {
+    "path": "bench/requests/snowflake-arctic-embed-m-v2.0/requests.jsonl",
+    "sha256": "d8ab8bfeeb003efc83a4ef9db6b896cf96da93a12a0b132f76010c10f3ada593",
+    "kind": "embed",
+    "requests": 40
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 0.47900390625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.148929666960612,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 0.47900390625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 0.47900390625,
+          "gpu_utilisation_percent": 1.0
+        },
+        {
+          "load_average_1m": 0.47900390625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "1.25.0",
+  "settings": {
+    "cap": 512,
+    "dimension": 768,
+    "execution_provider": "CPU, the default",
+    "inputs": [
+      "input_ids",
+      "attention_mask"
+    ],
+    "kind": "embed",
+    "normalise": "L2",
+    "output": "token_embeddings",
+    "over_cap": "refused, never shortened",
+    "passage_prefix": "",
+    "pooling": "cls",
+    "query_prefix": "query: ",
+    "session_options": "default (NewDynamicAdvancedSession with nil options)",
+    "tensors": "int64 input_ids, attention_mask and, where declared, token_type_ids of shape [1, seq]",
+    "threads": "the runtime's default",
+    "tokenizer_padding": "as the file has it",
+    "tokenizer_truncation": "removed from the file",
+    "library": {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+      "sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08"
+    },
+    "tokenizer_file": {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    }
+  },
+  "model_files": [
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/snowflake-arctic-embed-m-v2.0.onnx",
+      "sha256": "03d923bb1850ebdccb068e2f3abd8aa43fe81c50d07d037ef103fe3d0fb78e3b"
+    },
+    {
+      "path": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json",
+      "sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec"
+    }
+  ],
+  "project_details": {
+    "go_version": "go1.27.4",
+    "library": "/Users/kai/Probing/asirl/asima/bench/vendor/ort/onnxruntime_arm64.dylib",
+    "model_file": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/snowflake-arctic-embed-m-v2.0.onnx",
+    "modules": {
+      "github.com/daulet/tokenizers": "v1.27.0",
+      "github.com/yalue/onnxruntime_go": "v1.28.0"
+    },
+    "program": "bench/ort-go",
+    "tokenizer": "/projects/productive/F03_digital-leadership/ax-k2-1/codebase/go/models/tokenizer-snowflake-arctic-embed-m-v2.0.json"
+  },
+  "loading_seconds": 0.439874459,
+  "warmup": {
+    "seconds": 23.289606417,
+    "token_rule_met": null,
+    "requests": []
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 2,
+      "repeat": false,
+      "seconds": 23.260385916,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 2,
+      "position": 1,
+      "repeat": false,
+      "seconds": 23.249403791,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 3,
+      "position": 2,
+      "repeat": false,
+      "seconds": 23.208079334,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 4,
+      "position": 1,
+      "repeat": false,
+      "seconds": 23.165384958,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 5,
+      "position": 2,
+      "repeat": false,
+      "seconds": 23.240568542,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 6,
+      "position": 1,
+      "repeat": false,
+      "seconds": 23.090706,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 7,
+      "position": 2,
+      "repeat": false,
+      "seconds": 23.23622025,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 8,
+      "position": 1,
+      "repeat": false,
+      "seconds": 23.166325834,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 9,
+      "position": 2,
+      "repeat": false,
+      "seconds": 23.225030208,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    },
+    {
+      "round": 10,
+      "position": 1,
+      "repeat": false,
+      "seconds": 23.191713083,
+      "counted": true,
+      "token_rule_met": null,
+      "requests": []
+    }
+  ],
+  "run_seconds": [
+    23.260385916,
+    23.249403791,
+    23.208079334,
+    23.165384958,
+    23.240568542,
+    23.090706,
+    23.23622025,
+    23.166325834,
+    23.225030208,
+    23.191713083
+  ],
+  "median_seconds": 23.216554771,
+  "spread_seconds": 0.16967991599999976,
+  "single_text_seconds": {
+    "median": 0.0055178965,
+    "per_request": [
+      0.015818458,
+      0.016393958,
+      0.021655959,
+      0.029254,
+      0.01914275,
+      0.029389416,
+      0.014761875,
+      0.022842958,
+      0.021381792,
+      0.0256705,
+      0.020182917,
+      0.022415958,
+      0.024837459,
+      0.028195917,
+      0.023983417,
+      0.024619333,
+      0.003739208,
+      0.004485084,
+      0.009100666,
+      0.005947834,
+      0.006864916,
+      0.005087959,
+      0.004206542,
+      0.008202375,
+      0.002610542,
+      0.002691917,
+      0.003273625,
+      0.003773917,
+      0.002300292,
+      0.002267792,
+      0.002694208,
+      0.00253875,
+      0.0022615,
+      0.002263041,
+      0.002106375,
+      0.002276584,
+      0.002274959,
+      0.00238875,
+      0.002258958,
+      0.002117459
+    ]
+  },
+  "first_piece_seconds": null,
+  "gpu": {
+    "process_time_ns": 0,
+    "wall_seconds": 232.033817916,
+    "ratio": 0.0,
+    "system_utilisation_mean_percent": 4.363636363636363,
+    "system_utilisation_max_percent": 91.0,
+    "system_samples": 22
+  },
+  "memory": {
+    "peak_footprint_bytes": 1182943176,
+    "peak_resident_bytes": 1277050880,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": false,
+    "met": null,
+    "misses": 0
+  }
+}

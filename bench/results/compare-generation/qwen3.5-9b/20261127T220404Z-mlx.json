@@ -1,0 +1,1008 @@
+{
+  "schema": 1,
+  "status": "timed",
+  "dry": false,
+  "model": "qwen3.5:9b",
+  "project": "mlx",
+  "configuration": "nvfp4mo_mxfp8",
+  "date": "2026-11-27T22:04:04Z",
+  "session": {
+    "id": "20261127T220404Z",
+    "mode": "all_loaded",
+    "projects": [
+      "ollama",
+      "llamacpp",
+      "mlx"
+    ],
+    "memory_limit_bytes": 51539607552,
+    "warmup_memory_bytes": 12141255184,
+    "warmup_memory_sum_bytes": 32929166824
+  },
+  "request_set": {
+    "path": "bench/requests/qwen3.5-9b/requests.jsonl",
+    "sha256": "f02a99ad334e73477ed514a960a8eba76d69630d9818d0ee1d94808bb3c0bff7",
+    "kind": "generate",
+    "requests": 4
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.08447265625,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 3.176452749990858,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.08447265625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.08447265625,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.08447265625,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "project_version": "0.32.4",
+  "settings": {
+    "kind": "generate",
+    "device": "Device(gpu, 0)",
+    "context": 16384,
+    "context_rule": "the smallest power of two above the longest prompt plus max_tokens of either request set and the longest scored sequence; a request over it is refused, never shortened",
+    "prefill_step_size": 2048,
+    "prompt_feed": "the prompt in chunks of prefill_step_size tokens through mlx_lm.generate.generate_step, a new cache per request",
+    "memory": "a new KV cache per request and per scored sequence; nothing is kept between them",
+    "scores": {
+      "chunk": 2048,
+      "read": "the model's output at every position of prompt and continuation, fed in chunks with the model's cache",
+      "rule": "argmax over the whole vocabulary in the model's output type, the lowest id on an exact tie, no token excluded"
+    },
+    "rung": "nvfp4mo_mxfp8",
+    "quantisation": {
+      "recipe": "ollama-mixed",
+      "layers": {
+        "mxfp8 g32": 34,
+        "nvfp4 g16 with a global scale": 168
+      },
+      "bf16_layers": 48,
+      "global_scale": "per nvfp4 tensor G = max |W| of the bf16 weight in float32; for mlp.gate_proj and mlp.up_proj of a layer, and for linear_attn.in_proj_qkv and linear_attn.in_proj_z of a layer, the larger G of the pair; written as <layer>.global_scale = G * float32(1 / 2688) in float32, the factor the layer's output is multiplied by",
+      "source_dtype": "bfloat16",
+      "block_scales": "NVIDIA ModelOpt fbcdc16c2 reproduced (analysis 261115-1928): per block of 16 all 126 positive finite e4m3 values s, codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1, the s of the smallest sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the search runs at gs = G_search * float32(1 / 2688) with G_search the shared G for mlp.gate_proj and mlp.up_proj and the tensor's own G otherwise; then the export cast against the written G: s' = e4m3 round half up of clamp(((G_search * (s / 448)) / 6 * 448) / (G / 6), 2^-9, 448) in float32, and the codes requantised as fp4 of w / (s' * gs); the mxfp8 layers through mx.quantize",
+      "block_scale_search_seconds": 368.12455587496515
+    },
+    "dtype": "bfloat16",
+    "sampling": {
+      "rule": "greedy: the token with the highest score in the model's output type, the lowest id on an exact tie (mx.argmax)",
+      "temperature": 0,
+      "end_token_exclusion": "a logits processor puts -infinity on every end token of the model before the choice",
+      "end_tokens_excluded": [
+        {
+          "id": 248044,
+          "piece": "<|endoftext|>"
+        },
+        {
+          "id": 248046,
+          "piece": "<|im_end|>"
+        }
+      ]
+    },
+    "token_rule": "generate_step with max_tokens yields exactly max_tokens tokens and never tests for an end token; the stop cause is the limit, the count is this program's own",
+    "template": {
+      "add_generation_prompt": true,
+      "chat_template_kwargs": "the request's template_vars",
+      "source": "the chat template the package's tokenizer holds, the publisher's chat_template.jinja copied into the rung by mlx_lm.convert, rendered by the tokenizer's own jinja engine (transformers)",
+      "special_tokens": "the rendered text is tokenised without added special tokens, because the template places them"
+    },
+    "tokenizer": "Qwen3_5Tokenizer from the rung's tokenizer.json; streaming pieces through BPEStreamingDetokenizer",
+    "configuration": "nvfp4mo_mxfp8",
+    "rung_type": "Ollama's mixed recipe as nvfp4_mxfp8, with NVIDIA ModelOpt's nvfp4 reproduced: each block scale searched over all 126 positive e4m3 values for the smallest squared error; gate_proj and up_proj of a layer share the larger global amax before the search, in_proj_qkv and in_proj_z of a layer search at their own and share the larger at export, where each block scale is cast again to e4m3 (round half up) and the codes requantised"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4mo_mxfp8/model-00001-of-00002.safetensors",
+      "sha256": "873775eee276fe3bf6ccee46cf804367cd7acb8a02b109b4c9f7823afe7795ba"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/bench/vendor/mlx/qwen3.5-9b-nvfp4mo_mxfp8/model-00002-of-00002.safetensors",
+      "sha256": "fe1633615a66d7497ccbbef67ef1407ea269d5ab38f47c9ff328df4c8723e3be"
+    }
+  ],
+  "project_details": {
+    "program": "bench/mlx/gen.py",
+    "mlx_lm": "0.32.2",
+    "transformers": "5.22.2",
+    "tokenizers": "0.23.3",
+    "python": "3.11.18",
+    "device_info": {
+      "device_name": "Apple M3 Max",
+      "max_recommended_working_set_size": 115448725504,
+      "memory_size": 137438953472,
+      "architecture": "applegpu_g15s",
+      "max_buffer_length": 86586540032,
+      "resource_limit": 499000
+    },
+    "parameters": 1919562408,
+    "model_class": "mlx_lm.models.qwen3_5.Model",
+    "conversion": {
+      "schema": 1,
+      "rung": "nvfp4mo_mxfp8",
+      "quantisation": {
+        "recipe": "ollama-mixed",
+        "layers": {
+          "mxfp8 g32": 34,
+          "nvfp4 g16 with a global scale": 168
+        },
+        "bf16_layers": 48,
+        "global_scale": "per nvfp4 tensor G = max |W| of the bf16 weight in float32; for mlp.gate_proj and mlp.up_proj of a layer, and for linear_attn.in_proj_qkv and linear_attn.in_proj_z of a layer, the larger G of the pair; written as <layer>.global_scale = G * float32(1 / 2688) in float32, the factor the layer's output is multiplied by",
+        "source_dtype": "bfloat16",
+        "block_scales": "NVIDIA ModelOpt fbcdc16c2 reproduced (analysis 261115-1928): per block of 16 all 126 positive finite e4m3 values s, codes fp4 (e2m1) round to nearest of w / (s * gs) with the bounds of MLX's fp4_e2m1, the s of the smallest sum((q * s * gs - w)^2) in float32, on an exact tie the lowest; the search runs at gs = G_search * float32(1 / 2688) with G_search the shared G for mlp.gate_proj and mlp.up_proj and the tensor's own G otherwise; then the export cast against the written G: s' = e4m3 round half up of clamp(((G_search * (s / 448)) / 6 * 448) / (G / 6), 2^-9, 448) in float32, and the codes requantised as fp4 of w / (s' * gs); the mxfp8 layers through mx.quantize",
+        "block_scale_search_seconds": 368.12455587496515
+      },
+      "dtype": "bfloat16",
+      "source": [
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/qwen3.5-9b/model.safetensors-00001-of-00004.safetensors",
+          "size": 5276436216,
+          "sha256": "db6f444b43d318c92f360a13a25561a6a65b10c0631b8ed305a426dbaa6c380e"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/qwen3.5-9b/model.safetensors-00002-of-00004.safetensors",
+          "size": 5335161512,
+          "sha256": "31c7d7e2dd5d207840b31cc59083c8f4c4718959149e0358c0364052bb9a0330"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/qwen3.5-9b/model.safetensors-00003-of-00004.safetensors",
+          "size": 5368717440,
+          "sha256": "7ec36ba3a4176a44c3c0876ad80c56a2f70c84bf008d82e9501df642f17dadec"
+        },
+        {
+          "path": "/Users/kai/Probing/asirl/asima/models/qwen3.5-9b/model.safetensors-00004-of-00004.safetensors",
+          "size": 3325995712,
+          "sha256": "b62b0c4cd7e44edee103ee8f4fe225f246d5e768e07bfd5f25b63a8aa1fdd0c6"
+        }
+      ],
+      "converted_from": "/Users/kai/Probing/asirl/asima/models/qwen3.5-9b",
+      "staged_without": null,
+      "weight_files": [
+        "model-00001-of-00002.safetensors",
+        "model-00002-of-00002.safetensors"
+      ],
+      "bytes": 6220939082,
+      "mlx": "0.32.4",
+      "mlx_lm": "0.32.2",
+      "build_seconds": 369.76888512505684,
+      "written": "2026-11-24T10:44:33Z"
+    },
+    "chat_template": {
+      "present": true,
+      "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715",
+      "characters": 7756,
+      "published_file": "/Users/kai/Probing/asirl/asima/models/qwen3.5-9b/chat_template.jinja",
+      "equals_published_file": true
+    }
+  },
+  "loading_seconds": 4.113122042035684,
+  "warmup": {
+    "seconds": 132.83751429105178,
+    "token_rule_met": true,
+    "requests": [
+      {
+        "id": "g-001",
+        "max_tokens": 1586,
+        "prompt_tokens": 1175,
+        "reference_prompt_tokens": 1175,
+        "prompt_token_difference": 0,
+        "generated_tokens": 1586,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "generated_bytes": 8542,
+          "prompt_characters": 5888,
+          "end_tokens_in_output": 0
+        }
+      },
+      {
+        "id": "g-002",
+        "max_tokens": 1586,
+        "prompt_tokens": 1184,
+        "reference_prompt_tokens": 1184,
+        "prompt_token_difference": 0,
+        "generated_tokens": 1586,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "generated_bytes": 8191,
+          "prompt_characters": 5753,
+          "end_tokens_in_output": 0
+        }
+      },
+      {
+        "id": "g-003",
+        "max_tokens": 1586,
+        "prompt_tokens": 1163,
+        "reference_prompt_tokens": 1163,
+        "prompt_token_difference": 0,
+        "generated_tokens": 1586,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "generated_bytes": 8519,
+          "prompt_characters": 5556,
+          "end_tokens_in_output": 0
+        }
+      },
+      {
+        "id": "g-004",
+        "max_tokens": 1586,
+        "prompt_tokens": 1186,
+        "reference_prompt_tokens": 1186,
+        "prompt_token_difference": 0,
+        "generated_tokens": 1586,
+        "stop_cause": "limit",
+        "token_rule_met": true,
+        "details": {
+          "generated_bytes": 8124,
+          "prompt_characters": 5072,
+          "end_tokens_in_output": 0
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 3,
+      "repeat": false,
+      "seconds": 132.79059900005814,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "position": 2,
+      "repeat": false,
+      "seconds": 132.77951825002674,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "position": 1,
+      "repeat": false,
+      "seconds": 132.90053795895074,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "position": 3,
+      "repeat": false,
+      "seconds": 132.8534897499485,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "position": 2,
+      "repeat": false,
+      "seconds": 132.90946616698056,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "position": 1,
+      "repeat": false,
+      "seconds": 133.07253412494902,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 7,
+      "position": 3,
+      "repeat": false,
+      "seconds": 132.8967685420066,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 8,
+      "position": 2,
+      "repeat": false,
+      "seconds": 133.00605808396358,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 9,
+      "position": 1,
+      "repeat": false,
+      "seconds": 133.08015541697387,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 10,
+      "position": 3,
+      "repeat": false,
+      "seconds": 133.19068350002635,
+      "counted": true,
+      "token_rule_met": true,
+      "requests": [
+        {
+          "id": "g-001",
+          "max_tokens": 1586,
+          "prompt_tokens": 1175,
+          "reference_prompt_tokens": 1175,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8542,
+            "prompt_characters": 5888,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-002",
+          "max_tokens": 1586,
+          "prompt_tokens": 1184,
+          "reference_prompt_tokens": 1184,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8191,
+            "prompt_characters": 5753,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-003",
+          "max_tokens": 1586,
+          "prompt_tokens": 1163,
+          "reference_prompt_tokens": 1163,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8519,
+            "prompt_characters": 5556,
+            "end_tokens_in_output": 0
+          }
+        },
+        {
+          "id": "g-004",
+          "max_tokens": 1586,
+          "prompt_tokens": 1186,
+          "reference_prompt_tokens": 1186,
+          "prompt_token_difference": 0,
+          "generated_tokens": 1586,
+          "stop_cause": "limit",
+          "token_rule_met": true,
+          "details": {
+            "generated_bytes": 8124,
+            "prompt_characters": 5072,
+            "end_tokens_in_output": 0
+          }
+        }
+      ]
+    }
+  ],
+  "run_seconds": [
+    132.79059900005814,
+    132.77951825002674,
+    132.90053795895074,
+    132.8534897499485,
+    132.90946616698056,
+    133.07253412494902,
+    132.8967685420066,
+    133.00605808396358,
+    133.08015541697387,
+    133.19068350002635
+  ],
+  "median_seconds": 132.90500206296565,
+  "spread_seconds": 0.41116524999961257,
+  "single_text_seconds": null,
+  "first_piece_seconds": {
+    "median": 3.4052959995460697,
+    "per_request": [
+      3.3890178330475464,
+      3.421574166044593,
+      3.3853287500096485,
+      3.4461297501111403
+    ]
+  },
+  "gpu": {
+    "process_time_ns": 1315187995667,
+    "wall_seconds": 1329.479810793884,
+    "ratio": 0.9892500698311847,
+    "system_utilisation_mean_percent": 99.890625,
+    "system_utilisation_max_percent": 100.0,
+    "system_samples": 128
+  },
+  "memory": {
+    "peak_footprint_bytes": 12141320744,
+    "peak_resident_bytes": 7371767808,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "token_rule": {
+    "applies": true,
+    "met": true,
+    "misses": 0
+  }
+}

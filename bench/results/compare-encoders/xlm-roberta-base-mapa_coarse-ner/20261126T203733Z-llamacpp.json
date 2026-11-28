@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "status": "cannot_run",
+  "dry": false,
+  "model": "xlm-roberta-base-mapa_coarse-ner",
+  "project": "llamacpp",
+  "date": "2026-11-26T20:37:33Z",
+  "session": {
+    "id": "20261126T203733Z"
+  },
+  "request_set": {
+    "path": "bench/requests/xlm-roberta-base-mapa_coarse-ner/requests.jsonl",
+    "sha256": "d9f9ac1aa1be924aaeead51683cd032d3c33fa390b228c6ce5a11c6408859f81",
+    "kind": "label_tokens",
+    "requests": 16
+  },
+  "reason": "the project cannot run the model: the project's converter at commit cd959bae does not support the architecture XLMRobertaForTokenClassification (convert_hf_to_gguf.py: 'Model XLMRobertaForTokenClassification is not supported'), and the library has no token-classification head: its classifier pooling (LLAMA_POOLING_TYPE_RANK) labels a sequence, not its tokens",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

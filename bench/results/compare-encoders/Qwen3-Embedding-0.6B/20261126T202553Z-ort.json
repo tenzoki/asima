@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "status": "does_not_take_part",
+  "dry": false,
+  "model": "Qwen3-Embedding-0.6B",
+  "project": "ort",
+  "date": "2026-11-26T20:25:53Z",
+  "session": {
+    "id": "20261126T202553Z"
+  },
+  "request_set": {
+    "path": "bench/requests/Qwen3-Embedding-0.6B/requests.jsonl",
+    "sha256": "d5580c1b128d413711a57c0ab2046f6ff34d538756be0d07123035d7d3043c6c",
+    "kind": "embed",
+    "requests": 40
+  },
+  "reason": "ax-k2-1 configures no ONNX file for Qwen3-Embedding-0.6B",
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "chip_class": "m3"
+  }
+}

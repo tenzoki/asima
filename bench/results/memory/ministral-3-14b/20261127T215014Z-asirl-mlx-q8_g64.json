@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "model": "ministral-3:14b",
+  "project": "asirl",
+  "configuration": "mlx-q8_g64",
+  "project_version": "0.1.0+f7b80abd7e52",
+  "date": "2026-11-27T21:50:14Z",
+  "session": {
+    "id": "20261127T215014Z"
+  },
+  "request_set": {
+    "path": "bench/requests/ministral-3-14b/requests.jsonl",
+    "sha256": "a9139723c7092b110a1e8ae540e4878514dfaae1a942eb33b146b09db188eceb",
+    "kind": "generate",
+    "requests": 2
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 2.99267578125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 20.880037041031756,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 2.99267578125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 2.99267578125,
+          "gpu_utilisation_percent": 1.0
+        },
+        {
+          "load_average_1m": 2.99267578125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "build": "commit f7b80abd7e52da7dc4c625be45a0775526d36e0b; the library's inputs are those of the commit; profile release; deployment target macOS 27.0; CPU target apple-m1",
+    "device": "the default Metal device",
+    "first_piece": "the seconds from the start of a request to the first generated token whose piece is a non-empty string",
+    "interface": "the Go package go/asirl over the C interface runtime/include/asirl.h, one Generate call per request, GenerateStream for the first piece, Score for the most likely tokens",
+    "kind": "generate",
+    "loop": "the runtime's own over the backend's decode seam: one prompt pass, then one step per generated token (runtime/src/pipeline/generate.rs)",
+    "memory_limit": "the machine's own figure",
+    "sampling": {
+      "seed": 0,
+      "temperature": "the request's; 0 is greedy, the token with the highest score, the lowest id on an exact tie (runtime/src/pipeline/sampler.rs)"
+    },
+    "scores": "the most likely next token after every position of a sequence from one prompt pass (Score)",
+    "template": "the model's chat_template.jinja rendered by the runtime's own template interpreter, the assistant's turn opened, the special tokens of tokenizer_config.json and the request's template_vars as variables",
+    "token_rule": "the option to continue past the end token set: every request generates exactly max_tokens tokens and stops on the limit",
+    "tokenizer": "the model's tokenizer.json, read by the runtime; the rendered prompt tokenised without special tokens added",
+    "configuration": "mlx-q8_g64",
+    "chip_class": "m3",
+    "backend": "mlx",
+    "weights": "q8_g64",
+    "kernel_variants": "",
+    "memory_limit_bytes": 137438953472,
+    "cache_limit_bytes": 3741319168,
+    "mlx_c_version": "v0.8.0",
+    "mlx_version": "v0.32.4"
+  },
+  "model_files": [
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model-00001-of-00006.safetensors",
+      "sha256": "a381935aa826a6960e752ab889f51b26870fa4ae34580dc5d33bba3b616a1e3b"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model-00002-of-00006.safetensors",
+      "sha256": "f71f44e7d6408e2933ecf1fe007be40993c1ce2f5a6dec4a73ac85d8d6d4de0b"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model-00003-of-00006.safetensors",
+      "sha256": "4d680c111fee9689b2c170ef058ead26887b88816f05b7701363754e23caa771"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model-00004-of-00006.safetensors",
+      "sha256": "e7d394bc2e748439194f5ccbea3900e31987f5e740cfdef24c94a3ada1097290"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model-00005-of-00006.safetensors",
+      "sha256": "727054c31319d016cce95822b67d0dfee7b67793f59c9d1fd171931692bee12c"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model-00006-of-00006.safetensors",
+      "sha256": "56eb280079466b136fd33638f1b3095cfa9fdb84006a23b36c8944dc7156fdb7"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/model.safetensors.index.json",
+      "sha256": "50d07948f11d89b5eddc5fb21485484555376c0627a9537b37f3f17cc9f5a103"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/config.json",
+      "sha256": "b1897778395bb1795489a048ebde2e6d216eee21014ce9c18193d15f097454a6"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/generation_config.json",
+      "sha256": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/tokenizer.json",
+      "sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/tokenizer_config.json",
+      "sha256": "f59f7294e4f26383d0ea93840fe21cf197784be0842a8301a0343e8c34ed0d6d"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/special_tokens_map.json",
+      "sha256": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/chat_template.jinja",
+      "sha256": "2f545122222db8bb43ca0ea0c49e9185320a8670f7d35575b0da0eb48b1e8970"
+    },
+    {
+      "path": "/Users/kai/Probing/asirl/asima/models/ministral-3-14b/tekken.json",
+      "sha256": "600bb27946565481ecf51ba8aee252e49b9a68507866080ac9c30185bb312843"
+    }
+  ],
+  "run": {
+    "loading_seconds": 15.986810208,
+    "warmup_seconds": 161.66210275,
+    "timed_seconds": 160.375949916
+  },
+  "readings": {
+    "peak_footprint_bytes": 22018305904,
+    "peak_resident_bytes": 28813623296,
+    "peak_resident_source": "ru_maxrss from wait4 at the end of the process"
+  },
+  "file_term": {
+    "rule": "zero: this configuration copies every weight into MLX's buffers, which the footprint counts, and wraps no mapped file as a GPU buffer (ruling 4.6: the bytes move into the footprint and the file term drops)",
+    "files": [],
+    "bytes": 0
+  },
+  "reading": {
+    "rule": "the peak footprint of the asirl process alone, the file term being zero for a configuration that copies its weights (ruling 4.6 of 2026-11-12)",
+    "bytes": 22018305904
+  },
+  "budgets": [
+    {
+      "tier": "16 GB",
+      "budget_bytes": 12884901888,
+      "verdict": "over"
+    },
+    {
+      "tier": "8 GB",
+      "budget_bytes": 5368709120,
+      "verdict": "over"
+    }
+  ],
+  "estimate": {
+    "source": "runtime/src/weights/budget.rs, Need::estimate_mlx_generate over the cached quantised file at the positions of crate::model::generate_context, under the cache rule CacheRule::RULE",
+    "backend": "mlx",
+    "cache_rule": "1x",
+    "max_length": 16384,
+    "sequences": 1,
+    "batch_tokens": 2048,
+    "weight_bytes": 0,
+    "copy_bytes": 14350713528,
+    "staging_bytes": 671088640,
+    "table_bytes": 167772160,
+    "activation_bytes": 3741319168,
+    "runtime_bytes": 1610612736,
+    "cache_bytes": 3741319168,
+    "bytes": 24282825400,
+    "difference_bytes": 2264519496,
+    "above_reading": true
+  },
+  "build": {
+    "cache_state": "built",
+    "build_seconds": 6.048466125,
+    "loading_seconds": 22.091232041,
+    "readings": {
+      "peak_footprint_bytes": 14464095424
+    },
+    "hit_load_footprint_bytes": 14463833352,
+    "file_term": {
+      "rule": "the largest range the build wrapped at once as a GPU buffer: zero, the cached file holds no nvfp4 tensor, mlx_quantize reads every source tensor as an MLX array and the build wraps none of the source's mapping (runtime/src/weights/budget.rs, # The build, the weights term of Need::estimate_mlx_build)",
+      "files": [],
+      "bytes": 0
+    },
+    "reading": {
+      "rule": "the peak footprint of a load that built the cached file into an empty cache directory, which bounds the build's own peak from above, plus the build's file term (ruling 4.6 of 2026-11-12)",
+      "bytes": 14464095424
+    },
+    "budgets": [
+      {
+        "tier": "16 GB",
+        "budget_bytes": 12884901888,
+        "verdict": "over"
+      },
+      {
+        "tier": "8 GB",
+        "budget_bytes": 5368709120,
+        "verdict": "over"
+      }
+    ],
+    "estimate": {
+      "source": "runtime/src/weights/budget.rs: the generative load's estimate over the cached file (load_bytes) plus the build term of its path (# The build), the two figures a load that builds is admitted under; the build reading is the peak of that whole load",
+      "load_bytes": 24282825400,
+      "weight_bytes": 0,
+      "copy_bytes": 2055208960,
+      "staging_bytes": 10240,
+      "table_bytes": 167772160,
+      "activation_bytes": 8650752,
+      "runtime_bytes": 1610612736,
+      "bytes": 28125080248,
+      "difference_bytes": 13660984824,
+      "above_reading": true
+    }
+  }
+}

@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "kind": "setup_check",
+  "date": "2026-11-27T21:43:25Z",
+  "session": {
+    "id": "20261127T214325Z"
+  },
+  "machine": {
+    "id": "apple-m3-max-128gb",
+    "chip": "Apple M3 Max",
+    "memory_bytes": 137438953472,
+    "os_version": "27.2.1",
+    "power_source": "AC Power",
+    "load_average_1m": 1.31689453125,
+    "gpu_utilisation_percent": 0.0,
+    "chip_class": "m3",
+    "load_max": 3.0,
+    "gpu_max_percent": 5.0,
+    "checked": true,
+    "failures": [],
+    "wait": {
+      "seconds": 5.322805166011676,
+      "passed": true,
+      "last_readings": [
+        {
+          "load_average_1m": 1.31689453125,
+          "gpu_utilisation_percent": 3.0
+        },
+        {
+          "load_average_1m": 1.31689453125,
+          "gpu_utilisation_percent": 0.0
+        },
+        {
+          "load_average_1m": 1.31689453125,
+          "gpu_utilisation_percent": 0.0
+        }
+      ]
+    }
+  },
+  "toolchains": {
+    "go": {
+      "version": "go version go1.27.4 darwin/arm64",
+      "reason": null
+    },
+    "uv": {
+      "version": "uv 0.13.9 (Homebrew 2026-11-17 aarch64-apple-darwin)",
+      "reason": null
+    }
+  },
+  "chip_class": "m3",
+  "commit": "f7b80abd7e52da7dc4c625be45a0775526d36e0b",
+  "required_commit": "f7b80abd7e52da7dc4c625be45a0775526d36e0b",
+  "bundle": {
+    "name": "asirl-foreign-8a64f8f2dd74.tar",
+    "sha256": "8a64f8f2dd74c9f00b1489b5a0e63c3b1bc708e1fd264dd7657966158d2f195b",
+    "record": "bench/results/foreign-bundle/20261124T060936Z.json"
+  },
+  "checks": [
+    {
+      "name": "git",
+      "status": "pass",
+      "finding": "HEAD f7b80abd7e52; 0 uncommitted path(s), 76 new record(s), 0 tool-state path(s) not judged",
+      "details": {
+        "head": "f7b80abd7e52da7dc4c625be45a0775526d36e0b",
+        "required_commit": "f7b80abd7e52da7dc4c625be45a0775526d36e0b",
+        "tool_state": 0,
+        "new_records": [
+          "bench/results/closeness/Qwen3-Embedding-0.6B/20261126T202451Z-asirl-llamacpp-f16.json",
+          "bench/results/closeness/all-MiniLM-L6-v2/20261126T200031Z-asirl-own-f16.json",
+          "bench/results/closeness/bge-m3-zeroshot-v2.0-c/20261126T204506Z-asirl-mlx-f16.json",
+          "bench/results/closeness/bge-m3/20261126T201129Z-asirl-mlx-f16.json",
+          "bench/results/closeness/bge-small-en-v1.5/20261126T200220Z-asirl-own-f16.json",
+          "bench/results/closeness/multilingual-e5-base/20261126T200537Z-asirl-mlx-f16.json",
+          "bench/results/closeness/sat-3l-sm/20261126T203544Z-asirl-mlx-f16.json",
+          "bench/results/closeness/snowflake-arctic-embed-m-v2.0/20261126T201927Z-asirl-own-f16.json",
+          "bench/results/closeness/xlm-roberta-base-mapa_coarse-ner/20261126T203732Z-asirl-mlx-f16.json",
+          "bench/results/compare-encoders/Qwen3-Embedding-0.6B/20261126T202553Z-asirl.json",
+          "bench/results/compare-encoders/Qwen3-Embedding-0.6B/20261126T202553Z-llamacpp.json",
+          "bench/results/compare-encoders/Qwen3-Embedding-0.6B/20261126T202553Z-mlx.json",
+          "bench/results/compare-encoders/Qwen3-Embedding-0.6B/20261126T202553Z-ollama.json",
+          "bench/results/compare-encoders/Qwen3-Embedding-0.6B/20261126T202553Z-ort.json",
+          "bench/results/compare-encoders/all-MiniLM-L6-v2/20261126T200032Z-asirl.json",
+          "bench/results/compare-encoders/all-MiniLM-L6-v2/20261126T200032Z-llamacpp.json",
+          "bench/results/compare-encoders/all-MiniLM-L6-v2/20261126T200032Z-mlx.json",
+          "bench/results/compare-encoders/all-MiniLM-L6-v2/20261126T200032Z-ollama.json",
+          "bench/results/compare-encoders/all-MiniLM-L6-v2/20261126T200032Z-ort.json",
+          "bench/results/compare-encoders/bge-m3-zeroshot-v2.0-c/20261126T204514Z-asirl.json",
+          "bench/results/compare-encoders/bge-m3-zeroshot-v2.0-c/20261126T204514Z-llamacpp.json",
+          "bench/results/compare-encoders/bge-m3-zeroshot-v2.0-c/20261126T204514Z-mlx.json",
+          "bench/results/compare-encoders/bge-m3-zeroshot-v2.0-c/20261126T204514Z-ollama.json",
+          "bench/results/compare-encoders/bge-m3-zeroshot-v2.0-c/20261126T204514Z-ort.json",
+          "bench/results/compare-encoders/bge-m3/20261126T201141Z-asirl.json",
+          "bench/results/compare-encoders/bge-m3/20261126T201141Z-llamacpp.json",
+          "bench/results/compare-encoders/bge-m3/20261126T201141Z-mlx.json",
+          "bench/results/compare-encoders/bge-m3/20261126T201141Z-ollama.json",
+          "bench/results/compare-encoders/bge-m3/20261126T201141Z-ort.json",
+          "bench/results/compare-encoders/bge-small-en-v1.5/20261126T200221Z-asirl.json",
+          "bench/results/compare-encoders/bge-small-en-v1.5/20261126T200221Z-llamacpp.json",
+          "bench/results/compare-encoders/bge-small-en-v1.5/20261126T200221Z-mlx.json",
+          "bench/results/compare-encoders/bge-small-en-v1.5/20261126T200221Z-ollama.json",
+          "bench/results/compare-encoders/bge-small-en-v1.5/20261126T200221Z-ort.json",
+          "bench/results/compare-encoders/multilingual-e5-base/20261126T200539Z-asirl.json",
+          "bench/results/compare-encoders/multilingual-e5-base/20261126T200539Z-llamacpp.json",
+          "bench/results/compare-encoders/multilingual-e5-base/20261126T200539Z-mlx.json",
+          "bench/results/compare-encoders/multilingual-e5-base/20261126T200539Z-ollama.json",
+          "bench/results/compare-encoders/multilingual-e5-base/20261126T200539Z-ort.json",
+          "bench/results/compare-encoders/sat-3l-sm/20261126T203545Z-asirl.json",
+          "bench/results/compare-encoders/sat-3l-sm/20261126T203545Z-llamacpp.json",
+          "bench/results/compare-encoders/sat-3l-sm/20261126T203545Z-mlx.json",
+          "bench/results/compare-encoders/sat-3l-sm/20261126T203545Z-ollama.json",
+          "bench/results/compare-encoders/sat-3l-sm/20261126T203545Z-ort.json",
+          "bench/results/compare-encoders/snowflake-arctic-embed-m-v2.0/20261126T201935Z-asirl.json",
+          "bench/results/compare-encoders/snowflake-arctic-embed-m-v2.0/20261126T201935Z-llamacpp.json",
+          "bench/results/compare-encoders/snowflake-arctic-embed-m-v2.0/20261126T201935Z-mlx.json",
+          "bench/results/compare-encoders/snowflake-arctic-embed-m-v2.0/20261126T201935Z-ollama.json",
+          "bench/results/compare-encoders/snowflake-arctic-embed-m-v2.0/20261126T201935Z-ort.json",
+          "bench/results/compare-encoders/xlm-roberta-base-mapa_coarse-ner/20261126T203733Z-asirl.json",
+          "bench/results/compare-encoders/xlm-roberta-base-mapa_coarse-ner/20261126T203733Z-llamacpp.json",
+          "bench/results/compare-encoders/xlm-roberta-base-mapa_coarse-ner/20261126T203733Z-mlx.json",
+          "bench/results/compare-encoders/xlm-roberta-base-mapa_coarse-ner/20261126T203733Z-ollama.json",
+          "bench/results/compare-encoders/xlm-roberta-base-mapa_coarse-ner/20261126T203733Z-ort.json",
+          "bench/results/memory/Qwen3-Embedding-0.6B/20261126T195916Z-asirl-llamacpp-f16.json",
+          "bench/results/memory/all-MiniLM-L6-v2/20261126T195729Z-asirl-own-f16.json",
+          "bench/results/memory/bge-m3-zeroshot-v2.0-c/20261126T200016Z-asirl-mlx-f16.json",
+          "bench/results/memory/bge-m3/20261126T195835Z-asirl-mlx-f16.json",
+          "bench/results/memory/bge-small-en-v1.5/20261126T195818Z-asirl-own-f16.json",
+          "bench/results/memory/ministral-3-14b/20261126T210040Z-asirl-mlx-q8_g64.json",
+          "bench/results/memory/multilingual-e5-base/20261126T195824Z-asirl-mlx-f16.json",
+          "bench/results/memory/qwen3.5-9b/20261126T205534Z-asirl-mlx-nvfp4mo_mxfp8.json",
+          "bench/results/memory/sat-3l-sm/20261126T195959Z-asirl-mlx-f16.json",
+          "bench/results/memory/snowflake-arctic-embed-m-v2.0/20261126T195902Z-asirl-own-f16.json",
+          "bench/results/memory/xlm-roberta-base-mapa_coarse-ner/20261126T200006Z-asirl-mlx-f16.json",
+          "bench/results/selection/Qwen3-Embedding-0.6B/20261126T202451Z-asirl.json",
+          "bench/results/selection/all-MiniLM-L6-v2/20261126T200031Z-asirl.json",
+          "bench/results/selection/bge-m3-zeroshot-v2.0-c/20261126T204506Z-asirl.json",
+          "bench/results/selection/bge-m3/20261126T201129Z-asirl.json",
+          "bench/results/selection/bge-small-en-v1.5/20261126T200220Z-asirl.json",
+          "bench/results/selection/multilingual-e5-base/20261126T200537Z-asirl.json",
+          "bench/results/selection/sat-3l-sm/20261126T203544Z-asirl.json",
+          "bench/results/selection/snowflake-arctic-embed-m-v2.0/20261126T201927Z-asirl.json",
+          "bench/results/selection/xlm-roberta-base-mapa_coarse-ner/20261126T203732Z-asirl.json",
+          "bench/results/setup-check/20261126T123556Z.json",
+          "bench/results/setup-check/20261126T174119Z.json"
+        ],
+        "rewritten_records": [],
+        "uncommitted": []
+      }
+    },
+    {
+      "name": "rust",
+      "status": "pass",
+      "finding": "rustc 1.97.1 (8bab26f4f 2026-07-14); rust-toolchain.toml pins 1.97.1",
+      "details": {
+        "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+        "channel": "1.97.1"
+      }
+    },
+    {
+      "name": "xcode",
+      "status": "pass",
+      "finding": "SDK 27.2, macOS 27.2.1; the build records name SDK 27.2, the list targets macOS 27.0",
+      "details": {
+        "sdk": "27.2",
+        "macos": "27.2.1",
+        "build_record_sdks": {
+          "mlx-c": "27.2",
+          "llama.cpp": "27.2"
+        },
+        "deployment_target": "27.0"
+      }
+    },
+    {
+      "name": "venv",
+      "status": "pass",
+      "finding": "107 locked package(s), 107 installed",
+      "details": {
+        "locked": 107,
+        "installed": 107,
+        "missing": [],
+        "other_version": [],
+        "not_locked": []
+      }
+    },
+    {
+      "name": "models",
+      "status": "pass",
+      "finding": "10 in-place, 102 verified",
+      "details": {
+        "exit": 0,
+        "summary": "10 in-place, 102 verified",
+        "failures": []
+      }
+    },
+    {
+      "name": "frozen",
+      "status": "pass",
+      "finding": "bench/checksets: 13 frozen file(s) match; bench/requests: 11 frozen file(s) match",
+      "details": {
+        "bench/checksets": {
+          "passed": 13,
+          "problems": []
+        },
+        "bench/requests": {
+          "passed": 11,
+          "problems": []
+        }
+      }
+    },
+    {
+      "name": "comparison_projects",
+      "status": "pass",
+      "finding": "mlx 0.32.4, mlx-embeddings 0.1.0, mlx-lm 0.32.2; llama.cpp install at cd959bae99ff; ONNX Runtime 1.25.0 library 2475226c9bc2; ollama 0.40.0",
+      "details": {
+        "mlx": {
+          "mlx": "0.32.4",
+          "mlx-embeddings": "0.1.0",
+          "mlx-lm": "0.32.2"
+        },
+        "llamacpp": {
+          "stamp": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+          "commit": "cd959bae99ff4bed22bef2604f45241c09bbb8c8",
+          "runner": true
+        },
+        "ort": {
+          "library_sha256": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08",
+          "pinned": "2475226c9bc2c5dde0204e0db3c79fa0c03dca0cfcf2b22469da4c0a6c145f08",
+          "version": "1.25.0",
+          "runner": true
+        },
+        "ollama": {
+          "versions": [
+            "0.40.0"
+          ],
+          "pinned": "0.40.0"
+        }
+      }
+    },
+    {
+      "name": "foreign_archives",
+      "status": "pass",
+      "finding": "62 file(s) of asirl-foreign-8a64f8f2dd74.tar (bench/results/foreign-bundle/20261124T060936Z.json) equal on disk",
+      "details": {
+        "name": "asirl-foreign-8a64f8f2dd74.tar",
+        "sha256": "8a64f8f2dd74c9f00b1489b5a0e63c3b1bc708e1fd264dd7657966158d2f195b",
+        "record": "bench/results/foreign-bundle/20261124T060936Z.json",
+        "files": 62,
+        "problems": []
+      }
+    },
+    {
+      "name": "chip_class",
+      "status": "pass",
+      "finding": "the runtime reports m3; apple-m3-max-128gb measures the class m3",
+      "details": {
+        "reported": "m3",
+        "machine": "apple-m3-max-128gb",
+        "expected": "m3"
+      }
+    },
+    {
+      "name": "disk",
+      "status": "pass",
+      "finding": "2709 GiB free, at least 30 required",
+      "details": {
+        "free_bytes": 2908264148992,
+        "minimum_gib": 30
+      }
+    },
+    {
+      "name": "load",
+      "status": "pass",
+      "finding": "one-minute load average 1.32, the machine check's bar 3.0",
+      "details": {
+        "load_average_1m": 1.31689453125,
+        "load_max": 3.0,
+        "checked": true,
+        "machine_failures": []
+      }
+    }
+  ],
+  "verdict": "pass"
+}
