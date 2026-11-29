@@ -189,3 +189,98 @@ None. The caller asked for analysis only, and every next step above touches the 
 - [ ] Is asirl bit-deterministic on the M3 Max from run to run?
 - [ ] GPU generation or macOS 27.2.1: which half of rank 1 carries the shift?
 - [ ] Should a machine-to-machine movement of a few positions bear on how the closeness bar is applied per machine? This is for the user. This report does not propose it.
+
+## Position-level comparison
+
+Added 2026-11-29 10:46, after the user copied the three M3 raw files into this checkout. This section supersedes the root-cause ranking above. The sections above stay as they were written.
+
+### The copied files and their machines
+
+Each raw file in `build/closeness-raw/qwen3.5-9b/` was hashed and matched against the `raw_results.sha256` of the committed closeness records. **No M2 file was overwritten.** Every file matches the record of its own session, and the M3 session ids are distinct from every M2 one.
+
+| Raw file | SHA-256 (prefix) | Record that names it | Machine |
+|---|---|---|---|
+| `20261127T220312Z-asirl-mlx-nvfp4mo_mxfp8.json` | `383d69481682a43c` | `20261127T220312Z-asirl-mlx-nvfp4mo_mxfp8.json` | M3 Max |
+| `20261124T103459Z-mlx-nvfp4mo_mxfp8.json` | `fc1300ae194fce33` | `20261124T103459Z-mlx-nvfp4mo_mxfp8.json` | M3 Max |
+| `20261124T103459Z-mlx-ollama-nvfp4.json` | `07e7a55b95fa449d` | `20261124T103459Z-ollama-default.json` | M3 Max |
+| `20261125T151728Z-asirl-…`, `…125938Z-…`, `…080642Z-…` | `803bfe8c…`, `c5590acf…`, `bbd0a88d…` | their own records | M2 Max |
+| `20261122T170315Z-mlx-nvfp4mo_mxfp8.json` (also `20261115T21…`) | `eef9908b05de8e44` | `20261122T170315Z-…`, `20261115T213652Z-…`, `20261115T214314Z-…` | M2 Max |
+| `20261122T170315Z-mlx-ollama-nvfp4.json` (and the earlier five) | `ebcdb0d4235fbbd2` | the six M2 `ollama-default` records | M2 Max |
+
+The script is `/Users/kai/.fusion-tmp/c73c0e62/m3pos.py` (stdlib, read-only).
+
+### What changed, M2 to M3, per configuration
+
+| Configuration (same quantised weights) | M2 equal | M3 equal | Positions whose pick changed |
+|---|---|---|---|
+| asirl `mlx-nvfp4mo_mxfp8` | 3887 | 3883 | **18**: 7 gained, 11 lost |
+| MLX (mlx_lm) `nvfp4mo_mxfp8` | 3886 | 3886 | **0**. Bit-identical picks at all 4096 positions. |
+| Ollama's file through mlx_lm | 3886 | 3885 | **1**: lost g-011/86 |
+
+**asirl's 18 changed positions.** For each: the reference's top-1 to top-2 score margin, and whether the position is one of the 15 where asirl and mlx_lm already disagreed on the M2.
+
+| Change | Position | asirl's pick (as reference rank) | Reference margin | Among the M2 asirl/mlx_lm disagreements |
+|---|---|---|---|---|
+| gained | g-006/162 | was rank 2 | 0.000 (bf16 tie) | yes |
+| gained | g-006/170 | was rank 2 | 1.252 | yes |
+| gained | g-010/181 | was rank 1 | 0.956 | no |
+| gained | g-011/153 | was rank 1 | 0.330 | yes |
+| gained | g-012/109 | was rank 1 | 0.603 | no |
+| gained | g-015/0 | was rank 1 | 0.454 | yes |
+| gained | g-016/27 | was rank 1 | 0.772 | yes |
+| lost | g-004/94 | rank 1 | 0.202 | yes |
+| lost | g-006/130 | rank 1 | 0.026 (bf16 tie) | no |
+| lost | g-008/130 | rank 1 | 0.407 | no |
+| lost | g-008/131 | rank 1 | 0.069 | no |
+| lost | g-008/235 | rank 1 | 1.136 | no |
+| lost | g-009/198 | rank 1 | 1.297 | yes |
+| lost | g-011/86 | outside the top five ("institution" for "K") | 1.737 | no |
+| lost | g-015/145 | rank 1 | 0.144 | no |
+| lost | g-015/184 | rank 1 | 0.457 | yes |
+| lost | g-016/177 | rank 1 | 0.591 | no |
+| lost | g-016/189 | rank 1 | 1.363 | no |
+
+What the table shows:
+
+- **8 of the 18 changes lie on the 15 positions where asirl and mlx_lm disagreed on the M2.**
+  - At 5 of the 7 positions only asirl missed on the M2, it now matches the reference and mlx_lm.
+  - At 3 of the 8 positions only mlx_lm missed, asirl now misses as well, with mlx_lm's token.
+  - mlx_lm is unchanged, so on these 8 positions asirl moved *towards* mlx_lm.
+- The other 10 changes are new disagreements. asirl and mlx_lm now differ at 17 positions on the M3 (15 − 8 + 10), all of which still pass step 21's part (a): 4079 of 4096 against at least 4056.
+- The two bf16 ties among the changes cancel (one gained, one lost). This is why `tie_positions_differing` stays at 21.
+- The reference margins at the changed positions run from 0.000 to 1.737, median about 0.5. They are not concentrated at the reference's near-ties. The flips happen at near-ties of the *quantised model's own* logits, which no record carries.
+- **g-011/86 is the one change asirl shares with another configuration.** On the M3, asirl and Ollama's file through mlx_lm both pick "institution" (id 78506), which is not in the reference's top five. On the M2 both picked the reference's "K" (id 42), and mlx_lm's `nvfp4mo_mxfp8` picks "K" on both machines. It is the only position where Ollama's file moved. It is a near-tie of the quantised model, shared by the two implementations, that the M3 tips.
+
+### What the position data does to the ranking
+
+The finding that decides it: **mlx_lm, over the same quantised weights and through the same `libmlx` kernels for every quantised linear layer, the SDPA, the rms norms and the elementwise ops, returns bit-identical picks on both machines. asirl changes 18.** So the GPU generation does not perturb every kernel equally. The device sensitivity has to sit in something asirl runs and mlx_lm does not.
+
+The two paths differ in one kernel of substance, the linear-attention recurrence:
+
+| | asirl | mlx_lm 0.32.2 |
+|---|---|---|
+| Call | MLX core `mlx_fast_gated_delta_update` (`runtime/src/mlx/decoder_qwen35.rs:341`) | its own `mx.fast.metal_kernel`, `gated_delta_kernel` (`bench/.venv/lib/python3.11/site-packages/mlx_lm/models/gated_delta.py:545-655`) |
+| Algorithm in the prompt pass | **chunked**: chunk C = 8 for T > 8 without NAX (`backend/metal/gated_delta_update.cpp:18-20`) | **sequential** over T inside the kernel |
+| Arithmetic | float32 `simdgroup_multiply_accumulate` on 8×8 tiles, a triangular inverse by repeated `simdgroup_multiply`, `simd_prefix_inclusive_sum`, and **`metal::fast::log` / `metal::fast::exp`** on the decay (`kernels/gated_delta_update.h:70-165`) | an explicitly written butterfly reduction (`simd_shuffle_xor` 1, 2, 4, 8, 16). Its source states this is "bitwise-identical by construction" and independent "of how simd_sum lowers" (`gated_delta.py:10-14`, `153-160`, `247-266`). The decay is precomputed with ordinary `mx.exp`/`softplus`. |
+
+Three properties of that kernel do not hold across GPU generations:
+
+- `metal::fast::exp` and `metal::fast::log` are the fast-math variants whatever `-fno-fast-math` says, and their precision is implementation-defined.
+- The internal accumulation of float32 `simdgroup_matrix` products is defined by the hardware.
+- So is the order of the prefix scan.
+
+mlx_lm's kernel avoids all three. asirl runs this recurrence in 24 of the 9B's linear-attention layers, and every position after the first chunk carries the chunk state forward. That fits a small, consistent perturbation that tips own-logit near-ties anywhere in the sequence.
+
+**Revised ranking.** It replaces `## Root cause, ranked` above.
+
+| Rank | Candidate | Evidence now | Verdict |
+|---|---|---|---|
+| 1 | **MLX core's chunked `fast_gated_delta_update` prefill kernel computes different bits on Apple9 than on Apple8**, through its fast-math `exp`/`log`, its float32 simdgroup MMA and its prefix scan. Possibly together with the macOS 27.2.1 compiler lowering of exactly these instructions. | mlx_lm, which shares every other kernel class with asirl, has 0 changed picks. asirl has 18. The gated-delta kernel is the one substantive kernel asirl runs and mlx_lm does not, and its arithmetic is the device-defined kind. 8 of asirl's 18 changes fall on the positions where asirl and mlx_lm already disagreed on the M2; that set is the visible footprint of the different recurrence. | **Primary.** This is an inference from the kernel source and the position data; no trace confirms it. |
+| 2 | Residual device sensitivity of the shared kernels | One position (g-011/86) moves for Ollama's file through mlx_lm, and the same position moves for asirl. It is a near-tie of the quantised model that both paths tip the same way. | Real, but it accounts for 1 of asirl's 18 changes. |
+| 3 | M3 run-to-run nondeterminism | mlx_lm is bit-identical between two machines, so the shared kernels are deterministic. The chunked kernel holds no atomic in the lines read. | Low; open until a second M3 run of asirl exists. |
+| 4 | MLX's generation-gated dispatch (qmv batch limit, `gemv_wide`) | Unreached in the prompt pass (finding 5), and mlx_lm would show it too. | Ruled out for the closeness check. |
+| 5 | asirl build or memory limit | Unchanged reasoning (findings 2 and 3). | Very low. |
+
+**The deciding experiment, narrowed.** MLX core reads the chunk size from the environment (`env::get_var("GATED_DELTA_CHUNK", …)`, `gated_delta_update.cpp:19`). With `GATED_DELTA_CHUNK=1`, asirl's prompt pass takes MLX core's sequential gated-delta path, the `gated_delta_seq` kernel with its two `simd_sum` reductions (`kernels/gated_delta_update.h:271-365`, dispatched at `gated_delta_update.cpp:182-208`; the chunked `gated_delta_fused_chunk` is `kernels/gated_delta_update.h:72-260`, dispatched for C = 8 at `gated_delta_update.cpp:158-180`). That path has no fast-math exp, no MMA and no scan, and mlx_lm's comments say it lowers to the same butterfly on current GPUs. Run asirl's 9B closeness with `GATED_DELTA_CHUNK=1` once on each machine. **If the two runs are bit-identical, rank 1 is confirmed.** Their count against the original, and their agreement with mlx_lm, then also show what removing the chunked path does to the bar question. This is a measurement for the orchestrator to route. It changes no code, but its count is not a figure of record for the shipped build.
+
+The decision proposal on how the bar treats device variation is filed separately: `261129-1046-how-does-the-generative-closeness-bar-treat-the-difference-between-devices.md`.
