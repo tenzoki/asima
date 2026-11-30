@@ -30,11 +30,31 @@
 //!   `o_proj`. The interleaved multimodal rotary sections reduce to the
 //!   plain form for text, where the three position streams are equal.
 //! - **The head** is `lm_head`, untied, scored in float32.
+//!
+//! # The activations' type
+//!
+//! The load's [`Activations`] (`crate::mlx::quantized_linear`, `# The
+//! global scale`) sets the type the stack runs in after the embedding,
+//! which is bfloat16 in both:
+//!
+//! - [`Activations::InputType`], the shipped path: every nvfp4 product is
+//!   cast back to bfloat16, and so are the recurrence's output and the gated
+//!   norm's, so the residual stream, the norms, the projections, the
+//!   convolution and the attention run in bfloat16. The query, key, value
+//!   and gates still enter the recurrence in float32.
+//! - [`Activations::Float32`] (`ASIRL_MLX_F32_ACTIVATIONS=1`): none of
+//!   those three casts is made, so from layer 0's first nvfp4 product on
+//!   MLX's promotion carries float32 through the residual stream, the norms,
+//!   the mxfp8 and dense projections, the convolution, the rotary positions
+//!   and the attention. This is the type `mlx_lm`'s graph over the harness's
+//!   `ScaledQuantizedLinear` runs in, its gated norm `precise_swiglu`
+//!   returning the norm input's type (analysis `261128-0530-…`, E2). The
+//!   key-value cache and the convolution state are then float32 as well.
 
 use crate::Error;
 use crate::config::{LayerType, Qwen3_5Config};
 use crate::mlx::decoder::{KvCache, TensorFile};
-use crate::mlx::quantized_linear::{Linear, QuantizedEmbedding};
+use crate::mlx::quantized_linear::{Activations, Linear, QuantizedEmbedding};
 use crate::mlx::{self, Array, Dtype, Mask, RopeFrequencies, Stream};
 
 /// The prefix of the text model's tensors in the published file.
@@ -67,6 +87,8 @@ struct LinearAttention {
     neg_a: Array,
     norm: Array,
     out: Linear,
+    /// The load's activation type (module header).
+    activations: Activations,
 }
 
 struct FullAttention {
@@ -135,8 +157,17 @@ pub struct DecoderQwen35 {
 }
 
 impl DecoderQwen35 {
-    /// Reads every tensor of the text model from `file` (module header).
-    pub fn load(config: &Qwen3_5Config, file: &TensorFile, s: &Stream) -> Result<DecoderQwen35, Error> {
+    /// Reads every tensor of the text model from `file`, the stack to run
+    /// in `activations`' type (module header).
+    pub fn load(
+        config: &Qwen3_5Config,
+        file: &TensorFile,
+        activations: Activations,
+        s: &Stream,
+    ) -> Result<DecoderQwen35, Error> {
+        let read = |stem: &str, rows: usize, columns: usize| {
+            Linear::read(file, stem, rows, columns).map(|linear| linear.with_activations(activations))
+        };
         let decoder = &config.decoder;
         if !config.attn_output_gate {
             return Err(Error::unsupported("a Qwen3.5 model without the attention output gate"));
@@ -183,24 +214,25 @@ impl DecoderQwen35 {
                     let neg_a = mlx::negative(&mlx::exp(&mlx::astype(&a_log, Dtype::Float32, s)?, s)?, s)?;
                     neg_a.eval()?;
                     Mixer::Linear(LinearAttention {
-                        qkv: Linear::read(file, &at("linear_attn.in_proj_qkv"), conv_width, width)?,
-                        z: Linear::read(file, &at("linear_attn.in_proj_z"), value_width, width)?,
-                        b: Linear::read(file, &at("linear_attn.in_proj_b"), dims.value_heads, width)?,
-                        a: Linear::read(file, &at("linear_attn.in_proj_a"), dims.value_heads, width)?,
+                        qkv: read(&at("linear_attn.in_proj_qkv"), conv_width, width)?,
+                        z: read(&at("linear_attn.in_proj_z"), value_width, width)?,
+                        b: read(&at("linear_attn.in_proj_b"), dims.value_heads, width)?,
+                        a: read(&at("linear_attn.in_proj_a"), dims.value_heads, width)?,
                         conv: file.array(&at("linear_attn.conv1d.weight"), Some(&[conv_width, dims.kernel, 1]))?,
                         dt_bias: file.vector(&at("linear_attn.dt_bias"), dims.value_heads)?,
                         neg_a,
                         norm: file.vector(&at("linear_attn.norm.weight"), dims.value_dim)?,
-                        out: Linear::read(file, &at("linear_attn.out_proj"), width, value_width)?,
+                        out: read(&at("linear_attn.out_proj"), width, value_width)?,
+                        activations,
                     })
                 }
                 LayerType::FullAttention => {
                     let (q_width, kv_width) = (dims.heads * dims.head_dim, dims.kv_heads * dims.head_dim);
                     Mixer::Full(FullAttention {
-                        q: Linear::read(file, &at("self_attn.q_proj"), 2 * q_width, width)?,
-                        k: Linear::read(file, &at("self_attn.k_proj"), kv_width, width)?,
-                        v: Linear::read(file, &at("self_attn.v_proj"), kv_width, width)?,
-                        o: Linear::read(file, &at("self_attn.o_proj"), width, q_width)?,
+                        q: read(&at("self_attn.q_proj"), 2 * q_width, width)?,
+                        k: read(&at("self_attn.k_proj"), kv_width, width)?,
+                        v: read(&at("self_attn.v_proj"), kv_width, width)?,
+                        o: read(&at("self_attn.o_proj"), width, q_width)?,
                         q_norm: file.vector(&at("self_attn.q_norm.weight"), dims.head_dim)?,
                         k_norm: file.vector(&at("self_attn.k_norm.weight"), dims.head_dim)?,
                     })
@@ -211,9 +243,9 @@ impl DecoderQwen35 {
                 post_norm: file.vector(&at("post_attention_layernorm.weight"), width)?,
                 mixer,
                 mlp: Mlp {
-                    gate: Linear::read(file, &at("mlp.gate_proj"), intermediate, width)?,
-                    up: Linear::read(file, &at("mlp.up_proj"), intermediate, width)?,
-                    down: Linear::read(file, &at("mlp.down_proj"), width, intermediate)?,
+                    gate: read(&at("mlp.gate_proj"), intermediate, width)?,
+                    up: read(&at("mlp.up_proj"), intermediate, width)?,
+                    down: read(&at("mlp.down_proj"), width, intermediate)?,
                 },
             });
         }
@@ -222,7 +254,7 @@ impl DecoderQwen35 {
         if config.tie_word_embeddings {
             return Err(Error::unsupported("a Qwen3.5 model whose head is tied to its embedding table"));
         }
-        let head = Linear::read(file, "lm_head", dims.vocab, width)?;
+        let head = read("lm_head", dims.vocab, width)?;
         let mut model =
             DecoderQwen35 { dims, embed, layers, norm, head, state: Vec::new(), zero: Array::scalar_f32(0.0)? };
         model.reset();
@@ -342,12 +374,14 @@ fn linear_attention(
     *recurrent = Some(state);
 
     // The gated RMS norm: the norm in the activations' type, then times
-    // silu(z) in float32.
-    let out = mlx::astype(&out, Dtype::Bfloat16, s)?;
+    // silu(z) in float32, the product in the activations' type (module
+    // header, `# The activations' type`).
+    let float32 = mixer.activations == Activations::Float32;
+    let out = if float32 { out } else { mlx::astype(&out, Dtype::Bfloat16, s)? };
     let normed = mlx::fast_rms_norm(&out, Some(&mixer.norm), dims.eps, s)?;
     let z = mlx::reshape(&z, &[1, n, dims.value_heads, dims.value_dim], s)?;
     let gated = mlx::multiply(&to_f32(&normed)?, &mlx::silu(&to_f32(&z)?, s)?, s)?;
-    let gated = mlx::astype(&gated, Dtype::Bfloat16, s)?;
+    let gated = if float32 { gated } else { mlx::astype(&gated, Dtype::Bfloat16, s)? };
     let flat = mlx::reshape(&gated, &[1, n, dims.value_heads * dims.value_dim], s)?;
     mixer.out.forward(&flat, s)
 }

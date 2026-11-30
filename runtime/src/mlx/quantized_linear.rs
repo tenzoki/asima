@@ -23,8 +23,22 @@
 //! An nvfp4 layer's codes and scales encode the weight divided by one
 //! float32 scale per tensor, `<layer>.global_scale`; the product of the
 //! codes is multiplied by it afterwards (discussion `261115-1705-…`, C11),
-//! in float32, and cast back to the input's type, as the harness's MLX
-//! configuration did (`ScaledQuantizedLinear`, `bench/mlx/gen.py`).
+//! in float32. What type the scaled product leaves in is the layer's
+//! [`Activations`], which its decoder sets once at load:
+//!
+//! - [`Activations::InputType`], the default and the shipped path: the
+//!   float32 product is cast back to the input's type, so a decoder fed
+//!   bfloat16 keeps its residual stream, norms, projections and attention in
+//!   bfloat16. This is not what the harness's MLX configuration does.
+//! - [`Activations::Float32`], set by `ASIRL_MLX_F32_ACTIVATIONS=1`: the
+//!   float32 product is returned as it is, so MLX's promotion carries
+//!   float32 through everything downstream of the first scaled product.
+//!   This is what the harness's `ScaledQuantizedLinear` (`bench/mlx/gen.py`)
+//!   computes: `super().__call__(x) * self.global_scale` with a float32
+//!   scale and no cast back (analysis `261128-0530-…`, experiment E2).
+//!
+//! A layer without a global scale returns `mlx_quantized_matmul`'s product
+//! in either mode.
 //!
 //! # The unquantised layers
 //!
@@ -115,6 +129,34 @@ impl Quantized {
     }
 }
 
+/// The type a globally scaled product leaves in (module header, `# The
+/// global scale`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activations {
+    /// Cast back to the input's type: the shipped path.
+    #[default]
+    InputType,
+    /// Kept float32, as the harness's MLX configuration computes it.
+    Float32,
+}
+
+impl Activations {
+    /// The environment variable that selects [`Activations::Float32`].
+    pub const VARIABLE: &'static str = "ASIRL_MLX_F32_ACTIVATIONS";
+
+    /// [`Activations::Float32`] where [`Activations::VARIABLE`] is `1`,
+    /// [`Activations::InputType`] when it is unset or holds anything else.
+    /// A load reads it once.
+    #[must_use]
+    pub fn from_env() -> Activations {
+        if std::env::var_os(Self::VARIABLE).is_some_and(|word| word == "1") {
+            Activations::Float32
+        } else {
+            Activations::InputType
+        }
+    }
+}
+
 /// A linear map without bias: `x @ wᵀ`.
 pub enum Linear {
     /// Packed codes, with the global scale where the file carries one.
@@ -123,6 +165,8 @@ pub enum Linear {
         matrix: Quantized,
         /// `<layer>.global_scale`, a float32 scalar.
         global_scale: Option<Array>,
+        /// The type a scaled product leaves in.
+        activations: Activations,
     },
     /// A bfloat16 weight `[out, in]` as the file holds it.
     Dense(Array),
@@ -139,14 +183,25 @@ impl Linear {
         let (matrix, has_global) = Quantized::read(file, stem, Some((rows, columns)))?;
         let global_scale =
             if has_global { Some(file.array(&format!("{stem}.global_scale"), Some(&[]))?) } else { None };
-        Ok(Linear::Quantized { matrix, global_scale })
+        Ok(Linear::Quantized { matrix, global_scale, activations: Activations::default() })
     }
 
-    /// `x @ wᵀ` over the last axis of `x`, in `x`'s type.
+    /// The same map, its scaled product leaving in `activations`' type; a
+    /// dense map is unchanged.
+    #[must_use]
+    pub fn with_activations(self, activations: Activations) -> Linear {
+        match self {
+            Linear::Quantized { matrix, global_scale, .. } => Linear::Quantized { matrix, global_scale, activations },
+            dense @ Linear::Dense(_) => dense,
+        }
+    }
+
+    /// `x @ wᵀ` over the last axis of `x`, in `x`'s type, or in float32
+    /// after a global scale under [`Activations::Float32`].
     pub fn forward(&self, x: &Array, s: &Stream) -> Result<Array, Error> {
         match self {
             Linear::Dense(weight) => mlx::matmul(x, &mlx::transpose_axes(weight, &[1, 0], s)?, s),
-            Linear::Quantized { matrix, global_scale } => {
+            Linear::Quantized { matrix, global_scale, activations } => {
                 let product = mlx::quantized_matmul(
                     x,
                     &matrix.weight,
@@ -160,11 +215,16 @@ impl Linear {
                 match global_scale {
                     None => Ok(product),
                     Some(scale) => {
-                        // Float32, then back to the input's type (module
-                        // header, `# The global scale`).
+                        // Float32, then back to the input's type unless the
+                        // activations stay float32 (module header, `# The
+                        // global scale`).
                         let dtype = x.dtype()?;
                         let scaled = mlx::multiply(&mlx::astype(&product, Dtype::Float32, s)?, scale, s)?;
-                        if dtype == Dtype::Float32 { Ok(scaled) } else { mlx::astype(&scaled, dtype, s) }
+                        if dtype == Dtype::Float32 || *activations == Activations::Float32 {
+                            Ok(scaled)
+                        } else {
+                            mlx::astype(&scaled, dtype, s)
+                        }
                     }
                 }
             }

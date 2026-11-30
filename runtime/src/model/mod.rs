@@ -134,7 +134,13 @@
 //! [`generate_context`] positions, then the file is opened or built, its
 //! tensors copied into MLX arrays, and the family's decoder bound over them
 //! (`crate::mlx::decoder`); [`Model::decoder`] gives its two calls, and the
-//! encoders' calls are refused on it.
+//! encoders' calls are refused on it. The load reads
+//! `ASIRL_MLX_F32_ACTIVATIONS` once for the `qwen3_5` stack: `1` keeps its
+//! activations float32 as the harness's MLX configuration computes them,
+//! unset or any other value keeps the shipped bfloat16 path
+//! (`crate::mlx::quantized_linear::Activations`, analysis `261128-0530-…`,
+//! E2). It is a measurement switch: the budget's estimate stays the
+//! bfloat16 one.
 //!
 //! # The quantised GGUF
 //!
@@ -210,6 +216,7 @@ use crate::mlx::decoder::{Bound, DecoderMlx, GENERATE_CONTEXT, TensorFile};
 use crate::mlx::decoder_mistral::DecoderMistral;
 use crate::mlx::decoder_qwen35::DecoderQwen35;
 use crate::mlx::encoder_bert_mlx::{EncoderBertMlx, MaskForm};
+use crate::mlx::quantized_linear::Activations;
 use crate::mlx::recipe::{NVFP4MO_MXFP8, Recipe};
 use crate::pipeline::generate::{Chat, GenerateOptions, Generated, Generation, Lease, Prompt};
 use crate::pipeline::timers::Timers;
@@ -1953,10 +1960,11 @@ fn load_mlx_generate(
     let path = &cached.cached.path;
     let file = TensorFile::open(path)?;
     let dtype = crate::gpu::routines::linear::WeightDtype::Bf16;
+    let activations = Activations::from_env();
     let (shape, bind): (BertShape, Bind<'_>) = match &config.architecture {
         Architecture::Qwen3_5(qwen) => (
             decoder_shape(&qwen.decoder, dtype)?,
-            Box::new(|file, s| Ok(Bound::Qwen35(DecoderQwen35::load(qwen, file, s)?))),
+            Box::new(move |file, s| Ok(Bound::Qwen35(DecoderQwen35::load(qwen, file, activations, s)?))),
         ),
         Architecture::Mistral3(mistral) => (
             decoder_shape(&mistral.decoder, dtype)?,
